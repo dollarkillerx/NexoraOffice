@@ -1236,6 +1236,9 @@ pub struct Float {
     pub x: FloatAxis,
     pub y: FloatAxis,
     pub wrap: Wrap,
+    /// Which sides of it text goes on (`wrapText`); only square and tight
+    /// wraps have one.
+    pub wrap_text: WrapText,
     /// Drawn under the text rather than over it.
     pub behind: bool,
     /// Kept clear around it: left, top, right, bottom, EMU.
@@ -1269,6 +1272,21 @@ pub enum FloatAt {
     Center,
     /// Right or bottom.
     End,
+}
+
+/// Which sides of a floating drawing text flows on (`wrapText` of
+/// `wp:wrapSquare`, `wp:wrapTight` and `wp:wrapThrough`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WrapText {
+    /// Both sides, where each has room.
+    #[default]
+    BothSides,
+    /// Only to the left of the drawing.
+    Left,
+    /// Only to the right of the drawing.
+    Right,
+    /// Only on the wider side.
+    Largest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

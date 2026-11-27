@@ -914,3 +914,28 @@ fn a_vml_picture_with_image_data_is_a_picture() {
     let d = d.read();
     assert!(matches!(drawing(&d).content, DrawingContent::Picture(_)));
 }
+
+#[test]
+fn the_side_text_goes_on_is_read_from_the_wrap() {
+    use aster_writer::WrapText;
+    let side = |wrap: &str| drawing(&anchor("", "", wrap, "")).float.unwrap().wrap_text;
+    assert_eq!(
+        side(r#"<wp:wrapSquare wrapText="bothSides"/>"#),
+        WrapText::BothSides
+    );
+    assert_eq!(side(r#"<wp:wrapSquare wrapText="left"/>"#), WrapText::Left);
+    assert_eq!(
+        side(r#"<wp:wrapTight wrapText="right"><wp:wrapPolygon/></wp:wrapTight>"#),
+        WrapText::Right
+    );
+    assert_eq!(
+        side(r#"<wp:wrapThrough wrapText="largest"><wp:wrapPolygon/></wp:wrapThrough>"#),
+        WrapText::Largest
+    );
+    // Without the attribute, or with a word that is not known: both sides.
+    assert_eq!(side("<wp:wrapSquare/>"), WrapText::BothSides);
+    assert_eq!(
+        side(r#"<wp:wrapSquare wrapText="somewhere"/>"#),
+        WrapText::BothSides
+    );
+}

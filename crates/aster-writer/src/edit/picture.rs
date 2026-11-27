@@ -258,6 +258,7 @@ fn first_float() -> Float {
             at: FloatAt::Offset(0),
         },
         wrap: Wrap::Square,
+        wrap_text: crate::WrapText::BothSides,
         behind: false,
         distance: [0; 4],
     }

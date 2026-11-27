@@ -384,3 +384,27 @@ fn a_picture_that_was_not_changed_is_the_file_it_was() {
         assert_eq!(save(bytes.clone(), &doc).unwrap(), bytes);
     }
 }
+
+#[test]
+fn the_side_text_goes_on_stays_when_the_wrap_changes() {
+    // The file says "largest"; making the wrap tight keeps that.
+    let bytes = file(&anchor_run());
+    let mut doc = read(&bytes);
+    assert_eq!(float_of(&doc).wrap_text, aster_writer::WrapText::Largest);
+    set_picture_layout(&mut doc, &at(), PictureLayout::Tight);
+    let (bytes2, xml) = saved(&bytes, &doc);
+    assert!(
+        xml.contains(r#"<wp:wrapTight wrapText="largest">"#),
+        "{xml}"
+    );
+    assert_eq!(
+        float_of(&read(&bytes2)).wrap_text,
+        aster_writer::WrapText::Largest
+    );
+    // A picture that comes out of the line gets both sides, as Word does.
+    let bytes = file(&inline_run());
+    let mut doc = read(&bytes);
+    set_picture_layout(&mut doc, &at(), PictureLayout::Square);
+    let (_, xml) = saved(&bytes, &doc);
+    assert!(xml.contains(r#"<wp:wrapSquare wrapText="bothSides"/>"#));
+}

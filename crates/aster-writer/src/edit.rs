@@ -50,6 +50,7 @@ pub use page::{
     has_section_break, insert_section_break, page_setup, remove_section_break, section_at,
     set_page_setup, validate as validate_page_setup,
 };
+pub use para::{MAX_SPACING, SpacingState, set_page_break_before, spacing_state};
 pub use picture::{
     ImageFormat, PictureError, PictureLayout, drawing_at, image_format, insert_picture,
     move_drawing, move_floating_drawing, picture_layout, resize_drawing, set_picture_layout,
@@ -59,11 +60,13 @@ pub use story::{
     insert_footnote, insert_page_number,
 };
 pub use table::{
-    CellPos, CellRange, MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_COLUMN, MIN_EXACT_ROW,
-    available_width, can_merge_cells, can_split_cell, can_unmerge_cell, cell_at, cell_range,
-    check_table, delete_columns, delete_rows, delete_table, fit_table, insert_columns, insert_rows,
-    insert_table, merge_cells, move_column_border, row_start, set_column_width, set_row_height,
-    space_for_block, split_cell, split_extent, unmerge_cell,
+    BorderLook, BorderPreset, BorderScope, BorderState, CellLook, CellPos, CellRange, MAX_BORDER,
+    MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_BORDER, MIN_COLUMN, MIN_EXACT_ROW, available_width,
+    border_state, can_merge_cells, can_split_cell, can_unmerge_cell, cell_at, cell_look,
+    cell_range, check_table, delete_columns, delete_rows, delete_table, fit_table, insert_columns,
+    insert_rows, insert_table, merge_cells, move_column_border, row_start, set_cell_align,
+    set_cell_borders, set_cell_shading, set_column_width, set_row_height, space_for_block,
+    split_cell, split_extent, unmerge_cell,
 };
 pub use track::{accept_all, accept_in, reject_all, reject_in};
 
@@ -1835,6 +1838,7 @@ impl History {
 
 mod link;
 mod page;
+mod para;
 mod picture;
 mod story;
 mod table;

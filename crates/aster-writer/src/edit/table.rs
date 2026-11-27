@@ -33,6 +33,11 @@ use crate::{
     StyleKind, Table, TableProps, Twips, VMerge, paragraphs_of,
 };
 
+mod look;
+pub use look::{
+    BorderLook, BorderPreset, BorderScope, BorderState, CellLook, MAX_BORDER, MIN_BORDER,
+    border_state, cell_look, set_cell_align, set_cell_borders, set_cell_shading,
+};
 mod shape;
 pub use shape::{
     CellRange, MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_COLUMN, MIN_EXACT_ROW, can_merge_cells,

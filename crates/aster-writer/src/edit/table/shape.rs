@@ -57,9 +57,9 @@ const MIN_SPLIT_PIECE: Twips = 120;
 /// A block of the table the selection covers: rows `rows.0..=rows.1`, grid
 /// columns `columns.0..columns.1`, tiled by whole cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Rect {
-    rows: (usize, usize),
-    columns: (usize, usize),
+pub(super) struct Rect {
+    pub(super) rows: (usize, usize),
+    pub(super) columns: (usize, usize),
 }
 
 /// The cell of `row` that starts at grid column `column`.
@@ -112,7 +112,11 @@ fn overlapping(row: &Row, c0: usize, c1: usize) -> impl Iterator<Item = (usize, 
 /// The rectangle that `rows` and `columns` come to once it has been widened
 /// to cut through no merged cell, or `None` where the table has holes in it
 /// (rows that skip grid columns inside the rectangle).
-fn grow_rect(table: &Table, rows: (usize, usize), columns: (usize, usize)) -> Option<Rect> {
+pub(super) fn grow_rect(
+    table: &Table,
+    rows: (usize, usize),
+    columns: (usize, usize),
+) -> Option<Rect> {
     let last = table.rows.len().checked_sub(1)?;
     let (mut r0, mut r1) = (rows.0.min(last), rows.1.min(last));
     let (mut c0, mut c1) = columns;

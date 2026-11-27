@@ -10,7 +10,7 @@ use std::sync::Arc;
 use aster_writer::numbering::format_number;
 use aster_writer::{
     Block, Break, Document, Inline, MarginalSlot, Marginals, Paragraph, Path, Pos, Section,
-    SectionStart, StoryId, Table, Wrap,
+    SectionStart, StoryId, Table, Wrap, WrapText,
 };
 
 use crate::cx::{
@@ -19,7 +19,7 @@ use crate::cx::{
 };
 use crate::display::{Item, Page, Rect, RuleStyle};
 use crate::query::{Layout, OutlineEntry, PageInfo, TableGrid};
-use crate::shape::{NoteNumbers, PageValues, emu_pt, outline_text, pt};
+use crate::shape::{NoteNumbers, Obstacle, PageValues, emu_pt, outline_text, pt};
 use crate::table::{Slice, TableLayout};
 
 const EPS: f32 = 0.01;
@@ -81,7 +81,7 @@ struct PageState {
     /// Floating drawings that text stops above and continues below.
     obstructions: Vec<Rect>,
     /// Floating drawings that text flows beside (with their clearance).
-    wraps: Vec<Rect>,
+    wraps: Vec<Obstacle>,
     used: bool,
     page_in_section: usize,
 }
@@ -168,14 +168,30 @@ struct Pend {
 impl PageState {
     /// Text keeps away from a floating drawing's `rect`: beside it, or above
     /// and below it only.
-    fn keep_clear(&mut self, rect: Rect, wrap: Wrap) {
-        let list = match wrap {
-            Wrap::Square | Wrap::Tight => &mut self.wraps,
-            Wrap::TopAndBottom => &mut self.obstructions,
-            Wrap::None => return,
-        };
-        if !list.contains(&rect) {
-            list.push(rect);
+    /// `side` says which sides of it text goes on; `column` is the column
+    /// it is in, which a side taken away is taken to the end of.
+    fn keep_clear(&mut self, rect: Rect, wrap: Wrap, side: WrapText, column: (f32, f32)) {
+        match wrap {
+            Wrap::Square | Wrap::Tight => {
+                let (x0, x1) = (column.0, column.0 + column.1);
+                let obstacle = Obstacle {
+                    rect: match side {
+                        WrapText::Left => Rect::new(rect.x0, rect.y0, rect.x1.max(x1), rect.y1),
+                        WrapText::Right => Rect::new(rect.x0.min(x0), rect.y0, rect.x1, rect.y1),
+                        _ => rect,
+                    },
+                    largest: side == WrapText::Largest,
+                };
+                if !self.wraps.contains(&obstacle) {
+                    self.wraps.push(obstacle);
+                }
+            }
+            Wrap::TopAndBottom => {
+                if !self.obstructions.contains(&rect) {
+                    self.obstructions.push(rect);
+                }
+            }
+            Wrap::None => {}
         }
     }
 }
@@ -925,32 +941,43 @@ impl Flow<'_, '_> {
 
     /// The lines of a paragraph that a page or column break is asked for
     /// at.
-    fn break_lines_of(shaped: &crate::shape::Shaped) -> Vec<usize> {
+    fn break_lines_of(shaped: &crate::shape::Shaped) -> Vec<(usize, Break)> {
         shaped
             .breaks
             .iter()
-            .map(|(offset, _)| shaped.paragraph.line_of(*offset))
+            .map(|(offset, kind)| (shaped.paragraph.line_of(*offset), *kind))
             .collect()
     }
 
     /// The places text beside floating drawings keeps out of, for a
     /// paragraph whose text area starts at `x` and whose first line is at
     /// `y`, down to `bottom`; from the paragraph's top-left corner.
-    fn wrap_obstacles(&self, x: f32, y: f32, bottom: f32) -> Vec<Rect> {
+    fn wrap_obstacles(&self, x: f32, y: f32, bottom: f32) -> Vec<Obstacle> {
         let Some(page) = self.pages.last() else {
             return Vec::new();
         };
         let (col_x, col_w) = self.col_rect();
-        let mut out: Vec<Rect> = Vec::new();
+        let mut out: Vec<Obstacle> = Vec::new();
         for w in &page.wraps {
-            if w.x0 < col_x + col_w && w.x1 > col_x && w.y0 < bottom && w.y1 > y {
-                let o = Rect::new(w.x0 - x, w.y0.max(y) - y, w.x1 - x, w.y1.min(bottom) - y);
+            let w_rect = w.rect;
+            if w_rect.x0 < col_x + col_w && w_rect.x1 > col_x && w_rect.y0 < bottom && w_rect.y1 > y
+            {
+                let o = Obstacle {
+                    rect: Rect::new(
+                        w_rect.x0 - x,
+                        w_rect.y0.max(y) - y,
+                        w_rect.x1 - x,
+                        w_rect.y1.min(bottom) - y,
+                    ),
+                    largest: w.largest,
+                };
                 if !out.contains(&o) {
                     out.push(o);
                 }
             }
         }
         out.sort_by(|a, b| {
+            let (a, b) = (a.rect, b.rect);
             (a.y0, a.x0, a.y1, a.x1)
                 .partial_cmp(&(b.y0, b.x0, b.y1, b.x1))
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -965,15 +992,15 @@ impl Flow<'_, '_> {
         para: &Arc<Paragraph>,
         plain: &Arc<crate::shape::Shaped>,
         width: f32,
-        obstacles: &[Rect],
+        obstacles: &[Obstacle],
         limit: f32,
     ) -> Arc<crate::shape::Shaped> {
         let mut reach = plain.paragraph.height();
         let mut result = plain.clone();
         for _ in 0..8 {
-            let near: Vec<Rect> = obstacles
+            let near: Vec<Obstacle> = obstacles
                 .iter()
-                .filter(|o| o.y0 < reach - EPS)
+                .filter(|o| o.rect.y0 < reach - EPS)
                 .copied()
                 .collect();
             if near.is_empty() {
@@ -1108,7 +1135,13 @@ impl Flow<'_, '_> {
                             let [dl, dt, dr, db] = float.distance.map(emu_pt);
                             let around =
                                 Rect::new(rect.x0 - dl, rect.y0 - dt, rect.x1 + dr, rect.y1 + db);
-                            self.pages[page_index].keep_clear(around, float.wrap);
+                            let column = self.col_rect();
+                            self.pages[page_index].keep_clear(
+                                around,
+                                float.wrap,
+                                float.wrap_text,
+                                column,
+                            );
                         }
                     }
                 }
@@ -1144,7 +1177,7 @@ impl Flow<'_, '_> {
             let mut pending: Vec<Pend> = Vec::new();
             let mut pending_height = 0.0f32;
             let mut bump: Option<f32> = None;
-            let mut explicit = false;
+            let mut explicit: Option<Break> = None;
             if force {
                 k = nlines - line;
             }
@@ -1236,14 +1269,14 @@ impl Flow<'_, '_> {
                 } else {
                     break;
                 }
-                if break_lines.contains(&j) {
-                    explicit = true;
+                if let Some((_, kind)) = break_lines.iter().find(|(l, _)| *l == j) {
+                    explicit = Some(*kind);
                     break;
                 }
             }
             let fit = k;
             let remaining = nlines - line;
-            if k < remaining && !explicit && bump.is_none() {
+            if k < remaining && explicit.is_none() && bump.is_none() {
                 if props.keep_lines && line == 0 && !self.col_empty {
                     k = 0;
                 } else if props.widow_control {
@@ -1326,7 +1359,7 @@ impl Flow<'_, '_> {
             let ec = self.ec(path.is_some());
             let end_line = line + k;
             let mut layers = std::mem::take(&mut self.pages.last_mut().expect("page").layers);
-            let clear: Vec<(Rect, Wrap)> = {
+            let clear: Vec<(Rect, Wrap, WrapText)> = {
                 let mut out = Out {
                     layers: &mut layers,
                     frags: &mut self.frags,
@@ -1349,12 +1382,13 @@ impl Flow<'_, '_> {
                 } else {
                     0.0
                 };
+            let column = self.col_rect();
             {
                 let page = self.pages.last_mut().expect("page");
                 page.layers = layers;
                 page.used = true;
-                for (rect, wrap) in clear {
-                    page.keep_clear(rect, wrap);
+                for (rect, wrap, side) in clear {
+                    page.keep_clear(rect, wrap, side, column);
                 }
                 let col = self.col;
                 let region = page.regions.last_mut().expect("region");
@@ -1379,8 +1413,14 @@ impl Flow<'_, '_> {
             self.overflowed = false;
             self.prev = last.then(|| para.clone());
             line = end_line;
-            if explicit {
-                self.advance(true);
+            if let Some(kind) = explicit {
+                // A page break goes to the next page, even from the first
+                // of several columns; a column break to the next column.
+                if kind == Break::Page {
+                    self.advance_page();
+                } else {
+                    self.advance(true);
+                }
                 if line >= nlines {
                     break;
                 }

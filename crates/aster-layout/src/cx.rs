@@ -9,7 +9,7 @@ use std::sync::Arc;
 use aster_text::Shaper;
 use aster_writer::{
     Block, Border, BorderStyle, Document, Drawing, DrawingContent, Float, FloatAt, FloatFrom,
-    Paragraph, Path, StoryId, Wrap,
+    Paragraph, Path, StoryId, Wrap, WrapText,
 };
 
 use crate::display::{
@@ -18,7 +18,8 @@ use crate::display::{
 use crate::fonts::Families;
 use crate::query::TableGrid;
 use crate::shape::{
-    Env, Markup, NoteNumbers, PageValues, Shaped, context, emu_pt, fully_hidden, pt, shape,
+    Env, Markup, NoteNumbers, Obstacle, PageValues, Shaped, context, emu_pt, fully_hidden, pt,
+    shape,
 };
 use crate::table::TableLayout;
 
@@ -349,7 +350,7 @@ impl Cx<'_> {
         &mut self,
         para: &Arc<Paragraph>,
         width: f32,
-        obstacles: &[Rect],
+        obstacles: &[Obstacle],
         limit: f32,
     ) -> Arc<Shaped> {
         let env = Env {
@@ -574,7 +575,7 @@ impl Cx<'_> {
         y: f32,
         ec: &EmitCtx,
         out: &mut Out<'_>,
-    ) -> Vec<(Rect, Wrap)> {
+    ) -> Vec<(Rect, Wrap, WrapText)> {
         let shaped = &entry.shaped;
         let paragraph = &shaped.paragraph;
         let all = paragraph.lines();
@@ -701,6 +702,7 @@ impl Cx<'_> {
                 keep_clear.push((
                     Rect::new(rect.x0 - dl, rect.y0 - dt, rect.x1 + dr, rect.y1 + db),
                     float.wrap,
+                    float.wrap_text,
                 ));
             }
         }
@@ -898,7 +900,7 @@ impl Cx<'_> {
         s1: f32,
         ec: &EmitCtx,
         out: &mut Out<'_>,
-    ) -> Vec<(Rect, Wrap)> {
+    ) -> Vec<(Rect, Wrap, WrapText)> {
         let shift = if s0.is_finite() { s0 } else { 0.0 };
         let mut clear = Vec::new();
         for entry in &stack.entries {

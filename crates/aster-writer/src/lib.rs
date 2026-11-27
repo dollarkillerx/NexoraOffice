@@ -131,6 +131,11 @@ pub struct Settings {
     /// Squeeze the blank halves of full-width punctuation
     /// (`characterSpacingControl` is `compressPunctuation`).
     pub compress_punctuation: bool,
+    /// The paragraph mark after a page break at the end of a paragraph goes
+    /// to the next page with the text that follows (`splitPgBreakAndParaMark`
+    /// of the compatibility settings; Word before 2013 wrote it). Without
+    /// it the mark stays on the page of the break.
+    pub split_page_break_and_mark: bool,
 }
 
 impl Default for Settings {
@@ -141,6 +146,7 @@ impl Default for Settings {
             language: None,
             east_asian_language: None,
             compress_punctuation: false,
+            split_page_break_and_mark: false,
         }
     }
 }
@@ -1306,6 +1312,9 @@ pub struct Float {
     pub x: FloatAxis,
     pub y: FloatAxis,
     pub wrap: Wrap,
+    /// Which sides of it text goes on (`wrapText`); only square and tight
+    /// wraps have one.
+    pub wrap_text: WrapText,
     /// Drawn under the text rather than over it.
     pub behind: bool,
     /// Kept clear around it: left, top, right, bottom, EMU.
@@ -1339,6 +1348,21 @@ pub enum FloatAt {
     Center,
     /// Right or bottom.
     End,
+}
+
+/// Which sides of a floating drawing text flows on (`wrapText` of
+/// `wp:wrapSquare`, `wp:wrapTight` and `wp:wrapThrough`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WrapText {
+    /// Both sides, where each has room.
+    #[default]
+    BothSides,
+    /// Only to the left of the drawing.
+    Left,
+    /// Only to the right of the drawing.
+    Right,
+    /// Only on the wider side.
+    Largest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

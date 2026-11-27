@@ -8,7 +8,7 @@
 //! copied byte for byte. Going from the line to floating or back builds
 //! the other kind of element from the same parts.
 
-use aster_writer::{Drawing, Float, FloatAt, FloatAxis, FloatFrom, Wrap};
+use aster_writer::{Drawing, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapText};
 
 use crate::xml_edit::{
     Span, attribute, children, find_all, inner, prefix_of, qualified_name, remove_attribute,
@@ -106,16 +106,26 @@ fn axis_xml(wp: &str, axis: &FloatAxis, horizontal: bool) -> String {
 }
 
 /// The wrap element, with the polygon a tight wrap needs: the frame.
-pub(super) fn wrap_xml(wp: &str, wrap: Wrap) -> String {
+pub(super) fn wrap_xml(wp: &str, wrap: Wrap, side: WrapText) -> String {
+    let side = wrap_text_word(side);
     match wrap {
         Wrap::None => format!("<{wp}wrapNone/>"),
-        Wrap::Square => format!("<{wp}wrapSquare wrapText=\"bothSides\"/>"),
+        Wrap::Square => format!("<{wp}wrapSquare wrapText=\"{side}\"/>"),
         Wrap::TopAndBottom => format!("<{wp}wrapTopAndBottom/>"),
         Wrap::Tight => format!(
-            "<{wp}wrapTight wrapText=\"bothSides\"><{wp}wrapPolygon edited=\"0\">\
+            "<{wp}wrapTight wrapText=\"{side}\"><{wp}wrapPolygon edited=\"0\">\
 <{wp}start x=\"0\" y=\"0\"/><{wp}lineTo x=\"0\" y=\"21600\"/><{wp}lineTo x=\"21600\" y=\"21600\"/>\
 <{wp}lineTo x=\"21600\" y=\"0\"/><{wp}lineTo x=\"0\" y=\"0\"/></{wp}wrapPolygon></{wp}wrapTight>"
         ),
+    }
+}
+
+fn wrap_text_word(side: WrapText) -> &'static str {
+    match side {
+        WrapText::BothSides => "bothSides",
+        WrapText::Left => "left",
+        WrapText::Right => "right",
+        WrapText::Largest => "largest",
     }
 }
 
@@ -148,7 +158,7 @@ pub(super) fn anchor_xml(wp: &str, float: &Float, extent: &str, tail: &str) -> S
         anchor_open(wp, float, ""),
         axis_xml(wp, &float.x, true),
         axis_xml(wp, &float.y, false),
-        wrap_xml(wp, float.wrap)
+        wrap_xml(wp, float.wrap, float.wrap_text)
     )
 }
 
@@ -199,7 +209,7 @@ fn inline_to_anchor(element: &str, float: &Float) -> String {
         anchor_open(&wp, float, &attrs),
         axis_xml(&wp, &float.x, true),
         axis_xml(&wp, &float.y, false),
-        wrap_xml(&wp, float.wrap)
+        wrap_xml(&wp, float.wrap, float.wrap_text)
     )
 }
 
@@ -261,7 +271,9 @@ fn patch_anchor(element: &str, then: Option<&Float>, now: &Float) -> String {
         out = replace_axis(&out, &wp, &now.y, false, then.map(|t| t.y.from));
     }
     if then.is_none_or(|t| t.wrap != now.wrap) {
-        out = replace_wrap(&out, &wp, now.wrap);
+        out = replace_wrap(&out, &wp, now.wrap, now.wrap_text);
+    } else if then.is_some_and(|t| t.wrap_text != now.wrap_text) {
+        out = set_wrap_side(&out, now.wrap_text);
     }
     out
 }
@@ -307,14 +319,31 @@ fn replace_axis(
     )
 }
 
-fn replace_wrap(element: &str, wp: &str, wrap: Wrap) -> String {
+/// The wrap element as it is, with only the side text goes on changed
+/// (a polygon or other attributes it has stay).
+fn set_wrap_side(element: &str, side: WrapText) -> String {
+    let Some(old) = children(element)
+        .into_iter()
+        .find(|c| WRAPS.contains(&c.name.as_str()))
+    else {
+        return element.to_owned();
+    };
+    let changed = set_attribute(
+        &element[old.start..old.end],
+        "wrapText",
+        wrap_text_word(side),
+    );
+    format!("{}{changed}{}", &element[..old.start], &element[old.end..])
+}
+
+fn replace_wrap(element: &str, wp: &str, wrap: Wrap, side: WrapText) -> String {
     let found = children(element)
         .into_iter()
         .find(|c| WRAPS.contains(&c.name.as_str()));
     put(
         element,
         found,
-        &wrap_xml(wp, wrap),
+        &wrap_xml(wp, wrap, side),
         &["docPr", "cNvGraphicFramePr", "graphic"],
     )
 }
@@ -341,4 +370,26 @@ pub(super) fn first_attribute(
 ) -> Option<String> {
     let span = find_all(element, local_name).into_iter().next()?;
     attribute(&element[span.start..span.end], attribute_name)
+}
+
+#[cfg(test)]
+mod wrap_side_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_side_is_rewritten_when_only_the_side_changed() {
+        let element = r#"<wp:anchor behindDoc="0"><wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="1"><wp:start x="3" y="4"/></wp:wrapPolygon></wp:wrapTight><wp:docPr id="1"/></wp:anchor>"#;
+        let out = set_wrap_side(element, WrapText::Right);
+        assert_eq!(out, element.replace("bothSides", "right"));
+        // A wrap that has no side yet gets one.
+        let out = set_wrap_side(
+            r#"<wp:anchor><wp:wrapSquare/><wp:docPr id="1"/></wp:anchor>"#,
+            WrapText::Left,
+        );
+        assert!(out.contains(r#"<wp:wrapSquare wrapText="left"/>"#), "{out}");
+        assert_eq!(
+            wrap_xml("wp:", Wrap::Square, WrapText::Largest),
+            r#"<wp:wrapSquare wrapText="largest"/>"#
+        );
+    }
 }

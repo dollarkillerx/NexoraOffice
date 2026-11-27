@@ -13,8 +13,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use aster_text::{
-    Above, Align as TextAlign, Band, Decor, Extra, Flow, InlineObject, LineRule, Natural, Rules,
-    Scaling, Shaper, Slot, Spacing, Span, Spec, Stroke, Style, TabAlign, TabStop,
+    Above, Align as TextAlign, Band, Decor, Extra, Flow, InlineObject, LineRule, MORE_STRETCHES,
+    Natural, Rules, Scaling, Shaper, Slot, Spacing, Span, Spec, Stroke, Style, TabAlign, TabStop,
 };
 use aster_writer::{
     Align, Annotation, Break, Drawing, Inline, LineSpacing, PageField, Paragraph, RunLook,
@@ -100,6 +100,15 @@ impl Markup {
     }
 }
 
+/// A place text flows around: the rectangle of a floating drawing, with the
+/// clearance it keeps, from the paragraph's top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Obstacle {
+    pub rect: Rect,
+    /// Text goes on the wider side of it only (`wrapText="largest"`).
+    pub largest: bool,
+}
+
 /// What shaping a paragraph depends on besides the paragraph.
 pub(crate) struct Env<'a> {
     /// Changes and comments are shown; `None` shows the text as if every
@@ -116,7 +125,7 @@ pub(crate) struct Env<'a> {
     pub background: Option<[u8; 4]>,
     /// Places text flows around, from the paragraph's top-left corner
     /// (floating drawings that text wraps beside).
-    pub obstacles: &'a [Rect],
+    pub obstacles: &'a [Obstacle],
     /// How far down from the paragraph's top the page has room for a line
     /// (a line that would end below it is moved to the next page, where the
     /// obstacles are not): infinite when there is no such limit.
@@ -250,15 +259,17 @@ pub(crate) fn context(para: &Paragraph, env: &Env<'_>) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     env.settings.default_tab.hash(&mut hasher);
     env.settings.compress_punctuation.hash(&mut hasher);
+    env.settings.split_page_break_and_mark.hash(&mut hasher);
     env.settings.east_asian_language.hash(&mut hasher);
     env.settings.language.hash(&mut hasher);
     env.grid.map(f32::to_bits).hash(&mut hasher);
     env.max_object.to_bits().hash(&mut hasher);
     env.background.hash(&mut hasher);
     for o in env.obstacles {
-        for v in [o.x0, o.y0, o.x1, o.y1] {
+        for v in [o.rect.x0, o.rect.y0, o.rect.x1, o.rect.y1] {
             ((v * 16.0).round() as i32).hash(&mut hasher);
         }
+        o.largest.hash(&mut hasher);
     }
     if !env.obstacles.is_empty() && env.limit.is_finite() {
         ((env.limit * 16.0).round() as i32).hash(&mut hasher);
@@ -860,7 +871,11 @@ pub(crate) fn shape(
         grid: grid_fit,
         distribute: props.align == Align::Distribute,
         snap: false,
-        trailing_line: true,
+        trailing_line: env.settings.split_page_break_and_mark
+            || !builder
+                .breaks
+                .last()
+                .is_some_and(|(at, kind)| *kind == Break::Page && at + 1 == text.len()),
         flow: None,
     };
     let around = |band: Band| free_stretch(env.obstacles, env.limit, band);
@@ -899,58 +914,84 @@ pub(crate) fn fully_hidden(para: &Paragraph) -> bool {
         })
 }
 
-/// The widest stretch of a band that none of `obstacles` covers, and where
-/// to go to get below them (they are rectangles from the paragraph's
-/// top-left corner). With nothing in the way it is the band itself. A band
-/// that reaches below `limit` is for a line that goes to the next page, and
+/// A stretch of a line narrower than this (an inch) is not used when
+/// another one is: text does not go into a sliver beside a picture when it
+/// can go around it on the other side.
+pub(crate) const MIN_STRETCH: f32 = 72.0;
+
+/// The stretches of a band that none of `obstacles` covers, and where to go
+/// to get below them (they are rectangles from the paragraph's top-left
+/// corner). With nothing in the way it is the band itself. Text goes in
+/// every stretch of an inch or more, where something stands in the middle
+/// of the band, one after the other, the first stretch in the slot and the
+/// others in `more` (at most four stretches; the wider ones when there are
+/// more); when none of them is that wide, in the widest, and in the widest
+/// only where one of the obstacles keeps text to the wider side. A band that
+/// reaches below `limit` is for a line that goes to the next page, and
 /// nothing on this page is in the way of that.
-pub(crate) fn free_stretch(obstacles: &[Rect], limit: f32, band: Band) -> Slot {
+pub(crate) fn free_stretch(obstacles: &[Obstacle], limit: f32, band: Band) -> Slot {
     const EPS: f32 = 0.01;
     let bottom = band.top + band.height;
     if bottom > limit + EPS {
-        return Slot {
-            left: band.left,
-            right: band.right,
-            below: band.top,
-        };
+        return Slot::one(band.left, band.right, band.top);
     }
     let mut free = vec![(band.left, band.right)];
     let mut below = band.top;
+    let mut largest = false;
     for o in obstacles {
-        if o.y0 >= bottom - EPS || o.y1 <= band.top + EPS {
+        let o_rect = o.rect;
+        if o_rect.y0 >= bottom - EPS || o_rect.y1 <= band.top + EPS {
             continue;
         }
-        below = below.max(o.y1);
+        below = below.max(o_rect.y1);
+        largest |= o.largest;
         let mut next = Vec::with_capacity(free.len() + 1);
         for (a, b) in free {
-            if o.x1 <= a || o.x0 >= b {
+            if o_rect.x1 <= a || o_rect.x0 >= b {
                 next.push((a, b));
                 continue;
             }
-            if o.x0 > a {
-                next.push((a, o.x0));
+            if o_rect.x0 > a {
+                next.push((a, o_rect.x0));
             }
-            if o.x1 < b {
-                next.push((o.x1, b));
+            if o_rect.x1 < b {
+                next.push((o_rect.x1, b));
             }
         }
         free = next;
     }
-    // The wider side of what is left; the left one when they are equal.
-    let best = free
-        .into_iter()
+    // The widest of what is left; the left one when they are equal.
+    let widest = free
+        .iter()
+        .copied()
         .fold(None, |best: Option<(f32, f32)>, (a, b)| match best {
             Some((x, y)) if y - x >= b - a => Some((x, y)),
             _ => Some((a, b)),
         });
-    match best {
-        Some((left, right)) => Slot { left, right, below },
-        None => Slot {
-            left: band.left,
-            right: band.left,
-            below,
-        },
+    let Some(widest) = widest else {
+        return Slot::one(band.left, band.left, below);
+    };
+    let mut usable: Vec<(f32, f32)> = free
+        .into_iter()
+        .filter(|(a, b)| b - a >= MIN_STRETCH)
+        .collect();
+    if largest || usable.is_empty() {
+        usable = vec![widest];
     }
+    // At most as many as a slot holds: the widest, in their order.
+    while usable.len() > 1 + MORE_STRETCHES {
+        let narrowest = usable
+            .iter()
+            .enumerate()
+            .min_by(|(_, p), (_, q)| (p.1 - p.0).total_cmp(&(q.1 - q.0)))
+            .map_or(0, |(i, _)| i);
+        usable.remove(narrowest);
+    }
+    let mut slot = Slot::one(usable[0].0, usable[0].1, below);
+    for (i, stretch) in usable.iter().skip(1).enumerate() {
+        slot.more[i] = *stretch;
+    }
+    slot
 }
 
 /// The text of a paragraph for the outline: without objects, trimmed.

@@ -909,3 +909,21 @@ fn a_paragraph_on_a_list_that_does_not_exist_is_not_on_a_list() {
     assert_eq!(p(&d, 0).props.list, None);
     assert_eq!(labels(&d), [None]);
 }
+
+#[test]
+fn the_paragraph_mark_after_a_page_break_setting_is_read() {
+    let on = doc("<w:p/>")
+        .settings(r#"<w:compat><w:splitPgBreakAndParaMark/></w:compat>"#)
+        .read();
+    assert!(on.settings.split_page_break_and_mark);
+    let off = doc("<w:p/>")
+        .settings(r#"<w:compat><w:splitPgBreakAndParaMark w:val="0"/></w:compat>"#)
+        .read();
+    assert!(!off.settings.split_page_break_and_mark);
+    // Not named, or no compatibility settings at all: the mark stays.
+    let none = doc("<w:p/>")
+        .settings(r#"<w:compat><w:useFELayout/></w:compat>"#)
+        .read();
+    assert!(!none.settings.split_page_break_and_mark);
+    assert!(!doc("<w:p/>").read().settings.split_page_break_and_mark);
+}

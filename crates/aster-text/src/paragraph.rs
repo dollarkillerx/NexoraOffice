@@ -309,15 +309,36 @@ pub struct Band {
     pub right: f32,
 }
 
+/// How many stretches of a band, besides the first, a line can use.
+pub const MORE_STRETCHES: usize = 3;
+
 /// What of a [`Band`] is free: a stretch inside it (empty when nothing is),
 /// and `below`, the lowest edge of what was in the way. A line that does not
 /// get room for a word is moved down to `below`; it is only looked at where
 /// the stretch is narrower than the band.
+///
+/// Something in the middle of the band leaves a stretch on each side: the
+/// line then is made of both, the text going on from the first into the
+/// next. `more` are those that come after the first, left to right, with
+/// the unused ones empty (`(0.0, 0.0)`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
     pub left: f32,
     pub right: f32,
     pub below: f32,
+    pub more: [(f32, f32); MORE_STRETCHES],
+}
+
+impl Slot {
+    /// A slot of one stretch.
+    pub const fn one(left: f32, right: f32, below: f32) -> Self {
+        Self {
+            left,
+            right,
+            below,
+            more: [(0.0, 0.0); MORE_STRETCHES],
+        }
+    }
 }
 
 /// Answers, for the place a line may go, where it can be. The paragraph asks
@@ -470,6 +491,10 @@ pub struct LineBox {
     pub width: f32,
     pub kind: BreakKind,
     pub end: EndTreatment,
+    /// The clusters (indices into the paragraph's) where a stretch of the
+    /// line other than the first starts, when something in the middle of
+    /// the line splits it in two or more; empty for an ordinary line.
+    pub cuts: Vec<usize>,
     placed: Vec<breaker::Placed>,
     tabs: Vec<breaker::TabGap>,
 }
@@ -1004,6 +1029,17 @@ impl Shaper {
             if let Some(places) = &places {
                 top = places[line_number].top;
             }
+            let cuts: Vec<usize> = places
+                .as_ref()
+                .map(|p| {
+                    p[line_number]
+                        .pieces
+                        .iter()
+                        .skip(1)
+                        .map(|c| c.first)
+                        .collect()
+                })
+                .unwrap_or_default();
             let width = from_fx(line.width);
             paragraph.width = paragraph.width.max(width);
             paragraph.lines.push(LineBox {
@@ -1015,6 +1051,7 @@ impl Shaper {
                 width,
                 kind: line.kind,
                 end: line.end,
+                cuts,
                 placed: line.placed,
                 tabs: line.tabs,
             });
@@ -1046,6 +1083,7 @@ impl Shaper {
                 width: 0.0,
                 kind: BreakKind::End,
                 end: EndTreatment::None,
+                cuts: Vec::new(),
                 placed: Vec::new(),
                 tabs: Vec::new(),
             };
@@ -1054,39 +1092,89 @@ impl Shaper {
         }
         paragraph.height = top;
         let container = spec.width.unwrap_or(paragraph.width);
+        let mut widest = paragraph.width;
         for (n, line) in paragraph.lines.iter_mut().enumerate() {
             // A line runs from `indent` to `end`: the paragraph's width,
             // or the stretch a flowing line was given.
-            let (indent, end) = match places.as_ref().and_then(|p| p.get(n)) {
-                Some(place) => (place.left, place.right),
-                None => (if n == 0 { first_indent } else { 0.0 }, container),
+            let align = |room: f32, width: f32| match spec.align {
+                Align::Start => 0.0,
+                Align::Center => round(((room - width) / 2.0).max(0.0)),
+                Align::End => round((room - width).max(0.0)),
             };
-            let room = end - indent;
-            line.left = indent
-                + match spec.align {
-                    Align::Start => 0.0,
-                    Align::Center => round(((room - line.width) / 2.0).max(0.0)),
-                    Align::End => round((room - line.width).max(0.0)),
-                };
+            let Some(place) = places.as_ref().and_then(|p| p.get(n)) else {
+                let (indent, end) = (if n == 0 { first_indent } else { 0.0 }, container);
+                line.left = indent + align(end - indent, line.width);
+                continue;
+            };
+            let first = &place.pieces[0];
+            line.left = first.left + align(first.right - first.left, from_fx(first.width));
+            if place.pieces.len() > 1 {
+                // Each stretch of the line is aligned in itself; the ones
+                // after the first are placed from the line's start.
+                let mut width = line.width;
+                for (i, piece) in place.pieces.iter().enumerate().skip(1) {
+                    let at = piece.left + align(piece.right - piece.left, from_fx(piece.width));
+                    let shift = to_fx(at - line.left);
+                    let end = place
+                        .pieces
+                        .get(i + 1)
+                        .map_or(usize::MAX, |next| next.first);
+                    for placed in &mut line.placed {
+                        if placed.index >= piece.first && placed.index < end {
+                            placed.x += shift;
+                            placed.glyph_x += shift;
+                        }
+                    }
+                    width = (at - line.left) + from_fx(piece.width);
+                }
+                line.width = width;
+                widest = widest.max(width);
+            }
         }
+        paragraph.width = widest;
         paragraph
     }
 }
 
-/// Where a line of a flowing paragraph is: its top, and the stretch it has.
+/// Where a line of a flowing paragraph is: its top, and the stretches it
+/// has.
 struct Place {
     top: f32,
+    pieces: Vec<Piece>,
+}
+
+/// The part of a line in one stretch: the first cluster of it, the stretch
+/// it was given and how wide it came out.
+struct Piece {
+    first: usize,
     left: f32,
     right: f32,
+    width: Fx,
+}
+
+/// The stretches of a slot a line can use, each from where the line may
+/// start (`base`) to `container` at most, in order. Empty ones are left out.
+fn stretches_of(slot: &Slot, base: f32, container: f32) -> Vec<(f32, f32)> {
+    let mut out = Vec::with_capacity(1 + MORE_STRETCHES);
+    for (a, b) in std::iter::once((slot.left, slot.right)).chain(slot.more) {
+        let left = a.max(base).min(container);
+        let right = b.min(container).max(left);
+        if right - left >= 0.5 {
+            out.push((left, right));
+        }
+    }
+    out
 }
 
 /// Break a paragraph whose lines give way to something: each line is given
-/// the widest free stretch at the height it ends up at (its height is not
-/// known before it is broken, so it is asked for with an estimate and again
-/// with the real one). A line that cannot hold a word where it is goes down
-/// to below what is in the way, which leaves a gap above it.
-/// `size` is the paragraph's width, the first line's start and the first
-/// estimate of a line's height.
+/// the free stretches at the height it ends up at (its height is not known
+/// before it is broken, so it is asked for with an estimate and again with
+/// the real one). Where something stands in the middle of a line, the text
+/// fills the stretch before it and goes on in the one after it. A line that
+/// cannot hold a word where it is goes down to below what is in the way,
+/// which leaves a gap above it; a stretch that cannot hold a word is left
+/// empty. `size` is the paragraph's width, the first line's start and the
+/// first estimate of a line's height.
 fn flow_lines(
     paragraph: &Paragraph,
     options: Options,
@@ -1096,6 +1184,14 @@ fn flow_lines(
     measure: &dyn Fn(&Paragraph, &breaker::Line, bool) -> (f32, f32),
 ) -> (Vec<breaker::Line>, Vec<Place>) {
     const EPS: f32 = 0.01;
+    let same = |a: &Slot, b: &Slot| {
+        (a.left - b.left).abs() <= EPS
+            && (a.right - b.right).abs() <= EPS
+            && a.more
+                .iter()
+                .zip(&b.more)
+                .all(|(x, y)| (x.0 - y.0).abs() <= EPS && (x.1 - y.1).abs() <= EPS)
+    };
     let (container, first, estimate) = size;
     let clusters = &paragraph.clusters;
     let count = clusters.len();
@@ -1116,43 +1212,86 @@ fn flow_lines(
                 right: container,
             };
             let slot = (flow.0)(asked);
-            let mut left = slot.left.max(base).min(container);
-            let mut right = slot.right.min(container).max(left);
-            let narrowed = right - left < container - base - EPS;
+            let mut stretches = stretches_of(&slot, base, container);
             let can_move = slot.below > top + EPS && moved < 200;
-            if right - left < 0.5 {
+            if stretches.is_empty() {
                 if can_move {
                     top = slot.below;
                     moved += 1;
                     continue;
                 }
-                (left, right) = (base, container);
+                stretches.push((base, container));
             }
-            let line = breaker::break_line(
-                clusters,
-                options,
-                shape,
-                tabbed,
-                start,
-                to_fx(left),
-                to_fx(right),
-            );
-            // Not even a word fits beside the thing: below it.
-            if narrowed && line.kind == BreakKind::Emergency && can_move {
-                top = slot.below;
-                moved += 1;
-                continue;
+            let narrowed =
+                stretches.len() > 1 || stretches[0].1 - stretches[0].0 < container - base - EPS;
+            let mut pieces: Vec<(breaker::Line, f32, f32)> = Vec::new();
+            let mut at = start;
+            for &(left, right) in &stretches {
+                if at >= count {
+                    break;
+                }
+                let piece = breaker::break_line(
+                    clusters,
+                    options,
+                    shape,
+                    tabbed,
+                    at,
+                    to_fx(left),
+                    to_fx(right),
+                );
+                // Not even a word fits in this stretch: leave it empty.
+                if narrowed && piece.kind == BreakKind::Emergency {
+                    continue;
+                }
+                at = piece.clusters.end;
+                let done = matches!(piece.kind, BreakKind::Hard | BreakKind::End);
+                pieces.push((piece, left, right));
+                if done {
+                    break;
+                }
             }
+            if pieces.is_empty() {
+                // Not even a word fits beside the thing: below it.
+                if can_move {
+                    top = slot.below;
+                    moved += 1;
+                    continue;
+                }
+                let (left, right) = stretches[0];
+                let piece = breaker::break_line(
+                    clusters,
+                    options,
+                    shape,
+                    tabbed,
+                    start,
+                    to_fx(left),
+                    to_fx(right),
+                );
+                pieces.push((piece, left, right));
+            }
+            let line = join_pieces(&pieces, to_fx);
             let last = line.clusters.end == count;
             let (height, _) = measure(paragraph, &line, last && line.kind != BreakKind::Hard);
             if tries < 4 && (height - guess).abs() > EPS {
                 let truth = (flow.0)(Band { height, ..asked });
-                if (truth.left - slot.left).abs() > EPS || (truth.right - slot.right).abs() > EPS {
+                if !same(&truth, &slot) {
                     guess = height;
                     continue;
                 }
             }
-            break (line, Place { top, left, right }, height);
+            let place = Place {
+                top,
+                pieces: pieces
+                    .iter()
+                    .map(|(piece, left, right)| Piece {
+                        first: piece.clusters.start,
+                        left: *left,
+                        right: *right,
+                        width: piece.width,
+                    })
+                    .collect(),
+            };
+            break (line, place, height);
         };
         start = line.clusters.end;
         guess = height;
@@ -1161,6 +1300,28 @@ fn flow_lines(
         places.push(place);
     }
     (lines, places)
+}
+
+/// The pieces of a line (one per stretch it has text in, each with the
+/// stretch it was broken for) as one line: its clusters, placed relative to
+/// the start of their own stretch.
+fn join_pieces(pieces: &[(breaker::Line, f32, f32)], to_fx: fn(f32) -> Fx) -> breaker::Line {
+    let (head, head_left, _) = &pieces[0];
+    if pieces.len() == 1 {
+        return head.clone();
+    }
+    let (tail, tail_left, _) = &pieces[pieces.len() - 1];
+    let mut line = head.clone();
+    line.clusters.end = tail.clusters.end;
+    line.kind = tail.kind;
+    line.end = tail.end;
+    line.justified = tail.justified;
+    for (piece, _, _) in &pieces[1..] {
+        line.placed.extend(piece.placed.iter().copied());
+        line.tabs.extend(piece.tabs.iter().copied());
+    }
+    line.width = to_fx(tail_left - head_left) + tail.width;
+    line
 }
 
 /// Ascent, descent and line gap scaled so that they add up to `target`.
@@ -1516,8 +1677,9 @@ impl Paragraph {
             return out;
         }
         for line in self.lines_in(lines) {
-            let mut x0 = f32::INFINITY;
-            let mut x1 = f32::NEG_INFINITY;
+            // One stretch of the line at a time: the selection does not
+            // cover what is between them.
+            let mut spans = vec![(f32::INFINITY, f32::NEG_INFINITY); line.cuts.len() + 1];
             for placed in &line.placed {
                 let cluster = &self.clusters[placed.index];
                 if cluster.text.end <= range.start || cluster.text.start >= range.end {
@@ -1530,11 +1692,14 @@ impl Paragraph {
                 } else {
                     from_fx(placed.advance)
                 };
-                x0 = x0.min(left);
-                x1 = x1.max(left + width);
+                let span = &mut spans[line.cuts.partition_point(|&c| c <= placed.index)];
+                span.0 = span.0.min(left);
+                span.1 = span.1.max(left + width);
             }
-            if x0 < x1 {
-                out.push([x0, line.top, x1, line.top + line.height]);
+            for (x0, x1) in spans {
+                if x0 < x1 {
+                    out.push([x0, line.top, x1, line.top + line.height]);
+                }
             }
         }
         out
@@ -1548,8 +1713,13 @@ impl Paragraph {
             return out;
         }
         for line in self.lines_in(lines) {
-            let (mut x0, mut x1) = (f32::INFINITY, f32::NEG_INFINITY);
-            let (mut y0, mut y1) = (f32::INFINITY, f32::NEG_INFINITY);
+            let mut spans = vec![
+                (
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                    (f32::INFINITY, f32::NEG_INFINITY)
+                );
+                line.cuts.len() + 1
+            ];
             for placed in &line.placed {
                 let cluster = &self.clusters[placed.index];
                 if cluster.newline
@@ -1560,19 +1730,23 @@ impl Paragraph {
                 }
                 let look = &self.looks[placed.index];
                 let left = line.left + from_fx(placed.x);
-                x0 = x0.min(left);
-                x1 = x1.max(left + from_fx(placed.advance));
                 let rise = self.styles[look.style].rise * self.scale;
                 let (a, d) = match (look.face, look.object) {
                     (_, Some([_, h])) => (h, 0.0),
                     (Some(f), _) => (self.faces[f].ascent, self.faces[f].descent),
                     _ => (0.0, 0.0),
                 };
-                y0 = y0.min(line.baseline - rise - a);
-                y1 = y1.max(line.baseline - rise + d);
+                let ((x0, x1), (y0, y1)) =
+                    &mut spans[line.cuts.partition_point(|&c| c <= placed.index)];
+                *x0 = x0.min(left);
+                *x1 = x1.max(left + from_fx(placed.advance));
+                *y0 = y0.min(line.baseline - rise - a);
+                *y1 = y1.max(line.baseline - rise + d);
             }
-            if x0 < x1 && y0 < y1 {
-                out.push([x0, y0, x1, y1]);
+            for ((x0, x1), (y0, y1)) in spans {
+                if x0 < x1 && y0 < y1 {
+                    out.push([x0, y0, x1, y1]);
+                }
             }
         }
         out
@@ -2056,11 +2230,7 @@ mod extra_tests {
     fn a_flow_that_leaves_everything_free_changes_nothing() {
         let mut shaper = Shaper::new();
         let text = "Some words to wrap over a few lines of text, and a few more of them.";
-        let free = |band: Band| Slot {
-            left: band.left,
-            right: band.right,
-            below: band.top,
-        };
+        let free = |band: Band| Slot::one(band.left, band.right, band.top);
         let a = shaper.lay_out_with(&spec(text, Some(120.0)), &fine());
         let b = shaper.lay_out_with(
             &spec(text, Some(120.0)),
@@ -2084,17 +2254,9 @@ mod extra_tests {
         // The left 60 points are taken down to y = 40.
         let beside = |band: Band| {
             if band.top < 40.0 {
-                Slot {
-                    left: band.left.max(60.0),
-                    right: band.right,
-                    below: 40.0,
-                }
+                Slot::one(band.left.max(60.0), band.right, 40.0)
             } else {
-                Slot {
-                    left: band.left,
-                    right: band.right,
-                    below: band.top,
-                }
+                Slot::one(band.left, band.right, band.top)
             }
         };
         let p = shaper.lay_out_with(
@@ -2125,23 +2287,59 @@ mod extra_tests {
     }
 
     #[test]
+    fn a_line_with_something_in_the_middle_has_a_stretch_on_each_side() {
+        let mut shaper = Shaper::new();
+        let text = "Some words to wrap over a few lines of text, and a few more of them, \
+                    so that there is enough to run past the thing in the middle.";
+        // Something at 80..120 down to y = 30.
+        let around = |band: Band| {
+            if band.top < 30.0 {
+                let mut slot = Slot::one(band.left, 80.0, 30.0);
+                slot.more[0] = (120.0, band.right);
+                slot
+            } else {
+                Slot::one(band.left, band.right, band.top)
+            }
+        };
+        let p = shaper.lay_out_with(
+            &spec(text, Some(200.0)),
+            &Extra {
+                flow: Some(Flow(&around)),
+                ..fine()
+            },
+        );
+        let lines = p.lines();
+        let split: Vec<_> = lines.iter().filter(|l| !l.cuts.is_empty()).collect();
+        assert!(!split.is_empty());
+        for line in &split {
+            assert_eq!(line.cuts.len(), 1);
+            assert!(line.top < 30.0);
+        }
+        // The text stays whole and in order.
+        let total: usize = lines.iter().map(|l| l.clusters.len()).sum();
+        assert_eq!(total, text.chars().count());
+        // A selection of the first line is in two pieces, one each side.
+        let rects = p.rects_in(0..text.len(), 0..1);
+        assert_eq!(rects.len(), 2);
+        assert!(rects[0][2] <= 80.01 && rects[1][0] >= 120.0 - 0.01);
+        // A caret in the second piece and a click there agree.
+        let at = p.line_end_offset(0) - 2;
+        let (line, x) = p.caret(at);
+        assert_eq!(line, 0);
+        assert!(x >= 120.0);
+        assert_eq!(p.hit(x + 0.1, 3.0), at);
+    }
+
+    #[test]
     fn a_line_with_no_room_for_a_word_goes_below() {
         let mut shaper = Shaper::new();
         let text = "Wonderful words";
         // Only 10 points are left beside the thing, down to y = 50.
         let narrow = |band: Band| {
             if band.top < 50.0 {
-                Slot {
-                    left: band.left,
-                    right: band.left + 10.0,
-                    below: 50.0,
-                }
+                Slot::one(band.left, band.left + 10.0, 50.0)
             } else {
-                Slot {
-                    left: band.left,
-                    right: band.right,
-                    below: band.top,
-                }
+                Slot::one(band.left, band.right, band.top)
             }
         };
         let p = shaper.lay_out_with(

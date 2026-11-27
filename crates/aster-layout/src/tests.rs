@@ -1350,6 +1350,7 @@ fn float_at(wrap: Wrap, behind: bool) -> Float {
             at: FloatAt::Offset(0),
         },
         wrap,
+        wrap_text: aster_writer::WrapText::BothSides,
         behind,
         distance: [0; 4],
     }
@@ -2071,6 +2072,7 @@ fn several_floats_in_one_paragraph_keep_their_own_places() {
             at: FloatAt::Offset(y * 12_700),
         },
         wrap: Wrap::None,
+        wrap_text: aster_writer::WrapText::BothSides,
         behind: false,
         distance: [0; 4],
     };
@@ -2406,6 +2408,7 @@ fn beside(x: FloatAt, y: i64, wrap: Wrap, distance: i64) -> Float {
             at: FloatAt::Offset(y * 12_700),
         },
         wrap,
+        wrap_text: aster_writer::WrapText::BothSides,
         behind: false,
         distance: [distance * 12_700; 4],
     }
@@ -2518,11 +2521,11 @@ fn a_float_pushes_the_lines_of_the_paragraphs_after_its_own() {
 }
 
 #[test]
-fn text_takes_the_wider_side_of_a_picture_in_the_middle() {
+fn text_takes_the_wider_side_of_a_picture_in_the_middle_when_it_says_largest() {
     // The picture is 120..170 of a column 20..280 wide: 100 on the left, 110
     // on the right.
     let layout = lay(&floated(
-        beside(FloatAt::Offset(100 * 12_700), 0, Wrap::Square, 0),
+        beside_on(aster_writer::WrapText::Largest, 100, 0),
         50.0,
         40.0,
         vec![],
@@ -2535,7 +2538,7 @@ fn text_takes_the_wider_side_of_a_picture_in_the_middle() {
     }
     // Moved nearer to the right edge, the left side is the wider.
     let layout = lay(&floated(
-        beside(FloatAt::Offset(150 * 12_700), 0, Wrap::Square, 0),
+        beside_on(aster_writer::WrapText::Largest, 150, 0),
         50.0,
         40.0,
         vec![],
@@ -2943,4 +2946,281 @@ fn a_paragraph_hidden_altogether_takes_no_room() {
     // Its place can still be asked for.
     let layout = lay(&doc(vec![pb("one"), make(true, true), pb("two")]));
     assert!(layout.caret(&Pos::new(Path::body(1), 0)).is_some());
+}
+
+// ---------------------------------------------------------------------------
+// Text on both sides of a floating picture
+// ---------------------------------------------------------------------------
+
+/// A square wrap as `beside` makes it, with `side` as the sides text goes on.
+fn beside_on(side: aster_writer::WrapText, x: i64, y: i64) -> Float {
+    Float {
+        wrap_text: side,
+        ..beside(FloatAt::Offset(x * 12_700), y, Wrap::Square, 0)
+    }
+}
+
+/// The rectangles the text of block 0 covers (a page's x and y), line by line
+/// and stretch by stretch, from the top.
+fn stretches(layout: &Layout) -> Vec<(f32, f32, f32)> {
+    let mut out = Vec::new();
+    for frag in layout.frags.iter().filter(|f| f.path == Path::body(0)) {
+        for r in frag
+            .shaped
+            .paragraph
+            .rects_in(0..usize::MAX, frag.lines.clone())
+        {
+            out.push((frag.y + r[1], frag.x + r[0], frag.x + r[2]));
+        }
+    }
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    out
+}
+
+/// A picture 50 points wide and 40 high, 100 points from the left edge of a
+/// column 260 wide: 100 points of room on its left and 110 on its right.
+fn middle(side: aster_writer::WrapText) -> Document {
+    floated(beside_on(side, 100, 0), 50.0, 40.0, vec![])
+}
+
+#[test]
+fn text_goes_on_both_sides_of_a_picture_in_the_middle() {
+    use aster_writer::WrapText;
+    let layout = lay(&middle(WrapText::BothSides));
+    let rows = stretches(&layout);
+    // The picture is 120..170, from y = 20 to 60.
+    let beside: Vec<_> = rows.iter().filter(|r| r.0 < 60.0 - 0.01).collect();
+    assert!(beside.len() >= 4, "{rows:?}");
+    let left: Vec<_> = beside.iter().filter(|r| r.1 < 120.0).collect();
+    let right: Vec<_> = beside.iter().filter(|r| r.1 >= 170.0 - 0.01).collect();
+    assert_eq!(left.len() + right.len(), beside.len(), "{beside:?}");
+    assert_eq!(left.len(), right.len(), "{beside:?}");
+    for r in &left {
+        assert!((r.1 - 20.0).abs() < 0.01 && r.2 <= 120.01, "{r:?}");
+    }
+    for r in &right {
+        assert!(r.2 <= 280.5, "{r:?}");
+    }
+    // Below it, one stretch the width of the column.
+    for r in rows.iter().filter(|r| r.0 >= 60.0 - 0.01) {
+        assert!((r.1 - 20.0).abs() < 0.01, "{r:?}");
+    }
+    // The text goes on from the left stretch into the right one: a line
+    // holds more than a line beside a picture on one side only.
+    let one_side = stretches(&lay(&middle(WrapText::Largest)));
+    let count = |rows: &[(f32, f32, f32)]| rows.iter().filter(|r| r.0 < 60.0 - 0.01).count();
+    assert!(count(&rows) > count(&one_side));
+    let first = &layout.frags[0];
+    let line = &first.shaped.paragraph.lines()[0];
+    assert_eq!(line.cuts.len(), 1);
+}
+
+#[test]
+fn the_wrap_text_attribute_picks_the_sides() {
+    use aster_writer::WrapText;
+    let sides = |side| {
+        let rows = stretches(&lay(&middle(side)));
+        let beside: Vec<_> = rows.into_iter().filter(|r| r.0 < 60.0 - 0.01).collect();
+        (
+            beside.iter().any(|r| r.1 < 120.0),
+            beside.iter().any(|r| r.1 >= 170.0 - 0.01),
+        )
+    };
+    assert_eq!(sides(WrapText::BothSides), (true, true));
+    assert_eq!(sides(WrapText::Left), (true, false));
+    assert_eq!(sides(WrapText::Right), (false, true));
+    // The right side has 110 points and the left 100.
+    assert_eq!(sides(WrapText::Largest), (false, true));
+    let moved = floated(beside_on(WrapText::Largest, 150, 0), 50.0, 40.0, vec![]);
+    let rows = stretches(&lay(&moved));
+    for r in rows.iter().filter(|r| r.0 < 60.0 - 0.01) {
+        assert!(r.2 <= 170.01, "{r:?}");
+    }
+}
+
+#[test]
+fn a_side_narrower_than_an_inch_is_not_used_when_the_other_is_wide_enough() {
+    use aster_writer::WrapText;
+    // 120..240 leaves 100 points on the left and 40 on the right.
+    let layout = lay(&floated(
+        beside_on(WrapText::BothSides, 100, 0),
+        120.0,
+        40.0,
+        vec![],
+    ));
+    let rows = stretches(&layout);
+    for r in rows.iter().filter(|r| r.0 < 60.0 - 0.01) {
+        assert!(r.2 <= 120.01, "{r:?}");
+    }
+    let line = &layout.frags[0].shaped.paragraph.lines()[0];
+    assert!(line.cuts.is_empty());
+    // Where both are narrow, the wider one is used as before.
+    let layout = lay(&floated(
+        beside_on(WrapText::BothSides, 50, 0),
+        150.0,
+        40.0,
+        vec![],
+    ));
+    let rows = stretches(&layout);
+    for r in rows.iter().filter(|r| r.0 < 60.0 - 0.01) {
+        assert!(r.1 >= 220.0 - 0.01 || r.2 <= 70.01, "{r:?}");
+    }
+}
+
+#[test]
+fn two_pictures_on_a_line_leave_three_stretches() {
+    use aster_writer::WrapText;
+    let mut p = paragraph("");
+    p.runs = vec![
+        picture(10.0, 40.0, Some(beside_on(WrapText::BothSides, 80, 0))),
+        picture(10.0, 40.0, Some(beside_on(WrapText::BothSides, 170, 0))),
+        Run::text(words(4), look()),
+    ];
+    let layout = lay(&doc(vec![Block::paragraph(p)]));
+    let rows = stretches(&layout);
+    // The pictures are 100..110 and 190..200.
+    let first: Vec<_> = rows.iter().filter(|r| (r.0 - 20.0).abs() < 0.01).collect();
+    assert_eq!(first.len(), 3, "{rows:?}");
+    assert!(first[0].2 <= 100.01 && first[1].1 >= 110.0 - 0.01 && first[1].2 <= 190.01);
+    assert!(first[2].1 >= 200.0 - 0.01 && first[2].2 <= 280.5);
+    let line = &layout.frags[0].shaped.paragraph.lines()[0];
+    assert_eq!(line.cuts.len(), 2);
+}
+
+#[test]
+fn carets_and_clicks_agree_on_both_sides_of_a_picture() {
+    use aster_writer::WrapText;
+    let layout = lay(&middle(WrapText::BothSides));
+    let frag = &layout.frags[0];
+    let paragraph = &frag.shaped.paragraph;
+    let line = &paragraph.lines()[0];
+    assert_eq!(line.cuts.len(), 1);
+    // A place in the middle of each stretch.
+    let rows = stretches(&layout);
+    let first_row: Vec<_> = rows.iter().filter(|r| (r.0 - 20.0).abs() < 0.01).collect();
+    assert_eq!(first_row.len(), 2);
+    let mut seen = Vec::new();
+    for r in &first_row {
+        let y = r.0 + 4.0;
+        let pos = layout.hit(0, (r.1 + r.2) / 2.0, y).unwrap();
+        let caret = layout.caret(&pos).unwrap();
+        assert!(
+            caret.x >= r.1 - 0.01 && caret.x <= r.2 + 0.01,
+            "{caret:?} {r:?}"
+        );
+        assert_eq!(layout.hit(0, caret.x + 0.2, y).unwrap(), pos);
+        seen.push(pos.offset);
+    }
+    assert!(seen[0] < seen[1]);
+    // Home and End are the start and the end of the whole line.
+    let mid = Pos::new(
+        Path::body(0),
+        frag.shaped.to_orig(paragraph.line_start_offset(0) + 3),
+    );
+    let start = layout.line_start(&mid).unwrap();
+    let end = layout.line_end(&mid).unwrap();
+    assert_eq!(
+        start.offset,
+        frag.shaped.to_orig(paragraph.line_start_offset(0))
+    );
+    let end_caret = layout.caret(&end).unwrap();
+    assert!(end_caret.x >= 170.0 && end_caret.top == layout.caret(&start).unwrap().top);
+    // Down goes to the next line, not to the other stretch of this one.
+    let down = layout.below(&start, 21.0).unwrap();
+    assert!(layout.caret(&down).unwrap().top > end_caret.top);
+}
+
+#[test]
+fn a_selection_over_a_line_in_two_stretches_skips_the_picture() {
+    use aster_writer::WrapText;
+    let layout = lay(&middle(WrapText::BothSides));
+    let frag = &layout.frags[0];
+    let line = &frag.shaped.paragraph.lines()[0];
+    let rects = layout.selection(
+        &Pos::new(Path::body(0), frag.shaped.to_orig(line.clusters.start)),
+        &Pos::new(Path::body(0), frag.shaped.to_orig(line.clusters.end)),
+    );
+    assert_eq!(rects.len(), 2, "{rects:?}");
+    assert!(rects[0].1.x1 <= 120.01 && rects[1].1.x0 >= 170.0 - 0.01);
+}
+
+#[test]
+fn every_stretch_of_a_justified_line_is_justified_in_itself() {
+    use aster_writer::WrapText;
+    let mut p = paragraph("");
+    p.props.align = Align::Justify;
+    p.runs = vec![
+        picture(50.0, 40.0, Some(beside_on(WrapText::BothSides, 100, 0))),
+        Run::text(words(3), look()),
+    ];
+    let layout = lay(&doc(vec![Block::paragraph(p)]));
+    let rows = stretches(&layout);
+    let first: Vec<_> = rows.iter().filter(|r| (r.0 - 20.0).abs() < 0.01).collect();
+    assert_eq!(first.len(), 2);
+    // Both stretches reach their edges: 120 and 280.
+    assert!((first[0].2 - 120.0).abs() < 1.0, "{first:?}");
+    assert!((first[1].2 - 280.0).abs() < 1.0, "{first:?}");
+    assert!((first[1].1 - 170.0).abs() < 1.0, "{first:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Page breaks in columns, and the paragraph mark after a page break
+// ---------------------------------------------------------------------------
+
+fn paragraph_ending_in(kind: Break) -> Block {
+    let mut p = paragraph("");
+    p.runs = vec![
+        Run::text("before", look()),
+        Run::object(Inline::Break(kind), look()),
+    ];
+    Block::paragraph(p)
+}
+
+#[test]
+fn a_page_break_in_a_column_goes_to_the_next_page() {
+    let mut section = small();
+    section.columns = Columns {
+        count: 2,
+        space: 400,
+        widths: Vec::new(),
+        separator: false,
+    };
+    let build = |kind| {
+        let mut document = doc(vec![paragraph_ending_in(kind), pb("next")]);
+        document.last_section = Arc::new(section.clone());
+        lay(&document)
+    };
+    // A column break goes to the second column of the same page, a page
+    // break to the next page.
+    let layout = build(Break::Column);
+    assert_eq!(layout.pages.len(), 1);
+    assert!(layout.caret(&Pos::new(Path::body(1), 0)).unwrap().x > 100.0);
+    let layout = build(Break::Page);
+    assert_eq!(layout.pages.len(), 2);
+    let next = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
+    assert_eq!((next.page, next.x), (1, 20.0));
+}
+
+#[test]
+fn the_mark_after_a_page_break_stays_unless_the_file_moves_it() {
+    let top_of_next = |split: bool| {
+        let mut document = doc(vec![paragraph_ending_in(Break::Page), pb("next")]);
+        document.settings.split_page_break_and_mark = split;
+        let layout = lay(&document);
+        let c = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
+        assert_eq!(c.page, 1);
+        c.top
+    };
+    // The paragraph mark goes with the break: the next paragraph is first
+    // on the page.
+    assert!((top_of_next(false) - 20.0).abs() < 0.01);
+    // With `splitPgBreakAndParaMark` the mark is a line of its own at the
+    // top of the next page.
+    assert!(top_of_next(true) > 25.0);
+    // A line break is not a page break: its empty line stays.
+    let mut document = doc(vec![paragraph_ending_in(Break::Line), pb("next")]);
+    document.settings.split_page_break_and_mark = false;
+    let layout = lay(&document);
+    let c = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
+    assert!(c.top > 30.0 && c.page == 0);
 }

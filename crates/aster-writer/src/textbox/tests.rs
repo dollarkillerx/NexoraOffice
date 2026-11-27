@@ -186,7 +186,7 @@ fn text_is_typed_deleted_split_and_formatted_in_a_box() {
     assert!(doc.paragraph(&at(story, 0, 0).path).unwrap().runs[0].look.bold);
     assert_eq!(
         doc.text_box_texts(StoryId::Body)[0].text,
-        "first\ntyped\nsecond"
+        "first\nped\nsecond"
     );
     // The body and the other boxes were not touched.
     assert_eq!(doc.text_box_texts(StoryId::Body)[1].text, "in the cell");

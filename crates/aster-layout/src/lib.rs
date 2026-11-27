@@ -26,6 +26,7 @@ pub mod fonts;
 mod query;
 mod shape;
 mod table;
+mod textbox;
 
 pub use cx::Layouter;
 pub use display::{
@@ -41,3 +42,5 @@ mod markup_tests;
 mod story_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod textbox_tests;

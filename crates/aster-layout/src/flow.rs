@@ -359,6 +359,7 @@ impl Layouter {
             redirects: Vec::new(),
             page_values: None,
             markup,
+            boxes: None,
         };
         let mut flow = Flow {
             cx: &mut cx,
@@ -858,6 +859,7 @@ impl Flow<'_, '_> {
             repeat: false,
             record,
             depth: 0,
+            clip: None,
         }
     }
 
@@ -1649,6 +1651,7 @@ impl Flow<'_, '_> {
                 repeat: false,
                 record: true,
                 depth: 0,
+                clip: None,
             };
             infos.push(PageInfo {
                 section: state.section,
@@ -1693,6 +1696,7 @@ impl Flow<'_, '_> {
                 for frag in self.frags.iter_mut().filter(|f| f.page == index) {
                     frag.y += dy;
                     frag.bounds = frag.bounds.shifted(dy);
+                    frag.clip = frag.clip.map(|clip| clip.shifted(dy));
                 }
                 for grid in self.grids.iter_mut().filter(|g| g.page == index) {
                     for row in &mut grid.rows {

@@ -550,7 +550,10 @@ impl DocView {
     ) -> Option<(usize, PageRect)> {
         let (w, h) = (size.0 as f64 / EMU_PT, size.1 as f64 / EMU_PT);
         let caret = self.layout.caret_on(self.page_for(at.path.story), at);
-        let only = matches!(at.path.story, StoryId::Marginal(_))
+        let only = at
+            .path
+            .story
+            .is_marginal()
             .then(|| caret.map(|c| c.page))
             .flatten();
         // The layout says which drawing each picture is; only a picture
@@ -608,10 +611,22 @@ impl DocView {
             Area::Header | Area::Footer => inside
                 .then(|| self.layout.story_at(page, x, y))
                 .flatten()
-                .filter(|story| matches!(story, StoryId::Marginal(_))),
+                .filter(StoryId::is_marginal),
             Area::Note(story) => (!inside).then_some(story),
             Area::Body => (!inside).then_some(StoryId::Body),
         }
+    }
+
+    /// A picture whose paragraph is `path` is not cut off at the point of
+    /// `page`: always so, but for a picture in a text box, which has to be
+    /// within the box's frame.
+    fn shows_at(&self, page: usize, path: &Path, x: f32, y: f32) -> bool {
+        !path.story.is_text_box()
+            || self
+                .layout
+                .text_boxes(page)
+                .iter()
+                .any(|(story, rect)| *story == path.story && rect.contains(x, y))
     }
 
     /// The picture under a point of the window (physical pixels): its place
@@ -626,7 +641,14 @@ impl DocView {
         let story = self.pointer_story(page, px, py)?;
         let items = &self.layout.pages.get(page)?.items;
         let hit = items.iter().rev().find_map(|item| match item {
-            Item::Picture(p) if p.rect.contains(px, py) => Some(p),
+            Item::Picture(p)
+                if p.rect.contains(px, py)
+                    && p.source
+                        .as_ref()
+                        .is_none_or(|s| self.shows_at(page, &s.path, px, py)) =>
+            {
+                Some(p)
+            }
             _ => None,
         })?;
         // The layout says which drawing this is.

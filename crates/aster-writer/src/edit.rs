@@ -33,9 +33,10 @@
 //! story, see [`crate::StoryId`]). A range lives in one story: given two
 //! places in different ones an operation does nothing. What makes no sense
 //! outside the body is refused there: page and column breaks, and footnote
-//! references (pasted ones are left out). Text boxes are not edited in this
-//! version. Footnotes, headers and footers are made by [`insert_footnote`]
-//! and [`ensure_marginal`].
+//! references (pasted ones are left out). A text box is a story of its own
+//! (see [`crate::textbox`]) and is edited like one; text boxes are left out of
+//! what is pasted into a text box. Footnotes, headers and footers are made by
+//! [`insert_footnote`] and [`ensure_marginal`].
 
 use std::sync::Arc;
 
@@ -1473,6 +1474,7 @@ fn insert_runs(doc: &mut Document, at: &Pos, runs: &[Run]) -> Pos {
     let offset = snap(p, at.offset, false);
     let index = split_run(p, offset);
     let body = at.path.story.is_body();
+    let in_box = at.path.story.is_text_box();
     let runs: Vec<&Run> = runs
         .iter()
         // Outside the body no note is referred to and nothing breaks a page.
@@ -1483,6 +1485,13 @@ fn insert_runs(doc: &mut Document, at: &Pos, runs: &[Run]) -> Pos {
                     | Inline::Endnote(_)
                     | Inline::Break(Break::Page | Break::Column)
             )
+        })
+        // A text box has no text box in it that could be edited: it would
+        // also be a number the boxes after it in the story count by.
+        .filter(|run| {
+            !in_box
+                || !matches!(&run.kind, Inline::Drawing(d)
+                    if matches!(d.content, crate::DrawingContent::TextBox(_)))
         })
         .collect();
     let size: usize = runs.iter().map(|r| r.text.len()).sum();

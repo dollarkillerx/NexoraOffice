@@ -1456,8 +1456,8 @@ fn text_boxes_hold_blocks_and_other_drawings_are_placeholders() {
             .iter()
             .any(|i| matches!(i, Item::Placeholder { label, .. } if label == "chart"))
     );
-    // Text in the box cannot be pointed at: only the body is answered for.
-    assert!(layout.frags.iter().all(|f| f.path.steps.len() == 1));
+    // The box's paragraphs are recorded in the box's own story.
+    assert!(layout.frags.iter().any(|f| f.path.story.is_text_box()));
 }
 
 // ---------------------------------------------------------------------------

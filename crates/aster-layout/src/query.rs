@@ -8,8 +8,9 @@
 //! queries ([`Layout::hit`], [`Layout::caret`], ...) take a place of the
 //! body or a note. A header or footer is shown on many pages, so for the
 //! places in one the `_on` variants take the page; [`Layout::hit_in`] and
-//! [`Layout::story_at`] say which story a point of a page is in. Text boxes
-//! are drawn but cannot be pointed at.
+//! [`Layout::story_at`] say which story a point of a page is in. The text of
+//! a text box that has an id ([`aster_writer::TextBoxId`]) is answered for
+//! like a note's; [`Layout::text_boxes`] lists the frames on a page.
 
 use std::collections::HashMap;
 
@@ -136,6 +137,45 @@ pub enum TableBorder {
     },
 }
 
+/// `caret` kept inside a text box's frame: a place in text the frame cuts
+/// off gets a thin bar on the frame's bottom edge.
+fn clip_caret(caret: Caret, clip: &Rect) -> Caret {
+    let x = caret.x.clamp(clip.x0, clip.x1);
+    let top = caret.top.clamp(clip.y0, (clip.y1 - 1.0).max(clip.y0));
+    let bottom = (caret.top + caret.height).min(clip.y1).max(top + 1.0);
+    Caret {
+        page: caret.page,
+        x,
+        top,
+        height: bottom - top,
+    }
+}
+
+/// A fragment of a text box that the frame cuts off entirely.
+fn hidden(frag: &Frag) -> bool {
+    frag.clip.is_some_and(|clip| {
+        let lines = frag.shaped.paragraph.lines();
+        lines
+            .get(frag.lines.start)
+            .is_some_and(|first| frag.y + first.top >= clip.y1 - 0.01)
+    })
+}
+
+/// `rect` cut to the frame of a text box's fragment, `None` when nothing is
+/// left.
+fn within(frag: &Frag, rect: Rect) -> Option<Rect> {
+    let Some(clip) = frag.clip else {
+        return Some(rect);
+    };
+    let cut = Rect::new(
+        rect.x0.max(clip.x0),
+        rect.y0.max(clip.y0),
+        rect.x1.min(clip.x1),
+        rect.y1.min(clip.y1),
+    );
+    (cut.x1 > cut.x0 && cut.y1 > cut.y0).then_some(cut)
+}
+
 /// A laid-out document.
 pub struct Layout {
     /// At least one.
@@ -227,7 +267,7 @@ impl Layout {
             }
         };
         for grid in self.table_grids(page) {
-            if matches!(grid.table.story, StoryId::Marginal(_)) != marginal {
+            if grid.table.story.is_marginal() != marginal {
                 continue;
             }
             let (Some(first), Some(last)) = (grid.rows.first(), grid.rows.last()) else {
@@ -299,7 +339,7 @@ impl Layout {
         rows: (usize, usize),
         columns: (usize, usize),
     ) -> Vec<(usize, Rect)> {
-        let single = matches!(table.story, StoryId::Marginal(_));
+        let single = table.story.is_marginal();
         let mut out = Vec::new();
         for grid in &self.grids {
             if grid.table != *table || (single && page.is_some_and(|p| p != grid.page)) {
@@ -349,6 +389,24 @@ impl Layout {
         Some(note.map_or(StoryId::Body, |frag| frag.path.story))
     }
 
+    /// The text boxes whose text is on `page` and the frames they are drawn
+    /// in, in the order the page lays them out. A box that has no paragraph
+    /// to put the caret in is not listed.
+    pub fn text_boxes(&self, page: usize) -> Vec<(StoryId, Rect)> {
+        let mut out: Vec<(StoryId, Rect)> = Vec::new();
+        for frag in &self.frags {
+            if frag.page != page || frag.repeat {
+                continue;
+            }
+            if let (StoryId::TextBox(_), Some(clip)) = (frag.path.story, frag.clip)
+                && !out.iter().any(|(story, _)| *story == frag.path.story)
+            {
+                out.push((frag.path.story, clip));
+            }
+        }
+        out
+    }
+
     /// Every paragraph with an outline level, in reading order.
     pub fn outline(&self) -> &[OutlineEntry] {
         &self.outline
@@ -384,7 +442,7 @@ impl Layout {
         let all = self.by_path.get(&pos.path)?;
         let on_page: Vec<usize>;
         let indexes: &Vec<usize> = match page {
-            Some(page) if matches!(pos.path.story, StoryId::Marginal(_)) => {
+            Some(page) if pos.path.story.is_marginal() => {
                 on_page = all
                     .iter()
                     .copied()
@@ -415,7 +473,7 @@ impl Layout {
     /// Every page a place can be seen on: the pages that show the story
     /// for a header or footer, the one page of the line for anything else.
     pub fn pages_of(&self, pos: &Pos) -> Vec<usize> {
-        if !matches!(pos.path.story, StoryId::Marginal(_)) {
+        if !pos.path.story.is_marginal() {
             return self.page_of(pos).into_iter().collect();
         }
         let Some(indexes) = self.by_path.get(&self.resolve(pos).path) else {
@@ -452,11 +510,15 @@ impl Layout {
             let l = &paragraph.lines()[line];
             (l.left, l)
         };
-        Some(Caret {
+        let caret = Caret {
             page: frag.page,
             x: frag.x + x,
             top: frag.y + line_box.top,
             height: line_box.height,
+        };
+        Some(match frag.clip {
+            Some(clip) => clip_caret(caret, &clip),
+            None => caret,
         })
     }
 
@@ -472,7 +534,7 @@ impl Layout {
     pub fn hit_in(&self, page: usize, story: StoryId, x: f32, y: f32) -> Option<Pos> {
         let mut best: Option<(f32, f32, usize)> = None;
         for (index, frag) in self.frags.iter().enumerate() {
-            if frag.page != page || frag.path.story != story {
+            if frag.page != page || frag.path.story != story || hidden(frag) {
                 continue;
             }
             let b = &frag.bounds;
@@ -514,7 +576,7 @@ impl Layout {
         if from == to || from.path.story != to.path.story {
             return out;
         }
-        let single = matches!(from.path.story, StoryId::Marginal(_));
+        let single = from.path.story.is_marginal();
         for frag in &self.frags {
             if frag.repeat
                 || frag.path < from.path
@@ -536,25 +598,25 @@ impl Layout {
             };
             let paragraph = &shaped.paragraph;
             for r in paragraph.rects_in(start..end, frag.lines.clone()) {
-                out.push((
-                    frag.page,
-                    Rect::new(frag.x + r[0], frag.y + r[1], frag.x + r[2], frag.y + r[3]),
-                ));
+                let rect = Rect::new(frag.x + r[0], frag.y + r[1], frag.x + r[2], frag.y + r[3]);
+                if let Some(rect) = within(frag, rect) {
+                    out.push((frag.page, rect));
+                }
             }
             // The paragraph mark of a paragraph the selection goes past.
             if through && frag.lines.end >= paragraph.lines().len() {
                 let line = &paragraph.lines()[frag.lines.end - 1];
                 let (_, x) = paragraph.caret(paragraph.text().len());
                 let x = frag.x + x;
-                out.push((
-                    frag.page,
-                    Rect::new(
-                        x,
-                        frag.y + line.top,
-                        x + 4.0,
-                        frag.y + line.top + line.height,
-                    ),
-                ));
+                let mark = Rect::new(
+                    x,
+                    frag.y + line.top,
+                    x + 4.0,
+                    frag.y + line.top + line.height,
+                );
+                if let Some(mark) = within(frag, mark) {
+                    out.push((frag.page, mark));
+                }
             }
         }
         out
@@ -740,7 +802,7 @@ impl Layout {
             // each page.
             if g.repeat
                 || g.path.story != frag.path.story
-                || (matches!(frag.path.story, StoryId::Marginal(_)) && g.page != frag.page)
+                || (frag.path.story.is_marginal() && g.page != frag.page)
                 || inside(g)
             {
                 continue;

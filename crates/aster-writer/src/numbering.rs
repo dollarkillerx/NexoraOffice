@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Document, Label, List, ListLevel, NumberFormat, Path, StoryId};
+use crate::{Document, Label, List, ListLevel, NumberFormat, Path};
 
 /// Levels a list has.
 const LEVELS: usize = 9;
@@ -25,22 +25,7 @@ pub fn renumber(document: &mut Document) {
 
     // Each story counts on its own: a numbered list in a header does not
     // continue the body's.
-    let mut stories = vec![StoryId::Body];
-    stories.extend((0..document.marginals.len()).map(StoryId::Marginal));
-    stories.extend(
-        document
-            .footnotes
-            .notes
-            .iter()
-            .map(|n| StoryId::Footnote(n.id)),
-    );
-    stories.extend(
-        document
-            .endnotes
-            .notes
-            .iter()
-            .map(|n| StoryId::Endnote(n.id)),
-    );
+    let stories = document.all_stories();
     for story in stories {
         // Where each definition's levels have got to.
         let mut counters: HashMap<u32, [Option<u32>; LEVELS]> = HashMap::new();

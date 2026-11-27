@@ -412,6 +412,8 @@ impl DocTab {
             },
             StoryId::Footnote(_) => Place::Footnote,
             StoryId::Endnote(_) => Place::Endnote,
+            // A text box has no place of its own in the status bar yet.
+            StoryId::TextBox(_) => Place::Body,
         }
     }
 

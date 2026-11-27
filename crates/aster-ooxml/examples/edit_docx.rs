@@ -25,6 +25,16 @@
 //! differs from the file that was opened (byte for byte). The last line says
 //! what was done: `stories header=<part or -> footnote=<id or ->`.
 //!
+//! With `--boxes` nothing but the end of the first paragraph of the first
+//! text box (of any story) is typed into, and the saved file is checked: it
+//! reads back with that text in that box and the other boxes and the body
+//! as they were, every copy of the box's text in the part holds the new text
+//! (the DrawingML one and the VML fallback), the other boxes' copies are the
+//! same bytes, no part but the one that holds the box differs from the file
+//! that was opened, and saving the result again changes nothing. The last
+//! line says what was done: `boxes <story> copies=<n or ?> of <boxes in the
+//! story>`, or `boxes none` for a file without a text box.
+//!
 //! With `--new` a header is made (or the first section's default one is
 //! used, if it has one) and typed into, and a footnote is made at the end
 //! of the body and typed into; the file is checked as above, with the parts
@@ -45,6 +55,174 @@ use aster_writer::{
 /// The text typed by `--stories`.
 const HEADER_MARK: &str = " [header edited]";
 const NOTE_MARK: &str = " [note edited]";
+
+/// The text `--boxes` types.
+const BOX_MARK: &str = " [box edited]";
+
+/// The byte ranges of the outermost `txbxContent` elements of a part, in
+/// order (whatever the prefix).
+fn txbx_copies(xml: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (at, _) in xml.match_indices("txbxContent") {
+        let Some(open) = xml[..at].rfind('<') else {
+            continue;
+        };
+        let between = &xml[open + 1..at];
+        let closing = between.starts_with('/');
+        let name = between.trim_start_matches('/');
+        if !(name.is_empty() || name.ends_with(':')) || name.contains(|c: char| c.is_whitespace()) {
+            continue;
+        }
+        let Some(end) = xml[at..].find('>').map(|i| at + i) else {
+            continue;
+        };
+        let empty = !closing && xml[..end].ends_with('/');
+        if closing {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                out.push((start, end + 1));
+            }
+        } else if !empty {
+            if depth == 0 {
+                start = open;
+            }
+            depth += 1;
+        }
+    }
+    out
+}
+
+/// Type into the first text box, save, and check the file.
+fn boxes(source: Vec<u8>, output: &str) {
+    let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");
+    let original = document.clone();
+    let fail = |what: &str| -> ! {
+        eprintln!("boxes check failed: {what}");
+        std::process::exit(1);
+    };
+    let sites = document.text_box_sites();
+    let Some(site) = sites.first().cloned() else {
+        println!("boxes none");
+        return;
+    };
+    let Some((path, paragraph)) = document.paragraphs_in(site.id).first().cloned() else {
+        println!("boxes empty");
+        return;
+    };
+    let at = Pos::new(path.clone(), paragraph.len());
+    insert_text(&mut document, &at, BOX_MARK, None);
+    let saved = save(source.clone(), &document).expect("the document saves");
+    let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
+
+    // The model: the box has the text, the other boxes and the body do not
+    // change.
+    if back.text_box_sites().len() != sites.len() {
+        fail("the number of text boxes changed");
+    }
+    match back.paragraph(&path) {
+        Some(p) if p.text().ends_with(BOX_MARK) => {}
+        _ => fail("the box does not read back with the edit"),
+    }
+    for other in &sites[1..] {
+        if back.text_box_texts(other.id.enclosing())
+            != document.text_box_texts(other.id.enclosing())
+        {
+            fail("another box changed");
+        }
+    }
+    if back.plain_text() != original.plain_text() {
+        fail("the body changed");
+    }
+    // The bytes: only the part that holds the box differs.
+    let mut before = aster_ooxml::Package::open(source.clone()).expect("a package");
+    let mut after = aster_ooxml::Package::open(saved.clone()).expect("a package");
+    let main = before
+        .expect(aster_ooxml::Kind::Docx)
+        .unwrap_or_else(|_| fail("not a Word document"));
+    let host = site.id.enclosing();
+    let part = match host {
+        StoryId::Body => Some(main.clone()),
+        StoryId::Marginal(i) => original.marginals[i].part.as_deref().map(str::to_owned),
+        StoryId::Footnote(_) => original.footnotes.part.as_deref().map(str::to_owned),
+        StoryId::Endnote(_) => original.endnotes.part.as_deref().map(str::to_owned),
+        StoryId::TextBox(_) => None,
+    };
+    let Some(part) = part else {
+        fail("the box's part is unknown");
+    };
+    let mut names = before.part_names();
+    names.extend(after.part_names());
+    names.sort();
+    names.dedup();
+    let differing: Vec<String> = names
+        .into_iter()
+        .filter(|name| before.read(name).ok() != after.read(name).ok())
+        .collect();
+    if differing != [part.clone()] {
+        fail(&format!(
+            "parts that differ: {differing:?}, expected {part}"
+        ));
+    }
+    // Every copy of the box's text, and the copies of the other boxes.
+    let (old, new) = (
+        String::from_utf8_lossy(&before.read(&part).expect("the part")).into_owned(),
+        String::from_utf8_lossy(&after.read(&part).expect("the part")).into_owned(),
+    );
+    let (old_copies, new_copies) = (txbx_copies(&old), txbx_copies(&new));
+    let in_host = sites.iter().filter(|s| s.id.enclosing() == host).count();
+    let per_box = match host {
+        StoryId::Body | StoryId::Marginal(_)
+            if in_host > 0 && old_copies.len() % in_host == 0 && old_copies.len() >= in_host =>
+        {
+            Some(old_copies.len() / in_host)
+        }
+        _ => None,
+    };
+    let StoryId::TextBox(which) = site.id else {
+        fail("not a text box");
+    };
+    match per_box {
+        Some(copies) => {
+            if new_copies.len() != old_copies.len() {
+                fail("the number of copies of box text changed");
+            }
+            let mine = which.nth as usize * copies..(which.nth as usize + 1) * copies;
+            for (k, (a, b)) in old_copies.iter().zip(&new_copies).enumerate() {
+                let (was, now) = (&old[a.0..a.1], &new[b.0..b.1]);
+                if mine.contains(&k) {
+                    if !now.contains(BOX_MARK) {
+                        fail(&format!("copy {k} of the box does not have the edit"));
+                    }
+                } else if was != now {
+                    fail(&format!("copy {k}, of another box, changed"));
+                }
+            }
+        }
+        None => {
+            if !new.contains(BOX_MARK) {
+                fail("the part does not have the edit");
+            }
+        }
+    }
+    // Saving again without edits changes nothing.
+    if save(saved.clone(), &back).expect("saves again") != saved {
+        fail("a second save changed bytes");
+    }
+    std::fs::write(output, saved).expect("the output file is written");
+    println!(
+        "boxes {} copies={} of {in_host}",
+        match host {
+            StoryId::Body => "body",
+            StoryId::Marginal(_) => "marginal",
+            StoryId::Footnote(_) => "footnote",
+            StoryId::Endnote(_) => "endnote",
+            StoryId::TextBox(_) => "box",
+        },
+        per_box.map_or("?".to_owned(), |c| c.to_string()),
+    );
+}
 
 /// The index of the first header (not footer) any section shows.
 fn first_header(document: &Document) -> Option<usize> {
@@ -324,7 +502,7 @@ fn in_table(
 fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(input), Some(output)) = (args.next(), args.next()) else {
-        eprintln!("usage: edit_docx in.docx out.docx [--stories | --new]");
+        eprintln!("usage: edit_docx in.docx out.docx [--stories | --new | --boxes]");
         std::process::exit(2);
     };
     let mode = args.next();
@@ -336,6 +514,7 @@ fn main() {
     match mode.as_deref() {
         Some("--stories") => return stories(source, &output),
         Some("--new") => return creations(source, &output),
+        Some("--boxes") => return boxes(source, &output),
         _ => {}
     }
     let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");

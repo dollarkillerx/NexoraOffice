@@ -63,7 +63,7 @@ pub use table::{
     available_width, can_merge_cells, can_split_cell, can_unmerge_cell, cell_at, cell_range,
     check_table, delete_columns, delete_rows, delete_table, fit_table, insert_columns, insert_rows,
     insert_table, merge_cells, move_column_border, row_start, set_column_width, set_row_height,
-    space_for_block, split_cell, unmerge_cell,
+    space_for_block, split_cell, split_extent, unmerge_cell,
 };
 pub use track::{accept_all, accept_in, reject_all, reject_in};
 

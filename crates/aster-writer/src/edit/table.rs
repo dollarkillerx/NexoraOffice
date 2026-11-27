@@ -37,7 +37,7 @@ mod shape;
 pub use shape::{
     CellRange, MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_COLUMN, MIN_EXACT_ROW, can_merge_cells,
     can_split_cell, can_unmerge_cell, cell_range, merge_cells, move_column_border, row_start,
-    set_column_width, set_row_height, split_cell, unmerge_cell,
+    set_column_width, set_row_height, split_cell, split_extent, unmerge_cell,
 };
 
 /// Most columns a table made here has (Word's own limit).

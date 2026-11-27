@@ -282,13 +282,165 @@ fn what_does_not_split_cleanly_is_refused() {
     // More columns than a table has.
     assert!(!can_split_cell(&doc, &at, 70, 1));
     merge_cells(&mut doc, &cpos(1, 1, 0, 0), &cpos(1, 1, 1, 0));
-    assert!(!can_split_cell(&doc, &cpos(1, 1, 0, 0), 2, 1));
+    // A merged cell can be cut again, but not into pieces too small.
+    assert!(can_split_cell(&doc, &cpos(1, 1, 0, 0), 2, 1));
     let before = doc.clone();
+    assert!(!can_split_cell(&doc, &cpos(1, 1, 0, 0), 40, 1));
     assert_eq!(
-        split_cell(&mut doc, &cpos(1, 1, 0, 0), 2, 2),
+        split_cell(&mut doc, &cpos(1, 1, 0, 0), 40, 2),
         cpos(1, 1, 0, 0)
     );
     assert!(crate::edit::same_content(&doc, &before));
+}
+
+fn widths_of(table: &Table, row: usize) -> Vec<Twips> {
+    let r = &table.rows[row];
+    let mut at = r.grid_before as usize;
+    r.cells
+        .iter()
+        .map(|c| {
+            let span = c.span as usize;
+            let w = table.columns[at..at + span].iter().sum();
+            at += span;
+            w
+        })
+        .collect()
+}
+
+#[test]
+fn a_merged_cell_splits_back_into_its_grid_columns() {
+    let mut doc = doc3x3();
+    merge_cells(&mut doc, &cpos(1, 0, 0, 0), &cpos(1, 0, 2, 0));
+    assert_eq!(split_extent(&doc, &cpos(1, 0, 0, 0)), Some((3, 1)));
+    assert_eq!(split_extent(&doc, &cpos(1, 1, 0, 0)), Some((1, 1)));
+    let caret = split_cell(&mut doc, &cpos(1, 0, 0, 0), 3, 1);
+    assert_valid(&doc);
+    let table = t(&doc);
+    assert_eq!(caret, cpos(1, 0, 0, 0));
+    assert_eq!(table.columns, vec![1000; 3], "the grid is reused");
+    assert_eq!(
+        table.rows[0]
+            .cells
+            .iter()
+            .map(|c| c.span)
+            .collect::<Vec<_>>(),
+        vec![1, 1, 1]
+    );
+    assert_eq!(
+        cell_texts(table)[0],
+        strs(&[&["r0c0|r0c1|r0c2", "", ""]])[0]
+    );
+}
+
+#[test]
+fn a_merged_cell_splits_into_fewer_pieces_by_sharing_the_grid_columns() {
+    let mut doc = doc3x3();
+    merge_cells(&mut doc, &cpos(1, 0, 0, 0), &cpos(1, 0, 2, 0));
+    split_cell(&mut doc, &cpos(1, 0, 0, 0), 2, 1);
+    assert_valid(&doc);
+    let table = t(&doc);
+    assert_eq!(table.columns, vec![1000; 3]);
+    assert_eq!(
+        table.rows[0]
+            .cells
+            .iter()
+            .map(|c| c.span)
+            .collect::<Vec<_>>(),
+        vec![2, 1]
+    );
+    assert_eq!(widths_of(table, 0), vec![2000, 1000]);
+}
+
+#[test]
+fn a_merged_cell_splits_into_more_pieces_by_halving_its_widest_column() {
+    let mut doc = doc3x3();
+    merge_cells(&mut doc, &cpos(1, 0, 0, 0), &cpos(1, 0, 1, 0));
+    let width: Twips = t(&doc).columns.iter().sum();
+    split_cell(&mut doc, &cpos(1, 0, 0, 0), 5, 1);
+    assert_valid(&doc);
+    let table = t(&doc);
+    assert_eq!(table.rows[0].cells.len(), 6);
+    assert_eq!(table.columns.iter().sum::<Twips>(), width);
+    assert_eq!(table.columns.len(), 6);
+    // The other rows' cells grow over the lines made and keep their width.
+    assert_eq!(widths_of(table, 1), vec![1000, 1000, 1000]);
+    assert_eq!(widths_of(table, 2), vec![1000, 1000, 1000]);
+    // The pieces of the cell are one grid column each.
+    assert!(table.rows[0].cells[..5].iter().all(|c| c.span == 1));
+}
+
+#[test]
+fn a_cell_merged_down_splits_into_rows() {
+    let mut doc = doc3x3();
+    merge_cells(&mut doc, &cpos(1, 0, 1, 0), &cpos(1, 2, 1, 0));
+    assert_eq!(split_extent(&doc, &cpos(1, 0, 1, 0)), Some((1, 3)));
+    assert_eq!(split_extent(&doc, &cpos(1, 1, 1, 0)), Some((1, 3)));
+    // As many pieces as rows: each row has its own.
+    let mut each = doc.clone();
+    split_cell(&mut each, &cpos(1, 1, 1, 0), 1, 3);
+    assert_valid(&each);
+    assert!(
+        t(&each)
+            .rows
+            .iter()
+            .all(|r| r.cells[1].merge == VMerge::None)
+    );
+    assert_eq!(cell_texts(t(&each))[0][1], "r0c1|r1c1|r2c1");
+    // Two pieces: the first two rows stay together.
+    let mut two = doc.clone();
+    split_cell(&mut two, &cpos(1, 0, 1, 0), 1, 2);
+    assert_valid(&two);
+    let table = t(&two);
+    assert_eq!(table.rows.len(), 3);
+    assert_eq!(table.rows[0].cells[1].merge, VMerge::Start);
+    assert_eq!(table.rows[1].cells[1].merge, VMerge::Continue);
+    assert_eq!(table.rows[2].cells[1].merge, VMerge::None);
+    // More pieces than rows: rows are made.
+    let mut more = doc.clone();
+    split_cell(&mut more, &cpos(1, 2, 1, 0), 1, 5);
+    assert_valid(&more);
+    let table = t(&more);
+    assert_eq!(table.rows.len(), 5);
+    assert!(table.rows.iter().all(|r| r.cells[1].merge == VMerge::None));
+    // The other columns are merged down over the rows made.
+    assert_eq!(table.rows[2].cells[0].merge, VMerge::Start);
+    assert_eq!(table.rows[3].cells[0].merge, VMerge::Continue);
+    assert_eq!(table.rows[4].cells[0].merge, VMerge::Continue);
+}
+
+#[test]
+fn a_cell_merged_both_ways_splits_into_columns_and_rows() {
+    let mut doc = doc3x3();
+    merge_cells(&mut doc, &cpos(1, 0, 0, 0), &cpos(1, 1, 1, 0));
+    assert_eq!(split_extent(&doc, &cpos(1, 0, 0, 0)), Some((2, 2)));
+    for (columns, rows) in [(2, 2), (1, 2), (3, 1), (4, 3), (2, 5), (1, 1)] {
+        let mut d = doc.clone();
+        let ok = can_split_cell(&d, &cpos(1, 1, 0, 0), columns, rows);
+        assert_eq!(ok, columns * rows > 1, "{columns}x{rows}");
+        split_cell(&mut d, &cpos(1, 1, 0, 0), columns, rows);
+        assert_valid(&d);
+        assert_eq!(t(&d).columns.iter().sum::<Twips>(), 3000);
+    }
+}
+
+#[test]
+fn splitting_a_cell_merged_both_ways_keeps_its_text_in_the_first_piece() {
+    let mut doc = doc3x3();
+    merge_cells(&mut doc, &cpos(1, 0, 0, 0), &cpos(1, 1, 1, 0));
+    split_cell(&mut doc, &cpos(1, 0, 0, 0), 2, 2);
+    assert_valid(&doc);
+    let texts = cell_texts(t(&doc));
+    assert_eq!(texts[0][0], "r0c0|r0c1|r1c0|r1c1");
+    assert!(texts[0][1].is_empty() && texts[1][0].is_empty() && texts[1][1].is_empty());
+    // The table is as it was: plain cells where there was one.
+    let table = t(&doc);
+    assert!(
+        table
+            .rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .all(|c| c.span == 1 && c.merge == VMerge::None)
+    );
 }
 
 #[test]

@@ -66,9 +66,23 @@
 //! paragraph whose mark was inserted or deleted keeps the record in its
 //! `pPr/rPr`; one that moved to the second half of a split is written there;
 //! an accepted one is taken out, as are `pPrChange` and `rPrChange` records
-//! of an accepted formatting change. Comment range markers and the
-//! reference run are markers (their bytes are copied); `word/comments.xml` is
-//! never written, so a comment cannot be removed.
+//! of an accepted or rejected formatting change (a rejected one is written
+//! with the old formatting the model brought back). Comment range markers and
+//! the reference run are markers (their bytes are copied).
+//!
+//! **Recorded changes and comments made here** (`track.rs`, `review.rs`). A
+//! deletion recorded by the editor is a marker with no source: it is written
+//! as `w:del` (inside `w:ins` when the deleted text was somebody's
+//! insertion) with its runs' text as `w:delText`; the text it was made from
+//! is gone from the runs, whose elements are removed or rewritten as usual.
+//! The ends of a comment's range and its reference made here are written as
+//! `w:commentRangeStart`, `w:commentRangeEnd` and a reference run. The
+//! switch of change tracking is `w:trackRevisions` in `word/settings.xml`,
+//! the only element of that part ever written. `word/comments.xml` is
+//! spliced: comments as read stay byte for byte, changed ones are rewritten,
+//! removed ones are cut out (with their entries in the extension parts),
+//! new ones are appended; a document with none gets the part, a relationship
+//! and a content type.
 //!
 //! **Pictures.** A picture made here (or pasted from another place, with no
 //! usable source) is written as `<w:drawing>` with a `wp:inline`, or a

@@ -9,16 +9,23 @@
 //! lays the document out as if every change was accepted. The setting is the
 //! view's, not the document's: it is not saved and undo does not touch it.
 //!
-//! Typing and deleting are never tracked. Accepting and rejecting are edits
-//! like any other, one step of undo each.
+//! **Recording.** With change tracking on ([`DocView::set_tracking`]) what
+//! the user types, pastes and deletes is recorded as tracked changes by the
+//! reviewer ([`DocView::set_reviewer`], [`DocView::set_review_date`]; the
+//! view reads neither the clock nor the user's name, the shell supplies
+//! both). Formatting, tables, pictures and the assistant's edits are not
+//! recorded (see `aster_writer::edit::record`). Switching tracking on or
+//! off, adding, changing and deleting comments, accepting and rejecting are
+//! edits like any other, one step of undo, refused while an input method
+//! composes.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 
 use aster_layout::Rect as PageRect;
-use aster_writer::Pos;
 use aster_writer::edit::{self, Selection};
 use aster_writer::track::ChangeInfo;
+use aster_writer::{Pos, Reviewer};
 
 use super::DocView;
 
@@ -43,6 +50,12 @@ pub struct CommentInfo {
     pub anchor: Option<PageRect>,
     /// The colour of the comment's author on the pages.
     pub color: [u8; 4],
+    /// Its text can be changed here: it is plain text (a comment with
+    /// pictures, tables or links in it is left as the file has it) and no
+    /// input method is composing.
+    pub can_edit: bool,
+    /// It can be deleted (not while an input method composes).
+    pub can_delete: bool,
 }
 
 /// What the view remembers between calls, for what is worked out from the
@@ -50,6 +63,24 @@ pub struct CommentInfo {
 #[derive(Default)]
 pub(super) struct Review {
     cache: RefCell<Option<Cached>>,
+    /// Who edits are recorded for, and comments are by.
+    name: String,
+    initials: String,
+    /// The date the next change or comment gets, as the caller last said.
+    date: Option<String>,
+}
+
+impl Review {
+    /// The reviewer changes are recorded for; Word's "Author" when no name
+    /// is known.
+    pub(super) fn reviewer(&self) -> Reviewer {
+        let name = if self.name.trim().is_empty() {
+            "Author"
+        } else {
+            self.name.trim()
+        };
+        Reviewer::new(name, self.date.as_deref())
+    }
 }
 
 struct Cached {
@@ -126,6 +157,8 @@ impl DocView {
                 page,
                 anchor: rect,
                 color: self.layout.author_color(&comment.author),
+                can_edit: self.can_edit_comment(comment.id),
+                can_delete: self.compose.is_none(),
             });
         }
         // Comments no text refers to come last.
@@ -143,6 +176,8 @@ impl DocView {
                 page: None,
                 anchor: None,
                 color: self.layout.author_color(&comment.author),
+                can_edit: self.can_edit_comment(comment.id),
+                can_delete: self.compose.is_none(),
             });
         }
         out
@@ -314,7 +349,7 @@ impl DocView {
     }
 
     /// Reject the changes the selection touches. A change of formatting
-    /// cannot be rejected: it stays as it is.
+    /// whose old formatting the file did not give stays as it is.
     pub fn reject_changes(&mut self) -> bool {
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
@@ -333,6 +368,146 @@ impl DocView {
     pub fn reject_all_changes(&mut self) -> bool {
         self.apply(None, true, |document, selection| {
             (edit::reject_all(document) > 0).then(|| Selection::caret(selection.focus.clone()))
+        })
+    }
+
+    // --- Recording ---
+
+    /// Change tracking is on: what is typed and deleted is recorded.
+    pub fn is_tracking(&self) -> bool {
+        self.document.settings.track_changes
+    }
+
+    /// Turn change tracking on or off (the document's own switch, saved with
+    /// it). One step of undo. `false` when nothing changed or an input
+    /// method is composing.
+    pub fn set_tracking(&mut self, on: bool) -> bool {
+        if self.document.settings.track_changes == on {
+            return false;
+        }
+        self.apply(None, true, |document, selection| {
+            document.settings.track_changes = on;
+            Some(selection.clone())
+        })
+    }
+
+    /// Who edits are recorded for and comments are by: the name and the
+    /// initials. Not an edit; it takes effect with the next one.
+    pub fn set_reviewer(&mut self, name: &str, initials: &str) {
+        self.review.name = name.to_owned();
+        self.review.initials = initials.to_owned();
+    }
+
+    /// The reviewer's name and initials as last set.
+    pub fn reviewer(&self) -> (&str, &str) {
+        (&self.review.name, &self.review.initials)
+    }
+
+    /// The date the next recorded change or comment is made at, as the file
+    /// format writes it (`2024-05-01T09:30:00Z`; the shell reads the clock).
+    /// `None` records no date. Not an edit.
+    pub fn set_review_date(&mut self, date: Option<&str>) {
+        self.review.date = date.map(str::to_owned);
+    }
+
+    // --- Comments ---
+
+    /// A comment can be added now: the selection (or caret) is in the body,
+    /// and nothing is composing or being dragged.
+    pub fn can_add_comment(&self) -> bool {
+        self.compose.is_none()
+            && !self.is_dragging()
+            && self.new_marginal.is_none()
+            && self
+                .sel
+                .as_ref()
+                .is_some_and(|sel| edit::can_comment(&self.document, &sel.anchor, &sel.focus))
+    }
+
+    /// Add a comment on the selection, by the reviewer and at the date last
+    /// set. With only a caret it is about the word the caret is in or at the
+    /// end of (as in Word), or about the place when it is in none. The
+    /// selection stays. One step of undo. Returns the comment's id, or
+    /// `None` when there is nowhere to put one.
+    pub fn add_comment(&mut self, text: &str) -> Option<i64> {
+        if !self.can_add_comment() {
+            return None;
+        }
+        let sel = self.selection_value()?;
+        let (from, to) = sel.ordered();
+        let (from, to) = if from == to {
+            self.word_range_at(&from)
+        } else {
+            (from, to)
+        };
+        let reviewer = self.review.reviewer();
+        let initials = self.review.initials.clone();
+        let mut made = None;
+        self.apply(None, true, |document, selection| {
+            made = edit::add_comment(
+                document,
+                &from,
+                &to,
+                &reviewer.author,
+                &initials,
+                reviewer.date.as_deref(),
+                text,
+            );
+            made.map(|_| selection.clone())
+        });
+        made
+    }
+
+    /// The word the caret is in, or ends; the caret itself when it is in
+    /// none.
+    fn word_range_at(&self, at: &Pos) -> (Pos, Pos) {
+        let Some(paragraph) = self.document.paragraph(&at.path) else {
+            return (at.clone(), at.clone());
+        };
+        let text = paragraph.text();
+        let before = text
+            .get(..at.offset)
+            .and_then(|head| head.char_indices().next_back())
+            .map(|(i, _)| i);
+        for probe in [Some(at.offset), before].into_iter().flatten() {
+            let (start, end) = self.unit_range(&Pos::new(at.path.clone(), probe), 2);
+            let word = text.get(start.offset..end.offset).unwrap_or("");
+            if start != end
+                && at.offset >= start.offset
+                && at.offset <= end.offset
+                && word.chars().any(char::is_alphanumeric)
+            {
+                return (start, end);
+            }
+        }
+        (at.clone(), at.clone())
+    }
+
+    /// The comment's text can be changed (it exists, has plain text only,
+    /// and nothing is composing).
+    pub fn can_edit_comment(&self, id: i64) -> bool {
+        self.compose.is_none() && edit::can_edit_comment(&self.document, id)
+    }
+
+    /// Change the text of a comment. One step of undo. `false` when it
+    /// cannot be changed or the text is the same.
+    pub fn edit_comment(&mut self, id: i64, text: &str) -> bool {
+        if !self.can_edit_comment(id) {
+            return false;
+        }
+        self.apply(None, true, |document, selection| {
+            edit::set_comment_text(document, id, text).then(|| selection.clone())
+        })
+    }
+
+    /// Delete a comment, its range marks and its reference with it. One step
+    /// of undo.
+    pub fn delete_comment(&mut self, id: i64) -> bool {
+        if self.compose.is_some() {
+            return false;
+        }
+        self.apply(None, true, |document, selection| {
+            edit::delete_comment(document, id).then(|| selection.clone())
         })
     }
 }

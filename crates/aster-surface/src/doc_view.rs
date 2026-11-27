@@ -34,6 +34,8 @@ mod editing;
 mod format;
 mod modify;
 mod objects;
+#[cfg(test)]
+mod record_tests;
 mod review;
 #[cfg(test)]
 mod review_tests;

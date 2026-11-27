@@ -5,8 +5,8 @@
 
 use std::time::{Duration, Instant};
 
-use aster_writer::edit::{self, Selection, StepKind};
-use aster_writer::{Block, Break, Document, Path, Pos, StoryId};
+use aster_writer::edit::{self, Selection, StepKind, record};
+use aster_writer::{Block, Break, Document, Path, Pos, Reviewer, StoryId};
 
 use super::compose::with_paragraph;
 use super::text::{
@@ -208,13 +208,26 @@ impl DocView {
     }
 
     /// The caret after the selection is taken out (a caret stays).
-    pub(super) fn clear_range(document: &mut Document, selection: &Selection) -> Pos {
+    pub(super) fn clear_range(
+        document: &mut Document,
+        selection: &Selection,
+        who: Option<&Reviewer>,
+    ) -> Pos {
         let (from, to) = selection.ordered();
         if selection.is_caret() {
             from
         } else {
-            edit::delete(document, &from, &to)
+            record::delete(document, who, &from, &to)
         }
+    }
+
+    /// Who the edits are recorded for: the reviewer, while change tracking
+    /// is on; `None` when it is off.
+    pub(super) fn recorder(&self) -> Option<Reviewer> {
+        self.document
+            .settings
+            .track_changes
+            .then(|| self.review.reviewer())
     }
 
     // --- Typing ---
@@ -238,8 +251,9 @@ impl DocView {
         } else {
             Some(StepKind::Typing)
         };
+        let who = self.recorder();
         self.apply(kind, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
+            let at = Self::clear_range(document, selection, who.as_ref());
             let look = pending.map(|patch| {
                 let mut look = document
                     .paragraph(&at.path)
@@ -248,7 +262,7 @@ impl DocView {
                 patch.apply(&mut look);
                 look
             });
-            let end = edit::insert_text(document, &at, text, look.as_ref());
+            let end = record::insert_text(document, who.as_ref(), &at, text, look.as_ref());
             Some(Selection::caret(end))
         })
     }
@@ -264,9 +278,14 @@ impl DocView {
         if self.new_marginal.is_some() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
-            Some(Selection::caret(edit::split_paragraph(document, &at)))
+            let at = Self::clear_range(document, selection, who.as_ref());
+            Some(Selection::caret(record::split_paragraph(
+                document,
+                who.as_ref(),
+                &at,
+            )))
         })
     }
 
@@ -281,9 +300,15 @@ impl DocView {
         if self.new_marginal.is_some() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
-            Some(Selection::caret(edit::insert_break(document, &at, kind)))
+            let at = Self::clear_range(document, selection, who.as_ref());
+            Some(Selection::caret(record::insert_break(
+                document,
+                who.as_ref(),
+                &at,
+                kind,
+            )))
         })
     }
 
@@ -327,14 +352,24 @@ impl DocView {
             }
         };
         let kind = (unit == Unit::Cluster && target.is_some()).then_some(StepKind::DeleteBackward);
+        let who = self.recorder();
         self.apply(kind, false, |document, selection| {
             if !selection.is_caret() {
-                return Some(Selection::caret(Self::clear_range(document, selection)));
+                return Some(Selection::caret(Self::clear_range(
+                    document,
+                    selection,
+                    who.as_ref(),
+                )));
             }
             let at = selection.focus.clone();
             let pos = match target {
-                Some(offset) => edit::delete(document, &Pos::new(at.path.clone(), offset), &at),
-                None => edit::delete_backward(document, &at),
+                Some(offset) => record::delete(
+                    document,
+                    who.as_ref(),
+                    &Pos::new(at.path.clone(), offset),
+                    &at,
+                ),
+                None => record::delete_backward(document, who.as_ref(), &at),
             };
             Some(Selection::caret(pos))
         })
@@ -378,20 +413,29 @@ impl DocView {
             }
         };
         let kind = (unit == Unit::Cluster && target.is_some()).then_some(StepKind::DeleteForward);
+        let who = self.recorder();
         self.apply(kind, false, |document, selection| {
             if !selection.is_caret() {
-                return Some(Selection::caret(Self::clear_range(document, selection)));
+                return Some(Selection::caret(Self::clear_range(
+                    document,
+                    selection,
+                    who.as_ref(),
+                )));
             }
             let at = selection.focus.clone();
-            match target {
+            let caret = match target {
                 Some(offset) => {
-                    edit::delete(document, &at, &Pos::new(at.path.clone(), offset));
+                    record::delete(
+                        document,
+                        who.as_ref(),
+                        &at,
+                        &Pos::new(at.path.clone(), offset),
+                    );
+                    at
                 }
-                None => {
-                    edit::delete_forward(document, &at);
-                }
-            }
-            Some(Selection::caret(at))
+                None => record::delete_forward(document, who.as_ref(), &at),
+            };
+            Some(Selection::caret(caret))
         })
     }
 
@@ -498,8 +542,13 @@ impl DocView {
         }
         let text = self.selected_text();
         let fragment = self.selected_fragment();
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
-            Some(Selection::caret(Self::clear_range(document, selection)))
+            Some(Selection::caret(Self::clear_range(
+                document,
+                selection,
+                who.as_ref(),
+            )))
         });
         Some((text, fragment))
     }
@@ -517,10 +566,15 @@ impl DocView {
         if text.is_empty() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
-            Some(Selection::caret(edit::insert_text(
-                document, &at, &text, None,
+            let at = Self::clear_range(document, selection, who.as_ref());
+            Some(Selection::caret(record::insert_text(
+                document,
+                who.as_ref(),
+                &at,
+                &text,
+                None,
             )))
         })
     }
@@ -536,10 +590,14 @@ impl DocView {
         if blocks.is_empty() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
-            Some(Selection::caret(edit::insert_fragment(
-                document, &at, blocks,
+            let at = Self::clear_range(document, selection, who.as_ref());
+            Some(Selection::caret(record::insert_fragment(
+                document,
+                who.as_ref(),
+                &at,
+                blocks,
             )))
         })
     }
@@ -628,10 +686,11 @@ impl DocView {
         };
         let query = self.find_query().cloned();
         let with = with.replace(['\n', '\r'], " ");
+        let who = self.recorder();
         let done = self.apply(None, false, |document, _| {
             let look = look_for(document, &start);
-            edit::delete(document, &start, &end);
-            let at = edit::insert_text(document, &start, &with, look.as_ref());
+            record::delete(document, who.as_ref(), &start, &end);
+            let at = record::insert_text(document, who.as_ref(), &start, &with, look.as_ref());
             Some(Selection::caret(at))
         });
         if done && let Some(query) = query {
@@ -661,12 +720,13 @@ impl DocView {
         let query = self.find_query().cloned();
         let with = with.replace(['\n', '\r'], " ");
         let count = matches.len();
+        let who = self.recorder();
         let done = self.apply(None, false, |document, selection| {
             // From the last to the first: places before are not moved.
             for (start, end) in matches.iter().rev() {
                 let look = look_for(document, start);
-                edit::delete(document, start, end);
-                edit::insert_text(document, start, &with, look.as_ref());
+                record::delete(document, who.as_ref(), start, end);
+                record::insert_text(document, who.as_ref(), start, &with, look.as_ref());
             }
             Some(Selection::caret(selection.focus.clone()))
         });

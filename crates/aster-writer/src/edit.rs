@@ -979,7 +979,7 @@ pub fn set_line_spacing(doc: &mut Document, from: &Pos, to: &Pos, line: LineSpac
 }
 
 pub fn set_space_before(doc: &mut Document, from: &Pos, to: &Pos, space: Twips) {
-    let space = space.max(0);
+    let space = space.clamp(0, para::MAX_SPACING);
     for_paragraphs(
         doc,
         from,
@@ -994,7 +994,7 @@ pub fn set_space_before(doc: &mut Document, from: &Pos, to: &Pos, space: Twips) 
 }
 
 pub fn set_space_after(doc: &mut Document, from: &Pos, to: &Pos, space: Twips) {
-    let space = space.max(0);
+    let space = space.clamp(0, para::MAX_SPACING);
     for_paragraphs(
         doc,
         from,

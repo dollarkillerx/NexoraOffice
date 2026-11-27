@@ -253,7 +253,7 @@ fn a_section_break_cuts_the_paragraph_and_the_first_half_ends_a_section() {
     assert_eq!(first.start, SectionStart::OddPage);
     assert_eq!(first.page_number_start, Some(5));
     assert!(first.title_page);
-    assert!(first.source.is_none());
+    assert_eq!(first.source, old.source);
     // The old one goes on after the break, continuous, not restarting.
     let second = sections[1].1;
     assert_eq!(second.start, SectionStart::Continuous);

@@ -111,7 +111,7 @@ use aster_writer::edit::{image_format, rebase_look};
 use aster_writer::{
     Align, Annotation, Block, Break, CellAlign, Change, Document, Drawing, DrawingContent, Inline,
     Link, List, ListLevel, NumberFormat, ParaSource, Paragraph, Picture, Row, RowHeight, RunLook,
-    RunSource, Section, SectionStart, Suffix, Table, VMerge,
+    RunSource, Section, Suffix, Table, VMerge,
 };
 
 use crate::docx;
@@ -125,6 +125,7 @@ use crate::xml_edit::{
 mod blank;
 mod drawing;
 mod props;
+mod section;
 mod stories;
 mod table;
 mod track;
@@ -161,6 +162,12 @@ fn inserted_of(run: &aster_writer::Run) -> Option<&Change> {
     }
 }
 
+/// Which section: the address of its `Arc`, which stays put while a document
+/// is being saved.
+fn section_key(section: &Arc<Section>) -> usize {
+    Arc::as_ptr(section) as usize
+}
+
 fn range_key(range: &Range<usize>) -> (usize, usize) {
     (range.start, range.end)
 }
@@ -190,6 +197,18 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
     let mut saver = Saver::new(&text, &original, &original.body.blocks, document, rels_text);
     saver.media = Media::new(&main, taken);
     saver.next_docpr = saver.next_docpr.max(docpr_floor);
+    for (i, story) in original.marginals.iter().enumerate() {
+        let rel = story.part.as_deref().and_then(|part| {
+            relationships.iter().find(|r| {
+                r.target
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(part))
+            })
+        });
+        if let Some(rel) = rel {
+            saver.marginal_rids.insert(i, rel.id.clone());
+        }
+    }
     // Headers, footers and the footnotes part made since reading: their
     // parts and relationships come first, because the sections refer to
     // them.
@@ -511,10 +530,17 @@ struct Saver<'a> {
     /// While writing a note: which one it is (`true` for an endnote, and
     /// its id), so that its own mark is written as the mark.
     in_note: Option<(bool, i32)>,
-    /// The `headerReference` and `footerReference` elements to put into the
-    /// sections whose `sectPr` was read from the range, for headers and
-    /// footers made since reading.
-    new_refs: HashMap<(usize, usize), String>,
+    /// The `headerReference` and `footerReference` elements to put into a
+    /// section (by the address of its [`Arc`]) that lacks them: for headers
+    /// and footers made since reading, and for sections that no longer have
+    /// an earlier one to take them from.
+    new_refs: HashMap<usize, String>,
+    /// The sections of the original document, by where their `sectPr` was
+    /// read from.
+    orig_sections: HashMap<(usize, usize), &'a Section>,
+    /// The relationship id of each header or footer (an index into the
+    /// document's), for those that have a part.
+    marginal_rids: HashMap<usize, String>,
 }
 
 /// What the original document has, by where it was read from.
@@ -674,6 +700,12 @@ impl<'a> Saver<'a> {
             openers: HashSet::new(),
             in_note: None,
             new_refs: HashMap::new(),
+            orig_sections: original
+                .sections()
+                .into_iter()
+                .filter_map(|(_, s)| s.source.as_ref().map(|r| (range_key(r), &**s)))
+                .collect(),
+            marginal_rids: HashMap::new(),
         }
     }
 
@@ -775,24 +807,25 @@ impl<'a> Saver<'a> {
         let mut out = String::with_capacity(text.len());
         out.push_str(&text[..region.start]);
         out.push_str(&blocks);
-        // The final section may have gained headers and footers.
-        let last = self.document.last_section.source.clone();
-        match last
-            .as_ref()
-            .and_then(|r| self.new_refs.get(&range_key(r)).map(|refs| (r, refs)))
-        {
-            Some((range, refs)) if range.start >= region.end && range.end <= text.len() => {
+        // The final section may have changed, or gained headers and footers.
+        let last = &self.document.last_section;
+        match last.source.as_ref().filter(|r| {
+            r.start >= region.end
+                && r.end <= text.len()
+                && is_element(&text[(*r).clone()], "sectPr")
+        }) {
+            Some(range) => {
                 out.push_str(&text[region.end..range.start]);
-                out.push_str(&stories::with_references(&text[range.clone()], refs));
+                out.push_str(&self.section_xml(last));
                 out.push_str(&text[range.end..]);
             }
-            // No `sectPr` in the body: one is written, for the references.
-            _ if self.document.last_section.source.is_none()
-                && self.new_refs.contains_key(&stories::NO_SECTION) =>
+            // No `sectPr` in the body: one is written when the section has
+            // changed or has references to make.
+            None if last.source.is_none()
+                && (self.new_refs.contains_key(&section_key(last))
+                    || **last != *self.original.last_section) =>
             {
-                let w = &self.w;
-                let refs = &self.new_refs[&stories::NO_SECTION];
-                out.push_str(&format!("<{w}sectPr>{refs}</{w}sectPr>"));
+                out.push_str(&self.section_xml(last));
                 out.push_str(&text[region.end..]);
             }
             _ => out.push_str(&text[region.end..]),
@@ -878,7 +911,7 @@ impl<'a> Saver<'a> {
         match block {
             Block::Paragraph(p) => {
                 if let Some(op) = self.paras.get(&range_key(range)).copied() {
-                    if para_unchanged(p, op) {
+                    if para_unchanged(p, op) && !self.needs_references(p) {
                         return self.text[range.clone()].to_owned();
                     }
                     if let Some(out) = self.rewrite_in_place(p, op) {
@@ -899,6 +932,7 @@ impl<'a> Saver<'a> {
                 if let Some(source) = &p.source
                     && let Some(op) = self.paras.get(&range_key(&source.range)).copied()
                     && para_unchanged(p, op)
+                    && !self.needs_references(p)
                     && let Some(bytes) = self.slice(&source.range)
                 {
                     return bytes.to_owned();
@@ -919,53 +953,25 @@ impl<'a> Saver<'a> {
 
     // -- paragraphs -------------------------------------------------------
 
-    fn section_xml(&self, section: &Section) -> String {
+    /// The `sectPr` of a section: its bytes as read, with what changed
+    /// written again and the references it lacks put in; or, for a section
+    /// made here, written from the model.
+    fn section_xml(&self, section: &Arc<Section>) -> String {
+        let refs = self.new_refs.get(&section_key(section));
         if let Some(range) = &section.source
             && let Some(bytes) = self.slice(range)
             && is_element(bytes, "sectPr")
         {
-            return match self.new_refs.get(&range_key(range)) {
-                Some(refs) => stories::with_references(bytes, refs),
-                None => bytes.to_owned(),
+            let mut xml = match self.orig_sections.get(&range_key(range)) {
+                Some(then) if **then != **section => section::patch(&self.w, bytes, then, section),
+                _ => bytes.to_owned(),
             };
+            if let Some(refs) = refs {
+                xml = stories::with_references(&xml, refs);
+            }
+            return xml;
         }
-        let w = &self.w;
-        let mut out = format!("<{w}sectPr>");
-        match section.start {
-            SectionStart::NextPage => {}
-            SectionStart::Continuous => out.push_str(&format!("<{w}type {w}val=\"continuous\"/>")),
-            SectionStart::EvenPage => out.push_str(&format!("<{w}type {w}val=\"evenPage\"/>")),
-            SectionStart::OddPage => out.push_str(&format!("<{w}type {w}val=\"oddPage\"/>")),
-            SectionStart::NextColumn => out.push_str(&format!("<{w}type {w}val=\"nextColumn\"/>")),
-        }
-        let (width, height) = section.page;
-        let orient = if width > height {
-            format!(" {w}orient=\"landscape\"")
-        } else {
-            String::new()
-        };
-        out.push_str(&format!(
-            "<{w}pgSz {w}w=\"{width}\" {w}h=\"{height}\"{orient}/>"
-        ));
-        let m = &section.margins;
-        out.push_str(&format!(
-            "<{w}pgMar {w}top=\"{}\" {w}right=\"{}\" {w}bottom=\"{}\" {w}left=\"{}\" {w}header=\"{}\" {w}footer=\"{}\" {w}gutter=\"{}\"/>",
-            m.top, m.right, m.bottom, m.left, m.header, m.footer, m.gutter
-        ));
-        let separator = if section.columns.separator {
-            format!(" {w}sep=\"1\"")
-        } else {
-            String::new()
-        };
-        out.push_str(&format!(
-            "<{w}cols {w}num=\"{}\" {w}space=\"{}\"{separator}/>",
-            section.columns.count, section.columns.space
-        ));
-        if section.title_page {
-            out.push_str(&format!("<{w}titlePg/>"));
-        }
-        out.push_str(&format!("</{w}sectPr>"));
-        out
+        section::from_model(&self.w, section, refs.map_or("", String::as_str))
     }
 
     /// The section edit that takes a paragraph's `pPr` from what it carried
@@ -974,9 +980,19 @@ impl<'a> Saver<'a> {
         match (now, then) {
             (None, None) => SectionEdit::Keep,
             (None, Some(_)) => SectionEdit::Remove,
-            (Some(a), Some(b)) if a == b => SectionEdit::Keep,
+            (Some(a), Some(b)) if a == b && !self.new_refs.contains_key(&section_key(a)) => {
+                SectionEdit::Keep
+            }
             (Some(a), _) => SectionEdit::Set(self.section_xml(a)),
         }
+    }
+
+    /// The paragraph carries a section that gets header or footer
+    /// references written into it.
+    fn needs_references(&self, p: &Paragraph) -> bool {
+        p.section
+            .as_ref()
+            .is_some_and(|s| self.new_refs.contains_key(&section_key(s)))
     }
 
     /// A paragraph that was where it was and has changed: its start tag, its

@@ -26,8 +26,9 @@
 //!
 //! **Section breaks.** [`insert_section_break`] cuts the paragraph at the
 //! caret as Enter does and makes the first half the end of a new section:
-//! the paragraph mark carries a copy of the page setup, headers, footers and
-//! page-number format of the section it was in. The section that goes on
+//! the paragraph mark carries a copy of the section it was in: page setup,
+//! columns, headers, footers, page-number format (and the source bytes, see
+//! [`insert_section_break`]). The section that goes on
 //! after the break (the one the text now continues in) is the old one: it
 //! keeps its own page setup and headers and footers but starts as the break
 //! says, and does not restart the page numbers a second time. A new section
@@ -279,13 +280,22 @@ fn apply(section: &mut Section, setup: &PageSetup) -> bool {
     let before = section.clone();
     section.page = (setup.width, setup.height);
     section.margins = setup.margins;
-    if setup_of(&before).columns != setup.columns {
-        section.columns = Columns {
-            count: setup.columns.count,
-            space: setup.columns.space,
-            widths: Vec::new(),
-            separator: setup.columns.separator,
-        };
+    let now = setup_of(&before).columns;
+    if now != setup.columns {
+        if !now.equal
+            && !setup.columns.equal
+            && (now.count, now.space) == (setup.columns.count, setup.columns.space)
+        {
+            // Unequal columns the setup does not touch: only the line.
+            section.columns.separator = setup.columns.separator;
+        } else {
+            section.columns = Columns {
+                count: setup.columns.count,
+                space: setup.columns.space,
+                widths: Vec::new(),
+                separator: setup.columns.separator,
+            };
+        }
     }
     *section != before
 }
@@ -340,10 +350,10 @@ pub fn insert_section_break(
     let index = section_at(doc, &at.path)?;
     let current: Arc<Section> = doc.sections().get(index)?.1.clone();
     let caret = split_raw(doc, at, false);
-    let head = Section {
-        source: None,
-        ..(*current).clone()
-    };
+    // The copy keeps the `source` of the section: saving writes the bytes
+    // the file had for it (with what changed) for both, so what the model
+    // has no field for (page borders, line numbers) is not lost.
+    let head = (*current).clone();
     doc.paragraph_mut(&at.path)?.section = Some(Arc::new(head));
     // The old section is now the one after the break.
     if let Some(after) = section_mut(doc, index + 1) {

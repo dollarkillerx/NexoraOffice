@@ -33,18 +33,40 @@ use aster_writer::edit::same_blocks;
 use aster_writer::{Block, Document, MarginalKind, MarginalSlot, Note, Section, Story};
 
 use super::{
-    Carried, Media, Saver, add_namespace, collect_media, escape_attribute, range_key, root_tag,
+    Carried, Media, Saver, add_namespace, collect_media, escape_attribute, is_element, prefix_for,
+    root_tag, section_key,
 };
 use crate::error::{Error, Result};
 use crate::package::{Package, rels_name};
-use crate::xml_edit::{attribute, children, inner, qualified_name};
+use crate::xml_edit::{attribute, children, edit_children, inner, qualified_name};
 
 const DECL: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const CT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 
-/// The key of the references of a last section that has no `sectPr`.
-pub(super) const NO_SECTION: (usize, usize) = (usize::MAX, usize::MAX);
+/// The children of `w:settings` that come after `footnotePr` in the schema's
+/// order (the first is `endnotePr`).
+const SETTINGS_AFTER_FOOTNOTES: [&str; 19] = [
+    "endnotePr",
+    "compat",
+    "docVars",
+    "rsids",
+    "mathPr",
+    "attachedSchema",
+    "themeFontLang",
+    "clrSchemeMapping",
+    "doNotIncludeSubdocsInStats",
+    "doNotAutoCompressPictures",
+    "forceUpgrade",
+    "captions",
+    "readModeInkLockDown",
+    "smartTagType",
+    "schemaLibrary",
+    "shapeDefaults",
+    "doNotEmbedSmartTags",
+    "decimalSymbol",
+    "listSeparator",
+];
 
 const SLOTS: [MarginalSlot; 3] = [
     MarginalSlot::Default,
@@ -72,6 +94,8 @@ pub(super) struct Plan {
     parts: Vec<NewPart>,
     /// The name of the footnotes part to make, if the file has none.
     footnotes: Option<String>,
+    /// The same for the endnotes.
+    endnotes: Option<String>,
 }
 
 /// A name for a part in `dir` starting `stem`, not taken (case does not
@@ -139,17 +163,29 @@ pub(super) fn plan(
             kind,
         });
     }
-    // The reference goes into the section that has the story and whose
-    // predecessor does not: the later sections follow it.
+    for (i, rid) in &rids {
+        saver.marginal_rids.insert(*i, rid.clone());
+    }
+    // A reference goes into a section that shows a story its predecessor
+    // does not and whose own bytes name none for that place: the later
+    // sections that show the same story follow the one before. That is also
+    // what keeps a section's headers when the section before it, which
+    // named them, is gone.
     let (w, r) = (saver.w.clone(), saver.r.clone());
     for (n, (_, section)) in sections.iter().enumerate() {
-        // A body with no section properties at all has the last section
-        // made up by the reader; its references go into a `sectPr` that is
-        // written at the end of the body.
-        let key = match &section.source {
-            Some(range) => range_key(range),
-            None if n + 1 == sections.len() => NO_SECTION,
-            None => continue,
+        let bytes = section
+            .source
+            .as_ref()
+            .and_then(|range| saver.text.get(range.clone()))
+            .filter(|b| is_element(b, "sectPr"));
+        let named = |element: &str, slot: MarginalSlot| {
+            bytes.is_some_and(|b| {
+                children(b).iter().any(|c| {
+                    c.name == element
+                        && attribute(&b[c.start..c.end], &format!("{w}type")).as_deref()
+                            == Some(slot_name(slot))
+                })
+            })
         };
         let mut xml = String::new();
         for (kind, slots) in [
@@ -160,7 +196,7 @@ pub(super) fn plan(
                 let Some(index) = slots.get(slot) else {
                     continue;
                 };
-                let Some(rid) = rids.get(&index) else {
+                let Some(rid) = saver.marginal_rids.get(&index) else {
                     continue;
                 };
                 let before = n.checked_sub(1).and_then(|p| {
@@ -177,6 +213,9 @@ pub(super) fn plan(
                     MarginalKind::Header => "headerReference",
                     MarginalKind::Footer => "footerReference",
                 };
+                if named(element, slot) {
+                    continue;
+                }
                 xml.push_str(&format!(
                     "<{w}{element} {w}type=\"{}\" {r}id=\"{rid}\"/>",
                     slot_name(slot)
@@ -184,17 +223,37 @@ pub(super) fn plan(
             }
         }
         if !xml.is_empty() {
-            saver.new_refs.insert(key, xml);
+            saver.new_refs.insert(section_key(section), xml);
         }
     }
-    let footnotes = (original.footnotes.part.is_none() && !document.footnotes.notes.is_empty())
-        .then(|| {
-            let name = free_name(&mut saver.media.taken, &dir, "footnotes", false);
-            let target = name.rsplit('/').next().unwrap_or(&name).to_owned();
-            saver.rels.add("footnotes", &target, false);
-            name
-        });
-    Plan { parts, footnotes }
+    let note_part =
+        |saver: &mut Saver<'_>, part: Option<&str>, any: bool, stem: &str, rel: &str| {
+            (part.is_none() && any).then(|| {
+                let name = free_name(&mut saver.media.taken, &dir, stem, false);
+                let target = name.rsplit('/').next().unwrap_or(&name).to_owned();
+                saver.rels.add(rel, &target, false);
+                name
+            })
+        };
+    let footnotes = note_part(
+        saver,
+        original.footnotes.part.as_deref(),
+        !document.footnotes.notes.is_empty(),
+        "footnotes",
+        "footnotes",
+    );
+    let endnotes = note_part(
+        saver,
+        original.endnotes.part.as_deref(),
+        !document.endnotes.notes.is_empty(),
+        "endnotes",
+        "endnotes",
+    );
+    Plan {
+        parts,
+        footnotes,
+        endnotes,
+    }
 }
 
 /// Put `refs` into the `sectPr` element `xml` as its first children.
@@ -284,7 +343,13 @@ pub(super) fn write(
         cx.new_story(part, story)?;
     }
     if let Some(name) = &plan.footnotes {
-        cx.new_footnotes(name)?;
+        cx.new_notes(name, false)?;
+    }
+    if let Some(name) = &plan.endnotes {
+        cx.new_notes(name, true)?;
+    }
+    if plan.footnotes.is_some() || plan.endnotes.is_some() {
+        cx.separators_in_settings(plan.footnotes.is_some(), plan.endnotes.is_some())?;
     }
     Ok(())
 }
@@ -389,25 +454,87 @@ impl Ctx<'_> {
     }
 
     /// The footnotes part of a file that had none.
-    fn new_footnotes(&mut self, name: &str) -> Result<()> {
+    fn new_notes(&mut self, name: &str, endnotes: bool) -> Result<()> {
+        let (root, note) = if endnotes {
+            ("endnotes", "endnote")
+        } else {
+            ("footnotes", "footnote")
+        };
         let separator = |kind: &str, id: i32, element: &str| {
             format!(
-                "<w:footnote w:type=\"{kind}\" w:id=\"{id}\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:{element}/></w:r></w:p></w:footnote>"
+                "<w:{note} w:type=\"{kind}\" w:id=\"{id}\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:{element}/></w:r></w:p></w:{note}>"
             )
         };
         let skeleton = format!(
-            "{DECL}<w:footnotes xmlns:w=\"{W_NS}\" xmlns:r=\"{}\">{}{}</w:footnotes>",
+            "{DECL}<w:{root} xmlns:w=\"{W_NS}\" xmlns:r=\"{}\">{}{}</w:{root}>",
             super::REL_NS,
             separator("separator", -1, "separator"),
             separator("continuationSeparator", 0, "continuationSeparator"),
         );
+        let notes = if endnotes {
+            &self.document.endnotes.notes
+        } else {
+            &self.document.footnotes.notes
+        };
         let mut saver = self.saver(&skeleton, &[], super::EMPTY_RELS.to_owned());
-        let text = saver.notes_text(false, &[], &self.document.footnotes.notes);
+        let text = saver.notes_text(endnotes, &[], notes);
         self.types_edit.push(format!(
-            "<Override PartName=\"/{}\" ContentType=\"{CT}.footnotes+xml\"/>",
+            "<Override PartName=\"/{}\" ContentType=\"{CT}.{root}+xml\"/>",
             escape_attribute(name)
         ));
         self.finish(&saver, name, Some(text), true)
+    }
+
+    /// `word/settings.xml` names the separator notes of a footnotes or
+    /// endnotes part (`footnotePr` and `endnotePr` with a `footnote` or
+    /// `endnote` child for each, here the ids -1 and 0 the new part gives
+    /// its separator and continuation separator). Word writes them whenever
+    /// a document has the part, and the specification lists the separators
+    /// there, so a part made here gets them. Only the element is put in, in
+    /// the place the schema gives it; the rest of the part stays as it was.
+    /// A package with no settings part is left alone.
+    fn separators_in_settings(&mut self, footnotes: bool, endnotes: bool) -> Result<()> {
+        let rels = self.package.relationships(self.main)?;
+        let Some(part) = rels
+            .iter()
+            .find(|r| r.kind == "settings")
+            .and_then(|r| r.target.clone())
+            .filter(|name| self.package.has(name))
+        else {
+            return Ok(());
+        };
+        let key = part.to_ascii_lowercase();
+        let mut text = match self.replaced.get(&key) {
+            Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            None => self.read_text(&part)?,
+        };
+        let start = root_tag(&text).as_ptr() as usize - text.as_ptr() as usize;
+        let w = prefix_for(&text, W_NS).unwrap_or_else(|| "w:".to_owned());
+        let mut root = text[start..].to_owned();
+        let mut changed = false;
+        for (wanted, name, note) in [
+            (footnotes, "footnotePr", "footnote"),
+            (endnotes, "endnotePr", "endnote"),
+        ] {
+            if !wanted || children(&root).iter().any(|c| c.name == name) {
+                continue;
+            }
+            let element =
+                format!("<{w}{name}><{w}{note} {w}id=\"-1\"/><{w}{note} {w}id=\"0\"/></{w}{name}>");
+            // What follows them in the schema's order.
+            let after: &[&str] = if name == "footnotePr" {
+                &SETTINGS_AFTER_FOOTNOTES
+            } else {
+                &SETTINGS_AFTER_FOOTNOTES[1..]
+            };
+            root = edit_children(&root, &[], &element, after);
+            changed = true;
+        }
+        if changed {
+            text = format!("{}{root}", &text[..start]);
+            self.replaced.insert(key, text.into_bytes());
+        }
+        Ok(())
     }
 
     /// A footnotes or endnotes part that was read and has changed.

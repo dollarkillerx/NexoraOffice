@@ -126,7 +126,11 @@ impl<'a> Saver<'a> {
             _ => out.push_str(&element[..grid.start]),
         }
         if columns_changed {
-            out.push_str(&self.grid_xml(&model.columns));
+            out.push_str(&self.grid_kept(
+                &element[grid.start..grid.end],
+                &ot.columns,
+                &model.columns,
+            ));
         } else {
             out.push_str(&element[grid.start..grid.end]);
         }
@@ -247,6 +251,49 @@ impl<'a> Saver<'a> {
             );
         }
         pr
+    }
+
+    /// The grid written again after columns came, went or changed width: a
+    /// column that is still there keeps its `gridCol` element with the
+    /// attributes it had (only its width is the new one). Which new column is
+    /// which old one is not recorded: where the number of columns is the
+    /// same, they are the same in order; where it is not, columns of the
+    /// same width are matched in order (the longest run that fits), and a
+    /// column that matches none gets a new element.
+    fn grid_kept(&self, old: &str, old_columns: &[i32], columns: &[i32]) -> String {
+        let w = &self.w;
+        let kids: Vec<_> = children(old)
+            .into_iter()
+            .filter(|c| c.name == "gridCol")
+            .collect();
+        if kids.len() != old_columns.len() || !is_element(old, "tblGrid") {
+            return self.grid_xml(columns);
+        }
+        let matched: Vec<Option<usize>> = if old_columns.len() == columns.len() {
+            (0..columns.len()).map(Some).collect()
+        } else {
+            matching_columns(old_columns, columns)
+        };
+        let (open, close) = inner(old);
+        if old[..open].ends_with("/>") {
+            return self.grid_xml(columns);
+        }
+        let mut out = old[..open].to_owned();
+        for (column, from) in columns.iter().zip(matched) {
+            match from {
+                Some(i) => {
+                    let element = &old[kids[i].start..kids[i].end];
+                    out.push_str(&set_attribute(
+                        element,
+                        &format!("{w}w"),
+                        &column.to_string(),
+                    ));
+                }
+                None => out.push_str(&format!("<{w}gridCol {w}w=\"{column}\"/>")),
+            }
+        }
+        out.push_str(&old[close..]);
+        out
     }
 
     fn grid_xml(&self, columns: &[i32]) -> String {
@@ -563,7 +610,10 @@ impl<'a> Saver<'a> {
             VMerge::Start => format!("<{w}vMerge {w}val=\"restart\"/>"),
             VMerge::Continue => format!("<{w}vMerge/>"),
         };
-        let borders = if cell.borders.iter().any(Option::is_some) {
+        // Borders taken away where the cell had some are written as `nil`,
+        // so that what the table or its style gives does not come back.
+        let had_borders = orig.is_some_and(|(o, _)| o.borders.iter().any(Option::is_some));
+        let borders = if cell.borders.iter().any(Option::is_some) || had_borders {
             borders_element(
                 w,
                 "tcBorders",
@@ -574,12 +624,19 @@ impl<'a> Saver<'a> {
         } else {
             String::new()
         };
-        let shading = cell.shading.map_or(String::new(), |fill| {
-            format!(
+        // No shading where the cell had some is "automatic": the table
+        // style's shading does not come back.
+        let had_shading = orig.is_some_and(|(o, _)| o.shading.is_some());
+        let shading = match cell.shading {
+            Some(fill) => format!(
                 "<{w}shd {w}val=\"clear\" {w}color=\"auto\" {w}fill=\"{}\"/>",
                 hex(fill)
-            )
-        });
+            ),
+            None if had_shading => {
+                format!("<{w}shd {w}val=\"clear\" {w}color=\"auto\" {w}fill=\"auto\"/>")
+            }
+            None => String::new(),
+        };
         let [l, t, r, b] = cell.margins;
         let margins = format!(
             "<{w}tcMar><{w}top {w}w=\"{t}\" {w}type=\"dxa\"/><{w}left {w}w=\"{l}\" {w}type=\"dxa\"/><{w}bottom {w}w=\"{b}\" {w}type=\"dxa\"/><{w}right {w}w=\"{r}\" {w}type=\"dxa\"/></{w}tcMar>"
@@ -635,6 +692,38 @@ impl<'a> Saver<'a> {
         }
         pr
     }
+}
+
+/// For each of `new`, the index of the old column it is, where the widths
+/// match: the longest common subsequence of the two lists of widths.
+fn matching_columns(old: &[i32], new: &[i32]) -> Vec<Option<usize>> {
+    let (n, m) = (old.len(), new.len());
+    // `best[i][j]`: the length of the longest common subsequence of
+    // `old[i..]` and `new[j..]`.
+    let mut best = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            best[i][j] = if old[i] == new[j] {
+                best[i + 1][j + 1] + 1
+            } else {
+                best[i + 1][j].max(best[i][j + 1])
+            };
+        }
+    }
+    let mut out = vec![None; m];
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if old[i] == new[j] {
+            out[j] = Some(i);
+            i += 1;
+            j += 1;
+        } else if best[i + 1][j] >= best[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
 }
 
 /// The order of `tcPr`'s children in the schema.

@@ -3162,3 +3162,65 @@ fn every_stretch_of_a_justified_line_is_justified_in_itself() {
     assert!((first[1].2 - 280.0).abs() < 1.0, "{first:?}");
     assert!((first[1].1 - 170.0).abs() < 1.0, "{first:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Page breaks in columns, and the paragraph mark after a page break
+// ---------------------------------------------------------------------------
+
+fn paragraph_ending_in(kind: Break) -> Block {
+    let mut p = paragraph("");
+    p.runs = vec![
+        Run::text("before", look()),
+        Run::object(Inline::Break(kind), look()),
+    ];
+    Block::paragraph(p)
+}
+
+#[test]
+fn a_page_break_in_a_column_goes_to_the_next_page() {
+    let mut section = small();
+    section.columns = Columns {
+        count: 2,
+        space: 400,
+        widths: Vec::new(),
+        separator: false,
+    };
+    let build = |kind| {
+        let mut document = doc(vec![paragraph_ending_in(kind), pb("next")]);
+        document.last_section = Arc::new(section.clone());
+        lay(&document)
+    };
+    // A column break goes to the second column of the same page, a page
+    // break to the next page.
+    let layout = build(Break::Column);
+    assert_eq!(layout.pages.len(), 1);
+    assert!(layout.caret(&Pos::new(Path::body(1), 0)).unwrap().x > 100.0);
+    let layout = build(Break::Page);
+    assert_eq!(layout.pages.len(), 2);
+    let next = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
+    assert_eq!((next.page, next.x), (1, 20.0));
+}
+
+#[test]
+fn the_mark_after_a_page_break_stays_unless_the_file_moves_it() {
+    let top_of_next = |split: bool| {
+        let mut document = doc(vec![paragraph_ending_in(Break::Page), pb("next")]);
+        document.settings.split_page_break_and_mark = split;
+        let layout = lay(&document);
+        let c = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
+        assert_eq!(c.page, 1);
+        c.top
+    };
+    // The paragraph mark goes with the break: the next paragraph is first
+    // on the page.
+    assert!((top_of_next(false) - 20.0).abs() < 0.01);
+    // With `splitPgBreakAndParaMark` the mark is a line of its own at the
+    // top of the next page.
+    assert!(top_of_next(true) > 25.0);
+    // A line break is not a page break: its empty line stays.
+    let mut document = doc(vec![paragraph_ending_in(Break::Line), pb("next")]);
+    document.settings.split_page_break_and_mark = false;
+    let layout = lay(&document);
+    let c = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
+    assert!(c.top > 30.0 && c.page == 0);
+}

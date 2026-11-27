@@ -259,6 +259,7 @@ pub(crate) fn context(para: &Paragraph, env: &Env<'_>) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     env.settings.default_tab.hash(&mut hasher);
     env.settings.compress_punctuation.hash(&mut hasher);
+    env.settings.split_page_break_and_mark.hash(&mut hasher);
     env.settings.east_asian_language.hash(&mut hasher);
     env.settings.language.hash(&mut hasher);
     env.grid.map(f32::to_bits).hash(&mut hasher);
@@ -870,7 +871,11 @@ pub(crate) fn shape(
         grid: grid_fit,
         distribute: props.align == Align::Distribute,
         snap: false,
-        trailing_line: true,
+        trailing_line: env.settings.split_page_break_and_mark
+            || !builder
+                .breaks
+                .last()
+                .is_some_and(|(at, kind)| *kind == Break::Page && at + 1 == text.len()),
         flow: None,
     };
     let around = |band: Band| free_stretch(env.obstacles, env.limit, band);

@@ -295,6 +295,14 @@ pub fn set_picture_layout(doc: &mut Document, at: &Pos, layout: PictureLayout) -
             PictureLayout::BehindText => (float.wrap, float.behind) = (Wrap::None, true),
             PictureLayout::InFrontOfText => (float.wrap, float.behind) = (Wrap::None, false),
         }
+        // Only a square or tight wrap has a side the text goes on; the
+        // others read back as both sides.
+        if matches!(
+            layout,
+            PictureLayout::TopAndBottom | PictureLayout::BehindText | PictureLayout::InFrontOfText
+        ) {
+            float.wrap_text = crate::WrapText::BothSides;
+        }
         if leaving
             && matches!(
                 layout,

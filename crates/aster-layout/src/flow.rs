@@ -939,11 +939,11 @@ impl Flow<'_, '_> {
 
     /// The lines of a paragraph that a page or column break is asked for
     /// at.
-    fn break_lines_of(shaped: &crate::shape::Shaped) -> Vec<usize> {
+    fn break_lines_of(shaped: &crate::shape::Shaped) -> Vec<(usize, Break)> {
         shaped
             .breaks
             .iter()
-            .map(|(offset, _)| shaped.paragraph.line_of(*offset))
+            .map(|(offset, kind)| (shaped.paragraph.line_of(*offset), *kind))
             .collect()
     }
 
@@ -1175,7 +1175,7 @@ impl Flow<'_, '_> {
             let mut pending: Vec<Pend> = Vec::new();
             let mut pending_height = 0.0f32;
             let mut bump: Option<f32> = None;
-            let mut explicit = false;
+            let mut explicit: Option<Break> = None;
             if force {
                 k = nlines - line;
             }
@@ -1267,14 +1267,14 @@ impl Flow<'_, '_> {
                 } else {
                     break;
                 }
-                if break_lines.contains(&j) {
-                    explicit = true;
+                if let Some((_, kind)) = break_lines.iter().find(|(l, _)| *l == j) {
+                    explicit = Some(*kind);
                     break;
                 }
             }
             let fit = k;
             let remaining = nlines - line;
-            if k < remaining && !explicit && bump.is_none() {
+            if k < remaining && explicit.is_none() && bump.is_none() {
                 if props.keep_lines && line == 0 && !self.col_empty {
                     k = 0;
                 } else if props.widow_control {
@@ -1411,8 +1411,14 @@ impl Flow<'_, '_> {
             self.overflowed = false;
             self.prev = last.then(|| para.clone());
             line = end_line;
-            if explicit {
-                self.advance(true);
+            if let Some(kind) = explicit {
+                // A page break goes to the next page, even from the first
+                // of several columns; a column break to the next column.
+                if kind == Break::Page {
+                    self.advance_page();
+                } else {
+                    self.advance(true);
+                }
                 if line >= nlines {
                     break;
                 }

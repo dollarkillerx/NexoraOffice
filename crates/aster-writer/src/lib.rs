@@ -129,6 +129,11 @@ pub struct Settings {
     /// Squeeze the blank halves of full-width punctuation
     /// (`characterSpacingControl` is `compressPunctuation`).
     pub compress_punctuation: bool,
+    /// The paragraph mark after a page break at the end of a paragraph goes
+    /// to the next page with the text that follows (`splitPgBreakAndParaMark`
+    /// of the compatibility settings; Word before 2013 wrote it). Without
+    /// it the mark stays on the page of the break.
+    pub split_page_break_and_mark: bool,
 }
 
 impl Default for Settings {
@@ -139,6 +144,7 @@ impl Default for Settings {
             language: None,
             east_asian_language: None,
             compress_punctuation: false,
+            split_page_break_and_mark: false,
         }
     }
 }

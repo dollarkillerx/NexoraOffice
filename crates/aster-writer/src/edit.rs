@@ -45,13 +45,18 @@ use crate::{
 };
 
 pub use link::{insert_link, link_range, set_link};
+pub use page::{
+    ColumnSetup, MarginSide, Orientation, PageScope, PageSetup, PageSetupError, SectionBreak,
+    has_section_break, insert_section_break, page_setup, remove_section_break, section_at,
+    set_page_setup, validate as validate_page_setup,
+};
 pub use picture::{
     ImageFormat, PictureError, PictureLayout, drawing_at, image_format, insert_picture,
     move_drawing, move_floating_drawing, picture_layout, resize_drawing, set_picture_layout,
 };
 pub use story::{
-    drop_notes_without_references, ensure_marginal, existing_marginal, insert_footnote,
-    insert_page_number,
+    drop_notes_without_references, ensure_marginal, existing_marginal, insert_endnote,
+    insert_footnote, insert_page_number,
 };
 pub use table::{
     CellPos, CellRange, MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_COLUMN, MIN_EXACT_ROW,
@@ -1829,11 +1834,14 @@ impl History {
 }
 
 mod link;
+mod page;
 mod picture;
 mod story;
 mod table;
 mod track;
 
+#[cfg(test)]
+mod page_tests;
 #[cfg(test)]
 mod story_tests;
 #[cfg(test)]

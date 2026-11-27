@@ -128,10 +128,7 @@ fn boxes_are_numbered_per_story_in_reading_order() {
     assert_eq!(doc.all_stories().len(), 1 + 1 + 4);
     // A box inside a box has no id.
     assert!(doc.text_box_sites_in(id(TextBoxHost::Body, 2)).is_empty());
-    assert_eq!(
-        doc.story_blocks(id(TextBoxHost::Body, 2)).unwrap().len(),
-        2
-    );
+    assert_eq!(doc.story_blocks(id(TextBoxHost::Body, 2)).unwrap().len(), 2);
     assert!(doc.story_blocks(id(TextBoxHost::Body, 3)).is_none());
     assert!(doc.story_blocks(id(TextBoxHost::Footnote(9), 0)).is_none());
 }
@@ -183,14 +180,21 @@ fn text_is_typed_deleted_split_and_formatted_in_a_box() {
             ..RunPatch::default()
         },
     );
-    assert!(doc.paragraph(&at(story, 0, 0).path).unwrap().runs[0].look.bold);
+    assert!(
+        doc.paragraph(&at(story, 0, 0).path).unwrap().runs[0]
+            .look
+            .bold
+    );
     assert_eq!(
         doc.text_box_texts(StoryId::Body)[0].text,
         "first\nped\nsecond"
     );
     // The body and the other boxes were not touched.
     assert_eq!(doc.text_box_texts(StoryId::Body)[1].text, "in the cell");
-    assert_eq!(doc.paragraph(&Path::body(0)).unwrap().text(), "one \u{fffc}");
+    assert_eq!(
+        doc.paragraph(&Path::body(0)).unwrap().text(),
+        "one \u{fffc}"
+    );
     // A range does not go from the box to the body.
     let before = doc.clone();
     edit::delete(&mut doc, &at(story, 0, 0), &Pos::new(Path::body(0), 2));
@@ -201,7 +205,12 @@ fn text_is_typed_deleted_split_and_formatted_in_a_box() {
 fn lists_follow_in_a_box_and_do_not_continue_the_body() {
     let mut doc = sample();
     let story = id(TextBoxHost::Body, 0);
-    edit::set_list(&mut doc, &at(story, 0, 0), &at(story, 1, 0), Some(ListKind::Numbered));
+    edit::set_list(
+        &mut doc,
+        &at(story, 0, 0),
+        &at(story, 1, 0),
+        Some(ListKind::Numbered),
+    );
     let labels: Vec<String> = doc
         .paragraphs_in(story)
         .iter()
@@ -230,7 +239,10 @@ fn undo_and_redo_restore_a_box_and_the_selection_in_it() {
     assert_eq!(undone.text_box_texts(StoryId::Body)[1].text, "in the cell");
     let (redone, selection) = history.redo(&undone).unwrap();
     assert_eq!(selection.focus, end);
-    assert_eq!(redone.text_box_texts(StoryId::Body)[1].text, "inXY the cell");
+    assert_eq!(
+        redone.text_box_texts(StoryId::Body)[1].text,
+        "inXY the cell"
+    );
 }
 
 #[test]
@@ -261,5 +273,8 @@ fn a_text_box_is_not_pasted_into_a_text_box() {
     let end = edit::insert_fragment(&mut doc, &at(story, 0, 0), &paste);
     assert_eq!(end.path.story, story);
     assert!(doc.text_box_sites_in(story).is_empty());
-    assert_eq!(doc.paragraph(&at(story, 0, 0).path).unwrap().text(), "pasted first");
+    assert_eq!(
+        doc.paragraph(&at(story, 0, 0).path).unwrap().text(),
+        "pasted first"
+    );
 }

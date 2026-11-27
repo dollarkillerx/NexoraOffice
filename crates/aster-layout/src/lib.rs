@@ -41,6 +41,6 @@ mod markup_tests;
 #[cfg(test)]
 mod story_tests;
 #[cfg(test)]
-mod textbox_tests;
-#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod textbox_tests;

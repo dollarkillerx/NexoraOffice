@@ -159,7 +159,9 @@ fn text_beyond_the_frame_keeps_a_caret_on_its_edge() {
     assert!(caret.top >= frame.y0 && caret.top + caret.height <= frame.y1 + 0.01);
     assert!(caret.height >= 1.0);
     // The lines that show are the ones a click lands on.
-    let low = layout.hit_in(0, id, frame.x0 + 5.0, frame.y1 - 1.0).unwrap();
+    let low = layout
+        .hit_in(0, id, frame.x0 + 5.0, frame.y1 - 1.0)
+        .unwrap();
     assert!(low.path.top() < 6, "{low:?}");
     // What is cut off has no selection rectangle.
     let rects = layout.selection(&pos_in(id, 10, 0), &pos_in(id, 11, 3));

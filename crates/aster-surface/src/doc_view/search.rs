@@ -1,6 +1,6 @@
-//! Finding text in the body of a document.
+//! Finding text in the body of a document and in the text boxes of the body.
 
-use aster_writer::{Document, Pos};
+use aster_writer::{Document, Pos, StoryId};
 
 use super::text::word_at;
 
@@ -72,25 +72,35 @@ pub(crate) fn search(document: &Document, query: &DocQuery) -> (Vec<Match>, bool
     } else {
         fold_pattern(&query.pattern)
     };
-    for (path, paragraph) in document.paragraphs() {
-        let text = paragraph.text();
-        let (folded, map) = if query.case_sensitive {
-            (text.clone(), (0..=text.len()).collect())
-        } else {
-            fold(&text)
-        };
-        for (at, hit) in folded.match_indices(pattern.as_str()) {
-            let (start, end) = (map[at], map[at + hit.len()]);
-            if query.whole_word && !is_whole_word(&text, start, end) {
-                continue;
+    // The body, then the text boxes anchored in it (one after the other, in
+    // the order of their ids): the order of the places themselves. Notes,
+    // headers and footers are not searched.
+    let boxes = document
+        .text_box_sites_in(StoryId::Body)
+        .into_iter()
+        .map(|site| site.id);
+    let stories = std::iter::once(StoryId::Body).chain(boxes);
+    for story in stories {
+        for (path, paragraph) in document.paragraphs_in(story) {
+            let text = paragraph.text();
+            let (folded, map) = if query.case_sensitive {
+                (text.clone(), (0..=text.len()).collect())
+            } else {
+                fold(&text)
+            };
+            for (at, hit) in folded.match_indices(pattern.as_str()) {
+                let (start, end) = (map[at], map[at + hit.len()]);
+                if query.whole_word && !is_whole_word(&text, start, end) {
+                    continue;
+                }
+                if found.len() >= MAX_MATCHES {
+                    return (found, true);
+                }
+                found.push(Match {
+                    start: Pos::new(path.clone(), start),
+                    end: Pos::new(path.clone(), end),
+                });
             }
-            if found.len() >= MAX_MATCHES {
-                return (found, true);
-            }
-            found.push(Match {
-                start: Pos::new(path.clone(), start),
-                end: Pos::new(path.clone(), end),
-            });
         }
     }
     (found, false)

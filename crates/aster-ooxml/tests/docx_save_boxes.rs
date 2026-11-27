@@ -193,7 +193,10 @@ fn splitting_deleting_and_adding_paragraphs_in_a_box() {
 fn a_box_in_a_table_cell_is_edited() {
     let cell = format!(
         "<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{}</w:tc>",
-        host("cell ", &boxed("C", &paragraph("In cell"), &paragraph("In cell")))
+        host(
+            "cell ",
+            &boxed("C", &paragraph("In cell"), &paragraph("In cell"))
+        )
     );
     let table = format!(
         "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{cell}</w:tr></w:tbl>{}",
@@ -206,12 +209,20 @@ fn a_box_in_a_table_cell_is_edited() {
     assert_eq!(sites[0].host.steps, vec![0, 0, 0, 0]);
     type_at_end(&mut doc, sites[0].id, 0, "!");
     let (saved, _) = check(&source, &doc, &["word/document.xml"]);
-    assert_eq!(part(&saved, "word/document.xml").matches("In cell!").count(), 2);
+    assert_eq!(
+        part(&saved, "word/document.xml")
+            .matches("In cell!")
+            .count(),
+        2
+    );
 }
 
 #[test]
 fn a_box_in_a_header_changes_only_the_header() {
-    let header = host("head ", &boxed("H", &paragraph("Header box"), &paragraph("Header box")));
+    let header = host(
+        "head ",
+        &boxed("H", &paragraph("Header box"), &paragraph("Header box")),
+    );
     let body = format!(
         "{}<w:sectPr><w:headerReference w:type=\"default\" r:id=\"rIdH\"/></w:sectPr>",
         paragraph("body")
@@ -225,7 +236,12 @@ fn a_box_in_a_header_changes_only_the_header() {
     assert_eq!(sites[0].id, box_id(&doc, 0));
     type_at_end(&mut doc, sites[0].id, 0, " 2");
     let (saved, _) = check(&source, &doc, &["word/header1.xml"]);
-    assert_eq!(part(&saved, "word/header1.xml").matches("Header box 2").count(), 2);
+    assert_eq!(
+        part(&saved, "word/header1.xml")
+            .matches("Header box 2")
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -253,5 +269,10 @@ fn undo_brings_the_bytes_back_and_the_host_can_be_split_after_an_edit() {
     split_paragraph(&mut doc, &host_at);
     let (saved, back) = check(&source, &doc, &["word/document.xml"]);
     assert_eq!(back.text_box_sites().len(), 2);
-    assert_eq!(part(&saved, "word/document.xml").matches("Alpha one!").count(), 2);
+    assert_eq!(
+        part(&saved, "word/document.xml")
+            .matches("Alpha one!")
+            .count(),
+        2
+    );
 }

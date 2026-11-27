@@ -104,7 +104,7 @@ impl DocView {
         if self.new_marginal.take().is_some() {
             self.touch();
         }
-        if !matches!(new.focus.path.story, aster_writer::StoryId::Marginal(_)) {
+        if !new.focus.path.story.is_marginal() {
             self.page = None;
         }
         if self.sel.as_ref() == Some(&new) {

@@ -79,9 +79,8 @@ fn blocks_of(xml: &str) -> Vec<Span> {
 /// `new`.
 fn sync_copy(old: &str, new: &str, copy: &str) -> String {
     let (po, pn, pc) = (blocks_of(old), blocks_of(new), blocks_of(copy));
-    let same_shape = po.len() == pc.len()
-        && po.iter().zip(&pc).all(|(a, b)| a.name == b.name)
-        && !pc.is_empty();
+    let same_shape =
+        po.len() == pc.len() && po.iter().zip(&pc).all(|(a, b)| a.name == b.name) && !pc.is_empty();
     if !same_shape {
         return new.to_owned();
     }

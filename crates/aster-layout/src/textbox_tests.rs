@@ -56,6 +56,7 @@ fn lay(document: &Document) -> Layout {
 
 fn float() -> Float {
     Float {
+        wrap_text: aster_writer::WrapText::BothSides,
         x: FloatAxis {
             from: FloatFrom::Margin,
             at: FloatAt::Offset(20 * 12_700),

@@ -26,6 +26,7 @@ fn pb(text: &str) -> Block {
 
 fn drawing_of(text_box: TextBox) -> Run {
     let float = Float {
+        wrap_text: crate::WrapText::BothSides,
         x: FloatAxis {
             from: FloatFrom::Margin,
             at: FloatAt::Start,

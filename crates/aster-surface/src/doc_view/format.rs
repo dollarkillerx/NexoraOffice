@@ -1,9 +1,11 @@
 //! Formatting commands and the state the toolbar shows.
 
-use aster_writer::edit::{self, ListKind, PictureLayout, Selection};
+use aster_writer::edit::{
+    self, BorderPreset, BorderScope, ListKind, PictureLayout, SectionBreak, Selection,
+};
 use aster_writer::{
-    Align, Document, LineSpacing, NumberFormat, Paragraph, Pos, RunLook, RunPatch, Underline,
-    UnderlineStyle, VertAlign,
+    Align, CellAlign, Document, LineSpacing, NumberFormat, Paragraph, Pos, RunLook, RunPatch,
+    Underline, UnderlineStyle, VertAlign,
 };
 
 use super::DocView;
@@ -107,6 +109,26 @@ pub enum DocCommand {
     },
     /// Take the merged cell the caret is in apart.
     UnmergeCell,
+    /// Shade the selected cells; `None` takes the shading away.
+    CellShading(Option<Rgba8>),
+    /// Put the content of the selected cells at the top, the middle or the
+    /// bottom.
+    CellAlign(CellAlign),
+    /// Set lines on the selected cells or the whole table: single lines of
+    /// this width in points and colour (`None` for the text colour).
+    CellBorders {
+        scope: BorderScope,
+        preset: BorderPreset,
+        width: f32,
+        color: Option<Rgba8>,
+    },
+    /// Space before and after the paragraphs of the selection, in points.
+    SpaceBefore(f32),
+    SpaceAfter(f32),
+    /// Make the paragraphs of the selection start on a new page (or not).
+    PageBreakBefore(bool),
+    /// A section break at the caret.
+    SectionBreak(SectionBreak),
     /// How the selected picture sits in relation to the text.
     PictureLayout(PictureLayout),
     /// Put this address on the selection or the link around the caret;
@@ -420,6 +442,18 @@ impl DocView {
             DocCommand::MergeCells => self.merge_cells(),
             DocCommand::SplitCell { columns, rows } => self.split_cell(columns, rows),
             DocCommand::UnmergeCell => self.unmerge_cell(),
+            DocCommand::CellShading(fill) => self.set_cell_shading(fill),
+            DocCommand::CellAlign(align) => self.set_cell_align(align),
+            DocCommand::CellBorders {
+                scope,
+                preset,
+                width,
+                color,
+            } => self.set_cell_borders(scope, preset, width, color),
+            DocCommand::SpaceBefore(points) => self.set_space_before(points),
+            DocCommand::SpaceAfter(points) => self.set_space_after(points),
+            DocCommand::PageBreakBefore(on) => self.set_page_break_before(on),
+            DocCommand::SectionBreak(start) => self.insert_section_break(start),
             DocCommand::PictureLayout(layout) => self.set_picture_layout(layout),
             DocCommand::SetLink(target) => self.set_link_command(target),
             DocCommand::EditLink { text, target } => self.edit_link(&text, &target),
@@ -428,7 +462,10 @@ impl DocView {
     }
 
     /// A change to paragraphs, over the selection or the caret's paragraph.
-    fn paragraph_edit(&mut self, change: impl FnOnce(&mut Document, &Pos, &Pos)) -> bool {
+    pub(super) fn paragraph_edit(
+        &mut self,
+        change: impl FnOnce(&mut Document, &Pos, &Pos),
+    ) -> bool {
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
             change(document, &from, &to);

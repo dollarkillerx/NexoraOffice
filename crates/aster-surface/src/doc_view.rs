@@ -34,6 +34,9 @@ mod editing;
 mod format;
 mod modify;
 mod objects;
+mod page;
+#[cfg(test)]
+mod page_tests;
 mod review;
 #[cfg(test)]
 mod review_tests;
@@ -41,6 +44,7 @@ mod search;
 mod stories;
 #[cfg(test)]
 mod story_tests;
+mod table_look;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -63,7 +67,10 @@ use crate::picture::draw_image;
 use crate::text_surface::{HAN_FALLBACK_FAMILIES, Rgba8};
 
 pub use crate::pdf_view::{LINE_STEP, ZOOM_MAX, ZOOM_MIN, Zoom};
-pub use aster_writer::edit::PictureLayout;
+pub use aster_writer::edit::{
+    BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MarginSide,
+    Orientation, PageScope, PageSetup, PageSetupError, PictureLayout, SectionBreak,
+};
 pub use aster_writer::{Align, Break, LineSpacing};
 pub use editing::Move;
 pub use format::{DocCommand, FormatState, Tri};
@@ -71,6 +78,7 @@ pub use modify::Unit;
 pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
 pub use review::CommentInfo;
 pub use search::{DocQuery, MAX_MATCHES, Match};
+pub use table_look::ParagraphSpacing;
 pub use text::text_between;
 
 /// Around and between pages, logical pixels.

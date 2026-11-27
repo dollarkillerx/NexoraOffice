@@ -356,8 +356,13 @@ fn a_blank_document_takes_a_footnote_and_gets_the_part_for_it() {
             "word/_rels/document.xml.rels",
             "word/document.xml",
             "word/footnotes.xml",
+            "word/settings.xml",
         ],
     );
+    // The settings name the separators.
+    assert!(part(&saved, "word/settings.xml").contains(
+        "<w:footnotePr><w:footnote w:id=\"-1\"/><w:footnote w:id=\"0\"/></w:footnotePr>"
+    ));
     let xml = part(&saved, "word/footnotes.xml");
     assert!(xml.contains("w:type=\"separator\" w:id=\"-1\""));
     assert!(xml.contains("w:type=\"continuationSeparator\" w:id=\"0\""));

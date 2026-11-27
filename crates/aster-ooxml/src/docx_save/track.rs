@@ -33,6 +33,18 @@ pub fn wrapper_open(w: &str, change: &Change) -> String {
     format!("<{w}{name}{}>", attributes(w, change))
 }
 
+/// A tracked deletion holding `content` (runs with their text as
+/// `w:delText`), inside its insertion when the deleted text was somebody's
+/// insertion.
+pub fn deletion(w: &str, change: &Change, inside: Option<&Change>, content: &str) -> String {
+    let name = if change.moved { "moveFrom" } else { "del" };
+    let del = format!("<{w}{name}{}>{content}</{w}{name}>", attributes(w, change));
+    match inside {
+        Some(outer) => format!("{}{del}{}", wrapper_open(w, outer), wrapper_close(w, outer)),
+        None => del,
+    }
+}
+
 pub fn wrapper_close(w: &str, change: &Change) -> String {
     let name = if change.moved { "moveTo" } else { "ins" };
     format!("</{w}{name}>")

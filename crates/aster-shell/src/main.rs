@@ -11178,6 +11178,7 @@ mod ui_tests {
                                 "a comment that is long enough to wrap "
                                     .repeat(1 + (i as usize % 3) * 3),
                             ],
+                            rich: false,
                         })
                     })
                     .collect();
@@ -11268,6 +11269,7 @@ mod ui_tests {
                     initials: "C".into(),
                     date: Some("2024-05-01T09:30:00Z".into()),
                     paragraphs: vec!["Check this".into(), "twice".into()],
+                    rich: false,
                 }));
                 doc.renumber();
                 Some(aster_writer::edit::Selection::caret(Pos::new(

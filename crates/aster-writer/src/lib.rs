@@ -42,7 +42,7 @@ pub mod edit;
 pub mod numbering;
 pub mod track;
 
-pub use track::{Annotation, Change, Comment, Deleted, ParaChanges};
+pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer};
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -84,8 +84,10 @@ pub struct Document {
     pub settings: Settings,
     /// The comments of `word/comments.xml`; the text each is about is marked
     /// in the paragraphs by [`Annotation::CommentStart`] and
-    /// [`Annotation::CommentEnd`] runs. Read only: editing never changes
-    /// them, and saving leaves the part as it was.
+    /// [`Annotation::CommentEnd`] runs. Typing never changes them; they are
+    /// added, changed and removed by [`edit::add_comment`],
+    /// [`edit::set_comment_text`] and [`edit::delete_comment`], and saving
+    /// writes only the comments that differ from the ones read.
     pub comments: Vec<Arc<Comment>>,
 }
 
@@ -129,6 +131,10 @@ pub struct Settings {
     /// Squeeze the blank halves of full-width punctuation
     /// (`characterSpacingControl` is `compressPunctuation`).
     pub compress_punctuation: bool,
+    /// Change tracking is on (`w:trackRevisions`): the editor records what
+    /// the user types and deletes as tracked changes ([`track::Reviewer`],
+    /// [`edit::record`]).
+    pub track_changes: bool,
 }
 
 impl Default for Settings {
@@ -139,6 +145,7 @@ impl Default for Settings {
             language: None,
             east_asian_language: None,
             compress_punctuation: false,
+            track_changes: false,
         }
     }
 }
@@ -892,6 +899,10 @@ pub struct Run {
     /// of a tracked deletion, an end of a comment's range. `None` for
     /// ordinary text.
     pub annotation: Option<Annotation>,
+    /// The formatting the run had before a tracked change of it
+    /// (`w:rPrChange`), to put back when the change is rejected. Not part
+    /// of what saving compares a run with.
+    pub was: Option<Arc<track::RunWas>>,
 }
 
 impl Run {
@@ -904,6 +915,7 @@ impl Run {
             link: None,
             source: None,
             annotation: None,
+            was: None,
         }
     }
 
@@ -928,6 +940,7 @@ impl Run {
             link: None,
             source: None,
             annotation: None,
+            was: None,
         }
     }
 
@@ -960,6 +973,7 @@ impl Run {
             && self.style == other.style
             && self.link == other.link
             && self.annotation == other.annotation
+            && self.was == other.was
     }
 }
 

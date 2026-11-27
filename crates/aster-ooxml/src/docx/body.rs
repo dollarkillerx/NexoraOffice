@@ -6,6 +6,7 @@ use std::sync::Arc;
 use aster_writer::{
     Annotation, Block, Break, Change, Deleted, Inline, Link, OBJECT, PageField, ParaChanges,
     ParaSource, Paragraph, Ruby, Run, RunLook, RunSource,
+    track::{ParaWas, RunWas},
 };
 
 use super::dom::{Item, Node, flatten};
@@ -288,7 +289,10 @@ impl Reader<'_> {
         part.formatting_changed = false;
         self.content(&node.children, part, &cx, &mut runs, 0);
         let runs = merge_markers(runs);
-        let changes = paragraph_changes(node, part.formatting_changed);
+        let mut changes = paragraph_changes(node, part.formatting_changed);
+        if changes.formatting {
+            changes.was = self.paragraph_was(node, &base.look, part, pitch);
+        }
 
         let section = match ppr.as_ref().and_then(|p| p.section) {
             Some(sect) if part.sections && part.depth == 0 => {
@@ -316,6 +320,44 @@ impl Reader<'_> {
             source: Some(Arc::new(source)),
             changes,
         }
+    }
+
+    /// What the paragraph's properties and its mark's look were before a
+    /// tracked change of them, if the file says (`w:pPrChange` and
+    /// `w:rPrChange` in the mark).
+    fn paragraph_was(
+        &mut self,
+        node: &Node<'_>,
+        base_look: &RunLook,
+        part: &PartState,
+        pitch: aster_writer::Twips,
+    ) -> Option<Arc<ParaWas>> {
+        let ppr = node.child("pPr")?;
+        let props = ppr
+            .child("pPrChange")
+            .and_then(|change| change.child("pPr"))
+            .map(|old_node| {
+                let old = parse_ppr(old_node, &self.env);
+                let direct = old.props;
+                let base = self.para_base(direct.style.as_deref(), part);
+                let partial = combine_para(&base.lower, &base.chain, Some(&direct), &|id, l| {
+                    self.lists.lookup(id, l)
+                });
+                let mut props = finalize_para(&partial, base.look.size, pitch);
+                props.style = direct.style.clone();
+                if let Some(list) = props.list
+                    && self.lists.lookup(list.list, list.level).is_none()
+                {
+                    props.list = None;
+                }
+                props
+            });
+        let mark = ppr
+            .child("rPr")
+            .and_then(|mark| mark.child("rPrChange"))
+            .and_then(|change| change.child("rPr"))
+            .map(|old| self.run_look(base_look, Some(&parse_rpr(old, &self.env))).0);
+        (props.is_some() || mark.is_some()).then(|| Arc::new(ParaWas { props, mark }))
     }
 
     /// The runs of the content of a paragraph or of something inside it.
@@ -379,6 +421,7 @@ impl Reader<'_> {
                         change: change_of(node, node.is("moveFrom")),
                         runs: self.deleted_runs(node, cx, 0),
                         base: cx.base.clone(),
+                        inside: cx.change.clone(),
                     };
                     let annotation = Annotation::Deleted(Arc::new(deleted));
                     self.annotated_marker(out, cx, item.range.clone(), annotation);
@@ -558,6 +601,7 @@ impl Reader<'_> {
             link,
             source: Some(source),
             annotation,
+            was: None,
         });
     }
 
@@ -570,12 +614,17 @@ impl Reader<'_> {
         out: &mut Vec<Run>,
     ) {
         let rpr = node.child("rPr").map(|n| parse_rpr(n, &self.env));
-        if node
-            .child("rPr")
-            .is_some_and(|n| n.child("rPrChange").is_some())
-        {
+        let change = node.child("rPr").and_then(|n| n.child("rPrChange"));
+        if change.is_some() {
             part.formatting_changed = true;
         }
+        // What the run looked like before the change, to put back.
+        let was = change.map(|change| {
+            let old = change.child("rPr").map(|n| parse_rpr(n, &self.env));
+            let (look, style) = self.run_look(cx.base, old.as_ref());
+            Arc::new(RunWas { look, style })
+        });
+        let first = out.len();
         let (look, style) = self.run_look(cx.base, rpr.as_ref());
         let mut items: Vec<Item<'_, '_>> = Vec::new();
         flatten(&node.children, &|_| false, &mut items);
@@ -601,6 +650,9 @@ impl Reader<'_> {
                 None,
                 cx.change.as_ref(),
             );
+            for run in &mut out[first..] {
+                run.was = was.clone();
+            }
             return;
         }
         let single = content.len() == 1;
@@ -621,6 +673,9 @@ impl Reader<'_> {
                 parent,
                 cx.change.as_ref(),
             );
+        }
+        for run in &mut out[first..] {
+            run.was = was.clone();
         }
     }
 

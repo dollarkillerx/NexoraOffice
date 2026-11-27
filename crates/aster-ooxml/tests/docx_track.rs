@@ -357,14 +357,43 @@ fn formatting_records_are_accepted_away() {
 }
 
 #[test]
-fn rejecting_a_formatting_change_is_left_undone() {
+fn rejecting_a_formatting_change_puts_the_old_formatting_back() {
+    use aster_writer::Align;
+    let bytes = docx_doc::doc(concat!(
+        "<w:p><w:pPr><w:jc w:val=\"center\"/><w:pPrChange w:id=\"1\" w:author=\"Ann\"><w:pPr><w:jc w:val=\"right\"/></w:pPr></w:pPrChange></w:pPr>",
+        "<w:r><w:rPr><w:b/><w:i/><w:rPrChange w:id=\"2\" w:author=\"Ann\"><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>x</w:t></w:r>",
+        "<w:r><w:t>y</w:t></w:r></w:p>"
+    ))
+    .bytes();
+    let mut doc = read(&bytes);
+    let p = doc.paragraph(&Path::body(0)).unwrap();
+    assert_eq!(p.props.align, Align::Center);
+    assert!(p.runs[0].look.bold && p.runs[0].look.italic);
+    assert_eq!(reject_all(&mut doc), 1);
+    let p = doc.paragraph(&Path::body(0)).unwrap();
+    assert_eq!(p.props.align, Align::Right);
+    assert!(!p.runs[0].look.bold && p.runs[0].look.italic);
+    assert!(!doc.has_changes());
+    let (saved, back) = round_trip(&bytes, &doc);
+    let xml = main_xml(&saved);
+    assert!(!xml.contains("Change"), "{xml}");
+    assert!(xml.contains("w:jc w:val=\"right\""), "{xml}");
+    let p = back.paragraph(&Path::body(0)).unwrap();
+    assert_eq!(p.props.align, Align::Right);
+    assert!(!p.runs[0].look.bold && p.runs[0].look.italic);
+}
+
+#[test]
+fn a_formatting_change_with_no_old_properties_goes_back_to_plain() {
+    // A record with no properties inside goes back to the plain look.
     let bytes = docx_doc::doc(
-        "<w:p><w:pPr><w:pPrChange w:id=\"1\" w:author=\"Ann\"><w:pPr/></w:pPrChange></w:pPr><w:r><w:t>x</w:t></w:r></w:p>",
+        "<w:p><w:r><w:rPr><w:b/><w:rPrChange w:id=\"2\" w:author=\"Ann\"/></w:rPr><w:t>x</w:t></w:r></w:p>",
     )
     .bytes();
     let mut doc = read(&bytes);
-    assert_eq!(reject_all(&mut doc), 0);
-    assert_eq!(save(bytes.clone(), &doc).unwrap(), bytes);
+    // `rPrChange` with no `rPr` inside: the old look is the plain one.
+    assert_eq!(reject_all(&mut doc), 1);
+    assert!(!doc.paragraph(&Path::body(0)).unwrap().runs[0].look.bold);
 }
 
 #[test]

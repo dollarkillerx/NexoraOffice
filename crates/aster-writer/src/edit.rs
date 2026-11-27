@@ -44,6 +44,7 @@ use crate::{
     Numbering, ParaProps, Paragraph, Path, Pos, Run, RunLook, RunPatch, StoryId, Suffix, Twips,
 };
 
+pub use comment::{add_comment, can_comment, can_edit_comment, delete_comment, set_comment_text};
 pub use link::{insert_link, link_range, set_link};
 pub use picture::{
     ImageFormat, PictureError, PictureLayout, drawing_at, image_format, insert_picture,
@@ -1828,12 +1829,16 @@ impl History {
     }
 }
 
+mod comment;
 mod link;
 mod picture;
+pub mod record;
 mod story;
 mod table;
 mod track;
 
+#[cfg(test)]
+mod record_tests;
 #[cfg(test)]
 mod story_tests;
 #[cfg(test)]

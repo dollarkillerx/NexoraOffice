@@ -36,6 +36,7 @@ fn deleted(text: &str, id: i64, author: &str) -> Run {
         change: (*change(id, author)).clone(),
         runs: vec![plain(text)],
         base: look(),
+        inside: None,
     })));
     run
 }
@@ -336,6 +337,7 @@ fn commented() -> Document {
         initials: "D".into(),
         date: None,
         paragraphs: vec!["first".into(), "second".into()],
+        rich: false,
     })];
     d
 }

@@ -125,6 +125,7 @@ use crate::xml_edit::{
 mod blank;
 mod drawing;
 mod props;
+mod review;
 mod stories;
 mod table;
 mod track;
@@ -233,6 +234,19 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
             }
         }
     }
+    // The switch of change tracking and the comments.
+    review::write(
+        &mut package,
+        &relationships,
+        &original,
+        document,
+        &mut saver.rels,
+        review::Out {
+            replaced: &mut replaced,
+            added: &mut added,
+            types_edit: &mut types_edit,
+        },
+    )?;
     collect_media(&mut package, &saver.media, &mut added, &mut types_edit)?;
     if saver.rels.changed {
         let bytes = saver.rels.text.clone().into_bytes();
@@ -1632,13 +1646,65 @@ impl<'a> Saver<'a> {
                 DrawingContent::Picture(picture) => self.picture_xml(drawing, picture)?,
                 _ => return None,
             },
-            Inline::Marker | Inline::Ruby(_) => {
+            Inline::Marker => return self.marker_xml(run, base),
+            Inline::Ruby(_) => {
                 return None;
             }
         };
+        Some(self.run_with(run, base, &content))
+    }
+
+    /// `<w:r>` with the look of `run` (against `base`) around `content`.
+    fn run_with(&self, run: &aster_writer::Run, base: &RunLook, content: &str) -> String {
+        let w = &self.w;
         let src = self.styled(base, &run.style);
         let rpr = rpr_patch(w, None, &src, &None, &run.look, &run.style, base);
-        Some(format!("<{w}r>{rpr}{content}</{w}r>"))
+        format!("<{w}r>{rpr}{content}</{w}r>")
+    }
+
+    /// A marker made here: a tracked deletion with its text, or an end of a
+    /// comment's range, or the reference to the comment. Nothing else is
+    /// made here.
+    fn marker_xml(&self, run: &aster_writer::Run, base: &RunLook) -> Option<String> {
+        let w = self.w.clone();
+        let w = &w;
+        match run.annotation.as_ref()? {
+            Annotation::Deleted(deleted) => {
+                let mut content = String::new();
+                for part in deleted.shown(base) {
+                    let element = match part.kind {
+                        Inline::Text => format!(
+                            "<{w}delText xml:space=\"preserve\">{}</{w}delText>",
+                            escape(&part.text)
+                        ),
+                        Inline::Tab => format!("<{w}tab/>"),
+                        Inline::Break(Break::Line) => format!("<{w}br/>"),
+                        _ => continue,
+                    };
+                    content.push_str(&self.run_with(&part, base, &element));
+                }
+                Some(track::deletion(
+                    w,
+                    &deleted.change,
+                    deleted.inside.as_deref(),
+                    &content,
+                ))
+            }
+            Annotation::CommentStart(id) => Some(format!("<{w}commentRangeStart {w}id=\"{id}\"/>")),
+            Annotation::CommentEnd(id) => Some(format!("<{w}commentRangeEnd {w}id=\"{id}\"/>")),
+            Annotation::CommentReference(id) => {
+                let style = self
+                    .document
+                    .styles
+                    .get("CommentReference")
+                    .map(|_| format!("<{w}rPr><{w}rStyle {w}val=\"CommentReference\"/></{w}rPr>"))
+                    .unwrap_or_default();
+                Some(format!(
+                    "<{w}r>{style}<{w}commentReference {w}id=\"{id}\"/></{w}r>"
+                ))
+            }
+            Annotation::Inserted(_) => None,
+        }
     }
 }
 

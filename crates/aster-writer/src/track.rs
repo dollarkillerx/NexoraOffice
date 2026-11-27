@@ -2,9 +2,10 @@
 //!
 //! **What is kept.** A document read from a file knows which of its text was
 //! inserted or deleted with change tracking on, by whom and when, and which
-//! text its comments are about. Nothing here records changes: typing and
-//! deleting are never tracked (see [`crate::edit`]), they only keep what is
-//! there coherent.
+//! text its comments are about. With [`crate::Settings::track_changes`] on,
+//! the editing functions of [`crate::edit::record`] record what the user
+//! types and deletes in the same representation; the ordinary functions of
+//! [`crate::edit`] never do, they only keep what is there coherent.
 //!
 //! **How it is represented.** Everything hangs off [`Run::annotation`], so
 //! that code that does not care about changes sees the same runs as before:
@@ -28,12 +29,11 @@
 //!   changed) are [`Paragraph::changes`].
 //!
 //! Comments themselves (author, initials, date, text) are
-//! [`Document::comments`]; the part they are read from is never written
-//! again.
+//! [`Document::comments`]; see [`crate::edit::add_comment`].
 
 use std::sync::Arc;
 
-use crate::{Document, Inline, Paragraph, Path, Pos, Run, RunLook, StoryId};
+use crate::{Document, Inline, ParaProps, Paragraph, Path, Pos, Run, RunLook, StoryId};
 
 /// Who made a tracked change, and when.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +60,10 @@ pub struct Deleted {
     /// they had of it follows the paragraph when its style changes, and a
     /// deletion can move to another paragraph).
     pub base: RunLook,
+    /// The deleted text was somebody's tracked insertion (`w:del` inside
+    /// `w:ins`). Rejecting the deletion brings it back as that insertion;
+    /// rejecting everything makes it go.
+    pub inside: Option<Arc<Change>>,
 }
 
 impl Deleted {
@@ -123,6 +127,45 @@ pub struct ParaChanges {
     /// The formatting of the paragraph, its mark or one of its runs was
     /// changed (`w:pPrChange`, `w:rPrChange`). Only known as a fact.
     pub formatting: bool,
+    /// What the formatting of the paragraph and its mark was before the
+    /// change, when the file said (`w:pPrChange`, and `w:rPrChange` in the
+    /// mark's properties); rejecting the change puts it back.
+    pub was: Option<Arc<ParaWas>>,
+}
+
+/// The formatting a paragraph had before a tracked change of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParaWas {
+    /// Its properties, final like [`Paragraph::props`].
+    pub props: Option<ParaProps>,
+    /// The look of its mark.
+    pub mark: Option<RunLook>,
+}
+
+/// The formatting a run had before a tracked change of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunWas {
+    pub look: RunLook,
+    pub style: Option<Arc<str>>,
+}
+
+/// Who the changes the editor records are by, and when: supplied by the
+/// caller (the model reads neither the clock nor the user's name).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reviewer {
+    pub author: Arc<str>,
+    /// As the file format has dates (`2024-05-01T09:30:00Z`); changes are
+    /// written without a date when there is none.
+    pub date: Option<Arc<str>>,
+}
+
+impl Reviewer {
+    pub fn new(author: &str, date: Option<&str>) -> Self {
+        Self {
+            author: Arc::from(author),
+            date: date.map(Arc::from),
+        }
+    }
 }
 
 impl ParaChanges {
@@ -142,6 +185,10 @@ pub struct Comment {
     pub date: Option<String>,
     /// The text of the comment, a string for each paragraph.
     pub paragraphs: Vec<String>,
+    /// The comment in the file has something besides plain text (a picture,
+    /// a table, a field, a link): rewriting its text would lose that, so it
+    /// is not edited here.
+    pub rich: bool,
 }
 
 impl Comment {

@@ -35,6 +35,7 @@ fn deleted(text: &str, author: &str) -> Run {
         change: change(2, author),
         runs: vec![Run::text(text, look())],
         base: look(),
+        inside: None,
     })));
     run
 }
@@ -230,6 +231,7 @@ fn commented_text_has_a_light_background_and_a_mark_in_the_right_margin() {
         initials: "D".into(),
         date: None,
         paragraphs: vec!["hi".into()],
+        rich: false,
     })];
     let on = lay(&document, true);
     let color = on.author_color("Dee");

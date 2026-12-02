@@ -181,9 +181,14 @@ pub(super) fn plan(
         let named = |element: &str, slot: MarginalSlot| {
             bytes.is_some_and(|b| {
                 children(b).iter().any(|c| {
+                    // Any type but `first` and `even` is the default
+                    // one, as the reader takes it.
                     c.name == element
-                        && attribute(&b[c.start..c.end], &format!("{w}type")).as_deref()
-                            == Some(slot_name(slot))
+                        && match attribute(&b[c.start..c.end], &format!("{w}type")).as_deref() {
+                            Some("first") => slot == MarginalSlot::First,
+                            Some("even") => slot == MarginalSlot::Even,
+                            _ => slot == MarginalSlot::Default,
+                        }
                 })
             })
         };

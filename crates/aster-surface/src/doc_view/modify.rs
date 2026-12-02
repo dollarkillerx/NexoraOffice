@@ -271,8 +271,12 @@ impl DocView {
         })
     }
 
-    /// A line, page or column break.
+    /// A line, page or column break. A page or column break has no meaning
+    /// in a header, a footer, a note or a text box: false there.
     pub fn insert_break(&mut self, kind: Break) -> bool {
+        if kind != Break::Line && !self.active_story().is_body() {
+            return false;
+        }
         // While an input method is composing, keys, typed text and commands
         // wait for it to end, as in the Markdown editor; only a commit
         // enters composed text.

@@ -269,6 +269,21 @@ fn may_differ(name: &str, main: &str) -> bool {
                 .any(|stem| lower.contains(stem)))
 }
 
+/// `after` is `before` with a `footnotePr` element put into the settings.
+fn footnote_pr_only(before: &[u8], after: &[u8]) -> bool {
+    let (Ok(a), Ok(b)) = (std::str::from_utf8(before), std::str::from_utf8(after)) else {
+        return false;
+    };
+    let Some(open) = b.find("<w:footnotePr") else {
+        return false;
+    };
+    let Some(close) = b[open..].find("</w:footnotePr>").map(|i| open + i) else {
+        return false;
+    };
+    let joined = format!("{}{}", &b[..open], &b[close + "</w:footnotePr>".len()..]);
+    joined == a || joined.replacen("></w:settings>", "/>", 1) == a
+}
+
 /// Make a header and a footnote, type into them, save, and check the file.
 fn creations(source: Vec<u8>, output: &str) {
     let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");
@@ -338,7 +353,15 @@ fn creations(source: Vec<u8>, output: &str) {
     names.sort();
     names.dedup();
     for name in names {
-        if before.read(&name).ok() != after.read(&name).ok() && !may_differ(&name, &main) {
+        let (a, b) = (before.read(&name).ok(), after.read(&name).ok());
+        if a == b || may_differ(&name, &main) {
+            continue;
+        }
+        // The settings of a file that had no footnotes part get a
+        // `footnotePr` element and nothing else.
+        let only_footnote_pr = name.to_ascii_lowercase().ends_with("/settings.xml")
+            && matches!((&a, &b), (Some(a), Some(b)) if footnote_pr_only(a, b));
+        if !only_footnote_pr {
             fail(&format!("{name} changed"));
         }
     }

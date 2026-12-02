@@ -58,12 +58,7 @@ fn halve(widths: &[Twips], n: usize) -> Option<(Vec<Twips>, Vec<usize>)> {
     // Each entry: width and the old column it came from.
     let mut cols: Vec<(Twips, usize)> = widths.iter().copied().zip(0..).collect();
     while cols.len() < n {
-        let (at, &(width, from)) = cols
-            .iter()
-            .enumerate()
-            .rev()
-            .max_by_key(|(_, (w, _))| *w)
-            .map(|(i, c)| (i, c))?;
+        let (at, &(width, from)) = cols.iter().enumerate().rev().max_by_key(|(_, (w, _))| *w)?;
         let second = width / 2;
         if second < MIN_SPLIT_PIECE {
             return None;
@@ -192,6 +187,7 @@ pub(super) fn cut(
 
     // The rows of the cell: each gets its pieces.
     let mut first = None;
+    #[allow(clippy::needless_range_loop)] // `r` is also the row's number in the plan
     for r in top..=bottom {
         let Some((i, _)) = cell_starting(&table.rows[r], cp.column) else {
             continue;

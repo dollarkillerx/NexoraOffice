@@ -150,8 +150,14 @@ fn spans(row: &Row) -> Vec<(usize, usize, usize)> {
 /// Left, top, right, bottom.
 fn inside_cells(table: &Table, b: &Block4) -> Vec<(usize, usize, [bool; 4])> {
     let mut out = Vec::new();
-    for r in b.rows.0..=b.rows.1.min(table.rows.len().saturating_sub(1)) {
-        for (i, start, end) in spans(&table.rows[r]) {
+    for (r, row) in table
+        .rows
+        .iter()
+        .enumerate()
+        .take(b.rows.1 + 1)
+        .skip(b.rows.0)
+    {
+        for (i, start, end) in spans(row) {
             if end <= b.columns.0 || start >= b.columns.1 {
                 continue;
             }
@@ -267,8 +273,14 @@ pub fn set_cell_borders(
         BorderPreset::All | BorderPreset::None | BorderPreset::Outside
     ) {
         let total = table.columns.len();
-        for r in b.rows.0..=b.rows.1.min(table.rows.len().saturating_sub(1)) {
-            for (i, start, end) in spans(&table.rows[r]) {
+        for (r, row) in table
+            .rows
+            .iter()
+            .enumerate()
+            .take(b.rows.1 + 1)
+            .skip(b.rows.0)
+        {
+            for (i, start, end) in spans(row) {
                 if b.columns.0 > 0 && end == b.columns.0 {
                     plan.push((r, i, 2));
                 }

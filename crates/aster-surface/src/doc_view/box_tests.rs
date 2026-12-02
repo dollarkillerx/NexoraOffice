@@ -438,3 +438,30 @@ fn nothing_happens_while_an_input_method_composes() {
     assert!(!click_at(&mut view, other, 1));
     assert_eq!(view.in_text_box(), Some(story));
 }
+
+#[test]
+fn page_setup_breaks_and_endnotes_do_nothing_in_a_box_but_spacing_works() {
+    let mut view = view_of(sample());
+    let story = id(0);
+    let point = at(&view, &in_box(story, 0, 2));
+    click_at(&mut view, point, 1);
+    assert_eq!(view.in_text_box(), Some(story));
+    assert!(view.page_setup().is_none());
+    assert!(view.current_section().is_none());
+    assert!(!view.can_set_page_setup());
+    assert!(!view.can_insert_section_break());
+    assert!(!view.has_section_break());
+    assert!(!view.can_insert_endnote());
+    assert!(!view.insert_endnote());
+    assert!(!view.insert_section_break(SectionBreak::NextPage));
+    // A page break before has no meaning in a box; space does.
+    assert!(!view.set_page_break_before(true));
+    assert!(view.set_space_after(6.0));
+    assert_eq!(view.paragraph_spacing().after, Some(6.0));
+    assert!(view.undo());
+    assert_eq!(view.paragraph_spacing().after, Some(0.0));
+    // A column break has no meaning in a box: the text stays as it was.
+    assert!(!view.insert_break(Break::Column));
+    assert!(!view.can_style_cells());
+    assert_eq!(box_texts(&view, story), ["alpha", "beta"]);
+}

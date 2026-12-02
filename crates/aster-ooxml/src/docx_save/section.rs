@@ -221,9 +221,11 @@ pub(super) fn from_model(w: &str, section: &Section, refs: &str) -> String {
         "<{w}pgMar {w}top=\"{}\" {w}right=\"{}\" {w}bottom=\"{}\" {w}left=\"{}\" {w}header=\"{}\" {w}footer=\"{}\" {w}gutter=\"{}\"/>",
         m.top, m.right, m.bottom, m.left, m.header, m.footer, m.gutter
     ));
-    let fmt = (section.page_number_format != NumberFormat::Decimal)
-        .then(|| format!(" {w}fmt=\"{}\"", format_name(&section.page_number_format)))
-        .unwrap_or_default();
+    let fmt = if section.page_number_format != NumberFormat::Decimal {
+        format!(" {w}fmt=\"{}\"", format_name(&section.page_number_format))
+    } else {
+        String::new()
+    };
     let start = section
         .page_number_start
         .map(|n| format!(" {w}start=\"{n}\""))

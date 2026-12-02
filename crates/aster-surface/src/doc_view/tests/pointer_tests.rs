@@ -239,8 +239,14 @@ fn cells_are_split_and_unmerged_one_step_each() {
     view.set_selection(cell_pos(0, 0, 0, 0), cell_pos(0, 1, 1, 0));
     assert!(view.command(DocCommand::MergeCells));
     assert!(view.can_unmerge_cell());
-    assert!(!view.can_split_cell(2, 1), "a merged cell is not split");
+    // A merged cell can be cut directly too, and the question is truthful.
+    assert!(view.can_split_cell(2, 1));
+    assert!(!view.can_split_cell(0, 2));
     let merged = view.document().clone();
+    assert!(view.split_cell(2, 1));
+    assert!(table_at(&view, 0).rows.iter().all(|r| !r.cells.is_empty()));
+    assert!(view.undo());
+    assert!(same_content(view.document(), &merged));
     assert!(view.command(DocCommand::UnmergeCell));
     assert_eq!(table_at(&view, 0).rows[0].cells.len(), 2);
     assert_eq!(table_at(&view, 0).rows[1].cells.len(), 2);

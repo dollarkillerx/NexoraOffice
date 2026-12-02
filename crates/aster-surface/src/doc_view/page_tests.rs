@@ -390,3 +390,41 @@ fn spacing_and_the_page_break_are_set_and_asked() {
     assert_eq!(view.paragraph_spacing().before, Some(1584.0));
     assert!(view.undo());
 }
+
+#[test]
+fn a_column_break_sends_the_text_after_it_to_the_next_column() {
+    let mut view = view_of(lines(4));
+    let mut setup = view.page_setup().unwrap();
+    setup.columns.count = 2;
+    setup.columns.space = 200;
+    assert_eq!(view.set_page_setup(PageScope::Document, setup), Ok(true));
+    let before = view.layout().caret(&body(2, 0)).unwrap();
+    let first = view.layout().caret(&body(0, 0)).unwrap();
+    assert!(
+        before.x < first.x + 1.0,
+        "the third line is in the left column"
+    );
+    view.set_selection(body(1, 11), body(1, 11));
+    assert!(view.insert_break(Break::Column));
+    // The text after the break is in the right column, level with the top.
+    let after = view.layout().caret(&body(1, 12)).unwrap();
+    assert!(after.x > first.x + 50.0, "{} {}", after.x, first.x);
+    assert!((after.top - first.top).abs() < 1.0);
+    assert!(view.undo());
+    let again = view.layout().caret(&body(2, 0)).unwrap();
+    assert!(again.x < first.x + 1.0);
+}
+
+#[test]
+fn backspace_at_the_start_of_the_paragraph_after_a_break_takes_the_break_out() {
+    let mut view = view_of(lines(6));
+    view.set_selection(body(2, 4), body(2, 4));
+    assert!(view.insert_section_break(SectionStart::NextPage));
+    assert_eq!(view.section_count(), 2);
+    // The caret is at the start of the text after the break.
+    assert!(view.backspace(Unit::Cluster));
+    assert_eq!(view.section_count(), 1);
+    assert!(view.undo());
+    assert_eq!(view.section_count(), 2);
+    assert_eq!(caret(&view), body(3, 0));
+}

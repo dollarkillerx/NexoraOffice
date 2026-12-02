@@ -11,20 +11,26 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aster_platform::dialogs::{self, FileType};
+use aster_shell::page_form::{self, PageForm};
 use aster_shell::recovery::{Candidate, RecordInfo};
+use aster_shell::review::Reviewer;
 use aster_shell::tabs::TabId;
 use aster_shell::writer_tab::{
-    DocPdf, DocSave, DocTab, PictureProblem, Place, ShownComment, TableEdit, Written,
-    find_position, read_picture,
+    BORDER_WIDTH, DocPdf, DocSave, DocTab, PictureProblem, Place, SHADES, ShownComment, TableEdit,
+    Written, find_position, read_picture,
 };
 use aster_storage::Contents;
-use aster_surface::doc_view::{Align, Break, Corner, DocCommand, Handle, Move, PictureLayout};
+use aster_surface::doc_view::{
+    Align, BorderPreset, BorderScope, Break, Corner, DocCommand, Handle, Move, PageScope,
+    PageSetup, PictureLayout, SectionBreak,
+};
+use aster_writer::CellAlign;
 use slint::{ComponentHandle, SharedString, TimerMode};
 
 use super::{
-    AfterSave, AppWindow, CommentItem, Content, OutlineItem, Shell, deliver, files, host, i18n,
-    model, present, refresh_chrome, refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar,
-    show_dialog,
+    AfterSave, AppWindow, CommentItem, Content, OutlineItem, Prompt, Shell, deliver, files, host,
+    i18n, model, present, refresh_chrome, refresh_sidebar, refresh_status, refresh_tabs,
+    refresh_toolbar, show_dialog, show_prompt,
 };
 
 /// How deep outline rows are indented at most, as levels.
@@ -64,6 +70,11 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     ui.set_mark_filter(ui.get_sheet_filtered());
     ui.set_mark_markup(ui.get_doc_markup());
     ui.set_mark_comments(ui.get_comments_open());
+    ui.set_mark_tracking(ui.get_doc_tracking());
+    let valign = ui.get_doc_valign();
+    ui.set_mark_valign_0(valign == 0);
+    ui.set_mark_valign_1(valign == 1);
+    ui.set_mark_valign_2(valign == 2);
     let wrap = ui.get_doc_wrap();
     ui.set_mark_wrap_0(wrap == 0);
     ui.set_mark_wrap_1(wrap == 1);
@@ -117,6 +128,14 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         ui.set_doc_markup(true);
         ui.set_doc_has_changes(false);
         ui.set_doc_has_comments(false);
+        ui.set_doc_tracking(false);
+        ui.set_doc_can_comment(false);
+        ui.set_doc_can_page(false);
+        ui.set_doc_can_section(false);
+        ui.set_doc_has_break(false);
+        ui.set_doc_can_endnote(false);
+        ui.set_doc_can_cells(false);
+        ui.set_doc_valign(-1);
         sync_menu_marks(ui, false);
         return;
     };
@@ -128,6 +147,7 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         Place::Body => 0,
         Place::Header | Place::Footer => 1,
         Place::Footnote | Place::Endnote => 2,
+        Place::TextBox => 3,
     });
     ui.set_doc_can_merge(view.can_merge_cells());
     ui.set_doc_can_split(view.can_split_cell(2, 1) || view.can_split_cell(1, 2));
@@ -146,9 +166,31 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
     ui.set_doc_markup(view.show_markup());
     ui.set_doc_has_changes(view.has_tracked_changes());
     ui.set_doc_has_comments(!view.comments().is_empty());
+    let tracking = view.is_tracking();
+    ui.set_doc_tracking(tracking);
+    ui.set_doc_can_comment(!composing && view.can_add_comment());
+    ui.set_doc_can_page(view.can_set_page_setup());
+    ui.set_doc_can_section(view.can_insert_section_break());
+    ui.set_doc_has_break(view.has_section_break());
+    ui.set_doc_can_endnote(view.can_insert_endnote());
+    let cells = view.can_style_cells();
+    ui.set_doc_can_cells(cells);
+    let valign = if cells {
+        view.cell_look()
+            .and_then(|look| look.align)
+            .map_or(-1, |align| match align {
+                CellAlign::Top => 0,
+                CellAlign::Center => 1,
+                CellAlign::Bottom => 2,
+            })
+    } else {
+        -1
+    };
+    ui.set_doc_valign(valign);
     sync_menu_marks(ui, false);
-    let moved = tab.shown_place != place;
+    let moved = tab.shown_place != place || tab.shown_tracking != tracking;
     tab.shown_place = place;
+    tab.shown_tracking = tracking;
     if moved {
         refresh_status(ui, shell);
     }
@@ -175,6 +217,8 @@ fn refresh_comments(ui: &AppWindow, shell: &mut Shell) {
             date: c.date.as_deref().map(short_date).unwrap_or_default(),
             text: c.text,
             color: c.color,
+            can_edit: c.can_edit,
+            can_delete: c.can_delete,
         })
         .collect();
     use slint::Model;
@@ -218,6 +262,8 @@ fn refresh_comments(ui: &AppWindow, shell: &mut Shell) {
                 row.color[2],
             ),
             current: row.current,
+            can_edit: row.can_edit,
+            can_delete: row.can_delete,
         })
         .collect();
     tab.comments_shown = rows;
@@ -295,6 +341,11 @@ pub(crate) fn key(
         if tab.find.open {
             tab.close_find();
             super::after_find(ui, shell, None);
+            return true;
+        }
+        // Out of a text box, to just after where it is anchored.
+        if tab.view.in_text_box().is_some() && tab.view.leave_text_box() {
+            after_move(ui, shell);
             return true;
         }
         // Out of a header or footer, back to the body; a selection there is
@@ -670,17 +721,22 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
         .and_then(|e| e.to_str())
         .map_or_else(|| "DOCX".to_owned(), str::to_ascii_uppercase);
     ui.set_status_format(format.into());
-    // Where the caret is, when it is not in the body.
-    ui.set_status_note(
-        match tab.place() {
-            Place::Body => "",
-            Place::Header => strings.story_header,
-            Place::Footer => strings.story_footer,
-            Place::Footnote => strings.story_footnote,
-            Place::Endnote => strings.story_endnote,
-        }
-        .into(),
-    );
+    // Where the caret is, when it is not in the body, and that changes are
+    // being tracked.
+    let place = match tab.place() {
+        Place::Body => "",
+        Place::Header => strings.story_header,
+        Place::Footer => strings.story_footer,
+        Place::Footnote => strings.story_footnote,
+        Place::Endnote => strings.story_endnote,
+        Place::TextBox => strings.story_textbox,
+    };
+    let tracking = tab.view.is_tracking().then_some(strings.status_tracking);
+    let note: Vec<&str> = [Some(place).filter(|p| !p.is_empty()), tracking]
+        .into_iter()
+        .flatten()
+        .collect();
+    ui.set_status_note(note.join(" · ").into());
     ui.set_status_notice(if tab.link_refused {
         strings.notice_link_refused.into()
     } else if let Some(address) = &tab.hover_link {
@@ -918,17 +974,25 @@ pub(crate) fn find(ui: &AppWindow, shell: &mut Shell, action: FindAction) -> boo
 // --- Tables, links, pictures and the Format menu ---
 
 /// The Format menu's codes (see `format` in `ui/app.slint`) for a Word
-/// document: 8 link, 9 picture, 10 table, 14 footnote, 30 to 35 and 39 the
-/// table's rows, columns and the table itself, 40 and 41 the header and
-/// footer, 42 back to the body, 43 a page number, 44 to 46 merging, splitting
-/// and unmerging cells, 50 to 55 the picture's wrap (in the order of
-/// [`WRAPS`]).
+/// document: 8 link, 9 picture, 10 table, 14 footnote, 15 endnote, 16 a
+/// column break, 30 to 35 and 39 the table's rows, columns and the table
+/// itself, 40 and 41 the header and footer, 42 back to the body, 43 a page
+/// number, 44 to 46 merging, splitting and unmerging cells, 50 to 55 the
+/// picture's wrap (in the order of [`WRAPS`]), 60 to 63 a section break (in
+/// the order of [`SECTIONS`]), 64 taking the section break out, 65 the
+/// paragraph spacing dialog, 70 to 76 the cells' shading (none, then
+/// [`SHADES`]), 80 to 83 their borders (all, none, outside, inside), 90 to
+/// 92 their vertical alignment (top, centre, bottom).
 pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
     let edit = match code {
         8 => return open_link_dialog(ui, shell),
         9 => return insert_picture(ui, shell),
         10 => return open_table_dialog(ui, shell),
-        14 | 40..=43 | 50..=55 => return story_or_picture(ui, shell, code),
+        14..=16 | 40..=43 | 50..=55 | 60..=64 => {
+            return story_or_picture(ui, shell, code);
+        }
+        65 => return open_spacing_dialog(ui, shell),
+        70..=76 | 80..=83 | 90..=92 => return cell_look(ui, shell, code),
         45 => return open_split_dialog(ui, shell),
         44 => TableEdit::MergeCells,
         46 => TableEdit::UnmergeCell,
@@ -946,7 +1010,16 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
     }
 }
 
-/// The menu's commands for headers, footers, notes and pictures. The view
+/// Where a section break starts the next section, in the order of the
+/// Format menu's items (codes 60 to 63).
+const SECTIONS: [SectionBreak; 4] = [
+    SectionBreak::NextPage,
+    SectionBreak::Continuous,
+    SectionBreak::EvenPage,
+    SectionBreak::OddPage,
+];
+
+/// The menu's commands for headers, footers, notes, pictures and breaks. The view
 /// refuses what does not apply where the caret is (and while an input
 /// method composes), and nothing then changes.
 fn story_or_picture(ui: &AppWindow, shell: &mut Shell, code: i32) {
@@ -957,6 +1030,15 @@ fn story_or_picture(ui: &AppWindow, shell: &mut Shell, code: i32) {
     let view = &mut tab.view;
     let (done, edits) = match code {
         14 => (view.insert_footnote(), true),
+        15 => (view.insert_endnote(), true),
+        // A column break is for the body, not for a note, a header or a box.
+        16 if place != Place::Body => (false, false),
+        16 => (view.insert_break(Break::Column), true),
+        60..=63 => (
+            view.insert_section_break(SECTIONS[(code - 60) as usize]),
+            true,
+        ),
+        64 => (view.remove_section_break(), true),
         40 => (view.enter_header(), false),
         41 => (view.enter_footer(), false),
         42 => (view.leave_marginal(), false),
@@ -1008,7 +1090,7 @@ pub(crate) fn accept_split(ui: &AppWindow, shell: &mut Shell) {
     let Some(id) = shell.doc_split_for else {
         return;
     };
-    let Some(Content::Doc(tab)) = shell.contents.get_mut(&id) else {
+    let Some(tab) = shell.doc(id) else {
         return;
     };
     if !tab.view.can_split_cell(columns, rows) {
@@ -1028,8 +1110,14 @@ pub(crate) fn accept_split(ui: &AppWindow, shell: &mut Shell) {
 /// The Review menu (see `review` in `ui/app.slint`): 0 shows or hides the
 /// markup, 1 and 2 step through the changes, 3 and 4 accept or reject the
 /// changes at the selection, 5 and 6 all of them, 7 opens or closes the
-/// comments panel.
+/// comments panel, 8 switches the tracking of changes, 9 asks for a new
+/// comment, 10 for the reviewer's name.
 pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
+    match code {
+        9 => return new_comment(ui, shell),
+        10 => return open_reviewer_dialog(ui, shell),
+        _ => {}
+    }
     if code == 7 {
         ui.set_comments_open(!ui.get_comments_open());
         // The list is made when the panel opens.
@@ -1055,6 +1143,10 @@ pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
         4 => (view.reject_changes(), true),
         5 => (view.accept_all_changes(), true),
         6 => (view.reject_all_changes(), true),
+        8 => {
+            let on = !view.is_tracking();
+            (view.set_tracking(on), true)
+        }
         _ => return,
     };
     if done {
@@ -1084,6 +1176,474 @@ pub(crate) fn comment_clicked(ui: &AppWindow, shell: &mut Shell, index: i32) {
     tab.view.go_to_comment(id);
     after_move(ui, shell);
     ui.invoke_focus_document();
+}
+
+/// Ask for the text of a new comment on the selection (or the word at the
+/// caret).
+pub(crate) fn new_comment(ui: &AppWindow, shell: &mut Shell) {
+    let strings = shell.language.strings();
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    if tab.view.is_composing() || !tab.view.can_add_comment() {
+        return;
+    }
+    show_prompt(
+        ui,
+        shell,
+        Prompt::DocComment(id, None),
+        strings.doc_comment_new.to_owned(),
+        strings.doc_comment_label.to_owned(),
+        String::new(),
+    );
+}
+
+/// The comments panel's edit link of the row `index`: ask for its text
+/// again.
+pub(crate) fn comment_edit(ui: &AppWindow, shell: &mut Shell, index: i32) {
+    let strings = shell.language.strings();
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    let Some(comment) = usize::try_from(index)
+        .ok()
+        .and_then(|i| tab.comments_shown.get(i))
+        .map(|row| row.id)
+    else {
+        return;
+    };
+    if !tab.view.can_edit_comment(comment) {
+        return;
+    }
+    let Some(text) = tab
+        .view
+        .comments()
+        .into_iter()
+        .find(|c| c.id == comment)
+        .map(|c| c.text)
+    else {
+        return;
+    };
+    show_prompt(
+        ui,
+        shell,
+        Prompt::DocComment(id, Some(comment)),
+        strings.doc_comment_edit.to_owned(),
+        strings.doc_comment_label.to_owned(),
+        text,
+    );
+}
+
+/// OK in the comment question: a new comment on the selection (the panel
+/// opens and marks it), or the text of the one `comment` names changed. An
+/// empty text does nothing.
+pub(crate) fn accept_comment(
+    ui: &AppWindow,
+    shell: &mut Shell,
+    id: TabId,
+    comment: Option<i64>,
+    typed: &str,
+) {
+    let text = typed.trim_end();
+    if text.trim().is_empty() {
+        return;
+    }
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    let done = match comment {
+        None => match tab.view.add_comment(text) {
+            Some(made) => {
+                tab.comment_current = Some(made);
+                // The list is made anew, with the new comment shown.
+                tab.comments_shown.clear();
+                ui.set_comments_open(true);
+                sync_menu_marks(ui, true);
+                true
+            }
+            None => false,
+        },
+        Some(comment) => tab.view.edit_comment(comment, text),
+    };
+    if done {
+        after_edit(ui, shell);
+    }
+    ui.invoke_focus_document();
+}
+
+/// The comments panel's delete link of the row `index`: one step of undo.
+pub(crate) fn comment_delete(ui: &AppWindow, shell: &mut Shell, index: i32) {
+    let Some(tab) = shell.active_doc() else {
+        return;
+    };
+    let Some(comment) = usize::try_from(index)
+        .ok()
+        .and_then(|i| tab.comments_shown.get(i))
+        .map(|row| row.id)
+    else {
+        return;
+    };
+    if tab.view.delete_comment(comment) {
+        if tab.comment_current == Some(comment) {
+            tab.comment_current = None;
+        }
+        after_edit(ui, shell);
+    }
+    ui.invoke_focus_document();
+}
+
+/// Open the reviewer dialog on the name and initials as they are.
+pub(crate) fn open_reviewer_dialog(ui: &AppWindow, shell: &mut Shell) {
+    if shell.active_doc().is_none_or(|tab| tab.view.is_composing()) {
+        return;
+    }
+    ui.set_reviewer_name(shell.reviewer.name.as_str().into());
+    ui.set_reviewer_initials(shell.reviewer.initials.as_str().into());
+    ui.set_reviewer_open(true);
+}
+
+/// OK in the reviewer dialog: the setting is kept for every Word document
+/// and for the next start. Initials left empty are made from the name.
+pub(crate) fn accept_reviewer(ui: &AppWindow, shell: &mut Shell) {
+    let name = Reviewer::clean(ui.get_reviewer_name().as_str());
+    let mut initials = Reviewer::clean(ui.get_reviewer_initials().as_str());
+    if initials.is_empty() {
+        initials = Reviewer::default_initials(&name);
+    }
+    ui.set_reviewer_open(false);
+    shell.set_reviewer(Reviewer { name, initials });
+    ui.invoke_focus_document();
+}
+
+// --- Cell looks and paragraph spacing ---
+
+/// The cells' shading, borders and vertical alignment (Format codes 70 to
+/// 76, 80 to 83 and 90 to 92). Borders are for the selected cells (or the
+/// cell with the caret), half a point wide, in the text colour.
+fn cell_look(ui: &AppWindow, shell: &mut Shell, code: i32) {
+    let Some(tab) = shell.active_doc() else {
+        return;
+    };
+    let view = &mut tab.view;
+    let done = match code {
+        70 => view.set_cell_shading(None),
+        71..=76 => view.set_cell_shading(Some(SHADES[(code - 71) as usize])),
+        80..=83 => {
+            let preset = [
+                BorderPreset::All,
+                BorderPreset::None,
+                BorderPreset::Outside,
+                BorderPreset::Inside,
+            ][(code - 80) as usize];
+            view.set_cell_borders(BorderScope::Cells, preset, BORDER_WIDTH, None)
+        }
+        _ => view.set_cell_align(
+            [CellAlign::Top, CellAlign::Center, CellAlign::Bottom][(code - 90) as usize],
+        ),
+    };
+    if done {
+        after_edit(ui, shell);
+    }
+    ui.invoke_focus_document();
+}
+
+/// What the paragraph spacing dialog was opened with.
+pub(crate) struct SpacingDialogState {
+    tab: TabId,
+    before: String,
+    after: String,
+    /// 0 off, 1 on, 2 the paragraphs differ.
+    page_break: i32,
+    /// The selection is in the body (a page break means nothing elsewhere).
+    body: bool,
+}
+
+/// Open the paragraph spacing dialog on the selected paragraphs: a value the
+/// paragraphs do not share starts empty (the box for the page break, as a
+/// dash), and only what the user sets is applied.
+pub(crate) fn open_spacing_dialog(ui: &AppWindow, shell: &mut Shell) {
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    if tab.view.is_composing() {
+        return;
+    }
+    let spacing = tab.view.paragraph_spacing();
+    let text = |points: Option<f32>| points.map(page_form::points_text).unwrap_or_default();
+    let state = SpacingDialogState {
+        tab: id,
+        before: text(spacing.before),
+        after: text(spacing.after),
+        page_break: match spacing.page_break_before {
+            Some(true) => 1,
+            Some(false) => 0,
+            None => 2,
+        },
+        body: tab.view.active_story().is_body(),
+    };
+    ui.set_spacing_before(state.before.as_str().into());
+    ui.set_spacing_after(state.after.as_str().into());
+    ui.set_spacing_break(state.page_break);
+    ui.set_spacing_break_allowed(state.body);
+    ui.set_spacing_problem(SharedString::new());
+    shell.doc_spacing = Some(state);
+    ui.set_spacing_open(true);
+}
+
+/// OK in the paragraph spacing dialog. A field that was changed must be a
+/// number from 0 to the most the model takes (otherwise the dialog stays
+/// open and says which); a field left as it was, or emptied, changes
+/// nothing. The changes together are one step of undo.
+pub(crate) fn accept_spacing(ui: &AppWindow, shell: &mut Shell) {
+    let strings = shell.language.strings();
+    let Some(state) = shell.doc_spacing.as_ref() else {
+        return;
+    };
+    let (id, body, was_break) = (state.tab, state.body, state.page_break);
+    let max = (aster_writer::edit::MAX_SPACING / 20) as f32;
+    let mut values = [None, None];
+    for (slot, (field, now, was)) in [
+        (
+            strings.spacing_before,
+            ui.get_spacing_before(),
+            &state.before,
+        ),
+        (strings.spacing_after, ui.get_spacing_after(), &state.after),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now = now.trim();
+        if now.is_empty() || now == was.as_str() {
+            continue;
+        }
+        match page_form::parse_points(now).filter(|p| (0.0..=max).contains(p)) {
+            Some(points) => values[slot] = Some(points),
+            None => {
+                let text = i18n::fill(
+                    &i18n::fill(strings.spacing_error, "field", field),
+                    "max",
+                    &page_form::points_text(max),
+                );
+                ui.set_spacing_problem(text.into());
+                return;
+            }
+        }
+    }
+    let page_break = match ui.get_spacing_break() {
+        now if body && now != was_break && now != 2 => Some(now == 1),
+        _ => None,
+    };
+    ui.set_spacing_open(false);
+    shell.doc_spacing = None;
+    let [before, after] = values.map(|v| v.map(|p| (p * 20.0).round() as aster_writer::Twips));
+    let changed = shell
+        .doc(id)
+        .and_then(|tab| {
+            tab.edit_document(|doc, selection| {
+                let (from, to) = selection.ordered();
+                if let Some(space) = before {
+                    aster_writer::edit::set_space_before(doc, &from, &to, space);
+                }
+                if let Some(space) = after {
+                    aster_writer::edit::set_space_after(doc, &from, &to, space);
+                }
+                if let Some(on) = page_break {
+                    aster_writer::edit::set_page_break_before(doc, &from, &to, on);
+                }
+                Some(selection.clone())
+            })
+            .ok()
+        })
+        .unwrap_or(false);
+    if changed {
+        after_edit(ui, shell);
+    }
+    ui.invoke_focus_document();
+}
+
+// --- Page setup ---
+
+/// What the page setup dialog was opened with.
+pub(crate) struct PageDialogState {
+    tab: TabId,
+    /// The setup of the caret's section, as the dialog first showed it:
+    /// what a field the user did not touch keeps, and the distances of the
+    /// header, the footer and the gutter, which the dialog does not show.
+    base: PageSetup,
+    /// The caret's section.
+    section: usize,
+    /// For the whole document, not the caret's section.
+    whole: bool,
+}
+
+/// The dialog's fields as the form of texts.
+fn page_form_of(ui: &AppWindow) -> PageForm {
+    PageForm {
+        width: ui.get_page_width().to_string(),
+        height: ui.get_page_height().to_string(),
+        top: ui.get_page_top().to_string(),
+        bottom: ui.get_page_bottom().to_string(),
+        left: ui.get_page_left().to_string(),
+        right: ui.get_page_right().to_string(),
+        columns: ui.get_page_columns().to_string(),
+        space: ui.get_page_space().to_string(),
+        separator: ui.get_page_separator() == 1,
+    }
+}
+
+fn set_page_form(ui: &AppWindow, form: &PageForm) {
+    ui.set_page_width(form.width.as_str().into());
+    ui.set_page_height(form.height.as_str().into());
+    ui.set_page_top(form.top.as_str().into());
+    ui.set_page_bottom(form.bottom.as_str().into());
+    ui.set_page_left(form.left.as_str().into());
+    ui.set_page_right(form.right.as_str().into());
+    ui.set_page_columns(form.columns.as_str().into());
+    ui.set_page_space(form.space.as_str().into());
+    ui.set_page_separator(i32::from(form.separator));
+}
+
+/// Open the page setup dialog on the setup of the section with the caret.
+pub(crate) fn open_page_dialog(ui: &AppWindow, shell: &mut Shell) {
+    let strings = shell.language.strings();
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    if !tab.view.can_set_page_setup() {
+        return;
+    }
+    let (Some(section), Some(base)) = (tab.view.current_section(), tab.view.page_setup()) else {
+        return;
+    };
+    let sections = tab.view.section_count();
+    let form = PageForm::of(&base);
+    ui.set_page_sections(sections > 1);
+    ui.set_page_scope(0);
+    let mut papers: Vec<SharedString> = page_form::PAPERS
+        .iter()
+        .map(|(name, ..)| SharedString::from(*name))
+        .collect();
+    papers.push(strings.page_custom.into());
+    ui.set_page_papers(model(papers));
+    ui.set_page_paper(page_form::paper_of(base.width, base.height) as i32);
+    ui.set_page_landscape(page_form::is_landscape(&form));
+    set_page_form(ui, &form);
+    ui.set_page_problem(SharedString::new());
+    shell.doc_page = Some(PageDialogState {
+        tab: id,
+        base,
+        section,
+        whole: false,
+    });
+    ui.set_page_open(true);
+}
+
+/// "This section" or "Whole document" chosen.
+pub(crate) fn page_scope_chosen(ui: &AppWindow, shell: &mut Shell, index: i32) {
+    if let Some(state) = &mut shell.doc_page {
+        state.whole = index == 1;
+        ui.set_page_scope(i32::from(state.whole));
+    }
+}
+
+/// A paper chosen: its sides go in the fields the way the page is held
+/// now; "custom" leaves the fields to be typed.
+pub(crate) fn page_paper_chosen(ui: &AppWindow, shell: &mut Shell, index: i32) {
+    if shell.doc_page.is_none() {
+        return;
+    }
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    ui.set_page_paper(index.min(page_form::CUSTOM_PAPER) as i32);
+    if let Some(form) = page_form::with_paper(&page_form_of(ui), index, ui.get_page_landscape()) {
+        set_page_form(ui, &form);
+    }
+}
+
+/// Portrait or landscape chosen: the sides of the paper swap and the
+/// margins turn with the page.
+pub(crate) fn page_orientation_chosen(ui: &AppWindow, shell: &mut Shell, landscape: bool) {
+    let Some(state) = &shell.doc_page else {
+        return;
+    };
+    let form = page_form::turned(&page_form_of(ui), &state.base, landscape);
+    set_page_form(ui, &form);
+    ui.set_page_landscape(landscape);
+    page_size_edited(ui, shell);
+}
+
+/// A width or height was typed: the paper and the way up follow it.
+pub(crate) fn page_size_edited(ui: &AppWindow, shell: &mut Shell) {
+    if shell.doc_page.is_none() {
+        return;
+    }
+    let form = page_form_of(ui);
+    match (
+        page_form::parse_cm(&form.width),
+        page_form::parse_cm(&form.height),
+    ) {
+        (Some(w), Some(h)) => {
+            ui.set_page_paper(page_form::paper_of(w, h) as i32);
+            ui.set_page_landscape(w > h);
+        }
+        _ => ui.set_page_paper(page_form::CUSTOM_PAPER as i32),
+    }
+}
+
+/// OK in the page setup dialog. A field that is not a number, or a setup
+/// the model refuses, keeps the dialog open and says which field is wrong;
+/// otherwise the setup is made, one step of undo.
+pub(crate) fn accept_page(ui: &AppWindow, shell: &mut Shell) {
+    let strings = shell.language.strings();
+    let Some(state) = shell.doc_page.as_ref() else {
+        return;
+    };
+    let (id, section, whole) = (state.tab, state.section, state.whole);
+    let setup = match page_form_of(ui).to_setup(&state.base) {
+        Ok(setup) => setup,
+        Err(error) => {
+            ui.set_page_problem(page_form::message(strings, error).into());
+            return;
+        }
+    };
+    let scope = if whole {
+        PageScope::Document
+    } else {
+        PageScope::Section(section)
+    };
+    let Some(tab) = shell.doc(id) else {
+        ui.set_page_open(false);
+        shell.doc_page = None;
+        return;
+    };
+    match tab.view.set_page_setup(scope, setup) {
+        Err(error) => {
+            let error = page_form::FormError::Setup(error);
+            ui.set_page_problem(page_form::message(strings, error).into());
+        }
+        Ok(changed) => {
+            ui.set_page_open(false);
+            shell.doc_page = None;
+            if changed {
+                after_edit(ui, shell);
+            }
+            ui.invoke_focus_document();
+        }
+    }
 }
 
 /// Whether the caret of the Word document in front is in a table.
@@ -1123,7 +1683,7 @@ pub(crate) fn accept_link(ui: &AppWindow, shell: &mut Shell) -> bool {
     ui.set_link_open(false);
     let text = ui.get_link_label().to_string();
     let address = ui.get_link_address().to_string();
-    if let Some(Content::Doc(tab)) = shell.contents.get_mut(&id)
+    if let Some(tab) = shell.doc(id)
         && tab.edit_link(&text, &address)
     {
         after_edit(ui, shell);
@@ -1159,7 +1719,7 @@ pub(crate) fn accept_table(ui: &AppWindow, shell: &mut Shell) {
     };
     ui.set_table_open(false);
     if let Some(id) = shell.doc_table_for.take()
-        && let Some(Content::Doc(tab)) = shell.contents.get_mut(&id)
+        && let Some(tab) = shell.doc(id)
         && tab.insert_table(rows, columns)
     {
         after_edit(ui, shell);
@@ -1215,7 +1775,7 @@ pub(crate) fn place_picture(
     let strings = shell.language.strings();
     match read {
         Ok((bytes, size)) => {
-            if let Some(Content::Doc(tab)) = shell.contents.get_mut(&id)
+            if let Some(tab) = shell.doc(id)
                 && tab.insert_picture(bytes, size)
             {
                 after_edit(ui, shell);

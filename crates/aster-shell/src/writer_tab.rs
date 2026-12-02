@@ -21,6 +21,7 @@ use aster_writer::edit::Selection;
 use aster_writer::{Break, Document, MarginalKind, OBJECT, StoryId};
 
 use crate::i18n::{self, Strings};
+use crate::review::{self, Reviewer};
 use crate::stats::{TextStats, group_digits};
 use crate::theme;
 use crate::toolbar::{self, Command, DocLook};
@@ -70,6 +71,8 @@ pub struct DocTab {
     pub comments_shown: Vec<ShownComment>,
     /// The comment the last click was in, which the panel marks.
     pub comment_current: Option<i64>,
+    /// Whether the status bar was last told that changes are tracked.
+    pub shown_tracking: bool,
 }
 
 /// One row of the comments panel.
@@ -81,6 +84,9 @@ pub struct ShownComment {
     pub text: String,
     pub color: [u8; 4],
     pub current: bool,
+    /// The comment may be edited, and deleted, by the user (the view says).
+    pub can_edit: bool,
+    pub can_delete: bool,
 }
 
 /// What a save of a document writes.
@@ -139,7 +145,24 @@ pub enum Place {
     Footer,
     Footnote,
     Endnote,
+    /// A text box, whichever story it is anchored in.
+    TextBox,
 }
+
+/// The fills the Format menu's cell shading offers besides none, in the
+/// order of its items: light gray, gray, light orange, yellow, green, blue
+/// (tints of the toolbar's palette).
+pub const SHADES: [[u8; 4]; 6] = [
+    [0xF2, 0xF2, 0xF2, 0xFF],
+    [0xD9, 0xD9, 0xD9, 0xFF],
+    [0xFC, 0xE4, 0xD6, 0xFF],
+    [0xFF, 0xF2, 0xCC, 0xFF],
+    [0xE2, 0xEF, 0xDA, 0xFF],
+    [0xDD, 0xEB, 0xF7, 0xFF],
+];
+
+/// The width of the lines the Format menu's borders make, in points.
+pub const BORDER_WIDTH: f32 = 0.5;
 
 /// The most rows and columns the insert table dialog makes.
 pub const TABLE_MAX_ROWS: usize = 500;
@@ -341,7 +364,18 @@ impl DocTab {
             shown_place: Place::Body,
             comments_shown: Vec::new(),
             comment_current: None,
+            shown_tracking: false,
         }
+    }
+
+    /// Tell the view who edits now and what time it is, before an edit or a
+    /// comment is made: the reviewer is the application's setting, the date
+    /// is read from the clock in one place (`review::now`).
+    pub fn stamp(&mut self, reviewer: &Reviewer) {
+        if self.view.reviewer() != (reviewer.name.as_str(), reviewer.initials.as_str()) {
+            self.view.set_reviewer(&reviewer.name, &reviewer.initials);
+        }
+        self.view.set_review_date(Some(&review::now()));
     }
 
     /// A new document made from the blank template.
@@ -412,8 +446,7 @@ impl DocTab {
             },
             StoryId::Footnote(_) => Place::Footnote,
             StoryId::Endnote(_) => Place::Endnote,
-            // A text box has no place of its own in the status bar yet.
-            StoryId::TextBox(_) => Place::Body,
+            StoryId::TextBox(_) => Place::TextBox,
         }
     }
 

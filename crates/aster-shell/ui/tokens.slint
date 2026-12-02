@@ -315,6 +315,64 @@ export global Strings {
     in property <string> comments-title;
     in property <string> comments-empty;
     in property <string> clipboard-picture;
+    in property <string> review-track;
+    in property <string> review-new-comment;
+    in property <string> review-reviewer;
+    in property <string> reviewer-title;
+    in property <string> reviewer-name;
+    in property <string> reviewer-initials;
+    in property <string> reviewer-hint;
+    in property <string> comment-edit;
+    in property <string> comment-delete;
+    in property <string> menu-page-setup;
+    in property <string> page-title;
+    in property <string> page-this-section;
+    in property <string> page-whole-document;
+    in property <string> page-paper;
+    in property <string> page-custom;
+    in property <string> page-width;
+    in property <string> page-height;
+    in property <string> page-portrait;
+    in property <string> page-landscape;
+    in property <string> page-margin-top;
+    in property <string> page-margin-bottom;
+    in property <string> page-margin-left;
+    in property <string> page-margin-right;
+    in property <string> page-columns;
+    in property <string> page-column-space;
+    in property <string> page-separator;
+    in property <string> page-unit;
+    in property <string> format-endnote;
+    in property <string> menu-column-break;
+    in property <string> menu-section-break;
+    in property <string> section-next-page;
+    in property <string> section-continuous;
+    in property <string> section-even;
+    in property <string> section-odd;
+    in property <string> menu-section-remove;
+    in property <string> menu-paragraph-spacing;
+    in property <string> spacing-title;
+    in property <string> spacing-before;
+    in property <string> spacing-after;
+    in property <string> spacing-page-break;
+    in property <string> spacing-mixed-hint;
+    in property <string> cell-shading;
+    in property <string> shade-none;
+    in property <string> shade-light-gray;
+    in property <string> shade-gray;
+    in property <string> shade-orange;
+    in property <string> shade-yellow;
+    in property <string> shade-green;
+    in property <string> shade-blue;
+    in property <string> cell-borders;
+    in property <string> border-all;
+    in property <string> border-none;
+    in property <string> border-outside;
+    in property <string> border-inside;
+    in property <string> cell-valign;
+    in property <string> valign-top;
+    in property <string> valign-center;
+    in property <string> valign-bottom;
     in property <string> table-dialog-title;
     in property <string> table-rows;
     in property <string> table-columns;
@@ -480,6 +538,9 @@ export struct CommentItem {
     color: color,
     // The comment the caret or the last click is in.
     current: bool,
+    // What the user may do with it (the view says).
+    can-edit: bool,
+    can-delete: bool,
 }
 
 // A value in an autofilter's list, with whether it shows.

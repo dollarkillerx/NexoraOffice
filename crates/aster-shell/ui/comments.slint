@@ -2,12 +2,39 @@ import { ScrollView } from "std-widgets.slint";
 import { Tokens, Icons, Strings, CommentItem } from "tokens.slint";
 import { IconButton, VHairline } from "widgets.slint";
 
+// A small word that acts like a button, in the accent colour.
+component ActionLink inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: label.preferred-width;
+    height: label.preferred-height + 2px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    label := Text {
+        text: root.text;
+        font-size: Tokens.font-sm;
+        color: touch.has-hover ? Tokens.text : Tokens.accent;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 // One comment: a bar and the author's name in the author's colour, the date,
 // and the text as long as it is.
 component CommentRow inherits Rectangle {
     in property <CommentItem> item;
     in property <length> available;
     callback clicked;
+    callback edit;
+    callback delete;
     // The row was chosen from the list itself (see `touch`).
     callback reveal(length, length);
     height: column.preferred-height + 2 * Tokens.space-sm;
@@ -16,6 +43,13 @@ component CommentRow inherits Rectangle {
     // current one, unless the click on it in this list is what made it so.
     property <bool> current: root.item.current;
     property <bool> chosen-here;
+    init => {
+        // A row made as the current one (the panel opens, or a comment was
+        // just added): shown whole.
+        if root.current {
+            root.reveal(root.y, root.height);
+        }
+    }
     changed current => {
         if root.current && !root.chosen-here {
             root.reveal(root.y, root.height);
@@ -37,6 +71,14 @@ component CommentRow inherits Rectangle {
         height: parent.height - 2 * Tokens.space-sm;
         border-radius: 1.5px;
         background: root.item.color;
+    }
+
+    // Under the text and the links, which are above it.
+    touch := TouchArea {
+        clicked => {
+            root.chosen-here = true;
+            root.clicked();
+        }
     }
 
     column := VerticalLayout {
@@ -70,14 +112,25 @@ component CommentRow inherits Rectangle {
             color: Tokens.text;
             wrap: word-wrap;
         }
-    }
 
-    touch := TouchArea {
-        clicked => {
-            root.chosen-here = true;
-            root.clicked();
+        if root.item.can-edit || root.item.can-delete: HorizontalLayout {
+            spacing: Tokens.space-md;
+            alignment: end;
+            if root.item.can-edit: ActionLink {
+                text: Strings.comment-edit;
+                clicked => {
+                    root.edit();
+                }
+            }
+            if root.item.can-delete: ActionLink {
+                text: Strings.comment-delete;
+                clicked => {
+                    root.delete();
+                }
+            }
         }
     }
+
 }
 
 // The comments of the Word document in front, in the order of their text.
@@ -87,6 +140,9 @@ export component CommentsPanel inherits Rectangle {
     in property <length> panel-width: 300px;
     in property <[CommentItem]> items;
     callback clicked(int);
+    callback edit(int);
+    callback delete(int);
+    callback add();
     callback close();
     // How far the list is scrolled (zero or less), for tests.
     out property <length> offset: list.content-y;
@@ -113,6 +169,15 @@ export component CommentsPanel inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;
+            }
+
+            IconButton {
+                icon: Icons.plus;
+                accessible-role: button;
+                accessible-label: Strings.review-new-comment;
+                clicked => {
+                    root.add();
+                }
             }
 
             IconButton {
@@ -147,6 +212,12 @@ export component CommentsPanel inherits Rectangle {
                     available: root.panel-width - 1px;
                     clicked => {
                         root.clicked(index);
+                    }
+                    edit => {
+                        root.edit(index);
+                    }
+                    delete => {
+                        root.delete(index);
                     }
                     reveal(y, height) => {
                         // Just enough to show it whole; one taller than the

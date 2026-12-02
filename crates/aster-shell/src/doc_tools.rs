@@ -80,7 +80,9 @@ pub const WRITE_TOOLS: &[&str] = &[
 /// whether the document changed.
 pub fn run(tab: &mut DocTab, tool: &str, args: &Value) -> Result<(String, bool), String> {
     match tool {
-        "read_word" => read(tab.view.document(), args).map(|text| (text, false)),
+        "read_word" => {
+            read(tab.view.document(), args, tab.view.is_tracking()).map(|text| (text, false))
+        }
         "read_document" | "search_document" | "get_selection" | "get_outline" => {
             let text = tab.view.document().plain_text().replace(OBJECT, "");
             let headings = outline(tab);
@@ -403,7 +405,7 @@ fn table_json(index: usize, table: &Table, first_row: usize, max_rows: usize) ->
 }
 
 /// `read_word`: the body by block.
-fn read(doc: &Document, args: &Value) -> Result<String, String> {
+fn read(doc: &Document, args: &Value, tracking: bool) -> Result<String, String> {
     let total = doc.body.blocks.len();
     let start = count_arg(args, "start_block")?.unwrap_or(1);
     let wanted = count_arg(args, "max_blocks")?
@@ -463,10 +465,18 @@ fn read(doc: &Document, args: &Value) -> Result<String, String> {
         ),
     );
     other_stories(doc, &mut out);
+    if tracking {
+        out.insert(
+            "tracking".into(),
+            json!(
+                "Track Changes is on in the editor, but changes made with these tools are not recorded as tracked changes: they are made as plain edits (one undo step each)."
+            ),
+        );
+    }
     out.insert(
         "note".into(),
         json!(
-            "The blocks are the body, and only the body can be edited. Headers, footers, footnotes, endnotes and comments are listed for reading; pictures (objects) are not shown."
+            "The blocks are the body, and only the body can be edited. Headers, footers, footnotes, endnotes, the text of text boxes in the body and comments are listed for reading; pictures (objects) are not shown."
         ),
     );
     Ok(Value::Object(out).to_string())
@@ -488,7 +498,8 @@ fn story_text(doc: &Document, story: StoryId) -> String {
 }
 
 /// What `read_word` says besides the body, in a compact form: the headers
-/// and footers the sections use, the notes, the comments, and whether the
+/// and footers the sections use, the notes, the text of the text boxes
+/// anchored in the body, the comments, and whether the
 /// document has tracked changes. Empty things are left out. All read only.
 fn other_stories(doc: &Document, out: &mut Map<String, Value>) {
     let sections = doc.sections();
@@ -536,6 +547,23 @@ fn other_stories(doc: &Document, out: &mut Map<String, Value>) {
         if !listed.is_empty() {
             out.insert(key.into(), Value::Array(listed));
         }
+    }
+    let boxes: Vec<Value> = doc
+        .text_box_texts(StoryId::Body)
+        .into_iter()
+        .map(|b| (b.depth, cut(b.text.trim(), CELL_READ).0))
+        .filter(|(_, text)| !text.is_empty())
+        .take(MAX_LISTED)
+        .map(|(depth, text)| {
+            if depth == 0 {
+                json!(text)
+            } else {
+                json!(format!("(in another text box) {text}"))
+            }
+        })
+        .collect();
+    if !boxes.is_empty() {
+        out.insert("text_boxes".into(), Value::Array(boxes));
     }
     if !doc.comments.is_empty() {
         let listed: Vec<Value> = doc

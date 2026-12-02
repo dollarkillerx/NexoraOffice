@@ -489,6 +489,7 @@ fn build() -> Document {
             at: FloatAt::Offset(0),
         },
         wrap: Wrap::Square,
+        wrap_text: aster_writer::WrapText::BothSides,
         behind: false,
         distance: [127_000; 4],
     };
@@ -520,6 +521,7 @@ fn build() -> Document {
                 at: FloatAt::Offset(0),
             },
             wrap: Wrap::TopAndBottom,
+            wrap_text: aster_writer::WrapText::BothSides,
             behind: false,
             distance: [0, 63_500, 0, 63_500],
         }),

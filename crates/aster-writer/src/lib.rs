@@ -40,8 +40,10 @@
 
 pub mod edit;
 pub mod numbering;
+pub mod textbox;
 pub mod track;
 
+pub use textbox::{TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer};
 
 use std::ops::Range;
@@ -135,6 +137,11 @@ pub struct Settings {
     /// the user types and deletes as tracked changes ([`track::Reviewer`],
     /// [`edit::record`]).
     pub track_changes: bool,
+    /// The paragraph mark after a page break at the end of a paragraph goes
+    /// to the next page with the text that follows (`splitPgBreakAndParaMark`
+    /// of the compatibility settings; Word before 2013 wrote it). Without
+    /// it the mark stays on the page of the break.
+    pub split_page_break_and_mark: bool,
 }
 
 impl Default for Settings {
@@ -146,6 +153,7 @@ impl Default for Settings {
             east_asian_language: None,
             compress_punctuation: false,
             track_changes: false,
+            split_page_break_and_mark: false,
         }
     }
 }
@@ -205,13 +213,79 @@ pub enum StoryId {
     Footnote(i32),
     /// An endnote, by [`Note::id`].
     Endnote(i32),
+    /// The text of a text box, which is a story of its own: see
+    /// [`TextBoxId`].
+    TextBox(TextBoxId),
 }
 
 impl StoryId {
-    /// A note or a header or footer, not the body.
+    /// The body, as against a note, a header or footer or a text box.
     pub fn is_body(&self) -> bool {
         matches!(self, StoryId::Body)
     }
+
+    /// The text of a text box.
+    pub fn is_text_box(&self) -> bool {
+        matches!(self, StoryId::TextBox(_))
+    }
+
+    /// The story a text box is anchored in; any other story is its own.
+    pub fn enclosing(&self) -> StoryId {
+        match self {
+            StoryId::TextBox(id) => id.host.story(),
+            other => *other,
+        }
+    }
+
+    /// A header or footer, or a text box in one: a story that is shown on
+    /// every page that shows the header or footer.
+    pub fn is_marginal(&self) -> bool {
+        matches!(self.enclosing(), StoryId::Marginal(_))
+    }
+}
+
+/// A story that can anchor text boxes: any but a text box itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TextBoxHost {
+    Body,
+    Marginal(usize),
+    Footnote(i32),
+    Endnote(i32),
+}
+
+impl TextBoxHost {
+    /// The story it is.
+    pub fn story(self) -> StoryId {
+        match self {
+            TextBoxHost::Body => StoryId::Body,
+            TextBoxHost::Marginal(i) => StoryId::Marginal(i),
+            TextBoxHost::Footnote(id) => StoryId::Footnote(id),
+            TextBoxHost::Endnote(id) => StoryId::Endnote(id),
+        }
+    }
+
+    /// The host a story is, `None` for a text box.
+    pub fn of(story: StoryId) -> Option<TextBoxHost> {
+        match story {
+            StoryId::Body => Some(TextBoxHost::Body),
+            StoryId::Marginal(i) => Some(TextBoxHost::Marginal(i)),
+            StoryId::Footnote(id) => Some(TextBoxHost::Footnote(id)),
+            StoryId::Endnote(id) => Some(TextBoxHost::Endnote(id)),
+            StoryId::TextBox(_) => None,
+        }
+    }
+}
+
+/// Which text box: the `nth` (from 0) of the story `host` in reading order,
+/// counting the text boxes anchored in that story's own paragraphs (tables
+/// included) and not those inside other text boxes. A number is only good
+/// for the document it was made for: removing a text box that comes
+/// earlier in the same story renumbers the ones after it (undo restores
+/// the numbers with the document).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TextBoxId {
+    pub host: TextBoxHost,
+    pub nth: u32,
 }
 
 /// Which paragraph (or table) of a story. In the body (the default),
@@ -391,6 +465,7 @@ impl Document {
                 .iter()
                 .find(|n| n.id == id)
                 .map(|n| &n.blocks),
+            StoryId::TextBox(_) => self.text_box(story).map(|t| &t.blocks),
         }
     }
 
@@ -415,6 +490,7 @@ impl Document {
                 .iter_mut()
                 .find(|n| n.id == id)
                 .map(|n| &mut n.blocks),
+            StoryId::TextBox(_) => self.text_box_mut(story).map(|t| &mut t.blocks),
         }
     }
 
@@ -1250,6 +1326,9 @@ pub struct Float {
     pub x: FloatAxis,
     pub y: FloatAxis,
     pub wrap: Wrap,
+    /// Which sides of it text goes on (`wrapText`); only square and tight
+    /// wraps have one.
+    pub wrap_text: WrapText,
     /// Drawn under the text rather than over it.
     pub behind: bool,
     /// Kept clear around it: left, top, right, bottom, EMU.
@@ -1283,6 +1362,21 @@ pub enum FloatAt {
     Center,
     /// Right or bottom.
     End,
+}
+
+/// Which sides of a floating drawing text flows on (`wrapText` of
+/// `wp:wrapSquare`, `wp:wrapTight` and `wp:wrapThrough`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WrapText {
+    /// Both sides, where each has room.
+    #[default]
+    BothSides,
+    /// Only to the left of the drawing.
+    Left,
+    /// Only to the right of the drawing.
+    Right,
+    /// Only on the wider side.
+    Largest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

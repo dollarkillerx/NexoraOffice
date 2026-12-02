@@ -29,6 +29,8 @@
 //! Building a view lays the document out, which for a large document takes a
 //! few hundred milliseconds: do it on a worker thread, [`DocView`] is `Send`.
 
+#[cfg(test)]
+mod box_tests;
 mod compose;
 mod editing;
 mod format;

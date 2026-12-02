@@ -28,7 +28,7 @@ pub mod selection;
 pub use breaker::{BreakKind, EndTreatment, Fx, Leader, TabAlign};
 pub use paragraph::{
     Above, Align, Band, Decor, Decoration, DrawRun, Extra, Face, Family, Flow, Glyph, InlineObject,
-    LineBox, LineKind, LineRule, Mark, Natural, Paragraph, Rgba, Rules, Scaling, Shaper, Slot,
-    Spacing, Span, Spec, Stroke, Style, TabGap, TabStop,
+    LineBox, LineKind, LineRule, MORE_STRETCHES, Mark, Natural, Paragraph, Rgba, Rules, Scaling,
+    Shaper, Slot, Spacing, Span, Spec, Stroke, Style, TabGap, TabStop,
 };
 pub use selection::{Selection, TextPoint};

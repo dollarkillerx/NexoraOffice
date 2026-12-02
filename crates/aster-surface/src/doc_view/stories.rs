@@ -2,13 +2,26 @@
 //! headers and footers, making footnotes and page numbers.
 //!
 //! **The active story** is the story of the caret: the body, a footnote or an
-//! endnote, a header or a footer. A single click in a note puts the caret
+//! endnote, a header or a footer, or a text box. A single click in a note puts the caret
 //! there; a click in the body goes back. A double-click in the strip above or
 //! below the body enters the header or footer the page shows (Word's way in);
 //! while inside, a single click in the body does nothing, a double-click
 //! in the body or [`DocView::leave_marginal`] (Esc) leaves, and a dashed line
 //! across each page marks the edge of the strips. Clicks in the strips move
 //! between the header and the footer.
+//!
+//! **Text boxes.** A click on a text box that can be addressed (see
+//! [`aster_writer::TextBoxId`]) puts the caret in its text, whatever story it is
+//! anchored in, and the text box is the active story ([`DocView::in_text_box`]);
+//! the arrow keys, Home, End and Select All stay in it, as they do in a note.
+//! Esc ([`DocView::leave_text_box`], and [`DocView::leave_marginal`] while
+//! it is in one) puts the caret in the story around it, just after the box's
+//! anchor; a click anywhere outside the box does the same by going where it
+//! clicked. A text box in a header or footer is entered once the caret is in
+//! a header or footer, and one in the body or a note while it is not. A box
+//! keeps its size, so text beyond its bottom edge is cut off and the caret
+//! there is drawn on the edge (see `aster_layout::Layout::caret`). A text box
+//! that was made inside another one cannot be entered.
 //!
 //! **Entering changes nothing.** On a page that shows no header (or footer)
 //! the strip can be entered all the same; the story is made empty by the
@@ -58,7 +71,25 @@ impl DocView {
 
     /// The caret is in a header or a footer.
     pub fn in_marginal(&self) -> bool {
-        matches!(self.active_story(), StoryId::Marginal(_))
+        self.active_story().is_marginal()
+    }
+
+    /// The text box the caret is in, as the story of its text.
+    pub fn in_text_box(&self) -> Option<StoryId> {
+        Some(self.active_story()).filter(StoryId::is_text_box)
+    }
+
+    /// Where the frame of the text box the caret is in is drawn: the page
+    /// and the rectangle in its points.
+    pub fn text_box_frame(&self) -> Option<(usize, aster_layout::Rect)> {
+        let story = self.in_text_box()?;
+        let caret = self.caret_geometry()?;
+        let (_, rect) = self
+            .layout
+            .text_boxes(caret.page)
+            .into_iter()
+            .find(|(s, _)| *s == story)?;
+        Some((caret.page, rect))
     }
 
     /// Whether the header or footer the caret is in is a header or a footer
@@ -69,7 +100,7 @@ impl DocView {
         {
             return Some(new.kind);
         }
-        let StoryId::Marginal(index) = self.active_story() else {
+        let StoryId::Marginal(index) = self.active_story().enclosing() else {
             return None;
         };
         let used = |kind: fn(&aster_writer::Section) -> &aster_writer::Marginals| {
@@ -96,9 +127,7 @@ impl DocView {
 
     /// The page to ask the layout about for a place of `story`.
     pub(super) fn page_for(&self, story: StoryId) -> Option<usize> {
-        matches!(story, StoryId::Marginal(_))
-            .then_some(self.page)
-            .flatten()
+        story.is_marginal().then_some(self.page).flatten()
     }
 
     /// Where the caret is, with the page of a header or footer.
@@ -213,7 +242,14 @@ impl DocView {
 
     /// Back to the body, where the caret was before the header or footer
     /// was entered. False when the caret is not in one.
+    ///
+    /// A caret in a text box of the header or footer goes to the story
+    /// around the box first (see [`DocView::leave_text_box`]); the next
+    /// call leaves the header or footer.
     pub fn leave_marginal(&mut self) -> bool {
+        if self.in_text_box().is_some() {
+            return self.leave_text_box();
+        }
         if !self.in_marginal() || self.compose.is_some() {
             return false;
         }
@@ -226,7 +262,7 @@ impl DocView {
                     focus: super::text::sanitized(&self.document, sel.focus)?,
                 })
             })
-            .filter(|sel| !matches!(sel.focus.path.story, StoryId::Marginal(_)));
+            .filter(|sel| !sel.focus.path.story.is_marginal());
         self.new_marginal = None;
         self.page = None;
         let sel = back.or_else(|| {
@@ -248,13 +284,54 @@ impl DocView {
     /// Set the selection and the page it is on.
     pub(super) fn set_sel_on(&mut self, anchor: Pos, focus: Pos, page: Option<usize>) -> bool {
         let changed = self.set_sel(anchor, focus);
-        if matches!(
-            self.sel.as_ref().map(|s| s.focus.path.story),
-            Some(StoryId::Marginal(_))
-        ) {
+        if self
+            .sel
+            .as_ref()
+            .is_some_and(|s| s.focus.path.story.is_marginal())
+        {
             self.page = page;
         }
         changed
+    }
+
+    /// Out of the text box the caret is in, into the story around it: the
+    /// caret goes just after the box's anchor. False when the caret is not
+    /// in a text box (or the box is gone), or while composing.
+    pub fn leave_text_box(&mut self) -> bool {
+        if self.compose.is_some() {
+            return false;
+        }
+        let Some(story) = self.in_text_box() else {
+            return false;
+        };
+        let Some(site) = self.document.text_box_site(story) else {
+            return false;
+        };
+        let end = Pos::new(site.host.clone(), site.offset + aster_writer::OBJECT.len());
+        let Some(pos) = super::text::sanitized(&self.document, end) else {
+            return false;
+        };
+        self.goal_x = None;
+        self.pending = None;
+        let page = self.page;
+        self.set_sel_on(pos.clone(), pos, page);
+        self.touch();
+        self.reveal_caret();
+        true
+    }
+
+    /// The text box a point of `page` is over that the pointer can enter
+    /// now: the topmost one whose frame has the point, with a header's or
+    /// footer's only while the caret is in one, and the others only while it
+    /// is not.
+    fn text_box_at(&self, page: usize, x: f32, y: f32) -> Option<StoryId> {
+        let inside = self.in_marginal();
+        self.layout
+            .text_boxes(page)
+            .into_iter()
+            .rev()
+            .find(|(story, rect)| rect.contains(x, y) && story.is_marginal() == inside)
+            .map(|(story, _)| story)
     }
 
     // --- The pointer ---
@@ -268,6 +345,9 @@ impl DocView {
             return None;
         }
         let (page, px, py) = self.locate(x, y);
+        if let Some(story) = self.text_box_at(page, px, py) {
+            return Some(self.press_in(story, page, (px, py), clicks, extend));
+        }
         let area = self.area_at(page, px, py);
         let inside = self.in_marginal();
         match area {

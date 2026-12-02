@@ -9,16 +9,17 @@ use std::sync::Arc;
 use aster_text::Shaper;
 use aster_writer::{
     Block, Border, BorderStyle, Document, Drawing, DrawingContent, Float, FloatAt, FloatFrom,
-    Paragraph, Path, StoryId, Wrap,
+    Paragraph, Path, StoryId, Wrap, WrapText,
 };
 
 use crate::display::{
-    FrameItem, Item, LeaderItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem,
+    Item, LeaderItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem,
 };
 use crate::fonts::Families;
 use crate::query::TableGrid;
 use crate::shape::{
-    Env, Markup, NoteNumbers, PageValues, Shaped, context, emu_pt, fully_hidden, pt, shape,
+    Env, Markup, NoteNumbers, Obstacle, PageValues, Shaped, context, emu_pt, fully_hidden, pt,
+    shape,
 };
 use crate::table::TableLayout;
 
@@ -60,6 +61,9 @@ pub(crate) struct Frag {
     pub bounds: Rect,
     /// A copy: a header row repeated on a later page.
     pub repeat: bool,
+    /// For a paragraph of a text box: the box's frame, which cuts the text
+    /// off (see `textbox.rs`).
+    pub clip: Option<Rect>,
 }
 
 pub(crate) struct Out<'a> {
@@ -81,6 +85,8 @@ pub(crate) struct EmitCtx {
     pub repeat: bool,
     pub record: bool,
     pub depth: u8,
+    /// Inside a text box that is recorded: its frame.
+    pub clip: Option<Rect>,
 }
 
 /// The box around paragraphs with borders or shading.
@@ -243,6 +249,8 @@ pub(crate) struct Cx<'a> {
     pub page_values: Option<PageValues>,
     /// How changes and comments are shown; `None` with markup off.
     pub markup: Option<Markup>,
+    /// Which text box is anchored where; made when the first one is drawn.
+    pub boxes: Option<HashMap<(Path, usize), StoryId>>,
 }
 
 /// Space a paragraph's borders take above and below the text.
@@ -342,7 +350,7 @@ impl Cx<'_> {
         &mut self,
         para: &Arc<Paragraph>,
         width: f32,
-        obstacles: &[Rect],
+        obstacles: &[Obstacle],
         limit: f32,
     ) -> Arc<Shaped> {
         let env = Env {
@@ -545,58 +553,7 @@ impl Cx<'_> {
                 layer.of(out.layers).push(item);
             }
             DrawingContent::TextBox(text_box) => {
-                let [l, t, r, b] = text_box.insets.map(emu_pt);
-                let frame = FrameItem {
-                    rect,
-                    fill: text_box.fill,
-                    line: text_box
-                        .line
-                        .as_ref()
-                        .map(|border| (border.width.max(0.25), border_color(border))),
-                };
-                layer.of(out.layers).push(Item::Frame(frame));
-                if ec.depth >= 3 {
-                    return;
-                }
-                let inner = Rect::new(
-                    rect.x0 + l,
-                    rect.y0 + t,
-                    (rect.x1 - r).max(rect.x0 + l),
-                    (rect.y1 - b).max(rect.y0 + t),
-                );
-                let stack =
-                    self.layout_stack(&text_box.blocks, &Paths::None, inner.width(), ec.depth + 1);
-                let inner_ec = EmitCtx {
-                    record: false,
-                    depth: ec.depth + 1,
-                    bounds: None,
-                    ..*ec
-                };
-                // The box's content has layers of its own so that it stays
-                // together in the paint order.
-                let mut nested = Layers::default();
-                let mut frags = Vec::new();
-                let mut grids = Vec::new();
-                {
-                    let mut sub = Out {
-                        layers: &mut nested,
-                        frags: &mut frags,
-                        grids: &mut grids,
-                    };
-                    self.emit_stack(
-                        &stack,
-                        inner.x0,
-                        inner.y0,
-                        f32::NEG_INFINITY,
-                        f32::INFINITY,
-                        &inner_ec,
-                        &mut sub,
-                    );
-                }
-                let target = layer.of(out.layers);
-                target.push(Item::PushClip(rect));
-                target.extend(nested.into_items());
-                target.push(Item::PopClip);
+                self.emit_text_box(text_box, source, rect, layer, ec, out);
             }
             DrawingContent::Other(label) => {
                 layer.of(out.layers).push(Item::Placeholder {
@@ -618,7 +575,7 @@ impl Cx<'_> {
         y: f32,
         ec: &EmitCtx,
         out: &mut Out<'_>,
-    ) -> Vec<(Rect, Wrap)> {
+    ) -> Vec<(Rect, Wrap, WrapText)> {
         let shaped = &entry.shaped;
         let paragraph = &shaped.paragraph;
         let all = paragraph.lines();
@@ -745,6 +702,7 @@ impl Cx<'_> {
                 keep_clear.push((
                     Rect::new(rect.x0 - dl, rect.y0 - dt, rect.x1 + dr, rect.y1 + db),
                     float.wrap,
+                    float.wrap_text,
                 ));
             }
         }
@@ -770,6 +728,7 @@ impl Cx<'_> {
                 lines,
                 bounds,
                 repeat: ec.repeat,
+                clip: ec.clip,
             });
         }
         keep_clear
@@ -941,7 +900,7 @@ impl Cx<'_> {
         s1: f32,
         ec: &EmitCtx,
         out: &mut Out<'_>,
-    ) -> Vec<(Rect, Wrap)> {
+    ) -> Vec<(Rect, Wrap, WrapText)> {
         let shift = if s0.is_finite() { s0 } else { 0.0 };
         let mut clear = Vec::new();
         for entry in &stack.entries {

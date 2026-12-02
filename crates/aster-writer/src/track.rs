@@ -247,13 +247,9 @@ fn starts(p: &Paragraph) -> impl Iterator<Item = (usize, &Run)> {
 }
 
 /// Every story of the document: the body, headers and footers, footnotes,
-/// endnotes.
+/// endnotes, then the text boxes.
 pub fn story_ids(doc: &Document) -> Vec<StoryId> {
-    let mut out = vec![StoryId::Body];
-    out.extend((0..doc.marginals.len()).map(StoryId::Marginal));
-    out.extend(doc.footnotes.notes.iter().map(|n| StoryId::Footnote(n.id)));
-    out.extend(doc.endnotes.notes.iter().map(|n| StoryId::Endnote(n.id)));
-    out
+    doc.all_stories()
 }
 
 impl Document {

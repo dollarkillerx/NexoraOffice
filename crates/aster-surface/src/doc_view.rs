@@ -72,8 +72,9 @@ use crate::text_surface::{HAN_FALLBACK_FAMILIES, Rgba8};
 
 pub use crate::pdf_view::{LINE_STEP, ZOOM_MAX, ZOOM_MIN, Zoom};
 pub use aster_writer::edit::{
-    BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MarginSide,
-    Orientation, PageScope, PageSetup, PageSetupError, PictureLayout, SectionBreak,
+    BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MAX_COLUMNS,
+    MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide, Orientation, PageScope,
+    PageSetup, PageSetupError, PictureLayout, SectionBreak,
 };
 pub use aster_writer::{Align, Break, LineSpacing};
 pub use editing::Move;

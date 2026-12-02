@@ -1,0 +1,105 @@
+import { Tokens } from "tokens.slint";
+
+// A row of choices, one of them chosen. A click chooses it and says so with
+// `chosen`; what the choice means is the dialog's to say (it sets
+// `selected`).
+export component Chips inherits HorizontalLayout {
+    in property <[string]> items;
+    in property <int> selected;
+    callback chosen(int);
+    spacing: Tokens.space-xs;
+    alignment: start;
+    for item[index] in root.items: Rectangle {
+        height: Tokens.control-height;
+        width: label.preferred-width + 2 * Tokens.space-md;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: index == root.selected ? Tokens.accent : Tokens.hairline;
+        background: index == root.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
+        accessible-role: button;
+        accessible-label: item;
+        accessible-checkable: true;
+        accessible-checked: index == root.selected;
+        accessible-action-default => {
+            root.chosen(index);
+        }
+        label := Text {
+            text: item;
+            font-size: Tokens.font-md;
+            color: index == root.selected ? Tokens.accent : Tokens.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        touch := TouchArea {
+            clicked => {
+                root.chosen(index);
+            }
+        }
+    }
+}
+
+// A check box with its label. `state` is 0 off, 1 on, 2 for "the selection
+// differs": a click makes a mixed box on, then it switches.
+export component CheckLine inherits Rectangle {
+    in property <string> label;
+    in-out property <int> state;
+    height: Tokens.control-height;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.state == 1;
+    accessible-action-default => {
+        root.state = root.state == 1 ? 0 : 1;
+    }
+    HorizontalLayout {
+        spacing: Tokens.space-sm;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 3px;
+                border-width: root.state == 0 ? 1px : 0px;
+                border-color: Tokens.text-tertiary;
+                background: root.state == 0 ? transparent : Tokens.accent;
+                if root.state == 1: Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 14;
+                    viewbox-height: 14;
+                    commands: "M3.5 7.2 L6 9.6 L10.5 4.6";
+                    stroke: Tokens.on-accent;
+                    stroke-width: 1.6px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    fill: transparent;
+                }
+                if root.state == 2: Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 14;
+                    viewbox-height: 14;
+                    commands: "M3.5 7 L10.5 7";
+                    stroke: Tokens.on-accent;
+                    stroke-width: 1.6px;
+                    stroke-line-cap: round;
+                    fill: transparent;
+                }
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: Tokens.font-md;
+            color: Tokens.text;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.state = root.state == 1 ? 0 : 1;
+        }
+    }
+}

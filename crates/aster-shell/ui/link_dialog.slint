@@ -10,6 +10,8 @@ export component LabeledInput inherits VerticalLayout {
     property <bool> multi: root.multiline && !root.secret;
     in-out property <string> text;
     callback accepted();
+    // The text was changed by typing.
+    callback edited();
     spacing: 4px;
 
     public function focus-input() {
@@ -46,6 +48,9 @@ export component LabeledInput inherits VerticalLayout {
             selection-foreground-color: Tokens.text;
             accepted => {
                 root.accepted();
+            }
+            edited => {
+                root.edited();
             }
         }
     }

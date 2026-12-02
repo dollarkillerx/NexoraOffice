@@ -19,6 +19,9 @@ import { TableDialog } from "table_dialog.slint";
 import { SplitDialog } from "split_dialog.slint";
 import { CommentsPanel } from "comments.slint";
 import { PromptDialog } from "prompt_dialog.slint";
+import { ReviewerDialog } from "review_dialog.slint";
+import { SpacingDialog } from "spacing_dialog.slint";
+import { PageDialog } from "page_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
 import { RecoveryDialog } from "recovery.slint";
@@ -113,8 +116,48 @@ export component AppWindow inherits Window {
     in-out property <string> split-columns;
     callback split-accept();
     callback split-cancel();
+    // The reviewer dialog: the name and initials tracked changes and comments
+    // are recorded under.
+    in property <bool> reviewer-open;
+    in-out property <string> reviewer-name;
+    in-out property <string> reviewer-initials;
+    callback reviewer-accept();
+    callback reviewer-cancel();
+    // The paragraph spacing dialog of a Word document.
+    in property <bool> spacing-open;
+    in-out property <string> spacing-before;
+    in-out property <string> spacing-after;
+    in-out property <int> spacing-break;
+    in property <bool> spacing-break-allowed;
+    in property <string> spacing-problem;
+    callback spacing-accept();
+    callback spacing-cancel();
+    // The page setup dialog of a Word document.
+    in property <bool> page-open;
+    in property <bool> page-sections;
+    in property <int> page-scope;
+    in property <[string]> page-papers;
+    in property <int> page-paper;
+    in property <bool> page-landscape;
+    in-out property <string> page-width;
+    in-out property <string> page-height;
+    in-out property <string> page-top;
+    in-out property <string> page-bottom;
+    in-out property <string> page-left;
+    in-out property <string> page-right;
+    in-out property <string> page-columns;
+    in-out property <string> page-space;
+    in-out property <int> page-separator;
+    in property <string> page-problem;
+    callback page-scope-chosen(int);
+    callback page-paper-chosen(int);
+    callback page-orientation-chosen(bool);
+    callback page-size-edited();
+    callback page-accept();
+    callback page-cancel();
+    callback file-page-setup();
     // What the Word document in front allows, for its menus: where the
-    // caret is (0 body, 1 header or footer, 2 note), whether the selected
+    // caret is (0 body, 1 header or footer, 2 note, 3 text box), whether the selected
     // cells can be merged, the cell split or unmerged, how the selected
     // picture sits (-1 when none is selected, else the order of the wrap
     // menu), and what there is to review.
@@ -126,8 +169,22 @@ export component AppWindow inherits Window {
     in property <bool> doc-markup: true;
     in property <bool> doc-has-changes;
     in property <bool> doc-has-comments;
+    // Changes are being tracked; a comment, a page setup, a section break,
+    // an endnote can be made at the caret; the paragraph has a section
+    // break; cells can be styled; and how the cells' content sits
+    // vertically (-1 not the same or not in a table, else top, centre,
+    // bottom).
+    in property <bool> doc-tracking;
+    in property <bool> doc-can-comment;
+    in property <bool> doc-can-page;
+    in property <bool> doc-can-section;
+    in property <bool> doc-has-break;
+    in property <bool> doc-can-endnote;
+    in property <bool> doc-can-cells;
+    in property <int> doc-valign: -1;
     // The Review menu: 0 show markup, 1 previous change, 2 next, 3 accept
-    // this one, 4 reject it, 5 accept all, 6 reject all, 7 the comments panel.
+    // this one, 4 reject it, 5 accept all, 6 reject all, 7 the comments panel,
+    // 8 track changes, 9 a new comment, 10 the reviewer dialog.
     callback review(int);
     // The check marks of the menu items with `checkable: true`. Each item is
     // bound both ways to one of these, and Rust writes the truth into them
@@ -149,6 +206,10 @@ export component AppWindow inherits Window {
     //   (The native checkable item draws no icon, only `icon` is compared.)
     in-out property <bool> mark-filter;
     in-out property <bool> mark-markup;
+    in-out property <bool> mark-tracking;
+    in-out property <bool> mark-valign-0;
+    in-out property <bool> mark-valign-1;
+    in-out property <bool> mark-valign-2;
     in-out property <bool> mark-comments;
     in-out property <bool> mark-wrap-0;
     in-out property <bool> mark-wrap-1;
@@ -167,6 +228,10 @@ export component AppWindow inherits Window {
     out property <length> comments-scroll: comments-panel.offset;
     in property <[CommentItem]> comments;
     callback comment-clicked(int);
+    // The panel's edit and delete links of a row, and its new comment button.
+    callback comment-edit(int);
+    callback comment-delete(int);
+    callback comment-new();
     // A question asking for one line of text: go to line, rename.
     in property <bool> prompt-open;
     in property <string> prompt-title;
@@ -235,7 +300,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.spacing-open || root.page-open;
     // Its source is on screen, so the Format menu can write into it.
     property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -697,6 +762,16 @@ export component AppWindow inherits Window {
             MenuSeparator { }
 
             MenuItem {
+                title: Strings.menu-page-setup;
+                enabled: root.doc-editing && root.doc-can-page;
+                activated => {
+                    root.file-page-setup();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
                 title: Strings.menu-export-html;
                 enabled: root.editing;
                 activated => {
@@ -1071,7 +1146,7 @@ export component AppWindow inherits Window {
 
             MenuItem {
                 title: Strings.menu-back-to-body;
-                enabled: root.doc-editing && root.doc-story == 1;
+                enabled: root.doc-editing && (root.doc-story == 1 || root.doc-story == 3);
                 activated => {
                     root.format(42);
                 }
@@ -1081,6 +1156,18 @@ export component AppWindow inherits Window {
         // Tracked changes and comments of a Word document.
         Menu {
             title: Strings.menu-review;
+
+            MenuItem {
+                title: Strings.review-track;
+                checkable: true;
+                checked <=> root.mark-tracking;
+                icon: root.menu-epoch;
+                enabled: root.doc-editing;
+                activated => {
+                    root.review(8);
+                    root.menu-marks();
+                }
+            }
 
             MenuItem {
                 title: Strings.review-show-markup;
@@ -1149,6 +1236,14 @@ export component AppWindow inherits Window {
             MenuSeparator { }
 
             MenuItem {
+                title: Strings.review-new-comment;
+                enabled: root.doc-editing && root.doc-can-comment;
+                activated => {
+                    root.review(9);
+                }
+            }
+
+            MenuItem {
                 title: Strings.review-comments;
                 checkable: true;
                 checked <=> root.mark-comments;
@@ -1157,6 +1252,16 @@ export component AppWindow inherits Window {
                 activated => {
                     root.review(7);
                     root.menu-marks();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: Strings.review-reviewer;
+                enabled: root.doc-editing;
+                activated => {
+                    root.review(10);
                 }
             }
         }
@@ -1332,10 +1437,80 @@ export component AppWindow inherits Window {
             }
 
             MenuItem {
+                title: Strings.format-endnote;
+                enabled: root.doc-editing && root.doc-can-endnote;
+                activated => {
+                    root.format(15);
+                }
+            }
+
+            MenuItem {
                 title: Strings.menu-page-number;
                 enabled: root.doc-editing && root.doc-story != 2;
                 activated => {
                     root.format(43);
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-column-break;
+                enabled: root.doc-editing && root.doc-story == 0;
+                activated => {
+                    root.format(16);
+                }
+            }
+
+            // Where a new section starts; the section break of the paragraph
+            // with the caret can be taken out again.
+            Menu {
+                title: Strings.menu-section-break;
+
+                MenuItem {
+                    title: Strings.section-next-page;
+                    enabled: root.doc-editing && root.doc-can-section;
+                    activated => {
+                        root.format(60);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.section-continuous;
+                    enabled: root.doc-editing && root.doc-can-section;
+                    activated => {
+                        root.format(61);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.section-even;
+                    enabled: root.doc-editing && root.doc-can-section;
+                    activated => {
+                        root.format(62);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.section-odd;
+                    enabled: root.doc-editing && root.doc-can-section;
+                    activated => {
+                        root.format(63);
+                    }
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-section-remove;
+                enabled: root.doc-editing && root.doc-has-break;
+                activated => {
+                    root.format(64);
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-paragraph-spacing;
+                enabled: root.doc-editing;
+                activated => {
+                    root.format(65);
                 }
             }
 
@@ -1427,6 +1602,144 @@ export component AppWindow inherits Window {
                     enabled: root.doc-editing && root.doc-can-unmerge;
                     activated => {
                         root.format(46);
+                    }
+                }
+
+                Menu {
+                    title: Strings.cell-shading;
+
+                    MenuItem {
+                        title: Strings.shade-none;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(70);
+                        }
+                    }
+
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: Strings.shade-light-gray;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(71);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.shade-gray;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(72);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.shade-orange;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(73);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.shade-yellow;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(74);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.shade-green;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(75);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.shade-blue;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(76);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.cell-borders;
+
+                    MenuItem {
+                        title: Strings.border-all;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(80);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.border-none;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(81);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.border-outside;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(82);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.border-inside;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(83);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.cell-valign;
+
+                    MenuItem {
+                        title: Strings.valign-top;
+                        checkable: true;
+                        checked <=> root.mark-valign-0;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(90);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.valign-center;
+                        checkable: true;
+                        checked <=> root.mark-valign-1;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(91);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.valign-bottom;
+                        checkable: true;
+                        checked <=> root.mark-valign-2;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(92);
+                            root.menu-marks();
+                        }
                     }
                 }
 
@@ -2364,6 +2677,15 @@ export component AppWindow inherits Window {
                 clicked(index) => {
                     root.comment-clicked(index);
                 }
+                edit(index) => {
+                    root.comment-edit(index);
+                }
+                delete(index) => {
+                    root.comment-delete(index);
+                }
+                add => {
+                    root.comment-new();
+                }
                 close => {
                     root.comments-close();
                 }
@@ -2590,6 +2912,67 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.split-cancel();
+        }
+    }
+
+    if root.reviewer-open: ReviewerDialog {
+        reviewer-name <=> root.reviewer-name;
+        initials <=> root.reviewer-initials;
+        confirmed => {
+            root.reviewer-accept();
+        }
+        dismissed => {
+            root.reviewer-cancel();
+        }
+    }
+
+    if root.spacing-open: SpacingDialog {
+        before <=> root.spacing-before;
+        after <=> root.spacing-after;
+        page-break <=> root.spacing-break;
+        page-break-allowed: root.spacing-break-allowed;
+        problem: root.spacing-problem;
+        confirmed => {
+            root.spacing-accept();
+        }
+        dismissed => {
+            root.spacing-cancel();
+        }
+    }
+
+    if root.page-open: PageDialog {
+        sections: root.page-sections;
+        scope: root.page-scope;
+        papers: root.page-papers;
+        paper: root.page-paper;
+        landscape: root.page-landscape;
+        paper-width <=> root.page-width;
+        paper-height <=> root.page-height;
+        margin-top <=> root.page-top;
+        margin-bottom <=> root.page-bottom;
+        margin-left <=> root.page-left;
+        margin-right <=> root.page-right;
+        columns <=> root.page-columns;
+        column-space <=> root.page-space;
+        separator <=> root.page-separator;
+        problem: root.page-problem;
+        scope-chosen(index) => {
+            root.page-scope-chosen(index);
+        }
+        paper-chosen(index) => {
+            root.page-paper-chosen(index);
+        }
+        orientation-chosen(landscape) => {
+            root.page-orientation-chosen(landscape);
+        }
+        size-edited => {
+            root.page-size-edited();
+        }
+        confirmed => {
+            root.page-accept();
+        }
+        dismissed => {
+            root.page-cancel();
         }
     }
 

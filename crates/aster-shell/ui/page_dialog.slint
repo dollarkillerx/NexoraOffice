@@ -1,0 +1,231 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { LabeledInput } from "link_dialog.slint";
+import { Chips, CheckLine } from "dialog_parts.slint";
+
+// Page setup of a Word document: the paper, the way up, the margins and the
+// columns, and whether it is for this section or the whole document. The
+// lengths are texts in centimetres; the Rust side reads them, and says
+// what is wrong in `problem` without closing the dialog. Return accepts,
+// Escape cancels.
+export component PageDialog inherits Rectangle {
+    // More than one section: the dialog asks which ones it is for.
+    in property <bool> sections;
+    in property <int> scope;
+    in property <[string]> papers;
+    in property <int> paper;
+    in property <bool> landscape;
+    in-out property <string> paper-width;
+    in-out property <string> paper-height;
+    in-out property <string> margin-top;
+    in-out property <string> margin-bottom;
+    in-out property <string> margin-left;
+    in-out property <string> margin-right;
+    in-out property <string> columns;
+    in-out property <string> column-space;
+    in-out property <int> separator;
+    in property <string> problem;
+    callback scope-chosen(int);
+    callback paper-chosen(int);
+    callback orientation-chosen(bool);
+    // A paper width or height was typed.
+    callback size-edited();
+    callback confirmed();
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            width-input.focus-input();
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 560px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: Strings.page-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                if root.sections: Chips {
+                    items: [Strings.page-this-section, Strings.page-whole-document];
+                    selected: root.scope;
+                    chosen(index) => {
+                        root.scope-chosen(index);
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Strings.page-paper;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Chips {
+                        items: root.papers;
+                        selected: root.paper;
+                        chosen(index) => {
+                            root.paper-chosen(index);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    width-input := LabeledInput {
+                        label: Strings.page-width + " (" + Strings.page-unit + ")";
+                        text <=> root.paper-width;
+                        accepted => {
+                            root.confirmed();
+                        }
+                        edited => {
+                            root.size-edited();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.page-height + " (" + Strings.page-unit + ")";
+                        text <=> root.paper-height;
+                        accepted => {
+                            root.confirmed();
+                        }
+                        edited => {
+                            root.size-edited();
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: end;
+                        horizontal-stretch: 0;
+                        Chips {
+                            items: [Strings.page-portrait, Strings.page-landscape];
+                            selected: root.landscape ? 1 : 0;
+                            chosen(index) => {
+                                root.orientation-chosen(index == 1);
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    LabeledInput {
+                        label: Strings.page-margin-top + " (" + Strings.page-unit + ")";
+                        text <=> root.margin-top;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.page-margin-bottom + " (" + Strings.page-unit + ")";
+                        text <=> root.margin-bottom;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.page-margin-left + " (" + Strings.page-unit + ")";
+                        text <=> root.margin-left;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.page-margin-right + " (" + Strings.page-unit + ")";
+                        text <=> root.margin-right;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    LabeledInput {
+                        label: Strings.page-columns;
+                        text <=> root.columns;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.page-column-space + " (" + Strings.page-unit + ")";
+                        text <=> root.column-space;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: end;
+                        horizontal-stretch: 2;
+                        CheckLine {
+                            label: Strings.page-separator;
+                            state <=> root.separator;
+                        }
+                    }
+                }
+
+                if root.problem != "": Text {
+                    text: root.problem;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.confirmed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

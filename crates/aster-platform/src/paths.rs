@@ -55,6 +55,12 @@ pub fn workspace_state() -> Option<PathBuf> {
     Some(data_dir()?.join("workspace"))
 }
 
+/// The file the reviewer's name and initials (the author of tracked changes
+/// and comments) are kept in.
+pub fn reviewer() -> Option<PathBuf> {
+    Some(data_dir()?.join("reviewer"))
+}
+
 /// The folder recovery records are kept in.
 pub fn recovery_dir() -> Option<PathBuf> {
     Some(data_dir()?.join("recovery"))
@@ -79,6 +85,7 @@ mod tests {
         assert_eq!(recovery_dir().unwrap(), dir.join("recovery"));
         assert_eq!(recent_files().unwrap(), dir.join("recent-files"));
         assert_eq!(workspace_state().unwrap(), dir.join("workspace"));
+        assert_eq!(reviewer().unwrap(), dir.join("reviewer"));
     }
 
     #[cfg(target_os = "macos")]

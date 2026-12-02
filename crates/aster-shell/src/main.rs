@@ -42,6 +42,7 @@ use aster_shell::icons::Icon;
 use aster_shell::office::{self, SheetTab, SlidesTab};
 use aster_shell::pdf::{self, PdfTab};
 use aster_shell::recovery::{self, Age, Candidate, RecordInfo};
+use aster_shell::review;
 use aster_shell::sidebar::{self, Look, SIDEBAR_RECENT};
 use aster_shell::stats::{ImeState, TextStats, group_digits};
 use aster_shell::tabs::{DocKind, TabId, Tabs};
@@ -300,6 +301,15 @@ struct Shell {
     doc_link_for: Option<TabId>,
     doc_table_for: Option<TabId>,
     doc_split_for: Option<TabId>,
+    /// The page setup dialog is open for this Word document: what it was
+    /// shown from, and which sections it applies to.
+    doc_page: Option<writer_ui::PageDialogState>,
+    /// The paragraph spacing dialog is open for this Word document, with
+    /// the texts it was opened with.
+    doc_spacing: Option<writer_ui::SpacingDialogState>,
+    /// Who tracked changes and comments are recorded for in every Word
+    /// document: an application setting.
+    reviewer: review::Reviewer,
     /// Whether the remembered folder has been looked up; until then the
     /// sidebar state is not written back.
     workspace_loaded: bool,
@@ -370,6 +380,9 @@ impl Shell {
             doc_link_for: None,
             doc_table_for: None,
             doc_split_for: None,
+            doc_page: None,
+            doc_spacing: None,
+            reviewer: review::Reviewer::default(),
             workspace_loaded: false,
             filter: None,
             sidebar_recent: Vec::new(),
@@ -387,7 +400,14 @@ impl Shell {
 
     /// The surface of the tab in front, if it has one.
     fn active_surface(&mut self) -> Option<&mut dyn Surface> {
-        self.active_content().map(Content::surface)
+        // Text committed by an input method goes through here: a Word
+        // document is told the reviewer and the time first.
+        let id = self.tabs.active_id()?;
+        let content = self.contents.get_mut(&id)?;
+        if let Content::Doc(tab) = content {
+            tab.stamp(&self.reviewer);
+        }
+        Some(content.surface())
     }
 
     fn active_markdown(&mut self) -> Option<&mut MarkdownEditor> {
@@ -411,11 +431,37 @@ impl Shell {
         }
     }
 
+    /// The Word document in front, told who the reviewer is and what time
+    /// it is now, so that what is done to it is recorded with them.
     fn active_doc(&mut self) -> Option<&mut DocTab> {
-        match self.active_content()? {
-            Content::Doc(tab) => Some(&mut **tab),
+        let id = self.tabs.active_id()?;
+        match self.contents.get_mut(&id)? {
+            Content::Doc(tab) => {
+                tab.stamp(&self.reviewer);
+                Some(&mut **tab)
+            }
             _ => None,
         }
+    }
+
+    /// The Word document of tab `id`, stamped like [`Shell::active_doc`].
+    fn doc(&mut self, id: TabId) -> Option<&mut DocTab> {
+        match self.contents.get_mut(&id)? {
+            Content::Doc(tab) => {
+                tab.stamp(&self.reviewer);
+                Some(&mut **tab)
+            }
+            _ => None,
+        }
+    }
+
+    /// Change the reviewer (an application setting) and keep it for the
+    /// next start.
+    fn set_reviewer(&mut self, reviewer: review::Reviewer) {
+        if let (Some(store), Some(file)) = (&self.store, aster_platform::paths::reviewer()) {
+            store.write(file, reviewer.encode().into_bytes());
+        }
+        self.reviewer = reviewer;
     }
 
     fn active_pdf(&mut self) -> Option<&mut PdfTab> {
@@ -987,6 +1033,7 @@ impl Shell {
             return false;
         }
         let tokens = self.tokens;
+        let reviewer = self.reviewer.clone();
         match (self.active_content(), command) {
             (Some(Content::Markdown(editor)), command) if format_of(command).is_some() => {
                 format_of(command).is_some_and(|format| editor.format(format))
@@ -1078,7 +1125,10 @@ impl Shell {
             (Some(Content::Doc(tab)), Command::ZoomOut) => tab.zoom(Some(false)),
             (Some(Content::Doc(tab)), Command::ZoomReset) => tab.zoom(None),
             (Some(Content::Doc(tab)), Command::FitWidth) => tab.fit(),
-            (Some(Content::Doc(tab)), command) => tab.run(command),
+            (Some(Content::Doc(tab)), command) => {
+                tab.stamp(&reviewer);
+                tab.run(command)
+            }
             _ => false,
         }
     }
@@ -1581,6 +1631,64 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_comments_title(strings.comments_title.into());
     s.set_comments_empty(strings.comments_empty.into());
     s.set_clipboard_picture(strings.clipboard_picture.into());
+    s.set_review_track(strings.review_track.into());
+    s.set_review_new_comment(strings.review_new_comment.into());
+    s.set_review_reviewer(strings.review_reviewer.into());
+    s.set_reviewer_title(strings.reviewer_title.into());
+    s.set_reviewer_name(strings.reviewer_name.into());
+    s.set_reviewer_initials(strings.reviewer_initials.into());
+    s.set_reviewer_hint(strings.reviewer_hint.into());
+    s.set_comment_edit(strings.comment_edit.into());
+    s.set_comment_delete(strings.comment_delete.into());
+    s.set_menu_page_setup(strings.menu_page_setup.into());
+    s.set_page_title(strings.page_title.into());
+    s.set_page_this_section(strings.page_this_section.into());
+    s.set_page_whole_document(strings.page_whole_document.into());
+    s.set_page_paper(strings.page_paper.into());
+    s.set_page_custom(strings.page_custom.into());
+    s.set_page_width(strings.page_width.into());
+    s.set_page_height(strings.page_height.into());
+    s.set_page_portrait(strings.page_portrait.into());
+    s.set_page_landscape(strings.page_landscape.into());
+    s.set_page_margin_top(strings.page_margin_top.into());
+    s.set_page_margin_bottom(strings.page_margin_bottom.into());
+    s.set_page_margin_left(strings.page_margin_left.into());
+    s.set_page_margin_right(strings.page_margin_right.into());
+    s.set_page_columns(strings.page_columns.into());
+    s.set_page_column_space(strings.page_column_space.into());
+    s.set_page_separator(strings.page_separator.into());
+    s.set_page_unit(strings.page_unit.into());
+    s.set_format_endnote(strings.format_endnote.into());
+    s.set_menu_column_break(strings.menu_column_break.into());
+    s.set_menu_section_break(strings.menu_section_break.into());
+    s.set_section_next_page(strings.section_next_page.into());
+    s.set_section_continuous(strings.section_continuous.into());
+    s.set_section_even(strings.section_even.into());
+    s.set_section_odd(strings.section_odd.into());
+    s.set_menu_section_remove(strings.menu_section_remove.into());
+    s.set_menu_paragraph_spacing(strings.menu_paragraph_spacing.into());
+    s.set_spacing_title(strings.spacing_title.into());
+    s.set_spacing_before(strings.spacing_before.into());
+    s.set_spacing_after(strings.spacing_after.into());
+    s.set_spacing_page_break(strings.spacing_page_break.into());
+    s.set_spacing_mixed_hint(strings.spacing_mixed_hint.into());
+    s.set_cell_shading(strings.cell_shading.into());
+    s.set_shade_none(strings.shade_none.into());
+    s.set_shade_light_gray(strings.shade_light_gray.into());
+    s.set_shade_gray(strings.shade_gray.into());
+    s.set_shade_orange(strings.shade_orange.into());
+    s.set_shade_yellow(strings.shade_yellow.into());
+    s.set_shade_green(strings.shade_green.into());
+    s.set_shade_blue(strings.shade_blue.into());
+    s.set_cell_borders(strings.cell_borders.into());
+    s.set_border_all(strings.border_all.into());
+    s.set_border_none(strings.border_none.into());
+    s.set_border_outside(strings.border_outside.into());
+    s.set_border_inside(strings.border_inside.into());
+    s.set_cell_valign(strings.cell_valign.into());
+    s.set_valign_top(strings.valign_top.into());
+    s.set_valign_center(strings.valign_center.into());
+    s.set_valign_bottom(strings.valign_bottom.into());
     ui.set_heading_names(model(
         toolbar::heading_names(strings)
             .into_iter()
@@ -3993,6 +4101,9 @@ enum Prompt {
     RenameSheet(TabId, usize),
     /// What the active cell's note says, in this workbook.
     Comment(TabId),
+    /// What a comment of this Word document says: a new one at the selection
+    /// (`None`), or the one with this id.
+    DocComment(TabId, Option<i64>),
     /// The password of this PDF file.
     PdfPassword(PathBuf),
     /// A page of this PDF to go to.
@@ -4048,7 +4159,10 @@ fn show_prompt(
     ui.set_prompt_label(label.into());
     ui.set_prompt_problem(SharedString::new());
     ui.set_prompt_text(text.into());
-    ui.set_prompt_multiline(matches!(shell.prompt, Some(Prompt::Comment(_))));
+    ui.set_prompt_multiline(matches!(
+        shell.prompt,
+        Some(Prompt::Comment(_) | Prompt::DocComment(..))
+    ));
     ui.set_prompt_secret(false);
     ui.set_prompt_open(true);
     present(ui, shell);
@@ -5465,6 +5579,13 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The reviewer saved by an earlier run (empty when there is none).
+fn load_reviewer() -> review::Reviewer {
+    aster_platform::paths::reviewer()
+        .map(|file| review::Reviewer::load(&file))
+        .unwrap_or_default()
+}
+
 /// Make the window and the shell, and connect every handler, on whatever
 /// backend is selected: the real one, or the testing one in UI tests.
 fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
@@ -5475,6 +5596,8 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
 
     let ui = AppWindow::new()?;
     let shell = Rc::new(RefCell::new(Shell::new(options.theme, language)));
+    // The reviewer is a few bytes: read here, before anything is edited.
+    shell.borrow_mut().reviewer = load_reviewer();
     // Workbook records are written at most every few seconds; this writes
     // the last change of a burst once it is old enough.
     let record_tick = Timer::default();
@@ -6449,6 +6572,53 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_comment_clicked(handler!(|ui, shell, index| {
         writer_ui::comment_clicked(&ui, shell, index);
     }));
+    ui.on_comment_edit(handler!(|ui, shell, index| {
+        writer_ui::comment_edit(&ui, shell, index);
+    }));
+    ui.on_comment_delete(handler!(|ui, shell, index| {
+        writer_ui::comment_delete(&ui, shell, index);
+    }));
+    ui.on_comment_new(handler!(|ui, shell| {
+        writer_ui::new_comment(&ui, shell);
+    }));
+    ui.on_reviewer_accept(handler!(|ui, shell| {
+        writer_ui::accept_reviewer(&ui, shell);
+    }));
+    ui.on_reviewer_cancel(handler!(|ui, _shell| {
+        ui.set_reviewer_open(false);
+        ui.invoke_focus_document();
+    }));
+    ui.on_spacing_accept(handler!(|ui, shell| {
+        writer_ui::accept_spacing(&ui, shell);
+    }));
+    ui.on_spacing_cancel(handler!(|ui, shell| {
+        ui.set_spacing_open(false);
+        shell.doc_spacing = None;
+        ui.invoke_focus_document();
+    }));
+    ui.on_file_page_setup(handler!(|ui, shell| {
+        writer_ui::open_page_dialog(&ui, shell);
+    }));
+    ui.on_page_scope_chosen(handler!(|ui, shell, index| {
+        writer_ui::page_scope_chosen(&ui, shell, index);
+    }));
+    ui.on_page_paper_chosen(handler!(|ui, shell, index| {
+        writer_ui::page_paper_chosen(&ui, shell, index);
+    }));
+    ui.on_page_orientation_chosen(handler!(|ui, shell, landscape| {
+        writer_ui::page_orientation_chosen(&ui, shell, landscape);
+    }));
+    ui.on_page_size_edited(handler!(|ui, shell| {
+        writer_ui::page_size_edited(&ui, shell);
+    }));
+    ui.on_page_accept(handler!(|ui, shell| {
+        writer_ui::accept_page(&ui, shell);
+    }));
+    ui.on_page_cancel(handler!(|ui, shell| {
+        ui.set_page_open(false);
+        shell.doc_page = None;
+        ui.invoke_focus_document();
+    }));
     ui.on_encoding_accept(handler!(|ui, shell| {
         accept_encoding(&ui, shell);
     }));
@@ -6626,6 +6796,11 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                         ui.set_prompt_problem(sheet_name_problem(strings, &problem).into());
                     }
                 }
+            }
+            Some(Prompt::DocComment(id, comment)) => {
+                let typed = ui.get_prompt_text().to_string();
+                hide_prompt(&ui, shell);
+                writer_ui::accept_comment(&ui, shell, id, comment, &typed);
             }
             Some(Prompt::Comment(id)) => {
                 let typed = ui.get_prompt_text().to_string();
@@ -11635,6 +11810,1063 @@ mod ui_tests {
                 "{hint}"
             );
             assert!(!hint.contains('{'), "{hint}");
+        }
+    }
+
+    // --- Batch 4: review, text boxes, page setup, breaks, spacing, cells ---
+
+    /// Flip a check mark as Slint does when its item is chosen, run the
+    /// menu's command and let Rust write the truth into the marks.
+    fn choose_review(ui: &AppWindow, code: i32, flip: impl FnOnce(&AppWindow)) {
+        flip(ui);
+        ui.invoke_review(code);
+        ui.invoke_menu_marks();
+    }
+
+    fn set_reviewer(app: &App, name: &str, initials: &str) {
+        app.shell.borrow_mut().reviewer = review::Reviewer {
+            name: name.into(),
+            initials: initials.into(),
+        };
+    }
+
+    #[test]
+    fn the_track_changes_item_follows_the_state_and_typing_is_recorded_for_the_reviewer() {
+        review::fix_clock(Some("2030-01-02T03:04:05Z"));
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        let strings = app.shell.borrow().language.strings();
+        set_reviewer(&app, "Ann Lee", "AL");
+        type_text(ui, "base ");
+        assert!(with_doc(&app, |tab| tab.view.changes().is_empty()));
+        assert!(!ui.get_mark_tracking());
+        assert_eq!(status_note(ui), "");
+        // Chosen in the menu: on, the mark and the status bar say so.
+        choose_review(ui, 8, |ui| ui.set_mark_tracking(!ui.get_mark_tracking()));
+        assert!(ui.get_mark_tracking());
+        assert!(ui.get_doc_tracking());
+        assert!(with_doc(&app, |tab| tab.view.is_tracking()));
+        assert_eq!(status_note(ui), strings.status_tracking);
+        // Typing is recorded under the reviewer, at the clock's date.
+        type_text(ui, "new");
+        let changes = with_doc(&app, |tab| tab.view.changes());
+        assert!(!changes.is_empty());
+        for change in &changes {
+            assert_eq!(change.author.as_deref(), Some("Ann Lee"));
+            assert_eq!(change.date.as_deref(), Some("2030-01-02T03:04:05Z"));
+        }
+        // In a header the note names the place and the tracking.
+        ui.invoke_format(40);
+        assert_eq!(
+            status_note(ui),
+            format!("{} · {}", strings.story_header, strings.status_tracking)
+        );
+        ui.invoke_format(42);
+        // The assistant is told its own edits are not recorded.
+        let read = with_doc(&app, |tab| {
+            aster_shell::doc_tools::run(tab, "read_word", &serde_json::json!({}))
+                .unwrap()
+                .0
+        });
+        let value: serde_json::Value = serde_json::from_str(&read).unwrap();
+        assert!(
+            value["tracking"]
+                .as_str()
+                .unwrap()
+                .contains("not recorded as tracked changes")
+        );
+        // Off again: the mark, the note, and no more changes.
+        let recorded = changes.len();
+        choose_review(ui, 8, |ui| ui.set_mark_tracking(!ui.get_mark_tracking()));
+        assert!(!ui.get_mark_tracking());
+        assert!(!with_doc(&app, |tab| tab.view.is_tracking()));
+        assert_eq!(status_note(ui), "");
+        type_text(ui, "more");
+        assert_eq!(with_doc(&app, |tab| tab.view.changes().len()), recorded);
+        let read = with_doc(&app, |tab| {
+            aster_shell::doc_tools::run(tab, "read_word", &serde_json::json!({}))
+                .unwrap()
+                .0
+        });
+        assert!(!read.contains("\"tracking\""));
+        // Without a name the file says "Author".
+        set_reviewer(&app, "", "");
+        choose_review(ui, 8, |ui| ui.set_mark_tracking(!ui.get_mark_tracking()));
+        type_text(ui, "!");
+        let last = with_doc(&app, |tab| tab.view.changes().pop().unwrap());
+        assert_eq!(last.author.as_deref(), Some("Author"));
+        // The setting is saved with the file: tracking is a document setting.
+        let dir = tempfile::tempdir().unwrap();
+        let read = save_and_read(&app, dir.path(), "记录.docx");
+        assert!(read.settings.track_changes);
+        review::fix_clock(None);
+    }
+
+    #[test]
+    fn the_reviewer_dialog_sets_the_name_for_every_document_and_it_survives_a_restart() {
+        review::fix_clock(Some("2031-03-04T05:06:07Z"));
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        set_reviewer(&app, "", "");
+        ui.invoke_review(10);
+        assert!(ui.get_reviewer_open());
+        ui.set_reviewer_name("  Ann\nLee ".into());
+        ui.set_reviewer_initials("".into());
+        ui.invoke_reviewer_accept();
+        assert!(!ui.get_reviewer_open());
+        // Cleaned, and the initials made from the name.
+        let reviewer = app.shell.borrow().reviewer.clone();
+        assert_eq!(reviewer.name, "Ann Lee");
+        assert_eq!(reviewer.initials, "AL");
+        // Cancel leaves it.
+        ui.invoke_review(10);
+        assert_eq!(ui.get_reviewer_name().as_str(), "Ann Lee");
+        ui.set_reviewer_name("Other".into());
+        ui.invoke_reviewer_cancel();
+        assert_eq!(app.shell.borrow().reviewer.name, "Ann Lee");
+        // Every Word document gets it, a second tab too.
+        new_writer(&app);
+        type_text(ui, "a word");
+        with_doc(&app, |tab| {
+            assert_eq!(tab.view.reviewer(), ("Ann Lee", "AL"));
+        });
+        let made = with_doc(&app, |tab| tab.view.add_comment("hello"));
+        assert!(made.is_some());
+        let comments = with_doc(&app, |tab| tab.view.comments());
+        assert_eq!(comments[0].author, "Ann Lee");
+        assert_eq!(comments[0].initials, "AL");
+        assert_eq!(comments[0].date.as_deref(), Some("2031-03-04T05:06:07Z"));
+        // Kept in the data folder (written by the store's thread), and read
+        // by the next start of the shell.
+        let file = aster_platform::paths::reviewer().expect("a data folder");
+        let wanted = review::Reviewer {
+            name: "Ann Lee".into(),
+            initials: "AL".into(),
+        };
+        let started = std::time::Instant::now();
+        while review::Reviewer::load(&file) != wanted {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the reviewer was written"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // What the next start reads (`setup` calls the same function).
+        assert_eq!(load_reviewer(), wanted);
+        review::fix_clock(None);
+    }
+
+    #[test]
+    fn comments_are_added_edited_and_deleted_through_the_dialog_and_the_panel() {
+        review::fix_clock(Some("2032-05-06T07:08:09Z"));
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        let strings = app.shell.borrow().language.strings();
+        set_reviewer(&app, "Cy", "C");
+        type_text(ui, "alpha beta");
+        assert!(ui.get_doc_can_comment());
+        // New comment: a multi-line question; an empty text adds nothing.
+        ui.invoke_review(9);
+        assert!(ui.get_prompt_open());
+        assert!(ui.get_prompt_multiline());
+        assert_eq!(ui.get_prompt_title().as_str(), strings.doc_comment_new);
+        ui.set_prompt_text("   ".into());
+        ui.invoke_prompt_accept();
+        assert!(!ui.get_prompt_open());
+        assert!(with_doc(&app, |tab| tab.view.comments().is_empty()));
+        // A text: the comment is on the word at the caret, the panel opens
+        // and marks it.
+        assert!(!ui.get_comments_open());
+        ui.invoke_review(9);
+        ui.set_prompt_text("Check this\ntwice".into());
+        ui.invoke_prompt_accept();
+        assert!(!ui.get_prompt_open());
+        let comments = with_doc(&app, |tab| tab.view.comments());
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].author, "Cy");
+        assert_eq!(comments[0].date.as_deref(), Some("2032-05-06T07:08:09Z"));
+        assert_eq!(comments[0].text, "Check this\ntwice");
+        assert!(ui.get_comments_open());
+        assert!(ui.get_mark_comments());
+        let rows = ui.get_comments();
+        assert_eq!(rows.row_count(), 1);
+        let row = rows.row_data(0).unwrap();
+        assert!(row.current && row.can_edit && row.can_delete);
+        assert_eq!(row.text.as_str(), "Check this\ntwice");
+        assert!(ui.get_doc_has_comments());
+        // Edit from the panel: the question has the text; cancel leaves it.
+        ui.invoke_comment_edit(0);
+        assert!(ui.get_prompt_open());
+        assert_eq!(ui.get_prompt_title().as_str(), strings.doc_comment_edit);
+        assert_eq!(ui.get_prompt_text().as_str(), "Check this\ntwice");
+        ui.invoke_prompt_cancel();
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.comments()[0].text.clone()),
+            "Check this\ntwice"
+        );
+        ui.invoke_comment_edit(0);
+        ui.set_prompt_text("Done".into());
+        ui.invoke_prompt_accept();
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.comments()[0].text.clone()),
+            "Done"
+        );
+        assert_eq!(ui.get_comments().row_data(0).unwrap().text.as_str(), "Done");
+        // The new comment button of the panel asks the same question.
+        ui.invoke_comment_new();
+        assert!(ui.get_prompt_open());
+        ui.invoke_prompt_cancel();
+        // Delete from the panel; one step of undo brings it back.
+        ui.invoke_comment_delete(0);
+        assert!(with_doc(&app, |tab| tab.view.comments().is_empty()));
+        assert_eq!(ui.get_comments().row_count(), 0);
+        assert!(!ui.get_doc_has_comments());
+        ui.invoke_edit_undo();
+        assert_eq!(with_doc(&app, |tab| tab.view.comments().len()), 1);
+        assert_eq!(ui.get_comments().row_count(), 1);
+        // Not in a header: the item is off and the question does not open.
+        ui.invoke_format(40);
+        assert!(!ui.get_doc_can_comment());
+        ui.invoke_review(9);
+        assert!(!ui.get_prompt_open());
+        ui.invoke_format(42);
+        assert!(ui.get_doc_can_comment());
+        review::fix_clock(None);
+    }
+
+    #[test]
+    fn a_new_comment_shows_in_the_panel_even_below_the_fold() {
+        use aster_writer::{
+            Annotation, Block, Comment, Inline, Paragraph, Path, Pos, Run, RunLook,
+        };
+        use std::sync::Arc;
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        set_reviewer(&app, "Cy", "C");
+        let look = RunLook {
+            size: 12.0,
+            ..RunLook::default()
+        };
+        let marker = |annotation: Annotation| {
+            let mut run = Run::object(Inline::Marker, look.clone());
+            run.annotation = Some(annotation);
+            run
+        };
+        let count = 12;
+        with_doc(&app, |tab| {
+            tab.view.edit_document(|doc, _| {
+                let mut blocks: Vec<Block> = (0..count)
+                    .map(|i| {
+                        Block::paragraph(Paragraph {
+                            runs: vec![
+                                marker(Annotation::CommentStart(i + 1)),
+                                Run::text(format!("text {i}"), look.clone()),
+                                marker(Annotation::CommentEnd(i + 1)),
+                                marker(Annotation::CommentReference(i + 1)),
+                            ],
+                            base: look.clone(),
+                            mark: look.clone(),
+                            ..Paragraph::default()
+                        })
+                    })
+                    .collect();
+                blocks.push(Block::paragraph(Paragraph {
+                    runs: vec![Run::text("the last words", look.clone())],
+                    base: look.clone(),
+                    mark: look.clone(),
+                    ..Paragraph::default()
+                }));
+                doc.body.blocks = blocks;
+                doc.comments = (0..count)
+                    .map(|i| {
+                        Arc::new(Comment {
+                            id: i + 1,
+                            author: "Cy".into(),
+                            initials: "C".into(),
+                            date: None,
+                            paragraphs: vec![
+                                "a comment that is long enough to wrap "
+                                    .repeat(1 + (i as usize % 3) * 3),
+                            ],
+                            rich: false,
+                        })
+                    })
+                    .collect();
+                doc.renumber();
+                Some(aster_writer::edit::Selection::caret(Pos::new(
+                    Path::body(count as usize),
+                    2,
+                )))
+            });
+        });
+        writer_ui::after_edit(ui, &mut app.shell.borrow_mut());
+        assert!(!ui.get_comments_open());
+        ui.invoke_review(9);
+        ui.set_prompt_text("The newest".into());
+        ui.invoke_prompt_accept();
+        assert!(ui.get_comments_open());
+        let rows = ui.get_comments();
+        assert_eq!(rows.row_count(), count as usize + 1);
+        assert!(rows.row_data(count as usize).unwrap().current);
+        // The panel slides open; once it has, a frame has made the rows.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(500));
+        slint::platform::update_timers_and_animations();
+        let panel = ElementHandle::find_by_element_id(ui, "AppWindow::comments-panel")
+            .next()
+            .expect("the panel");
+        assert!(panel.size().width > 0.0);
+        slint::platform::update_timers_and_animations();
+        assert!(
+            ui.get_comments_scroll() < 0.0,
+            "the list shows the new comment: {}",
+            ui.get_comments_scroll()
+        );
+    }
+
+    /// A document whose first paragraph anchors a floating text box that
+    /// holds "alpha" and "beta"; the caret is in the paragraph.
+    fn text_box_document(app: &App) -> aster_writer::StoryId {
+        use aster_writer::{
+            Block, Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Inline,
+            Paragraph, Path, Pos, Run, RunLook, TextBox, TextBoxHost, TextBoxId, Wrap, WrapText,
+        };
+        use std::sync::Arc;
+        let look = RunLook {
+            size: 10.0,
+            ..RunLook::default()
+        };
+        let paragraph = |text: &str| Paragraph {
+            runs: vec![Run::text(text, look.clone())],
+            base: look.clone(),
+            mark: look.clone(),
+            ..Paragraph::default()
+        };
+        let drawing = Drawing {
+            size: (120 * 12_700, 60 * 12_700),
+            content: DrawingContent::TextBox(TextBox {
+                blocks: vec![
+                    Block::paragraph(paragraph("alpha")),
+                    Block::paragraph(paragraph("beta")),
+                ],
+                fill: None,
+                line: None,
+                insets: [0; 4],
+            }),
+            float: Some(Float {
+                wrap_text: WrapText::BothSides,
+                x: FloatAxis {
+                    from: FloatFrom::Margin,
+                    at: FloatAt::Offset(100 * 12_700),
+                },
+                y: FloatAxis {
+                    from: FloatFrom::Paragraph,
+                    at: FloatAt::Offset(5 * 12_700),
+                },
+                wrap: Wrap::None,
+                behind: false,
+                distance: [0; 4],
+            }),
+            alt: None,
+        };
+        let mut anchor = paragraph("anchor");
+        anchor.runs.push(Run::object(
+            Inline::Drawing(Arc::new(drawing)),
+            look.clone(),
+        ));
+        with_doc(app, |tab| {
+            tab.view.edit_document(|doc, _| {
+                doc.body.blocks = vec![
+                    Block::paragraph(anchor.clone()),
+                    Block::paragraph(paragraph("tail")),
+                ];
+                doc.renumber();
+                Some(aster_writer::edit::Selection::caret(Pos::new(
+                    Path::body(1),
+                    0,
+                )))
+            });
+        });
+        writer_ui::after_edit(&app.ui, &mut app.shell.borrow_mut());
+        aster_writer::StoryId::TextBox(TextBoxId {
+            host: TextBoxHost::Body,
+            nth: 0,
+        })
+    }
+
+    #[test]
+    fn esc_leaves_a_text_box_and_the_status_bar_names_it() {
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        let strings = app.shell.borrow().language.strings();
+        let story = text_box_document(&app);
+        assert_eq!(status_note(ui), "");
+        with_doc(&app, |tab| {
+            let at = aster_writer::Pos::new(aster_writer::Path::in_story(story, 0), 2);
+            assert!(tab.view.go_to(&at));
+        });
+        writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        assert_eq!(with_doc(&app, |tab| tab.view.in_text_box()), Some(story));
+        assert_eq!(ui.get_doc_story(), 3);
+        assert_eq!(status_note(ui), strings.story_textbox);
+        // Page, section, endnote, comment and column items are off in a box
+        // (as the view says), and "back to the body" leaves it.
+        assert!(!ui.get_doc_can_page());
+        assert!(!ui.get_doc_can_section());
+        assert!(!ui.get_doc_can_endnote());
+        assert!(!ui.get_doc_can_comment());
+        let before = with_doc(&app, |tab| tab.view.document().clone());
+        for code in [14, 15, 16, 60, 64] {
+            ui.invoke_format(code);
+        }
+        ui.invoke_file_page_setup();
+        assert!(!ui.get_page_open());
+        ui.invoke_review(9);
+        assert!(!ui.get_prompt_open());
+        assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), before);
+        // Typing goes into the box; Esc leaves it, just after its anchor.
+        type_text(ui, "X");
+        assert_eq!(
+            with_doc(&app, |tab| tab
+                .view
+                .document()
+                .paragraphs_in(story)
+                .iter()
+                .map(|(_, p)| p.text())
+                .collect::<Vec<_>>()),
+            ["alXpha", "beta"]
+        );
+        key(ui, Key::Escape);
+        assert_eq!(with_doc(&app, |tab| tab.view.in_text_box()), None);
+        assert_eq!(ui.get_doc_story(), 0);
+        assert_eq!(status_note(ui), "");
+        assert!(ui.get_doc_can_page());
+        assert!(ui.get_doc_can_endnote());
+        // Another Esc has the box's text unselected and nothing else to do.
+        assert!(!with_doc(&app, |tab| tab.view.has_selection()));
+        // The menu's "back to the body" leaves a box too.
+        with_doc(&app, |tab| {
+            let at = aster_writer::Pos::new(aster_writer::Path::in_story(story, 0), 1);
+            tab.view.go_to(&at);
+        });
+        writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        assert_eq!(ui.get_doc_story(), 3);
+        ui.invoke_format(42);
+        assert_eq!(ui.get_doc_story(), 0);
+    }
+
+    #[test]
+    fn read_word_lists_the_text_of_text_boxes() {
+        let app = app();
+        new_writer(&app);
+        text_box_document(&app);
+        let read = with_doc(&app, |tab| {
+            aster_shell::doc_tools::run(tab, "read_word", &serde_json::json!({}))
+                .unwrap()
+                .0
+        });
+        let value: serde_json::Value = serde_json::from_str(&read).unwrap();
+        assert_eq!(value["text_boxes"][0], "alpha\nbeta");
+        assert!(
+            value["note"]
+                .as_str()
+                .unwrap()
+                .contains("text of text boxes in the body")
+        );
+        // A document without a box has no such list.
+        new_writer(&app);
+        let read = with_doc(&app, |tab| {
+            aster_shell::doc_tools::run(tab, "read_word", &serde_json::json!({}))
+                .unwrap()
+                .0
+        });
+        assert!(!read.contains("text_boxes"));
+    }
+
+    #[test]
+    fn the_page_setup_dialog_reads_the_setup_applies_a_change_and_refuses_a_bad_value() {
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        type_text(ui, "page");
+        let strings = app.shell.borrow().language.strings();
+        let base = with_doc(&app, |tab| tab.view.page_setup().unwrap());
+        assert!(ui.get_doc_can_page());
+        ui.invoke_file_page_setup();
+        assert!(ui.get_page_open());
+        assert!(!ui.get_page_sections(), "one section: no scope to choose");
+        let form = aster_shell::page_form::PageForm::of(&base);
+        assert_eq!(ui.get_page_width().as_str(), form.width);
+        assert_eq!(ui.get_page_height().as_str(), form.height);
+        assert_eq!(ui.get_page_top().as_str(), form.top);
+        assert_eq!(ui.get_page_left().as_str(), form.left);
+        assert_eq!(ui.get_page_columns().as_str(), "1");
+        assert_eq!(
+            ui.get_page_paper(),
+            aster_shell::page_form::paper_of(base.width, base.height) as i32
+        );
+        assert_eq!(ui.get_page_papers().row_count(), 6);
+        // Cancel changes nothing.
+        ui.invoke_page_cancel();
+        assert!(!ui.get_page_open());
+        // Not a number, then out of limits: the dialog stays and says which.
+        ui.invoke_file_page_setup();
+        ui.set_page_top("many".into());
+        ui.invoke_page_accept();
+        assert!(ui.get_page_open());
+        assert!(ui.get_page_problem().contains(strings.page_margin_top));
+        ui.set_page_top("1".into());
+        ui.set_page_width("0.5".into());
+        ui.invoke_page_accept();
+        assert!(ui.get_page_open());
+        assert!(ui.get_page_problem().contains(strings.page_width));
+        ui.set_page_width(form.width.as_str().into());
+        ui.set_page_left("30".into());
+        ui.invoke_page_accept();
+        assert!(ui.get_page_open());
+        assert!(!ui.get_page_problem().is_empty());
+        ui.set_page_left(form.left.as_str().into());
+        ui.set_page_columns("9".into());
+        ui.invoke_page_accept();
+        assert!(ui.get_page_open());
+        assert!(ui.get_page_problem().contains("4"));
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.page_setup().unwrap()),
+            base,
+            "nothing changed while it was refused"
+        );
+        // A good change: one margin and two columns with a line between.
+        ui.set_page_columns("2".into());
+        ui.set_page_space("1,5".into());
+        ui.set_page_separator(1);
+        ui.set_page_top("3".into());
+        ui.invoke_page_accept();
+        assert!(!ui.get_page_open());
+        let now = with_doc(&app, |tab| tab.view.page_setup().unwrap());
+        assert_eq!(now.margins.top, 1_701);
+        assert_eq!(now.margins.bottom, base.margins.bottom, "kept exactly");
+        assert_eq!(now.margins.left, base.margins.left);
+        assert_eq!(now.margins.header, base.margins.header);
+        assert_eq!(now.columns.count, 2);
+        assert_eq!(now.columns.space, 850);
+        assert!(now.columns.separator);
+        assert!(tab_modified(&app));
+        // The dialog shows what is there now.
+        ui.invoke_file_page_setup();
+        assert_eq!(ui.get_page_top().as_str(), "3");
+        assert_eq!(ui.get_page_columns().as_str(), "2");
+        assert_eq!(ui.get_page_space().as_str(), "1.5");
+        assert_eq!(ui.get_page_separator(), 1);
+        // Letter, held across: the paper's sides follow and the sizes read
+        // back as that paper; the page keeps its way up.
+        ui.invoke_page_paper_chosen(3);
+        assert_eq!(ui.get_page_paper(), 3);
+        assert_eq!(ui.get_page_width().as_str(), "21.59");
+        assert_eq!(ui.get_page_height().as_str(), "27.94");
+        ui.invoke_page_orientation_chosen(true);
+        assert!(ui.get_page_landscape());
+        assert_eq!(ui.get_page_width().as_str(), "27.94");
+        assert_eq!(ui.get_page_paper(), 3);
+        // Typing a size that is no paper makes it custom.
+        ui.set_page_width("20".into());
+        ui.invoke_page_size_edited();
+        assert_eq!(ui.get_page_paper(), 5);
+        ui.set_page_width("27.94".into());
+        ui.invoke_page_size_edited();
+        assert_eq!(ui.get_page_paper(), 3);
+        ui.invoke_page_accept();
+        let landscape = with_doc(&app, |tab| tab.view.page_setup().unwrap());
+        assert_eq!((landscape.width, landscape.height), (15_840, 12_240));
+        // Undo takes the setup back in one step.
+        ui.invoke_edit_undo();
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.page_setup().unwrap()),
+            now,
+            "one step"
+        );
+        // Esc and Return: the dialog's keys.
+        ui.invoke_file_page_setup();
+        key(ui, Key::Escape);
+        assert!(!ui.get_page_open());
+    }
+
+    #[test]
+    fn page_setup_can_be_for_one_section_or_the_whole_document() {
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        type_text(ui, "one");
+        // A section break (next page): the caret is in the second section.
+        ui.invoke_format(60);
+        type_text(ui, "two");
+        assert_eq!(with_doc(&app, |tab| tab.view.section_count()), 2);
+        ui.invoke_file_page_setup();
+        assert!(ui.get_page_sections());
+        assert_eq!(ui.get_page_scope(), 0);
+        ui.set_page_top("4".into());
+        ui.invoke_page_accept();
+        let (first, second) = with_doc(&app, |tab| {
+            (
+                tab.view.page_setup_of(0).unwrap(),
+                tab.view.page_setup_of(1).unwrap(),
+            )
+        });
+        assert_ne!(first.margins.top, second.margins.top);
+        assert_eq!(second.margins.top, 2_268);
+        // The whole document: both get it.
+        ui.invoke_file_page_setup();
+        ui.invoke_page_scope_chosen(1);
+        assert_eq!(ui.get_page_scope(), 1);
+        ui.set_page_top("2".into());
+        ui.invoke_page_accept();
+        let (first, second) = with_doc(&app, |tab| {
+            (
+                tab.view.page_setup_of(0).unwrap(),
+                tab.view.page_setup_of(1).unwrap(),
+            )
+        });
+        assert_eq!(first.margins.top, 1_134);
+        assert_eq!(second.margins.top, 1_134);
+    }
+
+    #[test]
+    fn section_break_endnote_and_column_break_items() {
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        let strings = app.shell.borrow().language.strings();
+        type_text(ui, "abcdef");
+        assert!(ui.get_doc_can_section());
+        assert!(ui.get_doc_can_endnote());
+        assert!(!ui.get_doc_has_break());
+        // Remove with no break there: nothing.
+        let before = with_doc(&app, |tab| tab.view.document().clone());
+        ui.invoke_format(64);
+        assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), before);
+        // A continuous break in the middle of the text.
+        with_doc(&app, |tab| {
+            tab.view
+                .move_caret(aster_surface::doc_view::Move::DocStart, false);
+            tab.view
+                .move_caret(aster_surface::doc_view::Move::Right, false);
+            tab.view
+                .move_caret(aster_surface::doc_view::Move::Right, false);
+        });
+        writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        ui.invoke_format(61);
+        assert_eq!(with_doc(&app, |tab| tab.view.section_count()), 2);
+        assert_eq!(with_doc(&app, |tab| tab.view.current_section()), Some(1));
+        assert!(tab_modified(&app));
+        // The paragraph before carries the break: the item is on there.
+        key(ui, Key::UpArrow);
+        assert_eq!(with_doc(&app, |tab| tab.view.current_section()), Some(0));
+        assert!(ui.get_doc_has_break());
+        ui.invoke_format(64);
+        assert_eq!(with_doc(&app, |tab| tab.view.section_count()), 1);
+        assert!(!ui.get_doc_has_break());
+        ui.invoke_edit_undo();
+        assert_eq!(with_doc(&app, |tab| tab.view.section_count()), 2);
+        // Even and odd page breaks are breaks as well.
+        for code in [62, 63] {
+            ui.invoke_format(code);
+        }
+        assert!(with_doc(&app, |tab| tab.view.section_count()) >= 3);
+        // An endnote takes the caret into the note and names it; not another
+        // one from inside it.
+        let notes = with_doc(&app, |tab| tab.view.document().endnotes.notes.len());
+        ui.invoke_format(15);
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.document().endnotes.notes.len()),
+            notes + 1
+        );
+        assert_eq!(status_note(ui), strings.story_endnote);
+        assert_eq!(ui.get_doc_story(), 2);
+        assert!(!ui.get_doc_can_endnote());
+        assert!(!ui.get_doc_can_section());
+        let in_note = with_doc(&app, |tab| tab.view.document().clone());
+        for code in [15, 16, 60] {
+            ui.invoke_format(code);
+        }
+        assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), in_note);
+        // A column break goes in the body.
+        ui.invoke_format(42);
+        with_doc(&app, |tab| {
+            tab.view.go_to(&tab.view.document().start().unwrap());
+        });
+        writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        assert_eq!(ui.get_doc_story(), 0);
+        let before = with_doc(&app, |tab| tab.view.document().clone());
+        ui.invoke_format(16);
+        assert_ne!(with_doc(&app, |tab| tab.view.document().clone()), before);
+        // Not in a header.
+        ui.invoke_format(40);
+        let in_header = with_doc(&app, |tab| tab.view.document().clone());
+        ui.invoke_format(16);
+        assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), in_header);
+    }
+
+    #[test]
+    fn the_paragraph_spacing_dialog_starts_mixed_values_empty_and_applies_only_what_is_set() {
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        type_text(ui, "one");
+        key(ui, Key::Return);
+        type_text(ui, "two");
+        // The first paragraph has space before, the second not.
+        with_doc(&app, |tab| {
+            tab.view
+                .move_caret(aster_surface::doc_view::Move::DocStart, false);
+            assert!(tab.view.set_space_before(12.0));
+        });
+        writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        // The caret paragraph alone: its own values.
+        ui.invoke_format(65);
+        assert!(ui.get_spacing_open());
+        assert_eq!(ui.get_spacing_before().as_str(), "12");
+        assert!(ui.get_spacing_break_allowed());
+        ui.invoke_spacing_cancel();
+        assert!(!ui.get_spacing_open());
+        // Both paragraphs: the space before differs (empty), the rest does
+        // not.
+        ui.invoke_edit_select_all();
+        ui.invoke_format(65);
+        assert_eq!(ui.get_spacing_before().as_str(), "");
+        let after = ui.get_spacing_after().to_string();
+        assert!(!after.is_empty());
+        assert_eq!(ui.get_spacing_break(), 0);
+        // Accept as it is: nothing changes, not even an undo step.
+        let before_doc = with_doc(&app, |tab| tab.view.document().clone());
+        let steps = |app: &App| with_doc(app, |tab| tab.view.revision());
+        let revision = steps(&app);
+        ui.invoke_spacing_accept();
+        assert!(!ui.get_spacing_open());
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.document().clone()),
+            before_doc
+        );
+        assert_eq!(steps(&app), revision);
+        // A bad number keeps the dialog open and names the field.
+        ui.invoke_format(65);
+        ui.set_spacing_after("abc".into());
+        ui.invoke_spacing_accept();
+        assert!(ui.get_spacing_open());
+        assert!(!ui.get_spacing_problem().is_empty());
+        ui.set_spacing_after("5000".into());
+        ui.invoke_spacing_accept();
+        assert!(ui.get_spacing_open());
+        // Set both, with a comma for the decimals; one step of undo.
+        ui.set_spacing_before("3".into());
+        ui.set_spacing_after("10,5".into());
+        ui.invoke_spacing_accept();
+        assert!(!ui.get_spacing_open());
+        let spacing = with_doc(&app, |tab| tab.view.paragraph_spacing());
+        assert_eq!(spacing.before, Some(3.0));
+        assert_eq!(spacing.after, Some(10.5));
+        ui.invoke_edit_undo();
+        let spacing = with_doc(&app, |tab| tab.view.paragraph_spacing());
+        assert_eq!(spacing.before, None, "back to the mixed values");
+        assert_ne!(spacing.after, Some(10.5));
+        // The page break before: the box starts off, set it on.
+        ui.invoke_format(65);
+        assert_eq!(ui.get_spacing_break(), 0);
+        ui.set_spacing_break(1);
+        ui.invoke_spacing_accept();
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.paragraph_spacing().page_break_before),
+            Some(true)
+        );
+        // Only the paragraph the caret is in differs: the box shows a dash.
+        with_doc(&app, |tab| {
+            tab.view
+                .move_caret(aster_surface::doc_view::Move::DocEnd, false);
+            assert!(tab.view.set_page_break_before(false));
+            tab.view.select_all();
+        });
+        writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        ui.invoke_format(65);
+        assert_eq!(ui.get_spacing_break(), 2);
+        // Left as a dash it changes nothing.
+        ui.invoke_spacing_accept();
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.paragraph_spacing().page_break_before),
+            None
+        );
+        // In a header there is no page break to set.
+        ui.invoke_format(40);
+        ui.invoke_format(65);
+        assert!(ui.get_spacing_open());
+        assert!(!ui.get_spacing_break_allowed());
+        ui.invoke_spacing_cancel();
+    }
+
+    #[test]
+    fn cell_shading_borders_and_alignment_work_on_the_selected_cells() {
+        use aster_writer::CellAlign;
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        // Outside a table the items are off and nothing happens.
+        assert!(!ui.get_doc_can_cells());
+        assert_eq!(ui.get_doc_valign(), -1);
+        let before = with_doc(&app, |tab| tab.view.document().clone());
+        for code in [70, 71, 80, 90] {
+            ui.invoke_format(code);
+        }
+        assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), before);
+        ui.invoke_format(10);
+        ui.set_table_rows("2".into());
+        ui.set_table_columns("2".into());
+        ui.invoke_table_accept();
+        let table_index = with_doc(&app, |tab| {
+            tab.view
+                .document()
+                .body
+                .blocks
+                .iter()
+                .position(|b| b.as_table().is_some())
+                .expect("a table")
+        });
+        let cell = |row: usize, column: usize| {
+            aster_writer::Pos::new(
+                aster_writer::Path::body(table_index).cell_block(row, column, 0),
+                0,
+            )
+        };
+        let select = |from: aster_writer::Pos, to: aster_writer::Pos| {
+            with_doc(&app, |tab| tab.view.set_selection(from, to));
+            writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        };
+        select(cell(0, 0), cell(0, 1));
+        assert!(ui.get_doc_can_cells());
+        // Shading: a fill on both, none takes it away again.
+        ui.invoke_format(72);
+        let fill = aster_shell::writer_tab::SHADES[1];
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.cell_look().unwrap().shading),
+            Some(Some(fill))
+        );
+        select(cell(1, 0), cell(1, 0));
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.cell_look().unwrap().shading),
+            Some(None),
+            "the other row is not shaded"
+        );
+        select(cell(0, 0), cell(0, 1));
+        ui.invoke_format(70);
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.cell_look().unwrap().shading),
+            Some(None)
+        );
+        // Borders: none, then outside, inside and all of the selected cells.
+        ui.invoke_format(81);
+        assert!(with_doc(&app, |tab| tab
+            .view
+            .cell_look()
+            .unwrap()
+            .borders
+            .none));
+        ui.invoke_format(82);
+        let borders = with_doc(&app, |tab| tab.view.cell_look().unwrap().borders);
+        assert!(borders.outside && !borders.none);
+        ui.invoke_format(80);
+        assert!(with_doc(&app, |tab| tab
+            .view
+            .cell_look()
+            .unwrap()
+            .borders
+            .all));
+        ui.invoke_format(83);
+        assert!(with_doc(&app, |tab| tab
+            .view
+            .cell_look()
+            .unwrap()
+            .borders
+            .inside));
+        // Vertical alignment: one mark, whatever the item did.
+        let marks = |ui: &AppWindow| {
+            [
+                ui.get_mark_valign_0(),
+                ui.get_mark_valign_1(),
+                ui.get_mark_valign_2(),
+            ]
+        };
+        let flip = |ui: &AppWindow, index: usize| match index {
+            0 => ui.set_mark_valign_0(!ui.get_mark_valign_0()),
+            1 => ui.set_mark_valign_1(!ui.get_mark_valign_1()),
+            _ => ui.set_mark_valign_2(!ui.get_mark_valign_2()),
+        };
+        assert_eq!(marks(ui), [true, false, false], "the default is the top");
+        for (index, want) in [
+            (1usize, CellAlign::Center),
+            (2, CellAlign::Bottom),
+            (2, CellAlign::Bottom),
+            (0, CellAlign::Top),
+        ] {
+            flip(ui, index);
+            ui.invoke_format(90 + index as i32);
+            ui.invoke_menu_marks();
+            let mut expected = [false; 3];
+            expected[index] = true;
+            assert_eq!(marks(ui), expected, "after {index}");
+            assert_eq!(
+                with_doc(&app, |tab| tab.view.cell_look().unwrap().align),
+                Some(want)
+            );
+        }
+        // Cells that differ have no mark; outside the table none either.
+        select(cell(1, 0), cell(1, 0));
+        ui.invoke_format(91);
+        select(cell(0, 0), cell(1, 0));
+        assert_eq!(ui.get_doc_valign(), -1);
+        ui.invoke_menu_marks();
+        assert_eq!(marks(ui), [false; 3]);
+        with_doc(&app, |tab| {
+            tab.view
+                .move_caret(aster_surface::doc_view::Move::DocEnd, false);
+        });
+        writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        if !ui.get_in_table() {
+            assert!(!ui.get_doc_can_cells());
+            assert_eq!(marks(ui), [false; 3]);
+        }
+    }
+
+    #[test]
+    fn a_merged_cell_can_be_split_from_the_dialog() {
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        ui.invoke_format(10);
+        ui.set_table_rows("2".into());
+        ui.set_table_columns("3".into());
+        ui.invoke_table_accept();
+        let table_index = with_doc(&app, |tab| {
+            tab.view
+                .document()
+                .body
+                .blocks
+                .iter()
+                .position(|b| b.as_table().is_some())
+                .expect("a table")
+        });
+        let cell = |row: usize, column: usize| {
+            aster_writer::Pos::new(
+                aster_writer::Path::body(table_index).cell_block(row, column, 0),
+                0,
+            )
+        };
+        with_doc(&app, |tab| tab.view.set_selection(cell(0, 0), cell(0, 2)));
+        writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+        ui.invoke_format(44);
+        with_doc(&app, |tab| {
+            let table = first_table(tab.view.document()).unwrap();
+            assert_eq!(table.rows[0].cells.len(), 1);
+            assert_eq!(table.rows[0].cells[0].span, 3);
+        });
+        assert!(ui.get_doc_can_unmerge());
+        // The caret is in the merged cell: the split item is on and the
+        // dialog opens.
+        assert!(ui.get_doc_can_split());
+        ui.invoke_format(45);
+        assert!(ui.get_split_open());
+        ui.set_split_columns("3".into());
+        ui.set_split_rows("1".into());
+        ui.invoke_split_accept();
+        assert!(!ui.get_split_open());
+        with_doc(&app, |tab| {
+            let table = first_table(tab.view.document()).unwrap();
+            assert_eq!(table.rows[0].cells.len(), 3);
+            assert!(table.rows[0].cells.iter().all(|c| c.span == 1));
+        });
+        ui.invoke_edit_undo();
+        with_doc(&app, |tab| {
+            let table = first_table(tab.view.document()).unwrap();
+            assert_eq!(table.rows[0].cells.len(), 1);
+        });
+    }
+
+    #[test]
+    fn every_language_has_the_words_for_the_review_page_and_cell_items() {
+        for language in Language::ALL {
+            let s = language.strings();
+            for text in [
+                s.review_track,
+                s.review_new_comment,
+                s.review_reviewer,
+                s.reviewer_title,
+                s.reviewer_name,
+                s.reviewer_initials,
+                s.reviewer_hint,
+                s.status_tracking,
+                s.story_textbox,
+                s.doc_comment_new,
+                s.doc_comment_edit,
+                s.doc_comment_label,
+                s.comment_edit,
+                s.comment_delete,
+                s.menu_page_setup,
+                s.page_title,
+                s.page_this_section,
+                s.page_whole_document,
+                s.page_paper,
+                s.page_custom,
+                s.page_width,
+                s.page_height,
+                s.page_portrait,
+                s.page_landscape,
+                s.page_margin_top,
+                s.page_margin_bottom,
+                s.page_margin_left,
+                s.page_margin_right,
+                s.page_columns,
+                s.page_column_space,
+                s.page_separator,
+                s.page_unit,
+                s.format_endnote,
+                s.menu_column_break,
+                s.menu_section_break,
+                s.section_next_page,
+                s.section_continuous,
+                s.section_even,
+                s.section_odd,
+                s.menu_section_remove,
+                s.menu_paragraph_spacing,
+                s.spacing_title,
+                s.spacing_before,
+                s.spacing_after,
+                s.spacing_page_break,
+                s.spacing_mixed_hint,
+                s.cell_shading,
+                s.shade_none,
+                s.shade_light_gray,
+                s.shade_gray,
+                s.shade_orange,
+                s.shade_yellow,
+                s.shade_green,
+                s.shade_blue,
+                s.cell_borders,
+                s.border_all,
+                s.border_none,
+                s.border_outside,
+                s.border_inside,
+                s.cell_valign,
+                s.valign_top,
+                s.valign_center,
+                s.valign_bottom,
+            ] {
+                assert!(!text.is_empty(), "{}", language.tag());
+            }
+            let said = i18n::fill(
+                &i18n::fill(s.spacing_error, "field", s.spacing_before),
+                "max",
+                "1584",
+            );
+            assert!(!said.contains('{'), "{said}");
         }
     }
 }

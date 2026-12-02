@@ -48,9 +48,10 @@ use crate::{
 pub use comment::{add_comment, can_comment, can_edit_comment, delete_comment, set_comment_text};
 pub use link::{insert_link, link_range, set_link};
 pub use page::{
-    ColumnSetup, MarginSide, Orientation, PageScope, PageSetup, PageSetupError, SectionBreak,
-    has_section_break, insert_section_break, page_setup, remove_section_break, section_at,
-    set_page_setup, validate as validate_page_setup,
+    ColumnSetup, MAX_COLUMNS, MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide,
+    Orientation, PageScope, PageSetup, PageSetupError, SectionBreak, has_section_break,
+    insert_section_break, page_setup, remove_section_break, section_at, set_page_setup,
+    validate as validate_page_setup,
 };
 pub use para::{MAX_SPACING, SpacingState, set_page_break_before, spacing_state};
 pub use picture::{

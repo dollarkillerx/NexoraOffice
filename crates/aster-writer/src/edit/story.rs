@@ -33,6 +33,8 @@ use crate::{
 
 const FOOTNOTE_TEXT: &str = "FootnoteText";
 const FOOTNOTE_REFERENCE: &str = "FootnoteReference";
+const ENDNOTE_TEXT: &str = "EndnoteText";
+const ENDNOTE_REFERENCE: &str = "EndnoteReference";
 const HEADER_STYLE: &str = "Header";
 const FOOTER_STYLE: &str = "Footer";
 /// The size of a note's text where the document has no style for it.
@@ -82,10 +84,15 @@ fn with_character_style(doc: &Document, look: &RunLook, id: &str) -> Option<RunL
 
 /// The run that marks a note, in the text or at the head of the note.
 fn reference_run(doc: &Document, kind: Inline, look: &RunLook) -> Run {
-    match with_character_style(doc, look, FOOTNOTE_REFERENCE) {
+    let style = if matches!(kind, Inline::Endnote(_)) {
+        ENDNOTE_REFERENCE
+    } else {
+        FOOTNOTE_REFERENCE
+    };
+    match with_character_style(doc, look, style) {
         Some(styled) => {
             let mut run = Run::object(kind, styled);
-            run.style = Some(Arc::from(FOOTNOTE_REFERENCE));
+            run.style = Some(Arc::from(style));
             run
         }
         None => {
@@ -96,24 +103,31 @@ fn reference_run(doc: &Document, kind: Inline, look: &RunLook) -> Run {
     }
 }
 
-/// The empty paragraph of a note: style `FootnoteText` where there is one.
-fn note_paragraph(doc: &Document, id: i32) -> (Paragraph, usize) {
+/// The empty paragraph of a note: style `FootnoteText` (`EndnoteText` for an
+/// endnote) where there is one.
+fn note_paragraph(doc: &Document, id: i32, endnote: bool) -> (Paragraph, usize) {
     let styles = &doc.styles;
+    let text_style = if endnote { ENDNOTE_TEXT } else { FOOTNOTE_TEXT };
     let has_style = styles
-        .get(FOOTNOTE_TEXT)
+        .get(text_style)
         .is_some_and(|s| s.kind == StyleKind::Paragraph);
-    let (props, base) = styles.paragraph_look(has_style.then_some(FOOTNOTE_TEXT));
+    let (props, base) = styles.paragraph_look(has_style.then_some(text_style));
     let (mut props, base) = (props.clone(), base.clone());
     // What the style sheet does not give is direct formatting of the runs
     // and the mark, not of the paragraph's base look, as a file has it.
     let mut look = base.clone();
     if has_style {
-        props.style = Some(Arc::from(FOOTNOTE_TEXT));
+        props.style = Some(Arc::from(text_style));
     } else {
         look.size = look.size.min(NOTE_POINTS);
         props.space_after = 0;
     }
-    let mark = reference_run(doc, Inline::Footnote(id), &look);
+    let kind = if endnote {
+        Inline::Endnote(id)
+    } else {
+        Inline::Footnote(id)
+    };
+    let mark = reference_run(doc, kind, &look);
     let space = Run::text(" ", look.clone());
     let paragraph = Paragraph {
         runs: vec![mark, space],
@@ -132,34 +146,61 @@ fn note_paragraph(doc: &Document, id: i32) -> (Paragraph, usize) {
 /// caret in that paragraph, after the space. `None` where the place is not
 /// in the body or leads nowhere; nothing changes then.
 pub fn insert_footnote(doc: &mut Document, at: &Pos) -> Option<Selection> {
+    insert_note(doc, at, false)
+}
+
+/// An endnote at `at`: the same as [`insert_footnote`], with the reference
+/// and the note in the document's endnotes (style `EndnoteReference` and
+/// `EndnoteText` where the style sheet has them). The selection is a caret
+/// in the new note.
+pub fn insert_endnote(doc: &mut Document, at: &Pos) -> Option<Selection> {
+    insert_note(doc, at, true)
+}
+
+fn insert_note(doc: &mut Document, at: &Pos, endnote: bool) -> Option<Selection> {
     if !at.path.story.is_body() {
         return None;
     }
     let paragraph = doc.paragraph(&at.path)?;
     let offset = snap(paragraph, at.offset, false);
-    let id = doc
-        .footnotes
-        .notes
+    let notes = if endnote {
+        &doc.endnotes.notes
+    } else {
+        &doc.footnotes.notes
+    };
+    let id = notes
         .iter()
         .map(|n| n.id)
         .max()
         .map_or(1, |max| max.max(0) + 1);
     let look = paragraph.look_at(offset).clone();
-    let mut run = reference_run(doc, Inline::Footnote(id), &look);
+    let kind = if endnote {
+        Inline::Endnote(id)
+    } else {
+        Inline::Footnote(id)
+    };
+    let mut run = reference_run(doc, kind, &look);
     // Text that continues a link or a character style does not carry it into
     // the reference.
     run.link = None;
-    let (note, caret) = note_paragraph(doc, id);
+    let (note, caret) = note_paragraph(doc, id, endnote);
     let p = doc.paragraph_mut(&at.path)?;
     let index = insert_index(p, offset);
     p.runs.insert(index, run);
-    doc.footnotes.notes.push(Note {
+    let note = Note {
         id,
         blocks: vec![Block::paragraph(note)],
-    });
+    };
+    let story = if endnote {
+        doc.endnotes.notes.push(note);
+        StoryId::Endnote(id)
+    } else {
+        doc.footnotes.notes.push(note);
+        StoryId::Footnote(id)
+    };
     doc.renumber();
     Some(Selection::caret(Pos::new(
-        crate::Path::in_story(StoryId::Footnote(id), 0),
+        crate::Path::in_story(story, 0),
         caret,
     )))
 }
@@ -246,7 +287,7 @@ pub fn drop_notes_without_references(before: &Document, after: &mut Document) {
 // ---------------------------------------------------------------------------
 
 /// The section `index` of [`Document::sections`], to change.
-fn section_mut(doc: &mut Document, index: usize) -> Option<&mut Section> {
+pub(super) fn section_mut(doc: &mut Document, index: usize) -> Option<&mut Section> {
     let carriers: Vec<usize> = doc
         .body
         .blocks

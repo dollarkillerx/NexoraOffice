@@ -19,9 +19,9 @@
 //! Split Cells dialog does: the grid column becomes `columns` columns that
 //! share its width, the cells of the other rows over that column grow by the
 //! same number of grid columns; the other cells of the row become merged
-//! downwards over the `rows` rows it now takes. A merged cell is not cut
-//! into a different number of cells than it was made of: use
-//! [`unmerge_cell`] for it.
+//! downwards over the `rows` rows it now takes. A merged cell is cut the same
+//! way into any number of columns and rows, the grid reused where the count
+//! allows (see `merged.rs`, and [`split_extent`] for what a cell covers).
 //!
 //! **Sizes.** The grid decides every cell's width, so widths are set on the
 //! grid. [`move_column_border`] moves the line between two columns and the
@@ -33,6 +33,8 @@
 
 use super::*;
 use crate::{Inline, RowHeight};
+
+mod merged;
 
 /// The narrowest a column is made by resizing, in twips (a sixth of an
 /// inch). Columns the file already has narrower than this stay as they are
@@ -55,9 +57,9 @@ const MIN_SPLIT_PIECE: Twips = 120;
 /// A block of the table the selection covers: rows `rows.0..=rows.1`, grid
 /// columns `columns.0..columns.1`, tiled by whole cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Rect {
-    rows: (usize, usize),
-    columns: (usize, usize),
+pub(super) struct Rect {
+    pub(super) rows: (usize, usize),
+    pub(super) columns: (usize, usize),
 }
 
 /// The cell of `row` that starts at grid column `column`.
@@ -110,7 +112,11 @@ fn overlapping(row: &Row, c0: usize, c1: usize) -> impl Iterator<Item = (usize, 
 /// The rectangle that `rows` and `columns` come to once it has been widened
 /// to cut through no merged cell, or `None` where the table has holes in it
 /// (rows that skip grid columns inside the rectangle).
-fn grow_rect(table: &Table, rows: (usize, usize), columns: (usize, usize)) -> Option<Rect> {
+pub(super) fn grow_rect(
+    table: &Table,
+    rows: (usize, usize),
+    columns: (usize, usize),
+) -> Option<Rect> {
     let last = table.rows.len().checked_sub(1)?;
     let (mut r0, mut r1) = (rows.0.min(last), rows.1.min(last));
     let (mut c0, mut c1) = columns;
@@ -326,8 +332,16 @@ fn blank_like(template: &Cell, p: Paragraph, span: u32, merge: VMerge) -> Cell {
     }
 }
 
+/// What a split of a cell comes to.
+enum SplitPlan {
+    /// A plain cell: one grid column, not merged.
+    Plain(CellPos),
+    /// A merged cell.
+    Merged(merged::MergedPlan),
+}
+
 /// The cell at `at`, when it can be split into `columns` by `rows`.
-fn split_plan(doc: &Document, at: &Pos, columns: usize, rows: usize) -> Option<CellPos> {
+fn split_plan(doc: &Document, at: &Pos, columns: usize, rows: usize) -> Option<SplitPlan> {
     if columns == 0 || rows == 0 || columns * rows <= 1 {
         return None;
     }
@@ -335,7 +349,10 @@ fn split_plan(doc: &Document, at: &Pos, columns: usize, rows: usize) -> Option<C
     let table = table_of(doc, &cp.table)?;
     let cell = table.rows.get(cp.row)?.cells.get(cp.cell)?;
     if cell.span != 1 || cell.merge != VMerge::None {
-        return None;
+        if columns > MAX_COLUMNS || rows > MAX_ROWS {
+            return None;
+        }
+        return merged::plan(table, &cp, columns, rows).map(SplitPlan::Merged);
     }
     if table.columns.len() + columns - 1 > MAX_COLUMNS || table.rows.len() + rows - 1 > MAX_ROWS {
         return None;
@@ -344,15 +361,25 @@ fn split_plan(doc: &Document, at: &Pos, columns: usize, rows: usize) -> Option<C
     if columns > 1 && width < columns as Twips * MIN_SPLIT_PIECE {
         return None;
     }
-    Some(cp)
+    Some(SplitPlan::Plain(cp))
 }
 
 /// Whether [`split_cell`] can cut the cell `at` is in into `columns` by
-/// `rows`: it is a plain cell (one grid column, not merged), the table
-/// stays within the limits and a column is not cut into pieces under a
-/// twelfth of an inch. For enabling a menu item.
+/// `rows`: the table stays within the limits and no grid column is cut into
+/// pieces under a twelfth of an inch. A merged cell can be cut into any
+/// number of columns and rows within that. For enabling a menu item.
 pub fn can_split_cell(doc: &Document, at: &Pos, columns: usize, rows: usize) -> bool {
     split_plan(doc, at, columns, rows).is_some()
+}
+
+/// The columns and rows the cell `at` is in covers: the grid columns it is
+/// wide and the rows of its vertical merge. `(1, 1)` for a plain cell; for
+/// the defaults of the Split Cells dialog. `None` outside tables.
+pub fn split_extent(doc: &Document, at: &Pos) -> Option<(usize, usize)> {
+    let cp = cell_at(doc, at)?;
+    let table = table_of(doc, &cp.table)?;
+    let (top, bottom) = merge_rows(table, cp.row, cp.column);
+    Some((cp.span, bottom - top + 1))
 }
 
 /// Cut the cell `at` is in into `columns` cells side by side and `rows`
@@ -362,13 +389,33 @@ pub fn can_split_cell(doc: &Document, at: &Pos, columns: usize, rows: usize) -> 
 /// cell. Does nothing, and gives `at` back, where [`can_split_cell`] is
 /// false.
 ///
-/// Only a plain cell is cut. The widths of the new columns add up to the
-/// old column's, the extra twips going to the first ones, so the table does
+/// The widths of the new columns of a plain cell add up to the old
+/// column's, the extra twips going to the first ones, so the table does
 /// not change in width; the other cells over the column keep their own
 /// content and look and only grow in span.
 pub fn split_cell(doc: &mut Document, at: &Pos, columns: usize, rows: usize) -> Pos {
-    let Some(cp) = split_plan(doc, at, columns, rows) else {
-        return at.clone();
+    let cp = match split_plan(doc, at, columns, rows) {
+        None => return at.clone(),
+        Some(SplitPlan::Merged(plan)) => {
+            let Some(table) = table_of(doc, &plan.cell.table) else {
+                return at.clone();
+            };
+            let top = cell_starting(&table.rows[plan.rows.0], plan.cell.column).map(|(_, c)| c);
+            let Some(top) = top else {
+                return at.clone();
+            };
+            let fresh = empty_like(doc, top);
+            let first = merged::cut(doc, &plan, &fresh);
+            let caret = first
+                .and_then(|(row, cell)| {
+                    let table = table_of(doc, &plan.cell.table)?;
+                    cell_start(&plan.cell.table, table, row, cell)
+                })
+                .unwrap_or_else(|| at.clone());
+            doc.renumber();
+            return caret;
+        }
+        Some(SplitPlan::Plain(cp)) => cp,
     };
     let Some(table) = table_of(doc, &cp.table) else {
         return at.clone();

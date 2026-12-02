@@ -25,6 +25,18 @@
 //! differs from the file that was opened (byte for byte). The last line says
 //! what was done: `stories header=<part or -> footnote=<id or ->`.
 //!
+//! With `--page` the last section gets another paper size, landscape and two
+//! columns, a continuous section break is made in the last paragraph, an
+//! endnote at the end of the body (typed into), the first table's first
+//! cell is shaded and given a box of lines, and the first two paragraphs
+//! get space before and a page break before; the file is saved, read back,
+//! and checked: the values read back, the text of the body, and that no part
+//! differs from the file that was opened but the main part, the content types,
+//! the main part's relationships, the endnotes part and, where it was made,
+//! `word/settings.xml` with nothing but the `endnotePr` element put in. The
+//! last line says what was done: `page sections=<n> endnote=<id or -> table=<yes or no>
+//! settings=<spliced, kept or none>`.
+//!
 //! With `--boxes` nothing but the end of the first paragraph of the first
 //! text box (of any story) is typed into, and the saved file is checked: it
 //! reads back with that text in that box and the other boxes and the body
@@ -42,10 +54,12 @@
 
 use aster_ooxml::docx_save::{blank, save};
 use aster_writer::edit::{
-    ListKind, PictureLayout, apply_run_patch, delete_rows, ensure_marginal, insert_columns,
-    insert_footnote, insert_picture, insert_rows, insert_table, insert_text, merge_cells,
-    move_column_border, move_floating_drawing, resize_drawing, set_link, set_list,
-    set_picture_layout, set_row_height, split_cell, split_paragraph,
+    BorderLook, BorderPreset, BorderScope, ListKind, Orientation, PageScope, PictureLayout,
+    apply_run_patch, delete_rows, ensure_marginal, insert_columns, insert_endnote, insert_footnote,
+    insert_picture, insert_rows, insert_section_break, insert_table, insert_text, merge_cells,
+    move_column_border, move_floating_drawing, page_setup, resize_drawing, same_content,
+    set_cell_borders, set_cell_shading, set_link, set_list, set_page_break_before, set_page_setup,
+    set_picture_layout, set_row_height, set_space_before, split_cell, split_paragraph,
 };
 use aster_writer::{
     Block, Document, Inline, Link, MarginalKind, MarginalSlot, Path, Pos, RowHeight, RunPatch,
@@ -255,6 +269,21 @@ fn may_differ(name: &str, main: &str) -> bool {
                 .any(|stem| lower.contains(stem)))
 }
 
+/// `after` is `before` with a `footnotePr` element put into the settings.
+fn footnote_pr_only(before: &[u8], after: &[u8]) -> bool {
+    let (Ok(a), Ok(b)) = (std::str::from_utf8(before), std::str::from_utf8(after)) else {
+        return false;
+    };
+    let Some(open) = b.find("<w:footnotePr") else {
+        return false;
+    };
+    let Some(close) = b[open..].find("</w:footnotePr>").map(|i| open + i) else {
+        return false;
+    };
+    let joined = format!("{}{}", &b[..open], &b[close + "</w:footnotePr>".len()..]);
+    joined == a || joined.replacen("></w:settings>", "/>", 1) == a
+}
+
 /// Make a header and a footnote, type into them, save, and check the file.
 fn creations(source: Vec<u8>, output: &str) {
     let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");
@@ -324,7 +353,15 @@ fn creations(source: Vec<u8>, output: &str) {
     names.sort();
     names.dedup();
     for name in names {
-        if before.read(&name).ok() != after.read(&name).ok() && !may_differ(&name, &main) {
+        let (a, b) = (before.read(&name).ok(), after.read(&name).ok());
+        if a == b || may_differ(&name, &main) {
+            continue;
+        }
+        // The settings of a file that had no footnotes part get a
+        // `footnotePr` element and nothing else.
+        let only_footnote_pr = name.to_ascii_lowercase().ends_with("/settings.xml")
+            && matches!((&a, &b), (Some(a), Some(b)) if footnote_pr_only(a, b));
+        if !only_footnote_pr {
             fail(&format!("{name} changed"));
         }
     }
@@ -424,6 +461,259 @@ fn stories(source: Vec<u8>, output: &str) {
     );
 }
 
+/// The page checks of `--page`: see the top of the file.
+fn page(source: Vec<u8>, output: &str) {
+    let fail = |what: &str| -> ! {
+        eprintln!("page check failed: {what}");
+        std::process::exit(1);
+    };
+    let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");
+    let original = document.clone();
+    let last = document.sections().len() - 1;
+
+    // Another paper, landscape, two columns: Letter unless it is that
+    // already, then A4.
+    let mut setup = page_setup(&document, last).unwrap_or_else(|| fail("no last section"));
+    let (a, b) = (setup.width.min(setup.height), setup.width.max(setup.height));
+    setup = if (a, b) == (12_240, 15_840) {
+        setup.with_paper(11_906, 16_838)
+    } else {
+        setup.with_paper(12_240, 15_840)
+    };
+    setup = setup.with_orientation(Orientation::Landscape);
+    setup.columns.count = 2;
+    setup.columns.space = 360;
+    setup.columns.equal = true;
+    let mut refused = false;
+    let mut result = set_page_setup(&mut document, PageScope::Section(last), &setup);
+    if result.is_err() {
+        // Margins a strange file has: the ordinary ones.
+        let m = &mut setup.margins;
+        (m.top, m.bottom, m.left, m.right, m.gutter) = (1_440, 1_440, 1_440, 1_440, 0);
+        result = set_page_setup(&mut document, PageScope::Section(last), &setup);
+        refused = true;
+    }
+    if result.is_err() {
+        fail("a setup of ordinary margins was refused");
+    }
+    let sections_before = document.sections().len();
+
+    // A continuous break in the middle of the last paragraph of the body
+    // outside tables.
+    let blocks = document.body.blocks.len();
+    let mut broke = false;
+    if let Some(index) = (0..blocks)
+        .rev()
+        // (A paragraph that has a recorded formatting change loses the
+        // record on the half that is written new when it is cut: the same
+        // as for Enter, so it is left alone here.)
+        .find(|i| {
+            document.body.blocks[*i]
+                .as_paragraph()
+                .is_some_and(|p| p.changes == aster_writer::ParaChanges::default())
+        })
+    {
+        let len = document
+            .paragraph(&Path::body(index))
+            .map_or(0, |p| p.len());
+        broke = insert_section_break(
+            &mut document,
+            &Pos::new(Path::body(index), len / 2),
+            aster_writer::SectionStart::Continuous,
+        )
+        .is_some();
+    }
+    if broke && document.sections().len() != sections_before + 1 {
+        fail("the break made no section");
+    }
+
+    // An endnote at the end of the body.
+    let mut note = None;
+    if let Some(end) = document.end()
+        && let Some(selection) = insert_endnote(&mut document, &end)
+    {
+        insert_text(&mut document, &selection.focus, NEW_NOTE_MARK, None);
+        let StoryId::Endnote(id) = selection.focus.path.story else {
+            fail("the caret is not in the endnote");
+        };
+        note = Some(id);
+    }
+
+    // The first cell of the first table.
+    let table = document
+        .body
+        .blocks
+        .iter()
+        .position(|b| matches!(b, Block::Table(_)));
+    let shade = [255, 200, 0, 255];
+    if let Some(table) = table
+        && let Some(at) = in_table(&document, table, 0, 0)
+    {
+        set_cell_shading(&mut document, &at, &at, Some(shade));
+        set_cell_borders(
+            &mut document,
+            &at,
+            &at,
+            BorderScope::Cells,
+            BorderPreset::All,
+            &BorderLook {
+                width: 1.5,
+                color: Some([0, 0, 255, 255]),
+            },
+        );
+    }
+
+    // Space before the first paragraph and a page break before the second.
+    let paragraphs: Vec<_> = document.paragraphs().into_iter().map(|(p, _)| p).collect();
+    if let Some(first) = paragraphs.first() {
+        let at = Pos::new(first.clone(), 0);
+        set_space_before(&mut document, &at, &at, 240);
+    }
+    if let Some(second) = paragraphs.get(1) {
+        let at = Pos::new(second.clone(), 0);
+        set_page_break_before(&mut document, &at, &at, true);
+    }
+
+    let saved = save(source.clone(), &document).expect("the document saves");
+    let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
+    if !same_content(&document, &back) {
+        let which = if document.body.blocks.len() != back.body.blocks.len() {
+            "block count"
+        } else if document.plain_text() != back.plain_text() {
+            "text"
+        } else if document.endnotes.notes.len() != back.endnotes.notes.len() {
+            "endnotes"
+        } else if document.sections().len() != back.sections().len() {
+            "sections"
+        } else if (0..document.body.blocks.len()).any(|i| {
+            !aster_writer::edit::same_blocks(&document.body.blocks[i..=i], &back.body.blocks[i..=i])
+        }) {
+            "a block"
+        } else {
+            "properties"
+        };
+        fail(&format!(
+            "the saved file does not read back as edited ({which})"
+        ));
+    }
+    for i in 0..document.sections().len() {
+        if page_setup(&back, i) != page_setup(&document, i) {
+            fail(&format!("the setup of section {i} does not read back"));
+        }
+    }
+    if back.sections().len() != document.sections().len() {
+        fail("the sections do not read back");
+    }
+    let last_section = back.last_section.clone();
+    if last_section.columns.count != 2 || last_section.page.0 <= last_section.page.1 {
+        fail("two columns and landscape do not read back");
+    }
+    if let Some(id) = note
+        && !back
+            .paragraphs_in(StoryId::Endnote(id))
+            .last()
+            .is_some_and(|(_, p)| p.text().ends_with(NEW_NOTE_MARK))
+    {
+        fail("the endnote does not read back with the text");
+    }
+    // The cell that was shaded (the first paragraph of the first cell may
+    // be in a table inside it): found by the same place in both.
+    if let Some(table) = table
+        && let Some(at) = in_table(&document, table, 0, 0)
+    {
+        let find = |d: &Document| {
+            let cp = aster_writer::edit::cell_at(d, &at)?;
+            let cell = d
+                .block(&cp.table)?
+                .as_table()?
+                .rows
+                .get(cp.row)?
+                .cells
+                .get(cp.cell)?
+                .clone();
+            Some(cell)
+        };
+        match (find(&document), find(&back)) {
+            (Some(mine), Some(read))
+                if mine.shading == Some(shade)
+                    && (read.shading != mine.shading || read.borders != mine.borders) =>
+            {
+                fail("the shading and borders do not read back")
+            }
+            (Some(mine), _) if mine.shading != Some(shade) => fail("the cell was not shaded"),
+            (_, None) => fail("the shaded cell is gone"),
+            _ => {}
+        }
+    }
+
+    // The parts: which differ, and what the settings got.
+    let mut before = aster_ooxml::Package::open(source.clone()).expect("a package");
+    let mut after = aster_ooxml::Package::open(saved.clone()).expect("a package");
+    let main = before
+        .expect(aster_ooxml::Kind::Docx)
+        .unwrap_or_else(|_| fail("not a Word document"));
+    let mut names = before.part_names();
+    names.extend(after.part_names());
+    names.sort();
+    names.dedup();
+    let mut settings = "none";
+    for name in names {
+        let (a, b) = (before.read(&name).ok(), after.read(&name).ok());
+        if a == b {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        let settings_part = lower.ends_with("/settings.xml");
+        let allowed = name == main
+            || name == "[Content_Types].xml"
+            || name == aster_ooxml::package::rels_name(&main)
+            || (lower.starts_with("word/") && lower.contains("endnotes"))
+            || (settings_part && note.is_some() && original.endnotes.part.is_none());
+        if !allowed {
+            fail(&format!("{name} changed"));
+        }
+        if settings_part {
+            // Nothing but the element that names the separator notes.
+            let (Some(a), Some(b)) = (a, b) else {
+                fail("the settings part appeared or went");
+            };
+            let (a, b) = (String::from_utf8_lossy(&a), String::from_utf8_lossy(&b));
+            let Some(open) = b.find("endnotePr>").and_then(|i| b[..i].rfind('<')) else {
+                fail("the settings have no endnotePr");
+            };
+            let tail = b[open..]
+                .find("endnotePr>")
+                .map(|i| open + i + "endnotePr>".len());
+            let Some(close) = tail.and_then(|t| b[t..].find("endnotePr>").map(|i| t + i)) else {
+                fail("the settings' endnotePr has no end");
+            };
+            let end = close + "endnotePr>".len();
+            // An empty `<w:settings/>` has to be opened to hold the element.
+            let opened = format!("{}{}", &b[..open], &b[end..]).replacen("></w:settings>", "/>", 1);
+            if opened != a && format!("{}{}", &b[..open], &b[end..]) != a {
+                fail("the settings changed by more than the endnotePr element");
+            }
+            settings = "spliced";
+        }
+    }
+    if settings == "none"
+        && after
+            .part_names()
+            .iter()
+            .any(|n| n.to_ascii_lowercase().ends_with("/settings.xml"))
+    {
+        settings = "kept";
+    }
+    std::fs::write(output, saved).expect("the output file is written");
+    println!(
+        "page sections={} endnote={} table={} settings={settings} refused={}",
+        back.sections().len(),
+        note.map_or("-".to_owned(), |id| id.to_string()),
+        if table.is_some() { "yes" } else { "no" },
+        u8::from(refused)
+    );
+}
+
 /// A small RGB PNG (a gradient), written with stored deflate blocks.
 fn png(width: u32, height: u32) -> Vec<u8> {
     fn crc32(bytes: &[u8]) -> u32 {
@@ -502,7 +792,7 @@ fn in_table(
 fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(input), Some(output)) = (args.next(), args.next()) else {
-        eprintln!("usage: edit_docx in.docx out.docx [--stories | --new | --boxes]");
+        eprintln!("usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes]");
         std::process::exit(2);
     };
     let mode = args.next();
@@ -514,6 +804,7 @@ fn main() {
     match mode.as_deref() {
         Some("--stories") => return stories(source, &output),
         Some("--new") => return creations(source, &output),
+        Some("--page") => return page(source, &output),
         Some("--boxes") => return boxes(source, &output),
         _ => {}
     }

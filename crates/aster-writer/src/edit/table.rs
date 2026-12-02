@@ -33,11 +33,16 @@ use crate::{
     StyleKind, Table, TableProps, Twips, VMerge, paragraphs_of,
 };
 
+mod look;
+pub use look::{
+    BorderLook, BorderPreset, BorderScope, BorderState, CellLook, MAX_BORDER, MIN_BORDER,
+    border_state, cell_look, set_cell_align, set_cell_borders, set_cell_shading,
+};
 mod shape;
 pub use shape::{
     CellRange, MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_COLUMN, MIN_EXACT_ROW, can_merge_cells,
     can_split_cell, can_unmerge_cell, cell_range, merge_cells, move_column_border, row_start,
-    set_column_width, set_row_height, split_cell, unmerge_cell,
+    set_column_width, set_row_height, split_cell, split_extent, unmerge_cell,
 };
 
 /// Most columns a table made here has (Word's own limit).

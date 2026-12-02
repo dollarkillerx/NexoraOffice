@@ -118,8 +118,11 @@ pub fn edit_marks(w: &str, ppr: &str, then: &ParaChanges, now: &ParaChanges) -> 
         let name = crate::xml_edit::qualified_name(&out).to_owned();
         out = format!("{}></{name}>", &out[..end]);
     }
-    let drop_inserted = then.inserted_mark.is_some() && now.inserted_mark.is_none();
-    let drop_deleted = then.deleted_mark.is_some() && now.deleted_mark.is_none();
+    // A record that is another one now (the first half of a split paragraph
+    // has a new mark, the old one went to the second half) is taken out and
+    // written again.
+    let drop_inserted = then.inserted_mark.is_some() && then.inserted_mark != now.inserted_mark;
+    let drop_deleted = then.deleted_mark.is_some() && then.deleted_mark != now.deleted_mark;
     let drop_formatting = then.formatting && !now.formatting;
     if drop_inserted || drop_deleted || drop_formatting {
         if drop_formatting {
@@ -151,13 +154,13 @@ pub fn edit_marks(w: &str, ppr: &str, then: &ParaChanges, now: &ParaChanges) -> 
     }
     let mut records = String::new();
     if let Some(change) = now.inserted_mark.as_ref()
-        && then.inserted_mark.is_none()
+        && (then.inserted_mark.is_none() || drop_inserted)
     {
         let name = if change.moved { "moveTo" } else { "ins" };
         records.push_str(&format!("<{w}{name}{}/>", attributes(w, change)));
     }
     if let Some(change) = now.deleted_mark.as_ref()
-        && then.deleted_mark.is_none()
+        && (then.deleted_mark.is_none() || drop_deleted)
     {
         let name = if change.moved { "moveFrom" } else { "del" };
         records.push_str(&format!("<{w}{name}{}/>", attributes(w, change)));
@@ -304,6 +307,22 @@ mod tests {
             &none,
         );
         assert_eq!(kept, "<w:pPr><w:rPr><w:b/></w:rPr></w:pPr>");
+    }
+
+    #[test]
+    fn a_record_that_is_another_one_now_is_written_again() {
+        let then = ParaChanges {
+            inserted_mark: Some(change(1)),
+            ..ParaChanges::default()
+        };
+        let now = ParaChanges {
+            inserted_mark: Some(change(2)),
+            ..ParaChanges::default()
+        };
+        let ppr = "<w:pPr><w:rPr><w:b/><w:ins w:id=\"1\" w:author=\"Ann\"/></w:rPr></w:pPr>";
+        let out = edit_marks("w:", ppr, &then, &now);
+        assert!(out.contains("w:id=\"2\"") && !out.contains("w:id=\"1\""), "{out}");
+        assert!(out.contains("<w:b/>"));
     }
 
     #[test]

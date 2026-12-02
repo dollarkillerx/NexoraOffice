@@ -521,8 +521,15 @@ fn split_raw(doc: &mut Document, at: &Pos, next_style: bool) -> Pos {
         label: None,
         section: p.section.take(),
         source: p.source.clone(),
-        // The mark at the end of the text is the second half's.
-        changes: std::mem::take(&mut p.changes),
+        // The mark at the end of the text is the second half's; a change of
+        // formatting stays with the first half, which keeps the element it
+        // was recorded in.
+        changes: {
+            let mut marks = std::mem::take(&mut p.changes);
+            p.changes.formatting = std::mem::take(&mut marks.formatting);
+            p.changes.was = marks.was.take();
+            marks
+        },
     };
     if at_end
         && next_style

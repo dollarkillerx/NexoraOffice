@@ -446,3 +446,73 @@ fn undoing_an_accept_brings_the_changes_back() {
     let (restored, _) = history.undo(&after).unwrap();
     assert!(restored.has_changes());
 }
+
+#[test]
+fn rejecting_formatting_puts_back_the_old_look_props_and_mark() {
+    use crate::track::{ParaWas, RunWas};
+    let old_look = RunLook {
+        bold: false,
+        ..look()
+    };
+    let new_look = RunLook {
+        bold: true,
+        ..look()
+    };
+    let mut run = Run::text("abc", new_look.clone());
+    run.was = Some(Arc::new(RunWas {
+        look: old_look.clone(),
+        style: None,
+    }));
+    let old_props = crate::ParaProps::default();
+    let new_props = crate::ParaProps {
+        align: crate::Align::Center,
+        ..old_props.clone()
+    };
+    let mut d = doc(vec![Paragraph {
+        runs: vec![run, plain("def")],
+        props: new_props.clone(),
+        mark: new_look.clone(),
+        changes: ParaChanges {
+            formatting: true,
+            was: Some(Arc::new(ParaWas {
+                props: Some(old_props.clone()),
+                mark: Some(old_look.clone()),
+            })),
+            ..ParaChanges::default()
+        },
+        ..Paragraph::default()
+    }]);
+    // Accepting forgets the old formatting and keeps the new.
+    let mut accepted = d.clone();
+    assert_eq!(accept_all(&mut accepted), 1);
+    let p = accepted.paragraph(&Path::body(0)).unwrap();
+    assert!(p.changes.is_none() && p.runs[0].was.is_none());
+    assert_eq!(p.props, new_props);
+    assert!(p.runs[0].look.bold);
+    // Rejecting puts back the paragraph's properties, its mark and the run.
+    assert_eq!(reject_all(&mut d), 1);
+    let p = d.paragraph(&Path::body(0)).unwrap();
+    assert!(p.changes.is_none());
+    assert_eq!(p.props, old_props);
+    assert_eq!(p.mark, old_look);
+    assert!(!p.runs[0].look.bold && p.runs[0].was.is_none());
+    assert_eq!(p.text(), "abcdef");
+}
+
+#[test]
+fn splitting_a_paragraph_with_a_formatting_change_keeps_it_with_the_first_half() {
+    let mut d = doc(vec![Paragraph {
+        runs: vec![plain("abcdef")],
+        changes: ParaChanges {
+            formatting: true,
+            inserted_mark: Some(change(1, "Ann")),
+            ..ParaChanges::default()
+        },
+        ..Paragraph::default()
+    }]);
+    split_paragraph(&mut d, &at(0, 3));
+    let first = d.paragraph(&Path::body(0)).unwrap();
+    let second = d.paragraph(&Path::body(1)).unwrap();
+    assert!(first.changes.formatting && first.changes.inserted_mark.is_none());
+    assert!(!second.changes.formatting && second.changes.inserted_mark.is_some());
+}

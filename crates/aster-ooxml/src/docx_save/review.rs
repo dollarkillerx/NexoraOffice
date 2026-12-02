@@ -177,7 +177,16 @@ pub fn settings_with(settings: &str, on: bool) -> String {
     } else {
         String::new()
     };
-    let edited = edit_children(element, &["trackRevisions"], &insert, AFTER_TRACK);
+    let mut edited = edit_children(element, &["trackRevisions"], &insert, AFTER_TRACK);
+    // A part that has nothing left in it is the empty element it may have
+    // been.
+    if !on && children(&edited).is_empty() {
+        let (open, close) = inner(&edited);
+        if open == close && edited[..open].ends_with('>') && !edited[..open].ends_with("/>") {
+            let start = edited[..open].trim_end_matches('>').to_owned();
+            edited = format!("{start}/>");
+        }
+    }
     format!(
         "{}{edited}{}",
         &settings[..root.start],

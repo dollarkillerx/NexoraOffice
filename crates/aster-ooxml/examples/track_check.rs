@@ -214,8 +214,8 @@ fn candidates(doc: &Document) -> Vec<(Path, String)> {
                 && p.props.list.is_none()
                 && p.runs
                     .iter()
-                    .all(|r| matches!(r.kind, Inline::Text | Inline::Marker))
-                && p.text().chars().count() >= 8
+                    .all(|r| matches!(r.kind, Inline::Text | Inline::Tab | Inline::Marker))
+                && !p.text().is_empty()
         })
         .map(|(path, p)| (path, p.text()))
         .collect()
@@ -263,15 +263,16 @@ fn plan(doc: &Document) -> Vec<(&'static str, Path, String)> {
 fn apply_plan(doc: &mut Document, plan: &[(&'static str, Path, String)], who: Option<&Reviewer>) {
     for (kind, path, text) in plan.iter().rev() {
         let at = |n: usize| Pos::new(path.clone(), char_offset(text, n));
+        let chars = text.chars().count();
         match *kind {
             "type" => {
-                record::insert_text(doc, who, &at(3), "TRACKED edit", None);
+                record::insert_text(doc, who, &at(3.min(chars)), "TRACKED edit", None);
             }
             "delete" => {
-                record::delete(doc, who, &at(1), &at(5));
+                record::delete(doc, who, &at(1.min(chars - 1)), &at(5.min(chars)));
             }
             "split" => {
-                record::split_paragraph(doc, who, &at(4));
+                record::split_paragraph(doc, who, &at(chars / 2));
             }
             "join" => {
                 record::delete_backward(doc, who, &at(0));
@@ -279,6 +280,41 @@ fn apply_plan(doc: &mut Document, plan: &[(&'static str, Path, String)], who: Op
             _ => {}
         }
     }
+}
+
+/// Where two documents first differ, for the message of a failure.
+fn first_difference(a: &Document, b: &Document) -> String {
+    let describe = |p: &aster_writer::Paragraph| {
+        let runs: Vec<String> = p
+            .runs
+            .iter()
+            .map(|r| {
+                let mark = match &r.annotation {
+                    Some(Annotation::Inserted(_)) => "ins",
+                    Some(Annotation::Deleted(_)) => "del",
+                    Some(_) => "cmt",
+                    None => "",
+                };
+                format!("{:?}{mark}{:?}", r.kind, r.text)
+            })
+            .collect();
+        format!("{} {:?}", runs.join(" "), p.changes)
+    };
+    for ((pa, a), (pb, b)) in a.paragraphs().into_iter().zip(b.paragraphs()) {
+        if !aster_writer::edit::same_blocks(
+            &[aster_writer::Block::Paragraph(a.clone())],
+            &[aster_writer::Block::Paragraph(b.clone())],
+        ) {
+            return format!(
+                "{:?}: {} / {:?}: {}",
+                pa.steps,
+                describe(a),
+                pb.steps,
+                describe(b)
+            );
+        }
+    }
+    "outside the paragraphs".into()
 }
 
 fn text_of(doc: &Document, accept: bool) -> String {
@@ -330,7 +366,10 @@ fn check_recorded(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<St
     }
     let back = read(saved.clone()).map_err(|e| format!("reread tracked: {e}"))?;
     if !same_content(&tracked, &back) {
-        return Err("the tracked document reads back differently".into());
+        return Err(format!(
+            "the tracked document reads back differently: {}",
+            first_difference(&tracked, &back)
+        ));
     }
     // Accepting everything is what the same edits without tracking give,
     // with the file's own changes accepted.
@@ -375,7 +414,7 @@ fn check_comments(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<St
         return Ok("-".into());
     };
     let from = Pos::new(path.clone(), 0);
-    let to = Pos::new(path, char_offset(&text, 5));
+    let to = Pos::new(path, char_offset(&text, 5.min(text.chars().count())));
     let mut with = doc.clone();
     let id = add_comment(
         &mut with,
@@ -485,8 +524,21 @@ fn check_switch(bytes: &[u8], doc: &Document) -> Result<String, String> {
     let mut again = back;
     again.settings.track_changes = doc.settings.track_changes;
     let restored = save(saved, &again).map_err(|e| format!("save switch back: {e}"))?;
-    if original.is_some() && settings_part(&restored) != original {
-        return Err("switching back did not restore the settings part".into());
+    // The part is the file's own, except that the element may have moved to
+    // its place in the schema's order.
+    if let Some(original) = &original {
+        let now = settings_part(&restored).unwrap_or_default();
+        let plain = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .replace("<w:trackRevisions/>", "")
+                .replace("<w:trackRevisions w:val=\"1\"/>", "")
+        };
+        let had_it = String::from_utf8_lossy(original).contains("<w:trackRevisions");
+        if plain(&now) != plain(original)
+            || String::from_utf8_lossy(&now).contains("<w:trackRevisions") != had_it
+        {
+            return Err("switching back did not restore the settings part".into());
+        }
     }
     Ok(if original.is_some() { "part" } else { "new" }.into())
 }

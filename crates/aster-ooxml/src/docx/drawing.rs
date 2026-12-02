@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use aster_writer::{
     Border, BorderStyle, Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Picture,
-    Rgba, TextBox, Wrap,
+    Rgba, TextBox, Wrap, WrapText,
 };
 
 use super::dom::Node;
@@ -402,8 +402,22 @@ fn vml_float(style: &str, node: &Node<'_>) -> Float {
             ),
         },
         wrap,
+        wrap_text: descendant(node, 3, &|n| n.is("wrap"))
+            .and_then(|w| w.attr("side"))
+            .map_or(WrapText::BothSides, |side| wrap_text_of(&side)),
         behind,
         distance: [0; 4],
+    }
+}
+
+/// `wrapText` (or the `side` of VML's `w10:wrap`): what is not known is
+/// both sides, which is what Word does.
+fn wrap_text_of(word: &str) -> WrapText {
+    match word.trim() {
+        "left" => WrapText::Left,
+        "right" => WrapText::Right,
+        "largest" => WrapText::Largest,
+        _ => WrapText::BothSides,
     }
 }
 
@@ -451,10 +465,17 @@ fn float_of(anchor: &Node<'_>) -> Float {
         })
         .unwrap_or(Wrap::None);
     let distance = ["distL", "distT", "distR", "distB"].map(|name| emu(anchor.int(name)));
+    let wrap_text = anchor
+        .children
+        .iter()
+        .find(|c| matches!(c.local(), b"wrapSquare" | b"wrapTight" | b"wrapThrough"))
+        .and_then(|c| c.attr("wrapText"))
+        .map_or(WrapText::BothSides, |side| wrap_text_of(&side));
     Float {
         x: axis("positionH", true),
         y: axis("positionV", false),
         wrap,
+        wrap_text,
         behind: anchor
             .attr("behindDoc")
             .is_some_and(|v| matches!(v.trim(), "1" | "true" | "on")),

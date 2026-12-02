@@ -218,6 +218,10 @@ fn read_settings(root: &Node<'_>) -> Head {
         .child("characterSpacingControl")
         .and_then(Node::val)
         .is_some_and(|v| v.starts_with("compressPunctuation"));
+    settings.split_page_break_and_mark = root
+        .child("compat")
+        .and_then(|compat| compat.toggle("splitPgBreakAndParaMark"))
+        .unwrap_or(false);
     let lang = root.child("themeFontLang");
     Head {
         settings,

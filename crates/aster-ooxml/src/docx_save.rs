@@ -123,6 +123,7 @@ use crate::xml_edit::{
 };
 
 mod blank;
+mod boxes;
 mod drawing;
 mod props;
 mod section;
@@ -352,22 +353,7 @@ fn other_docpr_max(package: &mut Package, main: &str, document: &Document) -> u3
             r.source.is_none() && matches!(&r.kind, Inline::Drawing(d) if matches!(d.content, DrawingContent::Picture(_)))
         })
     };
-    let stories = std::iter::once(aster_writer::StoryId::Body)
-        .chain((0..document.marginals.len()).map(aster_writer::StoryId::Marginal))
-        .chain(
-            document
-                .footnotes
-                .notes
-                .iter()
-                .map(|n| aster_writer::StoryId::Footnote(n.id)),
-        )
-        .chain(
-            document
-                .endnotes
-                .notes
-                .iter()
-                .map(|n| aster_writer::StoryId::Endnote(n.id)),
-        );
+    let stories = document.all_stories();
     let has_new = stories
         .into_iter()
         .any(|story| document.paragraphs_in(story).iter().any(new_picture));
@@ -573,6 +559,13 @@ fn index_blocks<'a>(blocks: &'a [Block], index: &mut Index<'a>) {
                         if let (Some(source), Inline::Drawing(drawing)) = (&run.source, &run.kind) {
                             index.drawings.insert(run_key(source), drawing);
                         }
+                        // The paragraphs of a text box are read from the file
+                        // too, and are spliced when the box was edited.
+                        if let Inline::Drawing(drawing) = &run.kind
+                            && let DrawingContent::TextBox(text_box) = &drawing.content
+                        {
+                            index_blocks(&text_box.blocks, index);
+                        }
                     }
                 }
             }
@@ -733,6 +726,7 @@ impl<'a> Saver<'a> {
             && run.annotation == origin.annotation
             && run.look == self.effective(origin, base)
             && self.drawing_change(run, origin).is_none()
+            && self.box_change(run, &run_key(origin)).is_none()
     }
 
     /// For a drawing whose size or place is not what the file had: the
@@ -1398,7 +1392,7 @@ impl<'a> Saver<'a> {
             // same place in its file is not the drawing found here.
             .filter(
                 |origin| match (&run.kind, self.drawings.get(&run_key(origin))) {
-                    (Inline::Drawing(now), Some(then)) => then.content == now.content,
+                    (Inline::Drawing(now), Some(then)) => boxes::same_drawing(then, now),
                     _ => true,
                 },
             );
@@ -1417,6 +1411,19 @@ impl<'a> Saver<'a> {
         base: &RunLook,
     ) -> Option<String> {
         let element = self.slice(&origin.range)?;
+        // A text box whose text was edited: its element with the content
+        // spliced (see `boxes.rs`).
+        let boxed = self
+            .box_change(run, &run_key(origin))
+            .map(|(then, now)| (then.clone(), now.clone()));
+        let patched;
+        let element = match &boxed {
+            Some((then, now)) => {
+                patched = self.with_box_text(&origin.range, then, now);
+                patched.as_str()
+            }
+            None => element,
+        };
         if matches!(run.kind, Inline::Marker) {
             return (!element.is_empty() && is_balanced(element)).then(|| element.to_owned());
         }

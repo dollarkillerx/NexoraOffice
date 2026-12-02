@@ -157,13 +157,8 @@ impl DocView {
         let (page, px, py) = self.locate(x, y);
         let story = self.pointer_story(page, px, py)?;
         let reach = (BORDER_REACH * self.s() / self.pixels_per_point()) as f32;
-        self.layout.table_border_at(
-            page,
-            px,
-            py,
-            reach,
-            matches!(story, aster_writer::StoryId::Marginal(_)),
-        )
+        self.layout
+            .table_border_at(page, px, py, reach, story.is_marginal())
     }
 
     /// The handle a line drag is on, for the pointer's shape.

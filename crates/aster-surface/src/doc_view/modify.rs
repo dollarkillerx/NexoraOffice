@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use aster_writer::edit::{self, Selection, StepKind};
-use aster_writer::{Block, Break, Document, Path, Pos, StoryId};
+use aster_writer::{Block, Break, Document, Path, Pos};
 
 use super::compose::with_paragraph;
 use super::text::{
@@ -198,10 +198,11 @@ impl DocView {
     /// for headers and footers only, and they are on the page the caret was
     /// (or the first showing them).
     fn keep_page(&mut self) {
-        if !matches!(
-            self.sel.as_ref().map(|s| s.focus.path.story),
-            Some(StoryId::Marginal(_))
-        ) {
+        if !self
+            .sel
+            .as_ref()
+            .is_some_and(|s| s.focus.path.story.is_marginal())
+        {
             self.page = None;
             self.body_sel = None;
         }

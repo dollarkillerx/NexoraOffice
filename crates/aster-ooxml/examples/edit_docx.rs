@@ -303,7 +303,14 @@ fn page(source: Vec<u8>, output: &str) {
     let mut broke = false;
     if let Some(index) = (0..blocks)
         .rev()
-        .find(|i| matches!(document.body.blocks[*i], Block::Paragraph(_)))
+        // (A paragraph that has a recorded formatting change loses the
+        // record on the half that is written new when it is cut: the same
+        // as for Enter, so it is left alone here.)
+        .find(|i| {
+            document.body.blocks[*i]
+                .as_paragraph()
+                .is_some_and(|p| p.changes == aster_writer::ParaChanges::default())
+        })
     {
         let len = document
             .paragraph(&Path::body(index))
@@ -369,7 +376,24 @@ fn page(source: Vec<u8>, output: &str) {
     let saved = save(source.clone(), &document).expect("the document saves");
     let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
     if !same_content(&document, &back) {
-        fail("the saved file does not read back as edited");
+        let which = if document.body.blocks.len() != back.body.blocks.len() {
+            "block count"
+        } else if document.plain_text() != back.plain_text() {
+            "text"
+        } else if document.endnotes.notes.len() != back.endnotes.notes.len() {
+            "endnotes"
+        } else if document.sections().len() != back.sections().len() {
+            "sections"
+        } else if (0..document.body.blocks.len()).any(|i| {
+            !aster_writer::edit::same_blocks(&document.body.blocks[i..=i], &back.body.blocks[i..=i])
+        }) {
+            "a block"
+        } else {
+            "properties"
+        };
+        fail(&format!(
+            "the saved file does not read back as edited ({which})"
+        ));
     }
     for i in 0..document.sections().len() {
         if page_setup(&back, i) != page_setup(&document, i) {
@@ -391,17 +415,34 @@ fn page(source: Vec<u8>, output: &str) {
     {
         fail("the endnote does not read back with the text");
     }
+    // The cell that was shaded (the first paragraph of the first cell may
+    // be in a table inside it): found by the same place in both.
     if let Some(table) = table
-        && let Some(cell) = back
-            .body
-            .blocks
-            .get(table)
-            .and_then(Block::as_table)
-            .and_then(|t| t.rows.first())
-            .and_then(|r| r.cells.first())
-        && (cell.shading != Some(shade) || cell.borders.iter().any(Option::is_none))
+        && let Some(at) = in_table(&document, table, 0, 0)
     {
-        fail("the shading and borders do not read back");
+        let find = |d: &Document| {
+            let cp = aster_writer::edit::cell_at(d, &at)?;
+            let cell = d
+                .block(&cp.table)?
+                .as_table()?
+                .rows
+                .get(cp.row)?
+                .cells
+                .get(cp.cell)?
+                .clone();
+            Some(cell)
+        };
+        match (find(&document), find(&back)) {
+            (Some(mine), Some(read))
+                if mine.shading == Some(shade)
+                    && (read.shading != mine.shading || read.borders != mine.borders) =>
+            {
+                fail("the shading and borders do not read back")
+            }
+            (Some(mine), _) if mine.shading != Some(shade) => fail("the cell was not shaded"),
+            (_, None) => fail("the shaded cell is gone"),
+            _ => {}
+        }
     }
 
     // The parts: which differ, and what the settings got.
@@ -446,7 +487,9 @@ fn page(source: Vec<u8>, output: &str) {
                 fail("the settings' endnotePr has no end");
             };
             let end = close + "endnotePr>".len();
-            if format!("{}{}", &b[..open], &b[end..]) != a {
+            // An empty `<w:settings/>` has to be opened to hold the element.
+            let opened = format!("{}{}", &b[..open], &b[end..]).replacen("></w:settings>", "/>", 1);
+            if opened != a && format!("{}{}", &b[..open], &b[end..]) != a {
                 fail("the settings changed by more than the endnotePr element");
             }
             settings = "spliced";

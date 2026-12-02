@@ -359,7 +359,7 @@ fn tc(width: u32, props: &str, text: &str) -> String {
 
 fn table_doc() -> Vec<u8> {
     let mut t = String::from(
-        r#"<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000" w:extra="a"/><w:gridCol w:w="2100" w:extra="b"/><w:gridCol w:w="2200" w:extra="c"/></w:tblGrid>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="FFFFFF"/><w:left w:val="single" w:sz="4" w:space="0" w:color="FFFFFF"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="FFFFFF"/><w:right w:val="single" w:sz="4" w:space="0" w:color="FFFFFF"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="FFFFFF"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="FFFFFF"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="2000" w:extra="a"/><w:gridCol w:w="2100" w:extra="b"/><w:gridCol w:w="2200" w:extra="c"/></w:tblGrid>"#,
     );
     for r in 0..2 {
         t += "<w:tr>";
@@ -415,6 +415,13 @@ fn shading_borders_and_alignment_of_cells_are_written_in_the_cell_properties() {
     assert!(xml.contains(r#"w:fill="FF0000""#));
     assert!(xml.contains(r#"<w:vAlign w:val="center"/>"#));
     assert!(xml.contains(r#"w:sz="12""#) && xml.contains(r#"w:color="0000FF""#));
+    // The table's own borders stay, and so do the lines of the cells that
+    // were not touched.
+    assert!(xml.contains("<w:tblBorders>"), "{xml}");
+    assert_eq!(
+        t(&back, 0).rows[0].cells[2].borders[0].unwrap().color,
+        Some([255, 255, 255, 255])
+    );
     // The unmodeled child and the first cell's own properties stay.
     assert!(xml.contains("<w:noWrap/>"));
     assert!(xml.contains(r#"w:fill="EEEEEE""#));
@@ -450,6 +457,63 @@ fn borders_and_shading_taken_away_are_written_as_nothing_not_left_out() {
     let cell = &t(&back, 0).rows[0].cells[0];
     assert_eq!(cell.shading, None);
     assert!(cell.borders.iter().all(Option::is_none));
+}
+
+#[test]
+fn a_table_that_was_read_keeps_the_lines_of_its_cells_after_every_kind_of_change() {
+    let source = table_doc();
+    let white = Some([255, 255, 255, 255]);
+    let check = |d: &Document| {
+        let (out, back) = saved(&source, d);
+        assert_well_formed(&out);
+        let table = t(&back, 0);
+        // Every cell that was there has lines, and the untouched ones the
+        // table's white.
+        assert!(
+            table
+                .rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .filter(|c| c.borders[3].is_some_and(|b| b.color == white))
+                .count()
+                >= table.rows.len() * 3 - 3,
+            "{}",
+            part(&out, "word/document.xml")
+        );
+        assert!(
+            table
+                .rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .all(|c| c.borders.iter().any(Option::is_some)),
+            "{}",
+            part(&out, "word/document.xml")
+        );
+    };
+    let mut d = read(&source);
+    insert_rows(&mut d, &cpos(1, 1), &cpos(1, 1), false);
+    check(&d);
+    let mut d = read(&source);
+    insert_columns(&mut d, &cpos(0, 1), &cpos(0, 1), true);
+    set_cell_shading(&mut d, &cpos(0, 0), &cpos(0, 0), Some([1, 2, 3, 255]));
+    check(&d);
+    let mut d = read(&source);
+    set_cell_borders(
+        &mut d,
+        &cpos(0, 0),
+        &cpos(0, 0),
+        BorderScope::Cells,
+        BorderPreset::All,
+        &BorderLook {
+            width: 2.0,
+            color: Some([9, 9, 9, 255]),
+        },
+    );
+    check(&d);
+    // A table nobody touched is copied byte for byte.
+    let d = read(&source);
+    let (out, _) = saved(&source, &d);
+    assert_eq!(out, source);
 }
 
 #[test]

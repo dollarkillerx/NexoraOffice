@@ -309,6 +309,16 @@ impl<'a> Saver<'a> {
     /// A table written from the model: grid, rows, cells, spans, merges,
     /// borders and shading.
     pub(super) fn table_from_model(&mut self, table: &Table) -> String {
+        // The table's own `tblBorders` are written only where every cell has
+        // the same lines, so the cells of a table that was read (whose
+        // bytes may hold none of their own) say their lines themselves.
+        let before = std::mem::replace(&mut self.explicit_borders, true);
+        let out = self.table_from_model_inner(table);
+        self.explicit_borders = before;
+        out
+    }
+
+    fn table_from_model_inner(&mut self, table: &Table) -> String {
         let w = self.w.clone();
         let mut out = format!("<{w}tbl><{w}tblPr>");
         if let Some(style) = &table.props.style {
@@ -675,7 +685,9 @@ impl<'a> Saver<'a> {
         if cell.merge != ocell.merge {
             pr = put_tc(&pr, "vMerge", &v_merge);
         }
-        if cell.borders != ocell.borders {
+        if cell.borders != ocell.borders
+            || (self.explicit_borders && cell.borders.iter().any(Option::is_some))
+        {
             pr = put_tc(&pr, "tcBorders", &borders);
         }
         if cell.shading != ocell.shading {

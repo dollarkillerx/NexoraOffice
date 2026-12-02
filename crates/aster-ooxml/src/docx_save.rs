@@ -541,6 +541,9 @@ struct Saver<'a> {
     /// The relationship id of each header or footer (an index into the
     /// document's), for those that have a part.
     marginal_rids: HashMap<usize, String>,
+    /// A table is being written from the model: its cells name their own
+    /// lines.
+    explicit_borders: bool,
 }
 
 /// What the original document has, by where it was read from.
@@ -706,6 +709,7 @@ impl<'a> Saver<'a> {
                 .filter_map(|(_, s)| s.source.as_ref().map(|r| (range_key(r), &**s)))
                 .collect(),
             marginal_rids: HashMap::new(),
+            explicit_borders: false,
         }
     }
 

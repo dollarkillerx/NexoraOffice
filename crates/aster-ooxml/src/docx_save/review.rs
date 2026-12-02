@@ -346,8 +346,18 @@ fn comments(
             .iter()
             .map(|c| new_comment(&document.styles, c, &w))
             .collect();
-        let at = new_text.rfind("</").unwrap_or(new_text.len());
-        new_text.insert_str(at, &items);
+        // The root may be an empty element (`<w:comments/>`), which is
+        // opened up.
+        match find_all(&new_text, "comments").into_iter().next() {
+            Some(root) => {
+                let edited = edit_children(&new_text[root.start..root.end], &[], &items, &[]);
+                new_text.replace_range(root.start..root.end, &edited);
+            }
+            None => {
+                let at = new_text.rfind("</").unwrap_or(new_text.len());
+                new_text.insert_str(at, &items);
+            }
+        }
     }
     if new_text != text {
         out.replaced.insert(

@@ -12,7 +12,7 @@ use std::io::{Cursor, Read};
 use aster_ooxml::docx_save::save;
 use aster_ooxml::{Docx, FormatCodec};
 use aster_writer::edit::*;
-use aster_writer::{Document, Path, Pos, StoryId};
+use aster_writer::{Document, Path, Pos, Reviewer, StoryId};
 
 fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -275,4 +275,45 @@ fn undo_brings_the_bytes_back_and_the_host_can_be_split_after_an_edit() {
             .count(),
         2
     );
+}
+
+#[test]
+fn tracked_edits_in_a_box_are_written_to_both_copies_and_resolve() {
+    let inner = format!("{}{}", paragraph("Alpha beta"), paragraph("Gamma"));
+    let source = docx_doc::doc(&host("x ", &boxed("A", &inner, &inner))).bytes();
+    let original = read(&source);
+    let mut doc = original.clone();
+    let a = box_id(&doc, 0);
+    let who = Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let at = |block: usize, offset: usize| Pos::new(Path::in_story(a, block), offset);
+    record::insert_text(&mut doc, Some(&who), &at(0, 5), " NEW", None);
+    record::delete(&mut doc, Some(&who), &at(0, 9), &at(0, 12));
+    record::split_paragraph(&mut doc, Some(&who), &at(1, 2));
+    let (saved, back) = check(&source, &doc, &["word/document.xml"]);
+    let xml = part(&saved, "word/document.xml");
+    // Each copy of the box has the insertion and the deletion.
+    assert_eq!(xml.matches("<w:ins ").count(), 2 * 2, "{xml}");
+    assert_eq!(xml.matches("<w:delText").count(), 2, "{xml}");
+    assert_eq!(back.changes().len(), doc.changes().len());
+    assert!(back.has_changes());
+    // Accepting gives the untracked edits, rejecting the original.
+    let texts = |d: &Document| -> Vec<String> {
+        d.text_box_texts(StoryId::Body)
+            .iter()
+            .map(|t| t.text.clone())
+            .collect()
+    };
+    let mut plain = original.clone();
+    insert_text(&mut plain, &at(0, 5), " NEW", None);
+    delete(&mut plain, &at(0, 9), &at(0, 12));
+    split_paragraph(&mut plain, &at(1, 2));
+    let mut accepted = back.clone();
+    accept_all(&mut accepted);
+    assert_eq!(texts(&accepted), texts(&plain));
+    let mut rejected = back.clone();
+    reject_all(&mut rejected);
+    assert_eq!(texts(&rejected), texts(&original));
+    // And the resolved box saves and reads back clean.
+    let out = save(saved, &rejected).unwrap();
+    assert!(!read(&out).has_changes());
 }

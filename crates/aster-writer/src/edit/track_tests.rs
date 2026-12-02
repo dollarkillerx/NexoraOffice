@@ -279,6 +279,32 @@ fn paragraph_marks_join_or_clear() {
 }
 
 #[test]
+fn a_mark_that_is_inserted_and_deleted_goes_either_way() {
+    let make = || {
+        doc(vec![
+            Paragraph {
+                runs: vec![plain("one")],
+                changes: ParaChanges {
+                    inserted_mark: Some(change(1, "Ann")),
+                    deleted_mark: Some(change(2, "Bob")),
+                    ..ParaChanges::default()
+                },
+                ..Paragraph::default()
+            },
+            para(vec![plain("two")]),
+        ])
+    };
+    // Rejecting both: the insertion goes, so the mark does. Accepting both:
+    // the mark was inserted and deleted, it is gone.
+    let mut d = make();
+    assert_eq!(reject_all(&mut d), 2);
+    assert_eq!(texts(&d), ["onetwo"]);
+    let mut d = make();
+    assert_eq!(accept_all(&mut d), 2);
+    assert_eq!(texts(&d), ["onetwo"]);
+}
+
+#[test]
 fn a_joined_paragraph_keeps_the_second_marks_changes() {
     let mut d = doc(vec![
         Paragraph {

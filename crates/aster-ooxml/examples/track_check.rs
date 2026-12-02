@@ -41,8 +41,10 @@
 //!   flipped with the main part byte for byte; flipped back, a settings part
 //!   the file had must be byte for byte again.
 //!
-//! The line is `ok`, the changes recorded over the edits made, what was done
-//! to a comment, and where the switch went.
+//! The line is `ok`, the changes recorded over the edits made (`-` when the
+//! file has no paragraph to edit), what was done to a comment (`added`,
+//! `added+edited`, or `no-text` when the file has no paragraph to comment on)
+//! and where the switch went (`part` of the file, or `new` part).
 
 use aster_ooxml::docx::read;
 use aster_ooxml::docx_save::save;
@@ -317,6 +319,20 @@ fn first_difference(a: &Document, b: &Document) -> String {
     "outside the paragraphs".into()
 }
 
+/// The first place two texts differ, a few characters each side.
+fn where_texts_differ(a: &str, b: &str) -> String {
+    let at = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    let cut = |s: &str| -> String {
+        s.chars()
+            .skip(at.saturating_sub(10))
+            .take(30)
+            .collect::<String>()
+            .escape_debug()
+            .to_string()
+    };
+    format!("at {at}: {:?} / {:?}", cut(a), cut(b))
+}
+
 fn text_of(doc: &Document, accept: bool) -> String {
     let mut copy = doc.clone();
     if accept {
@@ -376,11 +392,18 @@ fn check_recorded(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<St
     let accepted = text_of(&back, true);
     let expected = text_of(&plain, true);
     if accepted != expected {
-        return Err("accept all differs from the untracked edits".into());
+        return Err(format!(
+            "accept all differs from the untracked edits: {}",
+            where_texts_differ(&accepted, &expected)
+        ));
     }
     // Rejecting everything is the file with its own changes rejected.
-    if text_of(&back, false) != text_of(doc, false) {
-        return Err("reject all differs from the original".into());
+    let (rejected, original) = (text_of(&back, false), text_of(doc, false));
+    if rejected != original {
+        return Err(format!(
+            "reject all differs from the original: {}",
+            where_texts_differ(&rejected, &original)
+        ));
     }
     // Saved again with nothing changed: the same bytes.
     let again = save(saved.clone(), &back).map_err(|e| format!("save again: {e}"))?;
@@ -411,7 +434,7 @@ fn check_recorded(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<St
 /// A comment added and taken away again.
 fn check_comments(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<String, String> {
     let Some((path, text)) = candidates(doc).into_iter().next() else {
-        return Ok("-".into());
+        return Ok("no-text".into());
     };
     let from = Pos::new(path.clone(), 0);
     let to = Pos::new(path, char_offset(&text, 5.min(text.chars().count())));
@@ -486,7 +509,7 @@ fn check_comments(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<St
         return Err("deleting a comment changed something else".into());
     }
     // Changing the text of one the file had.
-    let mut note = "-";
+    let mut note = "added";
     if let Some(first) = doc.comments.iter().find(|c| !c.rich) {
         let mut changed = doc.clone();
         if !set_comment_text(&mut changed, first.id, "changed text") {
@@ -502,7 +525,7 @@ fn check_comments(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<St
                 return Err("changing one comment changed another".into());
             }
         }
-        note = "edited";
+        note = "added+edited";
     }
     Ok(note.into())
 }

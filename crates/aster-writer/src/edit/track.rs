@@ -252,11 +252,11 @@ fn resolve_paragraph(
     if touched(range, path, at, at, len, true) {
         if p.changes.inserted_mark.take().is_some() {
             count += 1;
-            join = !accept;
+            join |= !accept;
         }
         if p.changes.deleted_mark.take().is_some() {
             count += 1;
-            join = accept;
+            join |= accept;
         }
     }
     if p.changes.formatting && (accept || restorable(p)) && touched(range, path, 0, at, len, false)

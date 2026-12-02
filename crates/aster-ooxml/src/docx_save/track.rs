@@ -321,7 +321,10 @@ mod tests {
         };
         let ppr = "<w:pPr><w:rPr><w:b/><w:ins w:id=\"1\" w:author=\"Ann\"/></w:rPr></w:pPr>";
         let out = edit_marks("w:", ppr, &then, &now);
-        assert!(out.contains("w:id=\"2\"") && !out.contains("w:id=\"1\""), "{out}");
+        assert!(
+            out.contains("w:id=\"2\"") && !out.contains("w:id=\"1\""),
+            "{out}"
+        );
         assert!(out.contains("<w:b/>"));
     }
 

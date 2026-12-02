@@ -246,6 +246,20 @@ fn comments_that_were_not_touched_stay_as_they_were() {
 }
 
 #[test]
+fn a_comments_part_that_is_one_empty_element_gets_the_new_comment() {
+    let whole =
+        "<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" />";
+    let bytes = docx_doc::doc(BODY).comments_part(whole).bytes();
+    let mut doc = read(&bytes);
+    assert!(doc.comments.is_empty());
+    let id = add_comment(&mut doc, &at(0, 0), &at(0, 3), "Fay", "F", None, "new").unwrap();
+    let (saved, back) = round_trip(&bytes, &doc);
+    let now = part(&saved, "word/comments.xml");
+    assert!(now.contains("</w:comment></w:comments>"), "{now}");
+    assert_eq!(back.comment(id).map(|c| c.text()), Some("new".to_owned()));
+}
+
+#[test]
 fn a_changed_comment_is_written_again_and_a_deleted_one_is_cut_out() {
     let ext = "<w15:commentsEx xmlns:w15=\"x\"><w15:commentEx w15:paraId=\"0A0A0A0A\" w15:done=\"0\"/><w15:commentEx w15:paraId=\"0B0B0B0B\" w15:paraIdParent=\"0A0A0A0A\" w15:done=\"0\"/></w15:commentsEx>";
     let ids = "<w16cid:commentsIds xmlns:w16cid=\"y\"><w16cid:commentId w16cid:paraId=\"0A0A0A0A\" w16cid:durableId=\"11111111\"/><w16cid:commentId w16cid:paraId=\"0B0B0B0B\" w16cid:durableId=\"22222222\"/></w16cid:commentsIds>";

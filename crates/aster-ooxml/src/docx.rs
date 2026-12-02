@@ -16,8 +16,11 @@
 //! Tracked changes and comments are read ([`aster_writer::track`]): the
 //! text of an insertion carries its author and date, the text of a deletion
 //! is kept in a marker where it was, the ends of a comment's range are
-//! markers, and `word/comments.xml` gives the comments. Changes to
-//! formatting are only known as a fact about the paragraph. Not read:
+//! markers, and `word/comments.xml` gives the comments. A change to
+//! formatting is known as a fact about the paragraph, with the formatting
+//! the file says was there before it (`w:rPrChange`, `w:pPrChange`) kept
+//! for rejecting it. `w:trackRevisions` of the settings is the switch of
+//! change tracking. Not read:
 //! macros, math, embedded objects, `altChunk`, changes to tables.
 
 mod body;
@@ -214,6 +217,7 @@ fn read_settings(root: &Node<'_>) -> Head {
         settings.default_tab = tab.min(31_680) as Twips;
     }
     settings.even_and_odd_headers = root.toggle("evenAndOddHeaders").unwrap_or(false);
+    settings.track_changes = root.toggle("trackRevisions").unwrap_or(false);
     settings.compress_punctuation = root
         .child("characterSpacingControl")
         .and_then(Node::val)
@@ -341,6 +345,22 @@ pub fn read_package(package: &mut Package) -> Result<Document> {
     Ok(document)
 }
 
+/// A comment's paragraph (or something in it) has more than plain text.
+fn rich_content(node: &Node<'_>) -> bool {
+    match node.local() {
+        b"pPr"
+        | b"rPr"
+        | b"t"
+        | b"annotationRef"
+        | b"lastRenderedPageBreak"
+        | b"bookmarkStart"
+        | b"bookmarkEnd"
+        | b"proofErr" => false,
+        b"p" | b"r" => node.children.iter().any(rich_content),
+        _ => true,
+    }
+}
+
 fn is_container(node: &Node<'_>) -> bool {
     matches!(
         node.local(),
@@ -430,6 +450,7 @@ impl Reader<'_> {
                     initials: node.attr("initials").unwrap_or_default(),
                     date: node.attr("date").filter(|d| !d.is_empty()),
                     paragraphs,
+                    rich: node.children.iter().any(|p| rich_content(p)),
                 }))
             })
             .collect()

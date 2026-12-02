@@ -429,8 +429,9 @@ impl DocView {
             target: target.to_owned(),
             tooltip: None,
         };
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
+            let at = Self::clear_range(document, selection, who.as_ref());
             let end = edit::insert_link(document, &at, text, link);
             (end != at).then(|| Selection::caret(end))
         })
@@ -456,8 +457,9 @@ impl DocView {
             return Err(PictureError::BadSize);
         }
         let mut failed = None;
+        let who = self.recorder();
         let done = self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
+            let at = Self::clear_range(document, selection, who.as_ref());
             let (mut w, mut h) = (
                 i64::from(pixels.0) * EMU_PIXEL,
                 i64::from(pixels.1) * EMU_PIXEL,

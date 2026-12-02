@@ -8,8 +8,13 @@
 //!   paragraph is joined to the next one. **Paragraph mark deleted**: the
 //!   other way round.
 //! - **Formatting changes** (`w:pPrChange`, `w:rPrChange`): accepted, the
-//!   record goes. Rejecting does *not* restore the old formatting (the model
-//!   does not keep it): the record stays and the change is not counted.
+//!   record goes. Rejected, the formatting the file kept as it was comes
+//!   back ([`crate::track::RunWas`], [`crate::track::ParaWas`]) for the
+//!   paragraph, its mark and every run in it; a change whose old formatting
+//!   is not known stays and is not counted.
+//! - **Deletion inside an insertion** ([`crate::Deleted::inside`]): accepted,
+//!   the text is gone; rejected on its own it is that insertion again;
+//!   rejecting every change removes it.
 //!
 //! A move is a deletion and an insertion with the same author and date;
 //! resolving one end alone leaves the other as it was.
@@ -24,9 +29,9 @@
 use std::collections::HashSet;
 
 use crate::track::{Annotation, story_ids};
-use crate::{Document, Paragraph, Path, Pos, Run};
+use crate::{Document, Paragraph, Path, Pos, Run, RunLook};
 
-use super::{delete, merge_runs};
+use super::{cell_layer_of, delete, merge_runs, rebase_look, style_base};
 
 /// Accept every change in the document.
 pub fn accept_all(doc: &mut Document) -> usize {
@@ -105,7 +110,8 @@ fn has_work(range: &Option<(Pos, Pos)>, path: &Path, p: &Paragraph, accept: bool
     if marks && touched(range, path, len, len, len, true) {
         return true;
     }
-    if accept && p.changes.formatting && touched(range, path, 0, len, len, false) {
+    if p.changes.formatting && (accept || restorable(p)) && touched(range, path, 0, len, len, false)
+    {
         return true;
     }
     let mut at = 0;
@@ -125,6 +131,12 @@ fn has_work(range: &Option<(Pos, Pos)>, path: &Path, p: &Paragraph, accept: bool
     false
 }
 
+/// A change of formatting in the paragraph that rejecting can undo: the file
+/// said what the formatting was.
+fn restorable(p: &Paragraph) -> bool {
+    p.changes.was.is_some() || p.runs.iter().any(|run| run.was.is_some())
+}
+
 fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize {
     let stories = match &range {
         Some((from, _)) => vec![from.path.story],
@@ -140,10 +152,25 @@ fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize
             .map(|(path, _)| path)
             .collect();
         for path in work {
+            // The base look the paragraph goes back to when a rejected change
+            // had another style.
+            let back = if accept {
+                None
+            } else {
+                doc.paragraph(&path)
+                    .and_then(|p| {
+                        let was = p.changes.was.as_ref()?.props.as_ref()?;
+                        (was.style != p.props.style).then(|| was.style.clone())
+                    })
+                    .map(|style| {
+                        let layer = cell_layer_of(doc, &path);
+                        style_base(&doc.styles, layer.as_deref(), style.as_deref()).1
+                    })
+            };
             let Some(p) = doc.paragraph_mut(&path) else {
                 continue;
             };
-            let (n, join) = resolve_paragraph(&range, &path, p, accept);
+            let (n, join) = resolve_paragraph(&range, &path, p, accept, back);
             count += n;
             if join {
                 joins.push(path);
@@ -168,10 +195,24 @@ fn resolve_paragraph(
     path: &Path,
     p: &mut Paragraph,
     accept: bool,
+    back: Option<RunLook>,
 ) -> (usize, bool) {
     let len = p.len();
     let mut seen: HashSet<(bool, i64)> = HashSet::new();
     let mut runs: Vec<Run> = Vec::with_capacity(p.runs.len());
+    // The insertions this resolves: a deletion inside one that goes does not
+    // come back as it.
+    let mut going: HashSet<i64> = HashSet::new();
+    let mut from = 0;
+    for run in &p.runs {
+        let to = from + run.text.len();
+        if let Some(Annotation::Inserted(change)) = &run.annotation
+            && touched(range, path, from, to, len, false)
+        {
+            going.insert(change.id);
+        }
+        from = to;
+    }
     let mut at = 0;
     for run in std::mem::take(&mut p.runs) {
         let end = at + run.text.len();
@@ -186,9 +227,15 @@ fn resolve_paragraph(
             }
             Some(Annotation::Deleted(deleted)) if touched(range, path, at, at, len, false) => {
                 seen.insert((false, deleted.change.id));
-                if !accept {
+                // Rejecting every change takes out text that was somebody's
+                // insertion too; rejecting this one brings that back.
+                let brought_back = deleted
+                    .inside
+                    .as_ref()
+                    .is_none_or(|inside| range.is_some() && !going.contains(&inside.id));
+                if !accept && brought_back {
                     for mut shown in deleted.shown(&p.base) {
-                        shown.annotation = None;
+                        shown.annotation = deleted.inside.clone().map(Annotation::Inserted);
                         shown.source = None;
                         runs.push(shown);
                     }
@@ -205,15 +252,45 @@ fn resolve_paragraph(
     if touched(range, path, at, at, len, true) {
         if p.changes.inserted_mark.take().is_some() {
             count += 1;
-            join = !accept;
+            join |= !accept;
         }
         if p.changes.deleted_mark.take().is_some() {
             count += 1;
-            join = accept;
+            join |= accept;
         }
     }
-    if accept && p.changes.formatting && touched(range, path, 0, at, len, false) {
+    if p.changes.formatting && (accept || restorable(p)) && touched(range, path, 0, at, len, false)
+    {
+        if !accept {
+            if let Some(base) = back {
+                for run in &mut p.runs {
+                    rebase_look(&mut run.look, &p.base, &base);
+                }
+                rebase_look(&mut p.mark, &p.base, &base);
+                p.base = base;
+            }
+            if let Some(was) = p.changes.was.as_deref() {
+                if let Some(props) = &was.props {
+                    p.props = props.clone();
+                }
+                if let Some(mark) = &was.mark {
+                    p.mark = mark.clone();
+                }
+            }
+            for run in &mut p.runs {
+                if let Some(was) = run.was.take() {
+                    run.look = was.look.clone();
+                    run.style = was.style.clone();
+                }
+            }
+            merge_runs(p);
+        } else {
+            for run in &mut p.runs {
+                run.was = None;
+            }
+        }
         p.changes.formatting = false;
+        p.changes.was = None;
         count += 1;
     }
     (count, join)
@@ -222,7 +299,7 @@ fn resolve_paragraph(
 /// The paragraph's mark goes: it and the paragraph after it in the same
 /// container become one. Not possible for the last paragraph of a container;
 /// its mark is only forgotten.
-fn join_with_next(doc: &mut Document, path: &Path) -> bool {
+pub(super) fn join_with_next(doc: &mut Document, path: &Path) -> bool {
     let Some(&last) = path.steps.last() else {
         return false;
     };

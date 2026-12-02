@@ -66,9 +66,23 @@
 //! paragraph whose mark was inserted or deleted keeps the record in its
 //! `pPr/rPr`; one that moved to the second half of a split is written there;
 //! an accepted one is taken out, as are `pPrChange` and `rPrChange` records
-//! of an accepted formatting change. Comment range markers and the
-//! reference run are markers (their bytes are copied); `word/comments.xml` is
-//! never written, so a comment cannot be removed.
+//! of an accepted or rejected formatting change (a rejected one is written
+//! with the old formatting the model brought back). Comment range markers and
+//! the reference run are markers (their bytes are copied).
+//!
+//! **Recorded changes and comments made here** (`track.rs`, `review.rs`). A
+//! deletion recorded by the editor is a marker with no source: it is written
+//! as `w:del` (inside `w:ins` when the deleted text was somebody's
+//! insertion) with its runs' text as `w:delText`; the text it was made from
+//! is gone from the runs, whose elements are removed or rewritten as usual.
+//! The ends of a comment's range and its reference made here are written as
+//! `w:commentRangeStart`, `w:commentRangeEnd` and a reference run. The
+//! switch of change tracking is `w:trackRevisions` in `word/settings.xml`,
+//! the only element of that part ever written. `word/comments.xml` is
+//! spliced: comments as read stay byte for byte, changed ones are rewritten,
+//! removed ones are cut out (with their entries in the extension parts),
+//! new ones are appended; a document with none gets the part, a relationship
+//! and a content type.
 //!
 //! **Pictures.** A picture made here (or pasted from another place, with no
 //! usable source) is written as `<w:drawing>` with a `wp:inline`, or a
@@ -126,6 +140,7 @@ mod blank;
 mod boxes;
 mod drawing;
 mod props;
+mod review;
 mod stories;
 mod table;
 mod track;
@@ -234,6 +249,19 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
             }
         }
     }
+    // The switch of change tracking and the comments.
+    review::write(
+        &mut package,
+        &relationships,
+        &original,
+        document,
+        &mut saver.rels,
+        review::Out {
+            replaced: &mut replaced,
+            added: &mut added,
+            types_edit: &mut types_edit,
+        },
+    )?;
     collect_media(&mut package, &saver.media, &mut added, &mut types_edit)?;
     if saver.rels.changed {
         let bytes = saver.rels.text.clone().into_bytes();
@@ -1639,13 +1667,65 @@ impl<'a> Saver<'a> {
                 DrawingContent::Picture(picture) => self.picture_xml(drawing, picture)?,
                 _ => return None,
             },
-            Inline::Marker | Inline::Ruby(_) => {
+            Inline::Marker => return self.marker_xml(run, base),
+            Inline::Ruby(_) => {
                 return None;
             }
         };
+        Some(self.run_with(run, base, &content))
+    }
+
+    /// `<w:r>` with the look of `run` (against `base`) around `content`.
+    fn run_with(&self, run: &aster_writer::Run, base: &RunLook, content: &str) -> String {
+        let w = &self.w;
         let src = self.styled(base, &run.style);
         let rpr = rpr_patch(w, None, &src, &None, &run.look, &run.style, base);
-        Some(format!("<{w}r>{rpr}{content}</{w}r>"))
+        format!("<{w}r>{rpr}{content}</{w}r>")
+    }
+
+    /// A marker made here: a tracked deletion with its text, or an end of a
+    /// comment's range, or the reference to the comment. Nothing else is
+    /// made here.
+    fn marker_xml(&self, run: &aster_writer::Run, base: &RunLook) -> Option<String> {
+        let w = self.w.clone();
+        let w = &w;
+        match run.annotation.as_ref()? {
+            Annotation::Deleted(deleted) => {
+                let mut content = String::new();
+                for part in deleted.shown(base) {
+                    let element = match part.kind {
+                        Inline::Text => format!(
+                            "<{w}delText xml:space=\"preserve\">{}</{w}delText>",
+                            escape(&part.text)
+                        ),
+                        Inline::Tab => format!("<{w}tab/>"),
+                        Inline::Break(Break::Line) => format!("<{w}br/>"),
+                        _ => continue,
+                    };
+                    content.push_str(&self.run_with(&part, base, &element));
+                }
+                Some(track::deletion(
+                    w,
+                    &deleted.change,
+                    deleted.inside.as_deref(),
+                    &content,
+                ))
+            }
+            Annotation::CommentStart(id) => Some(format!("<{w}commentRangeStart {w}id=\"{id}\"/>")),
+            Annotation::CommentEnd(id) => Some(format!("<{w}commentRangeEnd {w}id=\"{id}\"/>")),
+            Annotation::CommentReference(id) => {
+                let style = self
+                    .document
+                    .styles
+                    .get("CommentReference")
+                    .map(|_| format!("<{w}rPr><{w}rStyle {w}val=\"CommentReference\"/></{w}rPr>"))
+                    .unwrap_or_default();
+                Some(format!(
+                    "<{w}r>{style}<{w}commentReference {w}id=\"{id}\"/></{w}r>"
+                ))
+            }
+            Annotation::Inserted(_) => None,
+        }
     }
 }
 

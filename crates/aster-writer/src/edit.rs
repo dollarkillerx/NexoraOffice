@@ -45,6 +45,7 @@ use crate::{
     Numbering, ParaProps, Paragraph, Path, Pos, Run, RunLook, RunPatch, StoryId, Suffix, Twips,
 };
 
+pub use comment::{add_comment, can_comment, can_edit_comment, delete_comment, set_comment_text};
 pub use link::{insert_link, link_range, set_link};
 pub use picture::{
     ImageFormat, PictureError, PictureLayout, drawing_at, image_format, insert_picture,
@@ -521,8 +522,15 @@ fn split_raw(doc: &mut Document, at: &Pos, next_style: bool) -> Pos {
         label: None,
         section: p.section.take(),
         source: p.source.clone(),
-        // The mark at the end of the text is the second half's.
-        changes: std::mem::take(&mut p.changes),
+        // The mark at the end of the text is the second half's; a change of
+        // formatting stays with the first half, which keeps the element it
+        // was recorded in.
+        changes: {
+            let mut marks = std::mem::take(&mut p.changes);
+            p.changes.formatting = std::mem::take(&mut marks.formatting);
+            p.changes.was = marks.was.take();
+            marks
+        },
     };
     if at_end
         && next_style
@@ -1837,12 +1845,16 @@ impl History {
     }
 }
 
+mod comment;
 mod link;
 mod picture;
+pub mod record;
 mod story;
 mod table;
 mod track;
 
+#[cfg(test)]
+mod record_tests;
 #[cfg(test)]
 mod story_tests;
 #[cfg(test)]

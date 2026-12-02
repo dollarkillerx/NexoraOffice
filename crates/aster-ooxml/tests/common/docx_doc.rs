@@ -70,6 +70,11 @@ impl Doc {
         self.comments = Some(format!(r#"<w:comments {NS}>{inner}</w:comments>"#));
         self
     }
+    /// The comments part as it is, root element and all.
+    pub fn comments_part(mut self, whole: &str) -> Self {
+        self.comments = Some(whole.to_owned());
+        self
+    }
     /// A header or footer part, related with `id`.
     pub fn marginal(mut self, id: &str, kind: &str, name: &str, inner: &str) -> Self {
         let root = if kind == "header" { "hdr" } else { "ftr" };

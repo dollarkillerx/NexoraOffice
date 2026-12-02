@@ -438,3 +438,33 @@ fn nothing_happens_while_an_input_method_composes() {
     assert!(!click_at(&mut view, other, 1));
     assert_eq!(view.in_text_box(), Some(story));
 }
+
+#[test]
+fn typing_in_a_box_is_recorded_and_a_comment_is_refused_there() {
+    let mut view = view_of(sample());
+    view.set_reviewer("Rae", "R");
+    view.set_review_date(Some("2024-07-01T12:00:00Z"));
+    assert!(view.set_tracking(true));
+    let story = id(0);
+    let point = at(&view, &in_box(story, 0, 3));
+    click_at(&mut view, point, 1);
+    assert_eq!(view.in_text_box(), Some(story));
+    assert!(view.type_text("X"));
+    assert!(view.enter());
+    assert_eq!(box_texts(&view, story), ["alpX", "ha", "beta"]);
+    let changes = view.changes();
+    assert!(!changes.is_empty() && changes.iter().all(|c| c.author.as_deref() == Some("Rae")));
+    // Deleting is recorded as well; the text stays as a deletion.
+    assert!(view.backspace(super::modify::Unit::Cluster));
+    assert!(view.has_tracked_changes());
+    // A comment is for the body only.
+    view.set_selection(in_box(story, 0, 0), in_box(story, 0, 2));
+    assert!(!view.can_add_comment());
+    assert!(view.add_comment("no").is_none());
+    // Accepting everything leaves the document without changes; undo
+    // brings them back.
+    assert!(view.accept_all_changes());
+    assert!(!view.has_tracked_changes());
+    assert!(view.undo());
+    assert!(view.has_tracked_changes());
+}

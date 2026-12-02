@@ -41,6 +41,7 @@ fn deleted(s: &str, author: &str) -> Run {
         change: change(2, author),
         runs: vec![text(s)],
         base: look(),
+        inside: None,
     })));
     run
 }
@@ -110,6 +111,7 @@ fn reviewed() -> Document {
             initials: "D".into(),
             date: Some("2024-06-01T08:00:00Z".into()),
             paragraphs: vec!["first".into(), "second".into()],
+            rich: false,
         })],
         ..Document::default()
     }

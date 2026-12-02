@@ -510,8 +510,9 @@ impl DocView {
         if self.compose.is_some() || self.new_marginal.is_some() || !self.active_story().is_body() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
+            let at = Self::clear_range(document, selection, who.as_ref());
             edit::insert_footnote(document, &at)
         })
     }
@@ -522,8 +523,9 @@ impl DocView {
         if self.compose.is_some() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection);
+            let at = Self::clear_range(document, selection, who.as_ref());
             Some(Selection::caret(edit::insert_page_number(
                 document,
                 &at,

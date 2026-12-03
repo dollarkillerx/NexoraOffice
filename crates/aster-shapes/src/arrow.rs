@@ -116,6 +116,37 @@ pub struct Arrow {
     pub length: ArrowSize,
 }
 
+/// The direction a path leaves its start in, pointing out of the path, and
+/// the same at its end; `None` for a path that is closed or too short.
+pub fn path_ends(cmds: &[Cmd]) -> Option<((Point, Point), (Point, Point))> {
+    if cmds.iter().any(|c| matches!(c, Cmd::Close)) {
+        return None;
+    }
+    let mut points: Vec<Point> = Vec::new();
+    for cmd in cmds {
+        match *cmd {
+            Cmd::Move(p) | Cmd::Line(p) => points.push(p),
+            Cmd::Quad(a, p) => points.extend([a, p]),
+            Cmd::Cubic(a, b, p) => points.extend([a, b, p]),
+            Cmd::Close => {}
+        }
+    }
+    let unit = |from: Point, to: Point| {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let n = dx.hypot(dy);
+        (n > 1e-6).then(|| (dx / n, dy / n))
+    };
+    let start = points.first().copied()?;
+    let end = points.last().copied()?;
+    // The first point that is not the start, and the last that is not the
+    // end.
+    let next = points.iter().find(|p| unit(start, **p).is_some())?;
+    let prev = points.iter().rev().find(|p| unit(**p, end).is_some())?;
+    let head = unit(*next, start)?;
+    let tail = unit(*prev, end)?;
+    Some(((start, head), (end, tail)))
+}
+
 /// The closed outline of an arrowhead at the end of a line: `tip` is the
 /// end point, `direction` the unit vector that points out of the line
 /// there, `line_width` the width of the line in the same unit. Fill it with

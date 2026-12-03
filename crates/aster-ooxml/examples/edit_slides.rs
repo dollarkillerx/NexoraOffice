@@ -15,6 +15,16 @@
 //! - `copy S`: copy slide S to the end;
 //! - `delete S`: delete slide S;
 //! - `notes S TEXT`: give slide S these notes;
+//! - `fill S N RRGGBB|none`: fill shape N with a colour, or with nothing;
+//! - `line S N RRGGBB|none [WIDTH_PT] [DASH]`: give shape N an outline (width
+//!   in points, default 1; DASH as `a:prstDash` names: `dash`, `sysDot` ...),
+//!   or none;
+//! - `ends S N HEAD TAIL`: arrowheads of line N (`none`, `triangle`, `arrow`,
+//!   `stealth`, `oval`, `diamond`);
+//! - `rotate S N DEGREES`: turn shape N to this rotation, clockwise;
+//! - `flip S N h|v`: mirror shape N left to right or top to bottom;
+//! - `shape S KIND`: add a shape of KIND (`rect`, `roundRect`, `ellipse`,
+//!   `triangle`, `rightArrow`, `line`, `arrow`) in the middle of slide S;
 //! - `spacing S N LINE [BEFORE AFTER]`: line spacing LINE (1.5 is one and a
 //!   half lines; a number with `pt` after it is exact points) and the space
 //!   before and after in points, for all paragraphs of shape N;
@@ -33,7 +43,33 @@ use std::sync::Arc;
 
 use aster_ooxml::pptx_save::save;
 use aster_slides::edit::TextPos;
-use aster_slides::{Anchor, Fill, Frame, Geometry, LineSpacing, Outline, ParaSpace, Role, Shape};
+use aster_slides::{
+    Anchor, Arrow, ArrowKind, ArrowSize, Dash, Fill, Frame, Geometry, LineSpacing, Outline,
+    ParaSpace, Role, Shape,
+};
+
+fn color(text: &str) -> Option<[u8; 4]> {
+    let value = u32::from_str_radix(text, 16)
+        .ok()
+        .filter(|_| text.len() == 6)?;
+    Some([(value >> 16) as u8, (value >> 8) as u8, value as u8, 255])
+}
+
+fn arrow(name: &str) -> Option<Arrow> {
+    let kind = match name {
+        "triangle" => ArrowKind::Triangle,
+        "arrow" => ArrowKind::Arrow,
+        "stealth" => ArrowKind::Stealth,
+        "oval" => ArrowKind::Oval,
+        "diamond" => ArrowKind::Diamond,
+        _ => return None,
+    };
+    Some(Arrow {
+        kind,
+        width: ArrowSize::Medium,
+        length: ArrowSize::Medium,
+    })
+}
 
 fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("a zip file");
@@ -56,7 +92,7 @@ fn number(text: Option<&String>) -> usize {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND] ..."
     );
     std::process::exit(2);
 }
@@ -133,10 +169,117 @@ fn main() {
                     Role::Shape,
                 );
                 shape.fill = Some(Fill::Solid(slide.look.accent));
-                shape.line = Some(Outline {
-                    color: slide.look.accent_line,
-                    width: 12_700,
-                });
+                shape.line = Some(Outline::new(slide.look.accent_line, 12_700));
+                slide.shapes.push(shape);
+            }
+            "fill" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let value = rest.next().unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                presentation.slides[s].shapes[i].fill = match value.as_str() {
+                    "none" => None,
+                    hex => Some(Fill::Solid(color(hex).unwrap_or_else(|| usage()))),
+                };
+            }
+            "line" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let value = rest.next().unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                if value == "none" {
+                    shape.line = None;
+                } else {
+                    let mut line = shape.line.unwrap_or_default();
+                    line.color = color(value).unwrap_or_else(|| usage());
+                    // The optional width and dash follow, if the next word is
+                    // not another edit.
+                    let mut peek = rest.clone();
+                    if let Some(width) = peek.next().and_then(|w| w.parse::<f64>().ok()) {
+                        line.width = (width * 12_700.0).round() as i64;
+                        rest.next();
+                        let mut after = rest.clone();
+                        if let Some(name) = after.next()
+                            && (name.starts_with("sys")
+                                || matches!(
+                                    name.as_str(),
+                                    "solid"
+                                        | "dot"
+                                        | "dash"
+                                        | "dashDot"
+                                        | "lgDash"
+                                        | "lgDashDot"
+                                        | "lgDashDotDot"
+                                ))
+                        {
+                            line.dash = Dash::from_name(name);
+                            rest.next();
+                        }
+                    }
+                    shape.line = Some(line);
+                }
+            }
+            "ends" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let head = rest.next().unwrap_or_else(|| usage());
+                let tail = rest.next().unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                let line = presentation.slides[s].shapes[i]
+                    .line
+                    .as_mut()
+                    .expect("the shape has an outline");
+                line.head = arrow(head);
+                line.tail = arrow(tail);
+            }
+            "rotate" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let degrees: f64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                presentation.slides[s].shapes[i].rotation = degrees;
+            }
+            "flip" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let which = rest.next().unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                match which.as_str() {
+                    "h" => shape.flip_h = !shape.flip_h,
+                    "v" => shape.flip_v = !shape.flip_v,
+                    _ => usage(),
+                }
+                shape.rotation = (360.0 - shape.rotation).rem_euclid(360.0);
+            }
+            "shape" => {
+                let s = number(rest.next());
+                let kind = rest.next().unwrap_or_else(|| usage());
+                let (w, h) = presentation.size;
+                let slide = &mut presentation.slides[s];
+                let geometry = match kind.as_str() {
+                    "rect" => Geometry::Rect,
+                    "roundRect" => Geometry::RoundRect,
+                    "ellipse" => Geometry::Ellipse,
+                    "line" | "arrow" => Geometry::Line,
+                    name => Geometry::Other(name.to_owned()),
+                };
+                let flat = matches!(geometry, Geometry::Line);
+                let height = if flat { 0 } else { 1_000_000 };
+                let mut shape = Shape::new(
+                    Frame::new(w / 2 - 1_000_000, h / 2 - height / 2, 2_000_000, height),
+                    geometry,
+                    Role::Shape,
+                );
+                if flat {
+                    let mut line = Outline::new(slide.look.accent, 12_700);
+                    if kind == "arrow" {
+                        line.tail = arrow("triangle");
+                    }
+                    shape.line = Some(line);
+                } else {
+                    shape.fill = Some(Fill::Solid(slide.look.accent));
+                    shape.line = Some(Outline::new(slide.look.accent_line, 12_700));
+                }
                 slide.shapes.push(shape);
             }
             "add" => {

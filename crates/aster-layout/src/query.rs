@@ -192,6 +192,10 @@ pub struct Layout {
     /// The authors of changes and comments, in the order their colours go:
     /// [`Layout::author_color`]. Empty with markup off.
     pub authors: Vec<std::sync::Arc<str>>,
+    /// The heights, in points, of the text boxes that fit their text
+    /// ([`aster_writer::TextBox::autofit`]) as they are drawn, by the story
+    /// of their text; see [`Layout::fitted_height`].
+    pub fitted: Vec<(StoryId, f32)>,
 }
 
 impl Layout {
@@ -217,6 +221,7 @@ impl Layout {
             grids: Vec::new(),
             markup: false,
             authors: Vec::new(),
+            fitted: Vec::new(),
         }
     }
 
@@ -405,6 +410,16 @@ impl Layout {
             }
         }
         out
+    }
+
+    /// How tall the text box `story`, which fits its text, is drawn, in
+    /// points: the height its text needs. `None` for a box that does not
+    /// fit its text and one that is not laid out.
+    pub fn fitted_height(&self, story: StoryId) -> Option<f32> {
+        self.fitted
+            .iter()
+            .find(|(id, _)| *id == story)
+            .map(|(_, height)| *height)
     }
 
     /// Every paragraph with an outline level, in reading order.

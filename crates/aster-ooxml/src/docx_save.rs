@@ -102,17 +102,19 @@
 //! same), the wrap element, `behindDoc` and the distances; going from the
 //! line to floating or back builds the other element from the same parts.
 //! The graphic and everything under it (effects, outlines, adjustments) is
-//! copied byte for byte. A drawing read from the file that is there twice (a
-//! copy pasted into the same file) is written from the same bytes with a
-//! `wp:docPr` id of its own and uses the same image part. Its other changes
-//! (crop, description) are not written.
+//! copied byte for byte (a changed crop is written as `a:srcRect`, with the
+//! extent). A drawing read from the file that is there twice (a copy pasted
+//! into the same file) is written from the same bytes with a `wp:docPr` id
+//! of its own and uses the same image part. A changed description is not
+//! written.
 //!
 //! What cannot be written from the model, because it only exists as the
 //! bytes of a file, is kept by copying those bytes: drawings that were read,
 //! markers and sections (a section gains only the references to the headers
 //! and footers made since reading). A drawing that is not a picture and a
 //! ruby that has no source (one pasted from elsewhere) are left out; so are
-//! text boxes and the other drawings that were not read from this file. A
+//! the other drawings that were not read from this file. A text box that
+//! was made here (or pasted) is written from the model (`boxes.rs`). A
 //! page-number field that was made here is written as a simple field.
 //!
 //! Not updated, as with PPTX: `docProps/app.xml` statistics.
@@ -159,6 +161,8 @@ const TYPES: &str = "[Content_Types].xml";
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const PIC_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+const WPS_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
 type RunKey = (usize, usize, Option<(usize, usize)>);
 
@@ -1760,6 +1764,7 @@ impl<'a> Saver<'a> {
             }
             Inline::Drawing(drawing) => match &drawing.content {
                 DrawingContent::Picture(picture) => self.picture_xml(drawing, picture)?,
+                DrawingContent::TextBox(text_box) => self.text_box_xml(drawing, text_box)?,
                 _ => return None,
             },
             Inline::Marker => return self.marker_xml(run, base),

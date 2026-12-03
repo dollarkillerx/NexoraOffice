@@ -1395,6 +1395,11 @@ pub struct Drawing {
     pub float: Option<Float>,
     /// Its description for screen readers.
     pub alt: Option<String>,
+    /// Read from the old VML form (`w:pict`, `w:object`) of a file, which
+    /// the saver does not write back: a change to its size, place, wrap or
+    /// crop would be lost, so the edit operations that change those refuse
+    /// it (see `edit::drawing_editable`).
+    pub vml: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1423,6 +1428,11 @@ pub struct TextBox {
     pub line: Option<Border>,
     /// Left, top, right, bottom, EMU.
     pub insets: [i64; 4],
+    /// The box is as tall as its text needs (`a:spAutoFit` in `wps:bodyPr`):
+    /// the layout makes it so, whatever height [`Drawing::size`] says, and
+    /// the width stays. Without it the box keeps its height and cuts off
+    /// text that does not fit.
+    pub autofit: bool,
 }
 
 /// Where a floating drawing goes and how text gets out of its way.

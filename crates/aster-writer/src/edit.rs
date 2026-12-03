@@ -62,8 +62,10 @@ pub use para::{
     set_paragraph_format, spacing_state, validate_format as validate_paragraph_format,
 };
 pub use picture::{
-    ImageFormat, PictureError, PictureLayout, drawing_at, image_format, insert_picture,
-    move_drawing, move_floating_drawing, picture_layout, resize_drawing, set_picture_layout,
+    ImageFormat, MAX_CROP, PictureError, PictureLayout, drawing_at, drawing_editable, image_format,
+    insert_picture, move_drawing, move_floating_drawing, picture_crop, picture_layout,
+    resize_drawing, set_fitted_height, set_picture_crop, set_picture_layout, set_wrap_side,
+    wrap_side,
 };
 pub use story::{
     drop_notes_without_references, ensure_marginal, existing_marginal, insert_endnote,
@@ -79,6 +81,9 @@ pub use table::{
     set_cell_borders, set_cell_shading, set_column_width, set_columns_width, set_row_height,
     set_shading, set_table_align, space_for_block, split_cell, split_extent, table_align,
     unmerge_cell,
+};
+pub use text_box::{
+    TEXT_BOX_SIZE, can_insert_text_box, can_select_text_box, insert_text_box, text_box_story_at,
 };
 pub use track::{accept_all, accept_in, reject_all, reject_in};
 
@@ -1900,6 +1905,7 @@ mod record_format;
 mod record_table;
 mod story;
 mod table;
+mod text_box;
 mod track;
 
 #[cfg(test)]
@@ -1920,5 +1926,7 @@ mod story_tests;
 mod table_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_box_tests;
 #[cfg(test)]
 mod track_tests;

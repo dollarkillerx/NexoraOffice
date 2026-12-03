@@ -142,6 +142,7 @@ impl Reader<'_> {
             content,
             float,
             alt,
+            vml: false,
         }
     }
 
@@ -219,11 +220,17 @@ impl Reader<'_> {
                 space: 0.0,
             })
         });
+        // `a:spAutoFit`: as tall as the text needs. `a:noAutofit` and
+        // `a:normAutofit` (shrink the text) keep the height.
+        let autofit = shape
+            .child("bodyPr")
+            .is_some_and(|body| body.child("spAutoFit").is_some());
         DrawingContent::TextBox(TextBox {
             blocks,
             fill,
             line,
             insets,
+            autofit,
         })
     }
 
@@ -278,6 +285,7 @@ impl Reader<'_> {
                 fill,
                 line,
                 insets: [91_440, 45_720, 91_440, 45_720],
+                autofit: false,
             })
         } else if node.is("pict")
             && let Some(id) = descendant(node, 3, &|n| n.is("imagedata")).and_then(|d| {
@@ -299,6 +307,7 @@ impl Reader<'_> {
             content,
             float,
             alt,
+            vml: true,
         }
     }
 }
@@ -309,6 +318,7 @@ fn other(w: i64, h: i64, what: &str) -> Drawing {
         content: DrawingContent::Other(what.to_owned()),
         float: None,
         alt: None,
+        vml: false,
     }
 }
 

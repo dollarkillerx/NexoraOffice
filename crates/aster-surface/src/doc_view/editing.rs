@@ -236,6 +236,10 @@ impl DocView {
             if let Some(changed) = self.press_object(x, y) {
                 return changed;
             }
+            // The border of a text box selects the box; its inside is text.
+            if let Some(changed) = self.press_text_box_border(x, y) {
+                return changed;
+            }
         }
         // A click in a note or in the strip of a header or footer, or in the
         // body while inside a header or footer.
@@ -271,7 +275,13 @@ impl DocView {
     /// The pointer moved with the button down: extend what the press began
     /// to the point, by the same unit. Returns whether the picture changed.
     pub fn drag(&mut self, x: f64, y: f64) -> bool {
-        if let Some(changed) = self.drag_object(x, y) {
+        self.drag_with_shift(x, y, false)
+    }
+
+    /// The same, told whether Shift is held: it makes a text box that is
+    /// being resized keep its proportions (a picture always does).
+    pub fn drag_with_shift(&mut self, x: f64, y: f64, shift: bool) -> bool {
+        if let Some(changed) = self.drag_object(x, y, shift) {
             return changed;
         }
         if let Some(changed) = self.drag_move(x, y) {

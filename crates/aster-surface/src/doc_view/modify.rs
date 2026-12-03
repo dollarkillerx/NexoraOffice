@@ -218,6 +218,8 @@ impl DocView {
         };
         self.keep_page();
         self.relayout();
+        // Text boxes that fit their text have the height they are drawn with.
+        self.sync_fitted_heights(&before);
         self.press = None;
         self.touch();
         self.reveal_caret();
@@ -275,6 +277,8 @@ impl DocView {
         if self.compose.is_some() {
             return false;
         }
+        // A text box that is selected is typed into, at the end of its text.
+        self.enter_selected_text_box();
 
         let pending = self.pending.clone();
         let kind = if self.has_selection() {
@@ -308,6 +312,10 @@ impl DocView {
         }
         if self.new_marginal.is_some() {
             return false;
+        }
+        // Enter on a selected text box goes into it and starts nothing.
+        if self.enter_selected_text_box() {
+            return true;
         }
         let who = self.recorder();
         self.apply(None, false, |document, selection| {

@@ -126,6 +126,7 @@ fn picture(width_pt: f64, height_pt: f64, float: Option<Float>) -> Run {
             }),
             float,
             alt: None,
+            vml: false,
         })),
         look(10.5),
     )
@@ -511,6 +512,7 @@ fn build() -> Document {
             fill: Some([0xff, 0xf8, 0xdc, 255]),
             line: Some(border(1.0, [0xb0, 0x80, 0x20, 255])),
             insets: [91_440, 45_720, 91_440, 45_720],
+            autofit: false,
         }),
         float: Some(Float {
             x: FloatAxis {
@@ -528,6 +530,7 @@ fn build() -> Document {
             polygon: None,
         }),
         alt: None,
+        vml: false,
     };
     body.push(para(
         vec![
@@ -539,6 +542,7 @@ fn build() -> Document {
                     content: DrawingContent::Other("chart".into()),
                     float: None,
                     alt: None,
+                    vml: false,
                 })),
                 l.clone(),
             ),

@@ -185,7 +185,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         resolved.notes = notes.clone();
         resolved.layout = layout_part
             .as_ref()
-            .and_then(|p| layout_order.iter().position(|l| l == p));
+            .and_then(|p| out_layouts.iter().position(|l| &l.part == p));
         let shapes = resolved
             .shapes
             .iter()

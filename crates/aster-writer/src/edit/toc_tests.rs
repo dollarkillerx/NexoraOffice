@@ -1,0 +1,673 @@
+//! Tables of contents: finding, entries, inserting, updating.
+
+use std::sync::Arc;
+
+use super::toc::DEFAULT_LEVELS;
+use super::*;
+use crate::track::Annotation;
+use crate::{Cell, Label, Row, Story, Style, StyleKind, StyleSheet, TabAlign, TabLeader, Table};
+
+fn look() -> RunLook {
+    RunLook::default()
+}
+
+fn body_para(text: &str) -> Paragraph {
+    Paragraph {
+        runs: vec![Run::text(text, look())],
+        ..Paragraph::default()
+    }
+}
+
+fn heading(text: &str, level: u8) -> Paragraph {
+    let mut p = body_para(text);
+    p.props.outline_level = Some(level - 1);
+    p
+}
+
+fn doc_of(paragraphs: Vec<Paragraph>) -> Document {
+    Document {
+        body: Story {
+            blocks: paragraphs.into_iter().map(Block::paragraph).collect(),
+            part: None,
+        },
+        ..Document::default()
+    }
+}
+
+fn sample() -> Document {
+    doc_of(vec![
+        body_para("Title page"),
+        heading("Intro", 1),
+        body_para("text"),
+        heading("Details", 2),
+        heading("More", 3),
+        heading("Deep", 4),
+        heading("Outro", 1),
+    ])
+}
+
+fn at(block: usize, offset: usize) -> Pos {
+    Pos::new(Path::body(block), offset)
+}
+
+fn texts(doc: &Document) -> Vec<String> {
+    doc.paragraphs().iter().map(|(_, p)| p.text()).collect()
+}
+
+fn pages(entries: &mut [TocEntry]) {
+    for (i, entry) in entries.iter_mut().enumerate() {
+        entry.page = (i + 1).to_string();
+    }
+}
+
+fn entries(doc: &Document, levels: std::ops::RangeInclusive<u8>) -> Vec<TocEntry> {
+    let mut list = toc_entries(doc, levels);
+    pages(&mut list);
+    list
+}
+
+fn toc_style(id: &str, name: &str, indent: i32) -> Style {
+    Style {
+        id: Arc::from(id),
+        name: name.into(),
+        kind: StyleKind::Paragraph,
+        based_on: None,
+        next: None,
+        para: ParaProps {
+            indent_left: indent,
+            space_after: 100,
+            ..ParaProps::default()
+        },
+        run: look(),
+        hidden: false,
+        quick: false,
+        priority: 39,
+    }
+}
+
+fn with_toc_styles(doc: &mut Document) {
+    let mut sheet = StyleSheet::default();
+    sheet.styles.push(toc_style("TOC1", "toc 1", 0));
+    sheet.styles.push(toc_style("TOC2", "toc 2", 220));
+    sheet.styles.push(toc_style("TOC3", "toc 3", 440));
+    doc.styles = Arc::new(sheet);
+}
+
+#[test]
+fn entries_are_the_headings_within_the_levels() {
+    let doc = sample();
+    let list = toc_entries(&doc, 1..=3);
+    let got: Vec<(&str, u8)> = list.iter().map(|e| (e.text.as_str(), e.level)).collect();
+    assert_eq!(
+        got,
+        [("Intro", 1), ("Details", 2), ("More", 3), ("Outro", 1)]
+    );
+    assert_eq!(toc_entries(&doc, 1..=1).len(), 2);
+    assert_eq!(toc_entries(&doc, 1..=9).len(), 5);
+    assert!(toc_entries(&doc, 4..=4).iter().all(|e| e.text == "Deep"));
+    // The target is the heading's paragraph.
+    assert_eq!(list[0].target, Path::body(1));
+}
+
+#[test]
+fn an_entrys_text_is_what_is_visible() {
+    let mut p = heading("Visible", 1);
+    p.runs.push(Run::object(Inline::Footnote(1), look()));
+    p.runs.push(Run::text(" tail", look()));
+    let mut hidden = Run::text(" secret", look());
+    hidden.look.hidden = true;
+    p.runs.push(hidden);
+    p.runs
+        .push(Run::object(Inline::Break(crate::Break::Line), look()));
+    p.runs.push(Run::text("more", look()));
+    let doc = doc_of(vec![p, heading("   ", 1)]);
+    let list = toc_entries(&doc, 1..=3);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].text, "Visible tail more");
+}
+
+#[test]
+fn a_numbered_heading_has_its_label() {
+    let mut p = heading("Numbered", 1);
+    p.label = Some(Label {
+        text: "1.".into(),
+        look: look(),
+        suffix: crate::Suffix::Tab,
+        align: Align::Left,
+    });
+    let mut bullet = heading("Bullet", 1);
+    bullet.label = Some(Label {
+        text: "•".into(),
+        look: look(),
+        suffix: crate::Suffix::Tab,
+        align: Align::Left,
+    });
+    let doc = doc_of(vec![p, bullet]);
+    let list = toc_entries(&doc, 1..=3);
+    assert_eq!(list[0].label.as_deref(), Some("1."));
+    assert_eq!(list[1].label, None);
+}
+
+#[test]
+fn headings_in_table_cells_are_entries() {
+    let cell = Cell {
+        blocks: vec![Block::paragraph(heading("In a cell", 1))],
+        ..Cell::default()
+    };
+    let table = Table {
+        rows: vec![Row {
+            cells: vec![cell],
+            ..Row::default()
+        }],
+        columns: vec![3000],
+        ..Table::default()
+    };
+    let mut doc = doc_of(vec![heading("Before", 1)]);
+    doc.body.blocks.push(Block::table(table));
+    doc.body.blocks.push(Block::paragraph(heading("After", 1)));
+    let got: Vec<String> = toc_entries(&doc, 1..=3)
+        .into_iter()
+        .map(|e| e.text)
+        .collect();
+    assert_eq!(got, ["Before", "In a cell", "After"]);
+}
+
+#[test]
+fn inserting_writes_the_field_as_word_does() {
+    let mut doc = sample();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    let toc = insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    assert_eq!(toc.instruction, "TOC \\o \"1-3\" \\h \\z \\u");
+    assert_eq!(toc.levels, 1..=3);
+    assert!(toc.hyperlinks);
+    assert_eq!(
+        (toc.first.clone(), toc.last.clone()),
+        (Path::body(0), Path::body(4))
+    );
+    // Four entries and the paragraph of the end, before the old first one.
+    assert_eq!(
+        texts(&doc)[..6],
+        [
+            "Intro\t1",
+            "Details\t2",
+            "More\t3",
+            "Outro\t4",
+            "",
+            "Title page"
+        ]
+    );
+    let first = doc.paragraph(&Path::body(0)).unwrap();
+    let kinds: Vec<&Option<Annotation>> =
+        first.runs.iter().take(3).map(|r| &r.annotation).collect();
+    assert_eq!(kinds[0], &Some(Annotation::FieldBegin));
+    assert!(matches!(kinds[1], Some(Annotation::FieldCode(code)) if code.contains("TOC")));
+    assert_eq!(kinds[2], &Some(Annotation::FieldSeparate));
+    let end = doc.paragraph(&Path::body(4)).unwrap();
+    assert_eq!(end.runs.len(), 1);
+    assert_eq!(end.runs[0].annotation, Some(Annotation::FieldEnd));
+    // Each entry: a hyperlink to a hidden bookmark around its heading, the
+    // text, a tab and a PAGEREF field.
+    let second = doc.paragraph(&Path::body(1)).unwrap();
+    let link = second.runs[0].link.as_ref().expect("a link").target.clone();
+    assert!(link.starts_with("#_Toc"), "{link}");
+    assert!(
+        second
+            .runs
+            .iter()
+            .all(|r| r.link.as_ref().is_some_and(|l| l.target == link))
+    );
+    assert!(second.runs.iter().any(|r| matches!(&r.annotation,
+        Some(Annotation::FieldCode(code)) if code.contains("PAGEREF") && code.contains(&link[1..]) && code.contains("\\h"))));
+    let name = &link[1..];
+    let bookmark = doc.bookmark(name).expect("the heading is bookmarked");
+    assert!(bookmark.hidden);
+    // The bookmark is around the heading's text.
+    let heading_at = Path::body(8);
+    assert_eq!(doc.paragraph(&heading_at).unwrap().text(), "Details");
+    assert_eq!(
+        (bookmark.start.clone(), bookmark.end.clone()),
+        (Pos::new(heading_at.clone(), 0), Pos::new(heading_at, 7))
+    );
+}
+
+#[test]
+fn entries_are_formatted_directly_without_toc_styles() {
+    let mut doc = sample();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    let width = 11_906 - 1_440 - 1_440;
+    for (block, indent) in [(0, 0), (1, 220), (2, 440), (3, 0)] {
+        let p = doc.paragraph(&Path::body(block)).unwrap();
+        assert_eq!(p.props.indent_left, indent, "block {block}");
+        assert_eq!(p.props.style, None);
+        let last = p.props.tabs.last().unwrap();
+        assert_eq!(
+            (last.position, last.align, last.leader),
+            (width, TabAlign::Right, TabLeader::Dots)
+        );
+    }
+}
+
+#[test]
+fn toc_styles_are_used_when_the_document_has_them() {
+    let mut doc = sample();
+    with_toc_styles(&mut doc);
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    let style = |block| {
+        doc.paragraph(&Path::body(block))
+            .unwrap()
+            .props
+            .style
+            .as_deref()
+            .map(str::to_owned)
+    };
+    assert_eq!(style(0).as_deref(), Some("TOC1"));
+    assert_eq!(style(1).as_deref(), Some("TOC2"));
+    assert_eq!(style(2).as_deref(), Some("TOC3"));
+    assert_eq!(
+        doc.paragraph(&Path::body(1)).unwrap().props.indent_left,
+        220
+    );
+    // The end paragraph is plain.
+    assert_eq!(style(4), None);
+}
+
+#[test]
+fn toc_styles_are_found_by_name_too() {
+    let mut doc = sample();
+    let mut sheet = StyleSheet::default();
+    sheet.styles.push(toc_style("Verzeichnis1", "toc 1", 0));
+    doc.styles = Arc::new(sheet);
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    assert_eq!(
+        doc.paragraph(&Path::body(0))
+            .unwrap()
+            .props
+            .style
+            .as_deref(),
+        Some("Verzeichnis1")
+    );
+}
+
+#[test]
+fn a_numbered_entry_has_the_label_a_tab_and_the_text() {
+    let mut doc = sample();
+    if let Some(p) = doc.paragraph_mut(&Path::body(1)) {
+        p.label = Some(Label {
+            text: "1.".into(),
+            look: look(),
+            suffix: crate::Suffix::Tab,
+            align: Align::Left,
+        });
+    }
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    assert_eq!(texts(&doc)[0], "1.\tIntro\t1");
+}
+
+#[test]
+fn no_headings_means_nothing_is_inserted() {
+    let mut doc = doc_of(vec![body_para("just text")]);
+    let before = doc.clone();
+    let list = toc_entries(&doc, DEFAULT_LEVELS);
+    assert_eq!(
+        insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list),
+        Err(TocError::NoHeadings)
+    );
+    assert_eq!(doc, before);
+}
+
+#[test]
+fn it_goes_where_the_caret_is() {
+    // In the middle of a paragraph: the paragraph is split.
+    let mut doc = sample();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    let toc = insert_toc(&mut doc, &at(0, 5), DEFAULT_LEVELS, &list).unwrap();
+    assert_eq!(toc.first, Path::body(1));
+    let all = texts(&doc);
+    assert_eq!(all[0], "Title");
+    assert_eq!(all[6], " page");
+    // At the end: after.
+    let mut doc = sample();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    let toc = insert_toc(&mut doc, &at(0, 10), DEFAULT_LEVELS, &list).unwrap();
+    assert_eq!(toc.first, Path::body(1));
+    assert_eq!(texts(&doc)[0], "Title page");
+    // In an empty paragraph: the paragraph ends the field.
+    let mut doc = sample();
+    doc.body.blocks.insert(1, Block::paragraph(body_para("")));
+    let list = entries(&doc, DEFAULT_LEVELS);
+    let toc = insert_toc(&mut doc, &at(1, 0), DEFAULT_LEVELS, &list).unwrap();
+    assert_eq!((toc.first, toc.last), (Path::body(1), Path::body(5)));
+    assert_eq!(texts(&doc)[5], "");
+    assert_eq!(texts(&doc)[6], "Intro");
+}
+
+#[test]
+fn it_is_not_put_into_a_table_of_contents_or_outside_the_body() {
+    let mut doc = sample();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    assert_eq!(
+        insert_toc(&mut doc, &at(2, 0), DEFAULT_LEVELS, &list),
+        Err(TocError::InsideToc)
+    );
+    let mut doc = sample();
+    doc.marginals.push(Arc::new(Story {
+        blocks: vec![Block::paragraph(body_para("head"))],
+        part: None,
+    }));
+    let there = Pos::new(Path::in_story(StoryId::Marginal(0), 0), 0);
+    assert_eq!(
+        insert_toc(&mut doc, &there, DEFAULT_LEVELS, &list),
+        Err(TocError::NotInBody)
+    );
+}
+
+#[test]
+fn the_entries_of_a_table_are_not_headings_of_the_next_one() {
+    let mut doc = sample();
+    with_toc_styles(&mut doc);
+    // A heading style on an entry would make it a heading: it is left out
+    // because it is inside a table of contents.
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    if let Some(p) = doc.paragraph_mut(&Path::body(1)) {
+        p.props.outline_level = Some(0);
+    }
+    assert_eq!(toc_entries(&doc, DEFAULT_LEVELS).len(), 4);
+}
+
+#[test]
+fn updating_follows_renamed_and_added_headings() {
+    let mut doc = sample();
+    with_toc_styles(&mut doc);
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    // 5 paragraphs of table, then the body: find headings by text.
+    let find = |doc: &Document, text: &str| {
+        doc.paragraphs()
+            .into_iter()
+            .find(|(_, p)| p.text() == text)
+            .map(|(path, _)| path)
+            .unwrap()
+    };
+    // Rename "Details", add a heading "Extra".
+    let path = find(&doc, "Details");
+    let len = doc.paragraph(&path).unwrap().len();
+    delete(
+        &mut doc,
+        &Pos::new(path.clone(), 0),
+        &Pos::new(path.clone(), len),
+    );
+    insert_text(&mut doc, &Pos::new(path, 0), "Renamed", None);
+    let more = find(&doc, "More");
+    let after = Path::body(more.top() + 1);
+    let mut extra = heading("Extra", 2);
+    extra.props.outline_level = Some(1);
+    doc.body.blocks.insert(after.top(), Block::paragraph(extra));
+    doc.renumber();
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    let toc = update_toc(&mut doc, &toc, &list).unwrap();
+    assert_eq!(toc.instruction, "TOC \\o \"1-3\" \\h \\z \\u");
+    let all = texts(&doc);
+    assert_eq!(
+        all[..6],
+        [
+            "Intro\t1",
+            "Renamed\t2",
+            "More\t3",
+            "Extra\t4",
+            "Outro\t5",
+            ""
+        ]
+    );
+    // The styles of the entries stay, and the old bookmarks are reused: no
+    // heading has two.
+    assert_eq!(
+        doc.paragraph(&Path::body(3))
+            .unwrap()
+            .props
+            .style
+            .as_deref(),
+        Some("TOC2")
+    );
+    let toc_bookmarks = doc
+        .bookmarks()
+        .into_iter()
+        .filter(|b| b.name.starts_with("_Toc"))
+        .count();
+    assert_eq!(toc_bookmarks, 5);
+}
+
+#[test]
+fn updating_twice_changes_nothing() {
+    let mut doc = sample();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &list).unwrap();
+    let once = doc.clone();
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &list).unwrap();
+    assert!(same_content(&once, &doc));
+}
+
+/// A table of contents as a file has it: the begin, the code and the
+/// separate in the first entry, the end in a paragraph of its own.
+fn file_toc(code: &str, style: Option<&str>) -> Vec<Paragraph> {
+    let mark = |annotation| {
+        let mut run = Run::object(Inline::Marker, look());
+        run.annotation = Some(annotation);
+        run
+    };
+    let mut first = body_para("Old entry\t1");
+    first.props.style = style.map(Arc::from);
+    first.runs.insert(0, mark(Annotation::FieldSeparate));
+    first
+        .runs
+        .insert(0, mark(Annotation::FieldCode(code.into())));
+    first.runs.insert(0, mark(Annotation::FieldBegin));
+    let mut second = body_para("Gone\t2");
+    second.props.style = style.map(Arc::from);
+    let end = Paragraph {
+        runs: vec![mark(Annotation::FieldEnd)],
+        ..Paragraph::default()
+    };
+    vec![first, second, end]
+}
+
+fn doc_with_file_toc(code: &str) -> Document {
+    let mut paragraphs = file_toc(code, Some("TOC1"));
+    paragraphs.push(heading("Alpha", 1));
+    paragraphs.push(heading("Beta", 2));
+    paragraphs.push(body_para("text"));
+    let mut doc = doc_of(paragraphs);
+    with_toc_styles(&mut doc);
+    doc
+}
+
+#[test]
+fn a_toc_of_a_file_is_found() {
+    let doc = doc_with_file_toc(" TOC \\o \"1-2\" \\h \\z \\u ");
+    let tocs = doc.tocs();
+    assert_eq!(tocs.len(), 1);
+    assert_eq!(tocs[0].levels, 1..=2);
+    assert_eq!(
+        (tocs[0].first.clone(), tocs[0].last.clone()),
+        (Path::body(0), Path::body(2))
+    );
+    assert!(tocs[0].hyperlinks);
+    assert!(tocs[0].contains(&Path::body(1)));
+    assert!(!tocs[0].contains(&Path::body(3)));
+    assert!(doc.toc_at(&Path::body(1)).is_some());
+    assert!(doc.toc_at(&Path::body(4)).is_none());
+}
+
+#[test]
+fn the_levels_come_from_the_switches() {
+    let levels = |code: &str| doc_with_file_toc(code).tocs()[0].levels.clone();
+    assert_eq!(levels(" TOC \\o \"2-4\" "), 2..=4);
+    assert_eq!(levels(" TOC \\o \"3\" "), 3..=3);
+    assert_eq!(levels(" TOC \\u "), 1..=9);
+    assert_eq!(levels(" TOC \\h "), 1..=3);
+    assert_eq!(levels(" TOC \\o \"1-3\" \\u "), 1..=3);
+}
+
+#[test]
+fn a_toc_of_a_file_is_rebuilt_and_keeps_its_code_and_styles() {
+    let mut doc = doc_with_file_toc(" TOC \\o \"1-2\" \\h \\z \\u ");
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    let toc = update_toc(&mut doc, &toc, &list).unwrap();
+    assert_eq!(toc.instruction, "TOC \\o \"1-2\" \\h \\z \\u");
+    let all = texts(&doc);
+    assert_eq!(all[..3], ["Alpha\t1", "Beta\t2", ""]);
+    // The level 1 style was the file's; level 2 had no old entry and is
+    // made from the document's style.
+    assert_eq!(
+        doc.paragraph(&Path::body(0))
+            .unwrap()
+            .props
+            .style
+            .as_deref(),
+        Some("TOC1")
+    );
+    assert_eq!(
+        doc.paragraph(&Path::body(1))
+            .unwrap()
+            .props
+            .style
+            .as_deref(),
+        Some("TOC2")
+    );
+    // The old markers are the ones kept, in the first paragraph.
+    let first = doc.paragraph(&Path::body(0)).unwrap();
+    assert_eq!(first.runs[0].annotation, Some(Annotation::FieldBegin));
+    assert!(
+        matches!(&first.runs[1].annotation, Some(Annotation::FieldCode(c)) if &**c == " TOC \\o \"1-2\" \\h \\z \\u ")
+    );
+}
+
+#[test]
+fn switches_that_change_what_is_collected_refuse() {
+    for switch in ['t', 'b', 'c', 'f', 'a', 'l'] {
+        let code = format!(" TOC \\o \"1-3\" \\{switch} \"X\" ");
+        let mut doc = doc_with_file_toc(&code);
+        let before = doc.clone();
+        let toc = doc.tocs().remove(0);
+        let list = entries(&doc, toc.levels.clone());
+        assert_eq!(
+            update_toc(&mut doc, &toc, &list),
+            Err(TocError::NotSupported(switch))
+        );
+        assert_eq!(doc, before);
+    }
+}
+
+#[test]
+fn without_h_the_entries_are_not_links() {
+    let mut doc = doc_with_file_toc(" TOC \\o \"1-2\" \\z ");
+    let toc = doc.tocs().remove(0);
+    assert!(!toc.hyperlinks);
+    let list = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &list).unwrap();
+    let p = doc.paragraph(&Path::body(0)).unwrap();
+    assert!(p.runs.iter().all(|r| r.link.is_none()));
+    assert!(doc.bookmarks().is_empty());
+    assert_eq!(texts(&doc)[0], "Alpha\t1");
+}
+
+#[test]
+fn text_beside_the_field_is_not_rebuilt() {
+    let mut paragraphs = file_toc(" TOC \\o \"1-3\" \\h ", None);
+    paragraphs[0].runs.insert(0, Run::text("before ", look()));
+    paragraphs.push(heading("Alpha", 1));
+    let mut doc = doc_of(paragraphs);
+    let before = doc.clone();
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    assert_eq!(
+        update_toc(&mut doc, &toc, &list),
+        Err(TocError::NotSupportedLayout)
+    );
+    assert_eq!(doc, before);
+}
+
+#[test]
+fn an_empty_result_in_one_paragraph_is_rebuilt() {
+    let mark = |annotation| {
+        let mut run = Run::object(Inline::Marker, look());
+        run.annotation = Some(annotation);
+        run
+    };
+    let only = Paragraph {
+        runs: vec![
+            mark(Annotation::FieldBegin),
+            mark(Annotation::FieldCode(" TOC \\o \"1-3\" \\h ".into())),
+            mark(Annotation::FieldSeparate),
+            Run::text("No table of contents entries found.", look()),
+            mark(Annotation::FieldEnd),
+        ],
+        ..Paragraph::default()
+    };
+    let mut doc = doc_of(vec![only, heading("Alpha", 1)]);
+    let toc = doc.tocs().remove(0);
+    assert_eq!(
+        (toc.first.clone(), toc.last.clone()),
+        (Path::body(0), Path::body(0))
+    );
+    let list = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &list).unwrap();
+    assert_eq!(texts(&doc)[..3], ["Alpha\t1", "", "Alpha"]);
+}
+
+#[test]
+fn updating_without_headings_leaves_the_table() {
+    let mut doc = doc_with_file_toc(" TOC \\o \"1-2\" \\h ");
+    for index in [3, 4] {
+        if let Some(p) = doc.paragraph_mut(&Path::body(index)) {
+            p.props.outline_level = None;
+        }
+    }
+    let before = doc.clone();
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    assert_eq!(update_toc(&mut doc, &toc, &list), Err(TocError::NoHeadings));
+    assert_eq!(doc, before);
+}
+
+#[test]
+fn two_tables_are_both_found_and_a_table_in_a_cell_too() {
+    let mut paragraphs = file_toc(" TOC \\o \"1-3\" \\h ", None);
+    paragraphs.extend(file_toc(" TOC \\o \"1-1\" ", None));
+    let mut doc = doc_of(paragraphs);
+    let cell = Cell {
+        blocks: file_toc(" TOC ", None)
+            .into_iter()
+            .map(Block::paragraph)
+            .collect(),
+        ..Cell::default()
+    };
+    let table = Table {
+        rows: vec![Row {
+            cells: vec![cell],
+            ..Row::default()
+        }],
+        columns: vec![3000],
+        ..Table::default()
+    };
+    doc.body.blocks.push(Block::table(table));
+    let tocs = doc.tocs();
+    assert_eq!(tocs.len(), 3);
+    assert_eq!(tocs[0].first, Path::body(0));
+    assert_eq!(tocs[1].first, Path::body(3));
+    assert_eq!(tocs[2].first.steps, vec![6, 0, 0, 0]);
+    assert_eq!(tocs[1].levels, 1..=1);
+}

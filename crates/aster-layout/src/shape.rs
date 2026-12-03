@@ -303,7 +303,7 @@ pub(crate) fn context(para: &Paragraph, env: &Env<'_>) -> u64 {
                     | Annotation::CommentEnd(id)
                     | Annotation::CommentReference(id),
                 ) => markup.comment_color(*id).hash(&mut hasher),
-                None => {}
+                _ => {}
             }
         }
         for change in [&para.changes.inserted_mark, &para.changes.deleted_mark]

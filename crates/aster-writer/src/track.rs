@@ -28,6 +28,12 @@
 //! - A paragraph's own changes (its mark inserted or deleted, formatting
 //!   changed) are [`Paragraph::changes`].
 //!
+//! - Bookmarks and fields are markers too: [`Annotation::BookmarkStart`] and
+//!   [`Annotation::BookmarkEnd`], and for fields [`Annotation::FieldBegin`],
+//!   [`Annotation::FieldCode`], [`Annotation::FieldSeparate`] and
+//!   [`Annotation::FieldEnd`] (see [`crate::edit::bookmark`] and
+//!   [`crate::edit::toc`]). Their bytes are kept as they were read.
+//!
 //! Comments themselves (author, initials, date, text) are
 //! [`Document::comments`]; see [`crate::edit::add_comment`].
 
@@ -104,6 +110,20 @@ pub enum Annotation {
     CommentEnd(i64),
     /// The mark in the text that refers to the comment.
     CommentReference(i64),
+    /// A marker: where the bookmark `name` starts (`w:bookmarkStart`). The
+    /// id pairs it with its end; see [`crate::edit::bookmark`].
+    BookmarkStart { id: i64, name: Arc<str> },
+    /// Where the bookmark with this id ends (`w:bookmarkEnd`).
+    BookmarkEnd(i64),
+    /// A marker: a field starts (`w:fldChar` of type `begin`).
+    FieldBegin,
+    /// Where the code of a field ends and its result starts (`separate`).
+    FieldSeparate,
+    /// Where a field ends (`end`).
+    FieldEnd,
+    /// A marker: the text of the code of a field, or a piece of it
+    /// (`w:instrText`).
+    FieldCode(Arc<str>),
 }
 
 impl Annotation {

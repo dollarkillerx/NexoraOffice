@@ -446,8 +446,25 @@ impl Reader<'_> {
                         self.content(&content.children, part, cx, out, depth + 1);
                     }
                 }
-                // Bookmarks and what we do not know are kept in place and
-                // show nothing.
+                b"bookmarkStart" | b"bookmarkEnd" => {
+                    let id = node.int("id").unwrap_or(-1);
+                    let annotation = if node.is("bookmarkStart") {
+                        match node.attr("name").filter(|name| !name.is_empty()) {
+                            Some(name) => Annotation::BookmarkStart {
+                                id,
+                                name: self.env.intern(&name),
+                            },
+                            None => {
+                                self.marker(out, cx, item.range.clone(), None);
+                                continue;
+                            }
+                        }
+                    } else {
+                        Annotation::BookmarkEnd(id)
+                    };
+                    self.annotated_marker(out, cx, item.range.clone(), annotation);
+                }
+                // What we do not know is kept in place and shows nothing.
                 _ => self.marker(out, cx, item.range.clone(), None),
             }
         }
@@ -830,7 +847,14 @@ impl Reader<'_> {
             }
             b"fldChar" => {
                 self.field_char(node, part);
-                Piece::new(Inline::Marker)
+                let mut piece = Piece::new(Inline::Marker);
+                piece.annotation = match node.attr("fldCharType").as_deref() {
+                    Some("begin") => Some(Annotation::FieldBegin),
+                    Some("separate") => Some(Annotation::FieldSeparate),
+                    Some("end") => Some(Annotation::FieldEnd),
+                    _ => None,
+                };
+                piece
             }
             b"instrText" | b"delInstrText" => {
                 if let Some(field) = part.fields.last_mut()
@@ -838,7 +862,11 @@ impl Reader<'_> {
                 {
                     field.instruction.push_str(&node.text);
                 }
-                Piece::new(Inline::Marker)
+                let mut piece = Piece::new(Inline::Marker);
+                if node.is("instrText") {
+                    piece.annotation = Some(Annotation::FieldCode(Arc::from(node.text.as_str())));
+                }
+                piece
             }
             _ => Piece::new(Inline::Marker),
         }

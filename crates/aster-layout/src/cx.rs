@@ -243,7 +243,8 @@ impl Layouter {
 
     /// Put formatting marks in the display list (spaces, tabs, paragraph
     /// ends, breaks); off by default. They change nothing about where
-    /// text, lines or pages are.
+    /// text, lines or pages are, except that hidden text is shown and takes
+    /// room while they are on.
     pub fn set_marks(&mut self, on: bool) {
         self.marks = on;
     }
@@ -309,8 +310,8 @@ pub(crate) struct Cx<'a> {
 }
 
 /// Space a paragraph's borders take above and below the text.
-pub(crate) fn pads(para: &Paragraph) -> (f32, f32) {
-    if fully_hidden(para) {
+pub(crate) fn pads(para: &Paragraph, show: bool) -> (f32, f32) {
+    if fully_hidden(para, show) {
         return (0.0, 0.0);
     }
     let take = |border: &Option<Border>| border.map_or(0.0, |b| b.width + b.space);
@@ -334,8 +335,8 @@ fn same_box(a: &Paragraph, b: &Paragraph) -> bool {
 const AUTO_SPACE: i32 = 280;
 
 /// The space above a paragraph that follows nothing.
-pub(crate) fn space_before(para: &Paragraph) -> f32 {
-    if fully_hidden(para) {
+pub(crate) fn space_before(para: &Paragraph, show: bool) -> f32 {
+    if fully_hidden(para, show) {
         0.0
     } else {
         pt(para.props.space_before)
@@ -348,11 +349,11 @@ pub(crate) fn space_before(para: &Paragraph) -> f32 {
 /// has: 14 points, but two of them next to each other are one, and list
 /// items have none between them. Other spaces add up; contextual spacing
 /// drops the space between paragraphs of one style.
-pub(crate) fn gap(prev: &Paragraph, next: &Paragraph) -> f32 {
+pub(crate) fn gap(prev: &Paragraph, next: &Paragraph, show: bool) -> f32 {
     // A paragraph that is hidden altogether has no spaces of its own.
-    match (fully_hidden(prev), fully_hidden(next)) {
+    match (fully_hidden(prev, show), fully_hidden(next, show)) {
         (true, true) => return 0.0,
-        (true, false) => return space_before(next),
+        (true, false) => return space_before(next, show),
         (false, true) => return pt(prev.props.space_after.max(0)),
         (false, false) => {}
     }
@@ -426,6 +427,7 @@ impl Cx<'_> {
             page: self.page_values.as_ref(),
             max_object: self.max_object,
             background: self.background,
+            show_hidden: self.lay.marks,
         };
         let key = Key {
             ptr: Arc::as_ptr(para) as usize,
@@ -482,8 +484,11 @@ impl Cx<'_> {
             match block {
                 Block::Paragraph(para) => {
                     let shaped = self.shaped(para, Self::text_width(para, width));
-                    let (pad_top, pad_bottom) = pads(para);
-                    let space = prev.as_deref().map_or(space_before(para), |p| gap(p, para));
+                    let show = self.lay.marks;
+                    let (pad_top, pad_bottom) = pads(para, show);
+                    let space = prev
+                        .as_deref()
+                        .map_or(space_before(para, show), |p| gap(p, para, show));
                     let joined = prev.as_deref().is_some_and(|p| same_box(p, para));
                     let top_pad = if joined { 0.0 } else { pad_top };
                     let top = y + space + top_pad;
@@ -502,7 +507,7 @@ impl Cx<'_> {
                         gap_next: blocks
                             .get(k + 1)
                             .and_then(Block::as_paragraph)
-                            .map_or(0.0, |n| gap(para, n)),
+                            .map_or(0.0, |n| gap(para, n, show)),
                     });
                     y = top
                         + shaped.paragraph.height()

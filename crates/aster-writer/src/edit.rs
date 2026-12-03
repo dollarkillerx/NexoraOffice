@@ -45,7 +45,7 @@ use crate::{
     Numbering, ParaProps, Paragraph, Path, Pos, Run, RunLook, RunPatch, StoryId, Suffix, Twips,
 };
 
-pub use bookmark::{Bookmark, BookmarkError, add_bookmark, remove_bookmark};
+pub use bookmark::{Bookmark, BookmarkError, add_bookmark, remove_bookmark, remove_covered};
 pub use clear::clear_formatting;
 pub use comment::{
     add_comment, can_comment, can_edit_comment, can_reply_comment, delete_comment, reply_comment,
@@ -71,6 +71,7 @@ pub use para::{
     ParagraphFormat, ParagraphFormatError, SpacingState, paragraph_format, set_page_break_before,
     set_paragraph_format, spacing_state, validate_format as validate_paragraph_format,
 };
+pub use para_border::{ParaBorderError, ParaBorderPatch, ParaBorderState};
 pub use picture::{
     ImageFormat, MAX_CROP, PictureError, PictureLayout, drawing_at, drawing_editable, image_format,
     insert_picture, move_drawing, move_floating_drawing, picture_crop, picture_layout,
@@ -599,6 +600,8 @@ fn split_raw(doc: &mut Document, at: &Pos, next_style: bool) -> Pos {
             p.changes.was = marks.was.take();
             marks
         },
+        // The markers between blocks stay before the first half.
+        lead: Vec::new(),
     };
     if at_end
         && next_style
@@ -2003,6 +2006,7 @@ mod marginal;
 mod page;
 mod page_number;
 mod para;
+pub mod para_border;
 mod picture;
 pub mod record;
 mod record_cells;
@@ -2017,6 +2021,8 @@ pub mod toc;
 mod track;
 mod track_table;
 
+#[cfg(test)]
+mod bookmark_lead_tests;
 #[cfg(test)]
 mod bookmark_tests;
 #[cfg(test)]

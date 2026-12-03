@@ -184,6 +184,7 @@ impl Reader<'_> {
             Some("bottom") => CellAlign::Bottom,
             _ => CellAlign::Top,
         };
+        section.page_borders = super::page_border::page_borders(node, &self.env);
         section.vertical_text = matches!(
             node.child("textDirection").and_then(Node::val).as_deref(),
             Some("tbRl" | "tbRlV" | "btLr" | "tbLrV" | "lrTbV")

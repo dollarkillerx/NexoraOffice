@@ -218,31 +218,41 @@ impl Switches {
                 continue;
             }
             let switch = word.chars().nth(1).map(|c| c.to_ascii_lowercase());
-            let argument = rest
+            // The argument is the rest of the word (`\n1-2`, `\o"1-3"`) or
+            // the next word when that is not a switch.
+            let attached = word
+                .get(2..)
+                .map(|a| a.trim_matches('"'))
+                .filter(|a| !a.is_empty());
+            let next = rest
                 .get(i)
                 .filter(|(quoted, w)| *quoted || !w.starts_with('\\'))
                 .map(|(_, w)| w.as_str());
+            let argument = attached.or(next);
+            let take = usize::from(attached.is_none() && next.is_some());
             match switch {
                 Some('o') => {
                     outline = argument.and_then(parse_levels);
-                    i += usize::from(argument.is_some());
+                    i += take;
                 }
                 Some('u') => utility = true,
                 Some('h') => out.hyperlinks = true,
                 Some('n') => {
-                    out.no_pages = Some(
-                        argument
-                            .and_then(parse_levels)
-                            .inspect(|_| i += 1)
-                            .unwrap_or(1..=MAX_LEVEL),
-                    );
+                    // No levels given: no page numbers at all.
+                    out.no_pages = Some(match argument.and_then(parse_levels) {
+                        Some(levels) => {
+                            i += take;
+                            levels
+                        }
+                        None => 1..=MAX_LEVEL,
+                    });
                 }
                 Some(c @ ('t' | 'b' | 'c' | 'f' | 'a' | 'l')) => {
                     out.unsupported.get_or_insert(c);
-                    i += usize::from(argument.is_some());
+                    i += take;
                 }
                 // `\p`, `\s` and `\d` take a word; the rest are flags.
-                Some('p' | 's' | 'd') => i += usize::from(argument.is_some()),
+                Some('p' | 's' | 'd') => i += take,
                 _ => {}
             }
         }
@@ -667,6 +677,7 @@ impl Maker {
             section: None,
             source: None,
             changes: Default::default(),
+            lead: Vec::new(),
         }
     }
 
@@ -700,6 +711,7 @@ impl Maker {
             section: None,
             source: None,
             changes: Default::default(),
+            lead: Vec::new(),
         }
     }
 }

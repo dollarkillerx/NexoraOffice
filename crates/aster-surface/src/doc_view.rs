@@ -29,6 +29,9 @@
 //! Building a view lays the document out, which for a large document takes a
 //! few hundred milliseconds: do it on a worker thread, [`DocView`] is `Send`.
 
+mod anchor;
+#[cfg(test)]
+mod bookmark_view_tests;
 mod bookmarks;
 #[cfg(test)]
 mod box_object_tests;
@@ -47,12 +50,16 @@ mod format;
 mod header_footer;
 #[cfg(test)]
 mod header_footer_tests;
+mod link_hint;
 mod marks;
 mod modify;
 mod objects;
 mod page;
 #[cfg(test)]
 mod page_tests;
+mod para_border;
+#[cfg(test)]
+mod para_border_tests;
 #[cfg(test)]
 mod record_tests;
 mod review;
@@ -93,8 +100,14 @@ use crate::picture::draw_image;
 use crate::text_surface::{HAN_FALLBACK_FAMILIES, Rgba8};
 
 pub use crate::pdf_view::{LINE_STEP, ZOOM_MAX, ZOOM_MIN, Zoom};
+pub use anchor::AnchorMark;
 pub use aster_layout::MarkLabels;
 pub use aster_writer::edit::list::{ListKind, NumberingState};
+pub use aster_writer::edit::para_border::{
+    MAX_DISTANCE as BORDER_MAX_DISTANCE, MAX_WIDTH as BORDER_MAX_WIDTH,
+    MIN_WIDTH as BORDER_MIN_WIDTH, ParaBorderError, ParaBorderPatch, ParaBorderState, ParaLine,
+    ParaLineStyle, ParaShadingState, ParaSide, ParaSideState,
+};
 pub use aster_writer::edit::style::{MAX_STYLE_NAME, StyleError, StyleField};
 pub use aster_writer::edit::{BookmarkError, TocError};
 pub use aster_writer::edit::{
@@ -113,6 +126,7 @@ pub use dialog_format::{
 pub use editing::Move;
 pub use format::{DocCommand, FormatState, Tri};
 pub use header_footer::{HeaderFooterOptions, MarginalPlace};
+pub use link_hint::{LinkHint, MAX_HINT_TEXT};
 pub use modify::Unit;
 pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
 pub use review::CommentInfo;
@@ -986,6 +1000,7 @@ impl DocView {
             self.ctx.fill_rect(&on_page(r));
         }
         self.draw_object(index, rect, ppp);
+        self.draw_anchor(index, rect, ppp);
         self.draw_drag(index, rect, ppp);
         self.draw_marginal_edges(index, rect, ppp, style);
         if self.caret_shown()

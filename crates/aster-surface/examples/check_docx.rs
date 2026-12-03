@@ -79,6 +79,7 @@ fn main() {
     let started = Instant::now();
     let mut layouter = Layouter::new();
     layouter.set_markup(std::env::var("ASTER_MARKUP").as_deref() != Ok("off"));
+    layouter.set_marks(std::env::var("ASTER_MARKS").as_deref() == Ok("on"));
     let layout = layouter.layout(&document);
     let laid = started.elapsed();
     println!(

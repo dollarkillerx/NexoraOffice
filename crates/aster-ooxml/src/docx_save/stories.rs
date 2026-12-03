@@ -379,17 +379,60 @@ pub(super) fn dropped_marginals<'a>(original: &'a Document, document: &Document)
         .collect()
 }
 
+/// The relationship kinds of parts only the part that has them needs: a
+/// picture, a chart, the parts a diagram is made of, an embedded object, and
+/// what belongs to a chart (its workbook, its drawing, its theme override,
+/// style and colours).
+const OWNED_KINDS: &[&str] = &[
+    "image",
+    "chart",
+    "chartUserShapes",
+    "userShapes",
+    "themeOverride",
+    "package",
+    "oleObject",
+    "diagramData",
+    "diagramLayout",
+    "diagramQuickStyle",
+    "diagramColors",
+    "diagramDrawing",
+    "chartStyle",
+    "chartColorStyle",
+    "audio",
+    "video",
+    "media",
+];
+
+/// The parts `name` has relationships to that only it can need (see
+/// [`OWNED_KINDS`]), by lower-cased name, where the package has them.
+fn owned_by(package: &mut Package, name: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for rel in package.relationships(name)? {
+        if OWNED_KINDS.contains(&rel.kind.as_str())
+            && let Some(target) = rel.target
+            && package.has(&target)
+        {
+            out.push(target.to_ascii_lowercase());
+        }
+    }
+    Ok(out)
+}
+
 /// The parts a save leaves out: the parts of headers and footers that are
-/// gone, their relationships parts, and the pictures only they used (a
-/// picture another part still relates to stays). Names as the package has
-/// them.
+/// gone, their relationships parts, and every part that only they (or parts
+/// that only they led to) used: pictures, charts with their workbooks and
+/// drawings, the parts of diagrams, embedded objects, each with its
+/// relationships part. A part another part that stays still relates to
+/// stays, with everything that part leads to. Names as the package has them.
 pub(super) fn removed_parts(
     package: &mut Package,
     original: &Document,
     document: &Document,
 ) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
-    let mut pictures: HashSet<String> = HashSet::new();
+    // What the gone parts lead to, and what that leads to: candidates.
+    let mut candidates: HashSet<String> = HashSet::new();
+    let mut leads: HashMap<String, Vec<String>> = HashMap::new();
     for part in dropped_marginals(original, document) {
         if !package.has(part) {
             continue;
@@ -399,35 +442,59 @@ pub(super) fn removed_parts(
         if package.has(&rels) {
             out.push(rels);
         }
-        for rel in package.relationships(part)? {
-            if rel.kind == "image"
-                && let Some(target) = rel.target
-            {
-                pictures.insert(target.to_ascii_lowercase());
-            }
-        }
-    }
-    if !pictures.is_empty() {
-        let gone: HashSet<String> = out.iter().map(|n| n.to_ascii_lowercase()).collect();
-        for name in package.part_names() {
-            let key = name.to_ascii_lowercase();
-            if gone.contains(&key) || key.ends_with(".rels") {
+        let mut queue = owned_by(package, part)?;
+        while let Some(name) = queue.pop() {
+            if !candidates.insert(name.clone()) {
                 continue;
             }
-            for rel in package.relationships(&name)? {
-                if let Some(target) = rel.target {
-                    pictures.remove(&target.to_ascii_lowercase());
+            let next = owned_by(package, &name)?;
+            queue.extend(next.iter().cloned());
+            leads.insert(name, next);
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(out);
+    }
+    // A candidate a part that stays relates to stays, and so does what it
+    // leads to.
+    let gone: HashSet<String> = out.iter().map(|n| n.to_ascii_lowercase()).collect();
+    let mut keep: Vec<String> = Vec::new();
+    for name in package.part_names() {
+        let key = name.to_ascii_lowercase();
+        if gone.contains(&key) || candidates.contains(&key) || key.ends_with(".rels") {
+            continue;
+        }
+        for rel in package.relationships(&name)? {
+            if let Some(target) = rel.target {
+                let target = target.to_ascii_lowercase();
+                if candidates.contains(&target) {
+                    keep.push(target);
                 }
             }
         }
-        let mut left: Vec<String> = package
-            .part_names()
-            .into_iter()
-            .filter(|n| pictures.contains(&n.to_ascii_lowercase()))
-            .collect();
-        left.sort();
-        out.extend(left);
     }
+    while let Some(name) = keep.pop() {
+        if candidates.remove(&name)
+            && let Some(next) = leads.get(&name)
+        {
+            keep.extend(next.iter().cloned());
+        }
+    }
+    // A candidate that stays because a kept candidate relates to it was
+    // handled above; one only another gone candidate leads to goes.
+    let mut left: Vec<String> = Vec::new();
+    for name in package.part_names() {
+        let key = name.to_ascii_lowercase();
+        if candidates.contains(&key) {
+            let rels = rels_name(&name);
+            if package.has(&rels) {
+                left.push(rels);
+            }
+            left.push(name);
+        }
+    }
+    left.sort();
+    out.extend(left);
     Ok(out)
 }
 

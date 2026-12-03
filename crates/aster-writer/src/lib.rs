@@ -746,6 +746,14 @@ pub struct Paragraph {
     /// deleted, or its formatting changed (its text's changes are on the
     /// runs).
     pub changes: ParaChanges,
+    /// Bookmark markers ([`Annotation::BookmarkStart`] and
+    /// [`Annotation::BookmarkEnd`]) the file has between blocks or between
+    /// the rows and cells of a table, just before this paragraph (the first
+    /// one of the block that follows them). They are outside the paragraph's
+    /// element: the model lists them (`Document::bookmarks`, at the start of
+    /// this paragraph) but no edit changes them and the saver leaves them in
+    /// the file as they are.
+    pub lead: Vec<Annotation>,
 }
 
 impl Paragraph {
@@ -825,6 +833,7 @@ impl Paragraph {
         copy.source = None;
         copy.section = None;
         copy.changes = ParaChanges::default();
+        copy.lead.clear();
         copy.runs.retain(|run| !matches!(run.kind, Inline::Marker));
         for run in &mut copy.runs {
             run.source = None;
@@ -1778,6 +1787,32 @@ pub struct Section {
     pub was: Option<Arc<SectionWas>>,
     /// The `<w:sectPr>` element, in the bytes of the main part.
     pub source: Option<Range<usize>>,
+    /// The borders around the pages (`w:pgBorders`); read and drawn, never
+    /// changed by a command, so the file's own element is kept as it is.
+    pub page_borders: Option<PageBorders>,
+}
+
+/// The borders around the pages of a section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageBorders {
+    /// Left, top, right, bottom, in the model's order. A side the file does
+    /// not draw as a line (none, or a decorative art border) is `None`.
+    /// [`Border::space`] is the distance in points from the page's edge or
+    /// from the text, as [`PageBorders::from_text`] says.
+    pub sides: [Option<Border>; 4],
+    /// Measured from the text's margins (`offsetFrom="text"`) rather than
+    /// from the page's edge.
+    pub from_text: bool,
+    pub show: PageBorderShow,
+}
+
+/// On which pages of its section the page border is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PageBorderShow {
+    #[default]
+    AllPages,
+    FirstPage,
+    NotFirstPage,
 }
 
 impl Default for Section {
@@ -1800,6 +1835,7 @@ impl Default for Section {
             endnote_format: None,
             was: None,
             source: None,
+            page_borders: None,
         }
     }
 }

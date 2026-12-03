@@ -288,6 +288,13 @@ impl DocView {
         };
         let who = self.recorder();
         self.apply(kind, false, |document, selection| {
+            // Typing over all the text of a bookmark deletes the bookmark,
+            // as Word does (not while the deletion is tracked: the text
+            // stays then).
+            if who.is_none() && !selection.is_caret() {
+                let (from, to) = selection.ordered();
+                edit::remove_covered(document, &from, &to);
+            }
             let at = Self::clear_range(document, selection, who.as_ref());
             let look = pending.map(|patch| {
                 let mut look = document

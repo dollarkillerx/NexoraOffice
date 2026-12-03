@@ -135,6 +135,9 @@ pub(crate) struct Env<'a> {
     /// (a line that would end below it is moved to the next page, where the
     /// obstacles are not): infinite when there is no such limit.
     pub limit: f32,
+    /// Hidden text is shown (with formatting marks on), with a dotted
+    /// underline, and takes room.
+    pub show_hidden: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -272,6 +275,11 @@ pub(crate) fn context(para: &Paragraph, env: &Env<'_>) -> u64 {
     env.grid.map(f32::to_bits).hash(&mut hasher);
     env.max_object.to_bits().hash(&mut hasher);
     env.background.hash(&mut hasher);
+    if env.show_hidden {
+        // Only where something is hidden does it make a difference.
+        let any = para.mark.hidden || para.runs.iter().any(|run| run.look.hidden);
+        any.hash(&mut hasher);
+    }
     for o in env.obstacles {
         for v in [o.rect.x0, o.rect.y0, o.rect.x1, o.rect.y1] {
             ((v * 16.0).round() as i32).hash(&mut hasher);
@@ -530,6 +538,18 @@ impl Builder<'_, '_> {
                 }
                 _ => {}
             }
+        }
+        if self.env.show_hidden && marked.as_ref().unwrap_or(&run.look).hidden {
+            // Shown, as Word does with its marks on: dotted underneath.
+            let mut look = marked.take().unwrap_or_else(|| run.look.clone());
+            look.hidden = false;
+            if look.underline.is_none() {
+                look.underline = Some(Underline {
+                    style: UnderlineStyle::Dotted,
+                    color: None,
+                });
+            }
+            marked = Some(look);
         }
         let look = marked.as_ref().unwrap_or(&run.look);
         let start = self.text.len();
@@ -854,7 +874,7 @@ pub(crate) fn shape(
 
     let grid = if props.snap_to_grid { env.grid } else { None };
     let line = match props.line {
-        _ if fully_hidden(para) => LineRule::Exactly(0.0),
+        _ if fully_hidden(para, env.show_hidden) => LineRule::Exactly(0.0),
         LineSpacing::Multiple(m) => LineRule::Multiple(m.max(0.0)),
         LineSpacing::AtLeast(v) => LineRule::AtLeast(pt(v)),
         LineSpacing::Exactly(v) => LineRule::Exactly(pt(v)),
@@ -930,8 +950,9 @@ pub(crate) fn shape(
 
 /// A paragraph Word does not show at all: its mark is hidden and so is
 /// everything in it. It takes no room, spaces included.
-pub(crate) fn fully_hidden(para: &Paragraph) -> bool {
-    para.mark.hidden
+pub(crate) fn fully_hidden(para: &Paragraph, show_hidden: bool) -> bool {
+    !show_hidden
+        && para.mark.hidden
         && para.runs.iter().all(|run| {
             run.look.hidden
                 || (matches!(run.kind, Inline::Text | Inline::Marker) && run.text.is_empty())

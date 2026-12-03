@@ -14,9 +14,14 @@
 //! keeps such bookmarks for itself (`_Toc…` for the table of contents) and
 //! does not list them.
 //!
-//! **Not seen.** A bookmark Word writes between two paragraphs, or in a table
-//! row (outside any paragraph), is not in the model: it is kept as it is in
-//! the file and cannot be found or followed here.
+//! **Between blocks.** A bookmark Word writes between two paragraphs, or
+//! between the rows or cells of a table (outside any paragraph), is read as
+//! if it stood at the start of the paragraph that follows it
+//! ([`Paragraph::lead`]): it is listed, can be jumped to and linked to. It
+//! stays where it is in the file, so it cannot be changed here: removing
+//! it does nothing and a new bookmark of the same name is refused
+//! ([`BookmarkError::BetweenBlocks`]). One whose paragraph is deleted stays
+//! in the file but is no longer in the model.
 
 use std::collections::HashMap;
 
@@ -42,6 +47,9 @@ pub struct Bookmark {
     pub end: Pos,
     /// The name starts with `_`: Word's own, not listed to people.
     pub hidden: bool,
+    /// One of its markers stands between blocks in the file
+    /// ([`Paragraph::lead`]): it cannot be changed here.
+    pub between_blocks: bool,
 }
 
 /// Why a name or a range cannot be a bookmark.
@@ -57,6 +65,9 @@ pub enum BookmarkError {
     TooLong,
     /// The range is not in one story or not in the document.
     NoRange,
+    /// A bookmark of that name stands between blocks of the file and cannot
+    /// be moved or replaced here.
+    BetweenBlocks,
 }
 
 /// Whether `name` can be a bookmark's name.
@@ -94,9 +105,13 @@ pub fn max_bookmark_id(doc: &Document) -> i64 {
     let mut max = -1;
     for story in story_ids(doc) {
         for (_, p) in doc.paragraphs_in(story) {
-            for run in &p.runs {
-                if let Some(Annotation::BookmarkStart { id, .. } | Annotation::BookmarkEnd(id)) =
-                    &run.annotation
+            let marks = p
+                .lead
+                .iter()
+                .chain(p.runs.iter().filter_map(|r| r.annotation.as_ref()));
+            for annotation in marks {
+                if let Annotation::BookmarkStart { id, .. } | Annotation::BookmarkEnd(id) =
+                    annotation
                 {
                     max = max.max(*id);
                 }
@@ -116,8 +131,17 @@ impl Document {
             let mut open: HashMap<i64, usize> = HashMap::new();
             for (path, p) in self.paragraphs_in(story) {
                 let mut offset = 0;
-                for run in &p.runs {
-                    match &run.annotation {
+                // The markers before the paragraph are at its start, then the
+                // runs' own.
+                let all: Vec<(Option<&Annotation>, usize)> = p
+                    .lead
+                    .iter()
+                    .map(|a| (Some(a), 0))
+                    .chain(p.runs.iter().map(|r| (r.annotation.as_ref(), r.text.len())))
+                    .collect();
+                for (n, (annotation, len)) in all.into_iter().enumerate() {
+                    let from_lead = n < p.lead.len();
+                    match annotation {
                         Some(Annotation::BookmarkStart { id, name }) => {
                             let at = Pos::new(path.clone(), offset);
                             open.insert(*id, out.len());
@@ -128,16 +152,18 @@ impl Document {
                                 start: at.clone(),
                                 end: at,
                                 hidden: name.starts_with('_'),
+                                between_blocks: from_lead,
                             });
                         }
                         Some(Annotation::BookmarkEnd(id)) => {
                             if let Some(index) = open.remove(id) {
                                 out[index].end = Pos::new(path.clone(), offset);
+                                out[index].between_blocks |= from_lead;
                             }
                         }
                         _ => {}
                     }
-                    offset += run.text.len();
+                    offset += len;
                 }
             }
         }
@@ -166,6 +192,13 @@ pub fn add_bookmark(
 ) -> Result<(), BookmarkError> {
     check_name(name)?;
     let (f, t) = ends(doc, from, to).ok_or(BookmarkError::NoRange)?;
+    if doc
+        .bookmarks()
+        .iter()
+        .any(|b| b.between_blocks && same_name(&b.name, name))
+    {
+        return Err(BookmarkError::BetweenBlocks);
+    }
     let id = max_bookmark_id(doc)
         .checked_add(1)
         .ok_or(BookmarkError::NoRange)?;
@@ -219,7 +252,8 @@ pub(super) fn put_markers(
 }
 
 /// Take the bookmark `name` (any case) out: its two markers. `false` when
-/// there is no such bookmark. The text is not touched.
+/// there is no such bookmark, or it stands between blocks of the file (see
+/// the module documentation). The text is not touched.
 pub fn remove_bookmark(doc: &mut Document, name: &str) -> bool {
     remove_named(doc, name)
 }
@@ -228,29 +262,63 @@ fn remove_named(doc: &mut Document, name: &str) -> bool {
     let found: Vec<Bookmark> = doc
         .bookmarks()
         .into_iter()
-        .filter(|bookmark| same_name(&bookmark.name, name))
+        .filter(|bookmark| same_name(&bookmark.name, name) && !bookmark.between_blocks)
         .collect();
     for bookmark in &found {
-        let mine = |run: &Run| match &run.annotation {
-            Some(Annotation::BookmarkStart { id, .. } | Annotation::BookmarkEnd(id)) => {
-                *id == bookmark.id
-            }
-            _ => false,
-        };
-        let paths: Vec<_> = doc
-            .paragraphs_in(bookmark.story)
-            .into_iter()
-            .filter(|(_, p)| p.runs.iter().any(mine))
-            .map(|(path, _)| path)
-            .collect();
-        for path in paths {
-            if let Some(p) = doc.paragraph_mut(&path) {
-                p.runs.retain(|run| !mine(run));
-                merge_runs(p);
-            }
-        }
+        remove_markers(doc, bookmark);
     }
     !found.is_empty()
+}
+
+/// The two markers of `bookmark` out of the paragraphs they are in.
+fn remove_markers(doc: &mut Document, bookmark: &Bookmark) {
+    let mine = |run: &Run| match &run.annotation {
+        Some(Annotation::BookmarkStart { id, .. } | Annotation::BookmarkEnd(id)) => {
+            *id == bookmark.id
+        }
+        _ => false,
+    };
+    let paths: Vec<_> = doc
+        .paragraphs_in(bookmark.story)
+        .into_iter()
+        .filter(|(_, p)| p.runs.iter().any(mine))
+        .map(|(path, _)| path)
+        .collect();
+    for path in paths {
+        if let Some(p) = doc.paragraph_mut(&path) {
+            p.runs.retain(|run| !mine(run));
+            merge_runs(p);
+        }
+    }
+}
+
+/// What Word does when text is typed over a selection that holds the whole
+/// text of a bookmark (or several): those bookmarks are deleted along with
+/// the text they were on, rather than left empty before the new text.
+/// Takes out every bookmark that starts and ends within `from` to `to` (in
+/// one story; a bookmark between blocks of the file is left alone) and
+/// returns how many. The text is not touched. Table-of-contents updates
+/// make the `_Toc` bookmarks of headings again where they are missing.
+///
+/// Typing is the case this is for: deleting the selection with Delete or
+/// Backspace leaves an empty bookmark in its place, as before.
+pub fn remove_covered(doc: &mut Document, from: &Pos, to: &Pos) -> usize {
+    let Some((f, t)) = ends(doc, from, to) else {
+        return 0;
+    };
+    if f == t {
+        return 0;
+    }
+    let covered: Vec<Bookmark> = doc
+        .bookmarks()
+        .into_iter()
+        .filter(|b| b.story == f.path.story && !b.between_blocks)
+        .filter(|b| b.start >= f && b.end <= t)
+        .collect();
+    for bookmark in &covered {
+        remove_markers(doc, bookmark);
+    }
+    covered.len()
 }
 
 /// Put right a bookmark whose end has come to stand before its start (what

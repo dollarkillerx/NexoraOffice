@@ -235,6 +235,7 @@ pub struct SectionWas {
     pub vertical_text: bool,
     pub footnote_format: Option<NumberFormat>,
     pub endnote_format: Option<NumberFormat>,
+    pub page_borders: Option<crate::PageBorders>,
     pub rejected: bool,
 }
 
@@ -256,6 +257,7 @@ impl SectionWas {
             vertical_text: section.vertical_text,
             footnote_format: section.footnote_format.clone(),
             endnote_format: section.endnote_format.clone(),
+            page_borders: section.page_borders.clone(),
             rejected: false,
         }
     }
@@ -274,6 +276,7 @@ impl SectionWas {
             && self.vertical_text == section.vertical_text
             && self.footnote_format == section.footnote_format
             && self.endnote_format == section.endnote_format
+            && self.page_borders == section.page_borders
     }
 
     /// Put the old values into `section`.
@@ -290,6 +293,7 @@ impl SectionWas {
         section.vertical_text = self.vertical_text;
         section.footnote_format = self.footnote_format.clone();
         section.endnote_format = self.endnote_format.clone();
+        section.page_borders = self.page_borders.clone();
     }
 }
 

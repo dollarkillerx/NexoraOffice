@@ -72,6 +72,9 @@
 //! is inserted when there are headings, every table that can be rebuilt is
 //! rebuilt, and the file is saved and read back (see `edit_docx/toc.rs`).
 //!
+//! With `--borders` the first paragraph of the body gets a box and a shading and the
+//! second a bottom border; the file is saved and checked (see `edit_docx/borders.rs`).
+//!
 //! With `--styles` the style of the first paragraph is changed (a point larger, 6 points
 //! of space after), a style is made from the second paragraph, two tab stops are set on the first,
 //! the first paragraph with text outside tables becomes a list of kind `a.` with its numbering
@@ -85,6 +88,8 @@
 //! of the body and typed into; the file is checked as above, with the parts
 //! a new header, footer or footnote needs allowed to differ besides.
 
+#[path = "edit_docx/borders.rs"]
+mod borders;
 #[path = "edit_docx/toc.rs"]
 mod toc;
 
@@ -1471,7 +1476,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(input), Some(output)) = (args.next(), args.next()) else {
         eprintln!(
-            "usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes | --objects | --toc | --styles]"
+            "usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes | --objects | --toc | --styles | --borders]"
         );
         std::process::exit(2);
     };
@@ -1488,6 +1493,7 @@ fn main() {
         Some("--boxes") => return boxes(source, &output),
         Some("--objects") => return objects(source, &output),
         Some("--toc") => return toc::run(source, &output),
+        Some("--borders") => return borders::run(source, &output),
         Some("--styles") => return styles(source, &output),
         _ => {}
     }

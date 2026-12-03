@@ -4,7 +4,9 @@
 //!
 //! They are display items only (see [`MarkItem`]): nothing about the flow
 //! depends on them, so a layout with marks has every line, page and caret
-//! where the one without has it. They are put in the display list only when
+//! where the one without has it. The one exception is hidden text: with
+//! marks on it is shown (dotted underline) and takes room, with marks off it
+//! takes none. They are put in the display list only when
 //! the [`Layouter`](crate::Layouter) was asked with
 //! [`set_marks`](crate::Layouter::set_marks).
 

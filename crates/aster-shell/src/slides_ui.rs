@@ -429,7 +429,8 @@ pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
     let cursor = match tab.view.cursor_at(x, y) {
         Cursor::Default => 0,
         Cursor::Text => 1,
-        Cursor::Move => 2,
+        // The window has no rotate cursor yet: the move one.
+        Cursor::Move | Cursor::Rotate => 2,
         Cursor::ResizeX => 3,
         Cursor::ResizeY => 4,
         Cursor::ResizeDown => 5,

@@ -13,6 +13,11 @@
 //! lay text out again; pictures are decoded once.
 
 mod editing;
+#[cfg(test)]
+mod look_tests;
+mod rotate;
+mod shapes;
+mod styling;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,7 +29,8 @@ use aster_slides::{
 
 use aster_text::{Align, Family, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle};
 pub use editing::{CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
-use vello_cpu::kurbo::{Affine, BezPath, Ellipse, Line, Rect, RoundedRect, Shape as _, Stroke};
+pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};
+use vello_cpu::kurbo::{Affine, BezPath, Line, Rect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill as FillRule};
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
 
@@ -598,12 +604,8 @@ impl SlideView {
         let slide = &presentation.slides[index];
         let mut shapes = Vec::new();
         for (i, shape) in slide.shapes.iter().enumerate() {
-            let (width, height) = (
-                shape.frame.width as f64 * px_per_emu,
-                shape.frame.height as f64 * px_per_emu,
-            );
             let (texts, paras) = match &shape.text {
-                Some(body) => lay_out_text(&mut self.shaper, body, width, height, px_per_emu),
+                Some(body) => shapes::lay_out_shape_text(&mut self.shaper, shape, body, px_per_emu),
                 None => (Vec::new(), Vec::new()),
             };
             let cells = match &shape.table {
@@ -736,11 +738,13 @@ impl SlideView {
                 page.y0 + (shape.frame.y + shape.frame.height) as f64 * px_per_emu,
             );
             let transform = shape_transform(shape, frame);
-            let path = outline(&shape.geometry, frame, shape);
+            let parts = shapes::shape_parts(shape, frame);
             if let Some(fill) = &shape.fill
                 && shape.geometry != Geometry::Line
             {
-                self.fill_area(fill, &path, frame, transform);
+                for part in parts.iter().filter(|part| part.fill) {
+                    self.fill_area(fill, &part.path, frame, transform);
+                }
             }
             let mut boxed = laid_shape.label.is_some() && shape.role != Role::Picture;
             if let Some(chart) = &shape.chart {
@@ -758,7 +762,17 @@ impl SlideView {
             if let Some(picture) = &shape.picture {
                 match self.images.get(&picture.image) {
                     Some(image) => {
-                        draw_image(&mut self.ctx, &image, frame, Some(picture.crop), transform)
+                        // A picture in a shape that is not a rectangle (a
+                        // rounded rectangle, an ellipse ...) is cut to it.
+                        let clip = shape.geometry != Geometry::Rect && !parts.is_empty();
+                        if clip {
+                            self.ctx.set_transform(transform);
+                            self.ctx.push_clip_layer(&parts[0].path);
+                        }
+                        draw_image(&mut self.ctx, &image, frame, Some(picture.crop), transform);
+                        if clip {
+                            self.ctx.pop_layer();
+                        }
                     }
                     // A format we do not decode (EMF, TIFF ...): its box.
                     None => boxed = true,
@@ -799,15 +813,34 @@ impl SlideView {
                 self.draw_table(&laid_shape.cells, frame, transform, px_per_emu, min_line);
             }
             if let Some(line) = shape.line {
+                let px = (line.width as f64 * px_per_emu).max(min_line);
                 self.ctx.set_transform(transform);
                 self.ctx.set_paint(color(line.color));
-                self.ctx
-                    .set_stroke(Stroke::new((line.width as f64 * px_per_emu).max(min_line)));
-                self.ctx.stroke_path(&path);
+                self.ctx.set_stroke(shapes::stroke_of(&line, px));
+                for part in parts.iter().filter(|part| part.stroke) {
+                    self.ctx.stroke_path(&part.path);
+                }
+                // Arrowheads at the ends of open paths.
+                for part in parts.iter().filter(|part| part.stroke) {
+                    let Some(((start, head), (end, tail))) = part.ends else {
+                        continue;
+                    };
+                    for (point, direction, arrow) in
+                        [(start, head, line.head), (end, tail, line.tail)]
+                    {
+                        if let Some(arrow) = arrow {
+                            self.ctx
+                                .fill_path(&shapes::head_path(point, direction, px, arrow));
+                        }
+                    }
+                }
             }
+            // Text turns with the shape but is not mirrored by a flip.
+            let text_transform = shapes::text_transform(shape, frame);
             for (x, y, paragraph) in &laid_shape.texts {
-                self.ctx
-                    .set_transform(transform * Affine::translate((frame.x0 + x, frame.y0 + y)));
+                self.ctx.set_transform(
+                    text_transform * Affine::translate((frame.x0 + x, frame.y0 + y)),
+                );
                 draw_text(
                     &mut self.ctx,
                     &mut self.resources,
@@ -870,7 +903,8 @@ impl SlideView {
             for (border, (a, b)) in cell.borders.iter().zip(edges) {
                 if let Some(border) = border {
                     self.ctx.set_paint(color(border.color));
-                    self.ctx.set_stroke(Stroke::new(
+                    self.ctx.set_stroke(shapes::stroke_of(
+                        border,
                         (border.width as f64 * px_per_emu).max(min_line),
                     ));
                     self.ctx.stroke_path(&Line::new(a, b).to_path(0.1));
@@ -921,22 +955,7 @@ fn shape_transform(shape: &Shape, frame: Rect) -> Affine {
     if shape.rotation != 0.0 {
         transform = Affine::rotate_about(shape.rotation.to_radians(), center) * transform;
     }
-    // Text is not mirrored by a flip, only moved with the shape: keep it
-    // readable by flipping back only the line geometry's flips for text is
-    // beyond this view; flips are rare on text shapes.
     transform
-}
-
-fn outline(geometry: &Geometry, frame: Rect, _shape: &Shape) -> BezPath {
-    match geometry {
-        Geometry::Ellipse => Ellipse::from_rect(frame).to_path(0.1),
-        Geometry::RoundRect => {
-            let radius = frame.width().min(frame.height()) * 0.1667;
-            RoundedRect::from_rect(frame, radius).to_path(0.1)
-        }
-        Geometry::Line => Line::new((frame.x0, frame.y0), (frame.x1, frame.y1)).to_path(0.1),
-        Geometry::Rect | Geometry::Other(_) => frame.to_path(0.1),
-    }
 }
 
 /// Lay out a text body inside a frame `width` × `height` physical pixels:
@@ -1296,10 +1315,7 @@ mod tests {
                     Geometry::Ellipse,
                     Role::Shape,
                 );
-                ellipse.line = Some(Outline {
-                    color: [0x20, 0x20, 0x20, 0xff],
-                    width: 12_700,
-                });
+                ellipse.line = Some(Outline::new([0x20, 0x20, 0x20, 0xff], 12_700));
                 ellipse.rotation = 30.0;
                 let picture = Shape::new(
                     Frame::new(500_000, 4_000_000, 1_000_000, 1_000_000),
@@ -1466,10 +1482,7 @@ mod tests {
                 }],
                 ..TextBody::default()
             }),
-            borders: [Some(Outline {
-                color: [0, 0, 0, 0xff],
-                width: 12_700,
-            }); 4],
+            borders: [Some(Outline::new([0, 0, 0, 0xff], 12_700)); 4],
             ..TableCell::default()
         };
         table.table = Some(Table {

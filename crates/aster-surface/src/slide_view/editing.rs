@@ -14,14 +14,13 @@ use std::sync::Arc;
 
 use aster_slides::edit::{LINE_BREAK, TextPos};
 use aster_slides::{
-    Align as SlideAlign, Anchor, Fill, Frame, Geometry, List, Outline, Paragraph, Picture, Role,
-    Shape, Slide, TextBody,
+    Align as SlideAlign, Anchor, Arrow, ArrowKind, ArrowSize, Fill, Frame, Geometry, List, Outline,
+    Paragraph, Picture, Role, Shape, Slide, TextBody,
 };
 use vello_cpu::kurbo::{Affine, Point, Rect, Shape as _, Stroke, Vec2};
 
 use super::{
-    LaidPara, LaidShape, SlideView, color, lay_out_paragraphs, lay_out_text, shape_transform,
-    simple,
+    LaidPara, LaidShape, SlideView, color, lay_out_paragraphs, shape_transform, shapes, simple,
 };
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
@@ -69,6 +68,8 @@ pub enum Cursor {
     ResizeY,
     ResizeDown,
     ResizeUp,
+    /// Over the rotation handle.
+    Rotate,
 }
 
 /// Shapes the toolbar inserts.
@@ -79,6 +80,10 @@ pub enum NewShape {
     RoundRect,
     Ellipse,
     Line,
+    Triangle,
+    RightArrow,
+    /// A line with an arrowhead at its end.
+    Arrow,
 }
 
 /// A formatting command.
@@ -192,6 +197,8 @@ pub(crate) enum Drag {
         frame: Frame,
         before: Box<Slide>,
     },
+    /// Turning a shape by its rotation handle.
+    Rotate { shape: usize, before: Box<Slide> },
     /// Selecting text: `clicks` is 1 for characters, 2 for words and 3 for
     /// paragraphs, and `origin` the range the press selected.
     Text {
@@ -417,7 +424,7 @@ impl SlideView {
     /// Change the current slide in one step. `f` returns whether it changed
     /// anything. `typing` joins the step before when that was typing into
     /// the same shape.
-    fn edit(
+    pub(super) fn edit(
         &mut self,
         typing: Option<usize>,
         f: impl FnOnce(&mut Slide, &mut Selection, (i64, i64)) -> bool,
@@ -533,7 +540,7 @@ impl SlideView {
     }
 
     /// A shape's rectangle on screen and its rotation and flips.
-    fn placed(&self, shape: &Shape) -> (Rect, Affine) {
+    pub(super) fn placed(&self, shape: &Shape) -> (Rect, Affine) {
         let (page, per) = self.page();
         let rect = Self::frame_rect(&shape.frame, page, per);
         (rect, shape_transform(shape, rect))
@@ -608,10 +615,8 @@ impl SlideView {
         let found = presentation.slides.get(self.current)?.shapes.get(shape)?;
         let body = found.text.as_ref()?;
         let shown = self.shown_body(shape, body);
-        let width = found.frame.width as f64 * per;
-        let height = found.frame.height as f64 * per;
         let _ = page;
-        let (texts, paras) = lay_out_text(&mut self.shaper, &shown, width, height, per);
+        let (texts, paras) = shapes::lay_out_shape_text(&mut self.shaper, found, &shown, per);
         Some(LaidShape {
             index: shape,
             texts,
@@ -661,8 +666,8 @@ impl SlideView {
             .get(self.current)?
             .shapes
             .get(shape)?;
-        let (rect, transform) = self.placed(found);
-        let local = transform.inverse() * point;
+        let (rect, _) = self.placed(found);
+        let local = shapes::text_transform(found, rect).inverse() * point;
         let (x, y) = (local.x - rect.x0, local.y - rect.y0);
         let body = found.text.as_ref()?;
         let index = laid
@@ -753,6 +758,9 @@ impl SlideView {
         }
         let was_strip = std::mem::replace(&mut self.strip_focus, false);
         let point = Point::new(x, y);
+        if let Some(done) = self.rotate_press(point) {
+            return done;
+        }
         if let Some((shape, handle)) = self.handle_at(point) {
             let Some(found) = self.presentation.slides[self.current].shapes.get(shape) else {
                 return false;
@@ -927,6 +935,7 @@ impl SlideView {
                 );
                 self.set_frame(shape, resized)
             }
+            Drag::Rotate { shape, .. } => self.rotate_drag(shape, point, shift),
             Drag::Text {
                 shape,
                 clicks,
@@ -1040,7 +1049,9 @@ impl SlideView {
                     _ => false,
                 }
             }
-            Drag::Move { before, .. } | Drag::Resize { before, .. } => {
+            Drag::Move { before, .. }
+            | Drag::Resize { before, .. }
+            | Drag::Rotate { before, .. } => {
                 let index = self.current;
                 let after = self.presentation.slides[index].clone();
                 if after == *before {
@@ -1084,6 +1095,9 @@ impl SlideView {
             return Cursor::Default;
         }
         let point = Point::new(x, y);
+        if let Some(cursor) = self.rotation_cursor(point) {
+            return cursor;
+        }
         if let Some((_, handle)) = self.handle_at(point) {
             return handle.cursor();
         }
@@ -1234,7 +1248,7 @@ impl SlideView {
     }
 
     /// A composition left open is committed as it stands.
-    fn commit_preedit(&mut self) {
+    pub(super) fn commit_preedit(&mut self) {
         if let Some((text, _)) = self.preedit.take() {
             self.type_text(&text);
         }
@@ -1719,7 +1733,7 @@ impl SlideView {
             let look = slide.look.clone();
             let (width, height) = match kind {
                 NewShape::TextBox => (4.0 * INCH, 0.5 * INCH),
-                NewShape::Line => (3.0 * INCH, 0.0),
+                NewShape::Line | NewShape::Arrow => (3.0 * INCH, 0.0),
                 _ => (2.0 * INCH, 1.5 * INCH),
             };
             let (width, height) = (width as i64, height as i64);
@@ -1728,7 +1742,9 @@ impl SlideView {
                 NewShape::TextBox | NewShape::Rect => Geometry::Rect,
                 NewShape::RoundRect => Geometry::RoundRect,
                 NewShape::Ellipse => Geometry::Ellipse,
-                NewShape::Line => Geometry::Line,
+                NewShape::Line | NewShape::Arrow => Geometry::Line,
+                NewShape::Triangle => Geometry::Other("triangle".to_owned()),
+                NewShape::RightArrow => Geometry::Other("rightArrow".to_owned()),
             };
             let mut shape = Shape::new(frame, geometry, Role::Shape);
             match kind {
@@ -1741,18 +1757,20 @@ impl SlideView {
                     body.ensure_paragraph();
                     shape.text = Some(body);
                 }
-                NewShape::Line => {
-                    shape.line = Some(Outline {
-                        color: look.accent,
-                        width: 12_700,
-                    });
+                NewShape::Line | NewShape::Arrow => {
+                    let mut line = Outline::new(look.accent, 12_700);
+                    if kind == NewShape::Arrow {
+                        line.tail = Some(Arrow {
+                            kind: ArrowKind::Triangle,
+                            width: ArrowSize::Medium,
+                            length: ArrowSize::Medium,
+                        });
+                    }
+                    shape.line = Some(line);
                 }
                 _ => {
                     shape.fill = Some(Fill::Solid(look.accent));
-                    shape.line = Some(Outline {
-                        color: look.accent_line,
-                        width: 12_700,
-                    });
+                    shape.line = Some(Outline::new(look.accent_line, 12_700));
                     shape.text = Some(shape_body(&look, true));
                 }
             }
@@ -2137,7 +2155,9 @@ impl SlideView {
         let rect = Self::frame_rect(&shape.frame, page, per);
         let transform = shape_transform(shape, rect);
         let accent = self.style.accent;
-        // Selected text and the caret.
+        // Selected text and the caret: in the text's own turn, not mirrored.
+        let frame_transform = transform;
+        let transform = shapes::text_transform(shape, rect);
         if let Selection::Text { anchor, caret, .. } = self.selection.clone()
             && let Some(laid) = self.text_layout(shape_index)
         {
@@ -2190,6 +2210,7 @@ impl SlideView {
             self.ctx.set_transform(Affine::IDENTITY);
         }
         // The frame and its handles.
+        let transform = frame_transform;
         self.ctx.set_transform(transform);
         self.ctx.set_paint(color(accent));
         let line = (1.5 * s).round().max(1.0);
@@ -2217,6 +2238,7 @@ impl SlideView {
                 self.ctx.stroke_rect(&square);
             }
         }
+        self.draw_rotation_handle();
     }
 }
 

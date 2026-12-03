@@ -16,6 +16,7 @@ pub mod doc_pdf;
 pub mod doc_view;
 mod glyphs;
 pub mod host;
+mod mark_paint;
 pub mod md_picture;
 pub mod pdf;
 mod pdf_common;

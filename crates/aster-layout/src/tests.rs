@@ -1353,6 +1353,7 @@ fn float_at(wrap: Wrap, behind: bool) -> Float {
         wrap_text: aster_writer::WrapText::BothSides,
         behind,
         distance: [0; 4],
+        polygon: None,
     }
 }
 
@@ -2075,6 +2076,7 @@ fn several_floats_in_one_paragraph_keep_their_own_places() {
         wrap_text: aster_writer::WrapText::BothSides,
         behind: false,
         distance: [0; 4],
+        polygon: None,
     };
     let boxed = Drawing {
         size: (60 * 12_700, 20 * 12_700),
@@ -2411,6 +2413,7 @@ fn beside(x: FloatAt, y: i64, wrap: Wrap, distance: i64) -> Float {
         wrap_text: aster_writer::WrapText::BothSides,
         behind: false,
         distance: [distance * 12_700; 4],
+        polygon: None,
     }
 }
 
@@ -3353,6 +3356,7 @@ fn boxed_float(x_from: FloatFrom, y_from: FloatFrom, wrap: Wrap) -> Run {
         wrap_text: aster_writer::WrapText::BothSides,
         behind: false,
         distance: [0; 4],
+        polygon: None,
     };
     Run::object(
         Inline::Drawing(Arc::new(Drawing {
@@ -3473,3 +3477,9 @@ fn the_caret_in_the_empty_anchor_paragraph_is_where_the_mark_is() {
     let caret = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
     assert_eq!(caret.page, 0);
 }
+
+#[path = "outline_tests.rs"]
+mod outline_tests;
+
+#[path = "marks_tests.rs"]
+mod marks_tests;

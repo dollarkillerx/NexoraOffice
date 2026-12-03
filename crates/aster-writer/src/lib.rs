@@ -38,6 +38,7 @@
 //! Nothing here reads files; `aster-ooxml` turns DOCX packages into this
 //! model. Nothing here knows about layout or the GUI toolkit either.
 
+pub mod direction;
 pub mod edit;
 pub mod fields;
 pub mod graphic;
@@ -46,6 +47,7 @@ pub mod textbox;
 pub mod track;
 pub mod track_table;
 
+pub use direction::TextDir;
 pub use fields::{ParaFields, RunFields, StyleEdit};
 pub use graphic::Graphic;
 pub use textbox::{TextBoxSite, TextBoxText};
@@ -1467,6 +1469,9 @@ pub struct TextBox {
     /// a fill and a line (another outline, a dashed line); `None` is the
     /// plain rectangle of `fill` and `line`.
     pub shape: Option<Arc<graphic::BoxShape>>,
+    /// The way the text runs in the box (`vert` of `wps:bodyPr`, or the VML
+    /// style's `layout-flow`).
+    pub direction: TextDir,
 }
 
 /// Where a floating drawing goes and how text gets out of its way.
@@ -1502,6 +1507,9 @@ pub const WRAP_POLYGON_MAX: u16 = 43_200;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct WrapPolygon {
     len: u8,
+    /// The wrap is `wp:wrapThrough`, not `wp:wrapTight`: text goes into the
+    /// open places inside the outline too.
+    through: bool,
     points: [(u16, u16); WRAP_POLYGON_POINTS],
 }
 
@@ -1520,12 +1528,25 @@ impl WrapPolygon {
         }
         Some(Self {
             len: points.len() as u8,
+            through: false,
             points: out,
         })
     }
 
     pub fn points(&self) -> &[(u16, u16)] {
         &self.points[..usize::from(self.len)]
+    }
+
+    /// The polygon of a through wrap (`wp:wrapThrough`) when `through`.
+    pub fn with_through(mut self, through: bool) -> Self {
+        self.through = through;
+        self
+    }
+
+    /// The wrap is a through wrap: text fills the open places inside the
+    /// outline, where a tight wrap keeps them clear.
+    pub fn is_through(&self) -> bool {
+        self.through
     }
 }
 
@@ -1692,6 +1713,8 @@ pub struct Cell {
     pub track: CellTrack,
     /// The `<w:tc>` element.
     pub source: Option<Range<usize>>,
+    /// The way the text runs in the cell (`w:textDirection`).
+    pub direction: TextDir,
 }
 
 /// The layer a table style adds between the document defaults and a
@@ -1718,6 +1741,7 @@ impl Default for Cell {
             layer: None,
             track: CellTrack::default(),
             source: None,
+            direction: TextDir::Horizontal,
         }
     }
 }

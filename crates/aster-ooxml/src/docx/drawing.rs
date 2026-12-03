@@ -243,6 +243,12 @@ impl Reader<'_> {
             insets,
             autofit,
             shape: self.box_shape(shape),
+            direction: shape
+                .child("bodyPr")
+                .and_then(|body| body.attr("vert"))
+                .map_or(aster_writer::TextDir::Horizontal, |v| {
+                    aster_writer::TextDir::from_body(&v)
+                }),
         })
     }
 
@@ -299,6 +305,12 @@ impl Reader<'_> {
                 insets: [91_440, 45_720, 91_440, 45_720],
                 autofit: false,
                 shape: None,
+                direction: aster_writer::TextDir::from_style(&format!(
+                    "{style};{}",
+                    descendant(node, 5, &|n| n.is("textbox"))
+                        .and_then(|t| t.attr("style"))
+                        .unwrap_or_default()
+                )),
             })
         } else if node.is("pict")
             && let Some(id) = descendant(node, 3, &|n| n.is("imagedata")).and_then(|d| {
@@ -529,7 +541,9 @@ fn float_of(anchor: &Node<'_>) -> Float {
             .children
             .iter()
             .find(|c| matches!(c.local(), b"wrapTight" | b"wrapThrough"))
-            .and_then(wrap_polygon)
+            .and_then(|c| {
+                wrap_polygon(c).map(|polygon| polygon.with_through(c.local() == b"wrapThrough"))
+            })
     } else {
         None
     };

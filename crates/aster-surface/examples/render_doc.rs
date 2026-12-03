@@ -517,6 +517,7 @@ fn build() -> Document {
             insets: [91_440, 45_720, 91_440, 45_720],
             autofit: false,
             shape: None,
+            direction: Default::default(),
         }),
         float: Some(Float {
             x: FloatAxis {

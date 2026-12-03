@@ -391,7 +391,107 @@ impl Pen<'_> {
         }
     }
 
+    /// Text that is turned a quarter about its origin
+    /// ([`aster_layout::Turn`]): drawn in the paragraph's own coordinates
+    /// under a turning transform. East Asian characters that stand upright
+    /// ([`aster_layout::TextItem::upright`]) are turned back about the
+    /// middle of their box, one by one.
+    fn turned_text(&mut self, item: &aster_layout::TextItem) {
+        let s = self.s as f32;
+        let (ox, oy) = (
+            f64::from(self.x as f32 + item.x * s),
+            f64::from(self.y as f32 + item.y * s),
+        );
+        let clockwise = item.turn == aster_layout::Turn::Cw;
+        let base = if clockwise {
+            Affine::new([0.0, 1.0, -1.0, 0.0, ox, oy])
+        } else {
+            Affine::new([0.0, -1.0, 1.0, 0.0, ox, oy])
+        };
+        let paragraph: &Arc<aster_text::Paragraph> = &item.paragraph;
+        let runs = if item.upright {
+            paragraph.draw_runs_vertical_in(item.lines.clone())
+        } else {
+            paragraph.draw_runs_in(item.lines.clone())
+        };
+        for run in runs {
+            let face = Face {
+                font: &run.face.font,
+                size: run.face.size * s,
+                coords: &run.face.coords,
+                embolden: run.face.embolden,
+                skew: run.skew,
+            };
+            if !run.upright {
+                self.buffer.clear();
+                self.buffer.extend(run.glyphs.iter().map(|g| Glyph {
+                    id: g.id,
+                    x: g.x * s,
+                    y: g.y * s,
+                }));
+                self.ctx.set_transform(base);
+                glyphs::draw_face_scaled(
+                    self.ctx,
+                    self.resources,
+                    &face,
+                    color(run.color),
+                    self.buffer,
+                    run.x_scale,
+                );
+                continue;
+            }
+            let em = f64::from(face.size);
+            let back = if clockwise {
+                -std::f64::consts::FRAC_PI_2
+            } else {
+                std::f64::consts::FRAC_PI_2
+            };
+            for (g, advance) in run.glyphs.iter().zip(&run.advances) {
+                let (cx, cy) = (
+                    f64::from((g.x + advance / 2.0) * s),
+                    f64::from((g.y - run.mid) * s),
+                );
+                // Commas and full stops stand in the top right of their
+                // box: the up and right of the page, in the block's terms.
+                let shift = match (run.corner, clockwise) {
+                    (false, _) => (0.0, 0.0),
+                    (true, true) => (-0.5 * em, -0.5 * em),
+                    (true, false) => (0.5 * em, 0.5 * em),
+                };
+                self.ctx.set_transform(
+                    base * Affine::translate(shift)
+                        * Affine::translate((cx, cy))
+                        * Affine::rotate(back)
+                        * Affine::translate((-cx, -cy)),
+                );
+                self.buffer.clear();
+                self.buffer.push(Glyph {
+                    id: g.id,
+                    x: g.x * s,
+                    y: g.y * s,
+                });
+                glyphs::draw_face_scaled(
+                    self.ctx,
+                    self.resources,
+                    &face,
+                    color(run.color),
+                    self.buffer,
+                    run.x_scale,
+                );
+            }
+        }
+        self.ctx.set_transform(base);
+        for line in paragraph.decorations_in(item.lines.clone(), 0.5) {
+            self.decoration(&line, 0.0, 0.0, s);
+        }
+        self.ctx.set_transform(Affine::IDENTITY);
+    }
+
     fn text(&mut self, item: &aster_layout::TextItem) {
+        if item.turn.is_turned() {
+            self.turned_text(item);
+            return;
+        }
         let s = self.s as f32;
         let (ox, oy) = (self.x as f32 + item.x * s, self.y as f32 + item.y * s);
         let paragraph: &Arc<aster_text::Paragraph> = &item.paragraph;

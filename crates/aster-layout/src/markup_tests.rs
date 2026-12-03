@@ -561,6 +561,7 @@ fn a_comment_in_a_text_box_has_its_mark_in_the_pages_right_margin() {
             insets: [0; 4],
             autofit: false,
             shape: None,
+            direction: Default::default(),
         }),
         float: None,
         alt: None,

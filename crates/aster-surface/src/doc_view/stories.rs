@@ -176,6 +176,7 @@ impl DocView {
             x,
             top,
             height,
+            width: 0.0,
         })
     }
 

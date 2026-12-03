@@ -13,7 +13,7 @@ use aster_writer::{
 };
 
 use crate::display::{
-    Item, LeaderItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem,
+    Item, LeaderItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem, Turn,
 };
 use crate::fonts::Families;
 use crate::marks::MarkLabels;
@@ -66,6 +66,10 @@ pub(crate) struct Frag {
     /// For a paragraph of a text box: the box's frame, which cuts the text
     /// off (see `textbox.rs`).
     pub clip: Option<Rect>,
+    /// Inside a block that is turned (`turned.rs`): `x` and `y` are where
+    /// the block's own origin is on the page, and the paragraph's own
+    /// coordinates are turned about it. `bounds` and `clip` are on the page.
+    pub turn: Turn,
 }
 
 pub(crate) struct Out<'a> {
@@ -306,6 +310,13 @@ pub(crate) struct Cx<'a> {
     /// With formatting marks: how the section a paragraph ends is followed
     /// (by the address of its properties).
     pub section_breaks: Vec<(usize, aster_writer::SectionStart)>,
+    /// A turned block is being laid out or put on the page (`turned.rs`):
+    /// what is in it is not turned again, it has no floating drawings and
+    /// no formatting marks.
+    pub turned: bool,
+    /// The change bars and comment marks the paragraphs of the turned
+    /// block being emitted ask for: the colour and whether it is a comment.
+    pub turn_marks: Vec<(Rgba, bool)>,
 }
 
 /// Space a paragraph's borders take above and below the text.
@@ -667,17 +678,21 @@ impl Cx<'_> {
             x,
             y,
             lines: lines.clone(),
+            turn: Turn::None,
+            upright: false,
         }));
         self.emit_markup(entry, &lines, y, ec, out);
-        self.emit_marks(
-            entry,
-            &lines,
-            x,
-            y,
-            cell_end && lines.end == all.len(),
-            ec,
-            out,
-        );
+        if !self.turned {
+            self.emit_marks(
+                entry,
+                &lines,
+                x,
+                y,
+                cell_end && lines.end == all.len(),
+                ec,
+                out,
+            );
+        }
         for (range, color) in &shaped.backs {
             for r in paragraph.text_rects_in(range.clone(), lines.clone()) {
                 out.layers.shade.push(Item::Fill {
@@ -686,7 +701,7 @@ impl Cx<'_> {
                 });
             }
         }
-        if shaped.has_tabs {
+        if shaped.has_tabs && !self.turned {
             for gap in paragraph.tab_gaps() {
                 if lines.contains(&gap.line) && gap.leader != aster_text::Leader::None {
                     out.layers.body.push(Item::Leader(LeaderItem {
@@ -748,11 +763,13 @@ impl Cx<'_> {
                 x: centre - w / 2.0,
                 y: y + r[1] - h,
                 lines: 0..1,
+                turn: Turn::None,
+                upright: false,
             }));
         }
         let mut keep_clear = Vec::new();
         for (n, (offset, drawing, at)) in shaped.floats.iter().enumerate() {
-            if entry.deferred.contains(&n) {
+            if entry.deferred.contains(&n) || self.turned {
                 continue;
             }
             let (line_index, caret_x) = paragraph.caret(*offset);
@@ -801,6 +818,7 @@ impl Cx<'_> {
                 bounds,
                 repeat: ec.repeat,
                 clip: ec.clip,
+                turn: Turn::None,
             });
         }
         keep_clear
@@ -904,6 +922,19 @@ impl Cx<'_> {
         }
         if let Some(color) = shaped.bar_last {
             bar(all.len().saturating_sub(1), color);
+        }
+        if self.turned {
+            // The bars and marks are put beside the turned block as a whole.
+            if bars_wanted {
+                self.turn_marks
+                    .extend(bars.iter().map(|(_, color)| (*color, false)));
+            }
+            for (offset, color) in &shaped.comment_marks {
+                if lines.contains(&paragraph.caret(*offset).0) {
+                    self.turn_marks.push((*color, true));
+                }
+            }
+            return;
         }
         let bar_x = (ec.margin.x0 - 5.0).max(1.5);
         if !bars_wanted {

@@ -356,8 +356,12 @@ pub(super) fn wrap_xml(
             let frame = [(0, 0), (0, 21600), (21600, 21600), (21600, 0)];
             let points: Vec<(u16, u16)> =
                 polygon.map_or_else(|| frame.to_vec(), |p| p.points().to_vec());
-            let mut out =
-                format!("<{wp}wrapTight wrapText=\"{side}\"><{wp}wrapPolygon edited=\"0\">");
+            let name = if polygon.is_some_and(WrapPolygon::is_through) {
+                "wrapThrough"
+            } else {
+                "wrapTight"
+            };
+            let mut out = format!("<{wp}{name} wrapText=\"{side}\"><{wp}wrapPolygon edited=\"0\">");
             for (i, (x, y)) in points.iter().enumerate() {
                 let tag = if i == 0 { "start" } else { "lineTo" };
                 out.push_str(&format!("<{wp}{tag} x=\"{x}\" y=\"{y}\"/>"));
@@ -365,7 +369,7 @@ pub(super) fn wrap_xml(
             // Closed: back to the first point.
             let (x, y) = points[0];
             out.push_str(&format!("<{wp}lineTo x=\"{x}\" y=\"{y}\"/>"));
-            out.push_str(&format!("</{wp}wrapPolygon></{wp}wrapTight>"));
+            out.push_str(&format!("</{wp}wrapPolygon></{wp}{name}>"));
             out
         }
     }

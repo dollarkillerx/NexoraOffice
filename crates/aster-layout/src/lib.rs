@@ -30,11 +30,12 @@ mod query;
 mod shape;
 mod table;
 mod textbox;
+mod turned;
 
 pub use cx::Layouter;
 pub use display::{
     ChartItem, FrameItem, Item, LeaderItem, MARK_COLOR, MarkItem, MarkKind, Page, PictureItem,
-    PictureSource, Rect, Rgba, RuleStyle, ShapeItem, StrokeItem, TextItem,
+    PictureSource, Rect, Rgba, RuleStyle, ShapeItem, StrokeItem, TextItem, Turn,
 };
 pub use marks::MarkLabels;
 pub use query::{Caret, GridRow, Layout, LinkRect, OutlineEntry, PageInfo, TableBorder, TableGrid};
@@ -57,3 +58,5 @@ mod story_tests;
 mod tests;
 #[cfg(test)]
 mod textbox_tests;
+#[cfg(test)]
+mod turned_tests;

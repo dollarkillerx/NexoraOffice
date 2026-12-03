@@ -75,6 +75,8 @@ mod text;
 mod toc;
 #[cfg(test)]
 mod toc_tests;
+#[cfg(test)]
+mod turned_tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -992,15 +994,27 @@ impl DocView {
             && let Some(caret) = self.caret_geometry().filter(|c| c.page == index)
         {
             let width = (1.5 * self.s()).round().max(1.0);
-            let x = (rect.x0 + f64::from(caret.x) * ppp - width / 2.0).round();
-            let top = rect.y0 + f64::from(caret.top) * ppp;
             self.ctx.set_paint(color(style.caret));
-            self.ctx.fill_rect(&Rect::new(
-                x,
-                top.round(),
-                x + width,
-                (top + f64::from(caret.height) * ppp).round(),
-            ));
+            if caret.is_flat() {
+                // Text that runs down the page: a bar across the line.
+                let x = rect.x0 + f64::from(caret.x) * ppp;
+                let y = (rect.y0 + f64::from(caret.top) * ppp - width / 2.0).round();
+                self.ctx.fill_rect(&Rect::new(
+                    x.round(),
+                    y,
+                    (x + f64::from(caret.width) * ppp).round(),
+                    y + width,
+                ));
+            } else {
+                let x = (rect.x0 + f64::from(caret.x) * ppp - width / 2.0).round();
+                let top = rect.y0 + f64::from(caret.top) * ppp;
+                self.ctx.fill_rect(&Rect::new(
+                    x,
+                    top.round(),
+                    x + width,
+                    (top + f64::from(caret.height) * ppp).round(),
+                ));
+            }
         }
     }
 
@@ -1011,6 +1025,14 @@ impl DocView {
         let rect = self.page_rect(caret.page);
         let ppp = self.pixels_per_point();
         let width = (1.5 * self.s()).round().max(1.0);
+        if caret.is_flat() {
+            return Some((
+                (rect.x0 + f64::from(caret.x) * ppp).round(),
+                (rect.y0 + f64::from(caret.top) * ppp - width / 2.0).round(),
+                f64::from(caret.width) * ppp,
+                width,
+            ));
+        }
         Some((
             (rect.x0 + f64::from(caret.x) * ppp - width / 2.0).round(),
             (rect.y0 + f64::from(caret.top) * ppp).round(),

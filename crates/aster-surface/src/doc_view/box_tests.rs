@@ -69,6 +69,7 @@ fn anchor(text: &str, blocks: Vec<Block>, y: i64) -> Block {
             insets: [0; 4],
             autofit: false,
             shape: None,
+            direction: Default::default(),
         }),
         float: Some(Float {
             wrap_text: aster_writer::WrapText::BothSides,

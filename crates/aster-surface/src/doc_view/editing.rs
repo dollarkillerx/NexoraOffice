@@ -1,7 +1,7 @@
 //! The caret and the selection of a [`DocView`]: the pointer, the keys,
 //! find, and links. Nothing here changes the document.
 
-use aster_layout::Rect as PageRect;
+use aster_layout::{Rect as PageRect, Turn};
 use aster_writer::Pos;
 
 use super::search::{self, Finding};
@@ -380,6 +380,10 @@ impl DocView {
         let story = focus.path.story;
         let page = self.page_for(story);
         let collapsed = sel.anchor == sel.focus;
+        // In text that runs down or up the page the keys stay physical: the
+        // left and right keys go to the line on that side, up and down
+        // along the line.
+        let movement = turned_move(self.layout.turn_at(page, &focus), movement);
         let mut vertical = false;
         let target: Option<Pos> = match movement {
             Move::Left if !select && !collapsed => Some(sel.anchor.clone().min(focus.clone())),
@@ -393,7 +397,7 @@ impl DocView {
                 let down = movement == Move::Down;
                 let goal = self
                     .goal_x
-                    .or_else(|| self.layout.caret_on(page, &focus).map(|c| c.x))
+                    .or_else(|| self.layout.goal_on(page, &focus))
                     .unwrap_or(0.0);
                 self.goal_x = Some(goal);
                 let next = if down {
@@ -803,3 +807,21 @@ impl DocView {
 
 /// The least a drag outside the window scrolls per step, logical pixels.
 const LINE_STEP_MIN: f64 = 12.0;
+
+/// The movement a key makes in text that is turned (lines run down or up the
+/// page, [`Turn`]): keys are physical, so with lines running down (stacked
+/// from the right) the left key goes to the next line and the down key to
+/// the next character, and the other way round for lines running up.
+fn turned_move(turn: Turn, movement: Move) -> Move {
+    match (turn, movement) {
+        (Turn::Cw, Move::Left) => Move::Down,
+        (Turn::Cw, Move::Right) => Move::Up,
+        (Turn::Cw, Move::Up) => Move::Left,
+        (Turn::Cw, Move::Down) => Move::Right,
+        (Turn::Ccw, Move::Right) => Move::Down,
+        (Turn::Ccw, Move::Left) => Move::Up,
+        (Turn::Ccw, Move::Up) => Move::Right,
+        (Turn::Ccw, Move::Down) => Move::Left,
+        (_, other) => other,
+    }
+}

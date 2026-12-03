@@ -86,6 +86,7 @@ fn box_block(text: &str, blocks: Vec<Block>, float: Option<Float>) -> Block {
             insets: [0; 4],
             autofit: false,
             shape: None,
+            direction: Default::default(),
         }),
         float,
         alt: None,

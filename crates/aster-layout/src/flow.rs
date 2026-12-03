@@ -463,6 +463,8 @@ impl Layouter {
             markup,
             boxes: None,
             section_breaks,
+            turned: false,
+            turn_marks: Vec::new(),
         };
         let mut flow = Flow {
             cx: &mut cx,

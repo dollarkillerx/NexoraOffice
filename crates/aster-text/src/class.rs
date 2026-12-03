@@ -62,6 +62,65 @@ pub fn classify(c: char) -> Class {
     }
 }
 
+/// Whether a character of East Asian text stands upright in a line that
+/// runs down the page: Han characters, kana, hangul, the full-width forms
+/// and the punctuation of CJK text, except the brackets and dashes that
+/// turn with the line (those have vertical forms that are the horizontal
+/// ones turned a quarter turn).
+pub fn is_upright(c: char) -> bool {
+    if matches!(
+        c,
+        '（' | '）'
+            | '〔'
+            | '〕'
+            | '［'
+            | '］'
+            | '｛'
+            | '｝'
+            | '〈'
+            | '〉'
+            | '《'
+            | '》'
+            | '「'
+            | '」'
+            | '『'
+            | '』'
+            | '【'
+            | '】'
+            | '〖'
+            | '〗'
+            | '〘'
+            | '〙'
+            | '｟'
+            | '｠'
+            | '—'
+            | '…'
+            | '〜'
+            | '～'
+            | 'ー'
+            | '–'
+            | '―'
+    ) {
+        return false;
+    }
+    matches!(c,
+        '\u{1100}'..='\u{11ff}'
+        | '\u{2e80}'..='\u{303f}'
+        | '\u{3040}'..='\u{30ff}'
+        | '\u{3100}'..='\u{312f}'
+        | '\u{3130}'..='\u{318f}'
+        | '\u{31a0}'..='\u{31ff}'
+        | '\u{3200}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}'
+        | '\u{a960}'..='\u{a97f}'
+        | '\u{ac00}'..='\u{d7ff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{ff01}'..='\u{ff60}'
+        | '\u{ffe0}'..='\u{ffe6}'
+        | '\u{20000}'..='\u{3134f}'
+    )
+}
+
 /// Whether a character is drawn one em wide in a CJK font. Used only by the
 /// synthetic metrics; with a real font the measured advance decides.
 pub fn is_wide(c: char) -> bool {

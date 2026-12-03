@@ -469,6 +469,14 @@ impl Reader<'_> {
                     layer,
                     track,
                     source: Some(cell.range.clone()),
+                    direction: cell
+                        .node
+                        .child("tcPr")
+                        .and_then(|p| p.child("textDirection"))
+                        .and_then(Node::val)
+                        .map_or(aster_writer::TextDir::Horizontal, |v| {
+                            aster_writer::TextDir::from_cell(&v)
+                        }),
                 });
             }
             out_rows.push(out);

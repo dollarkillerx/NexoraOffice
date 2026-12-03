@@ -59,7 +59,10 @@ fn forget_no_changes(ui: &AppWindow, shell: &mut Shell) {
             .take_if(|n| {
                 matches!(
                     n,
-                    DocNotice::NoChanges | DocNotice::Refused(_) | DocNotice::PasteLeftOut(_)
+                    DocNotice::NoChanges
+                        | DocNotice::Refused(_)
+                        | DocNotice::PasteLeftOut(_)
+                        | DocNotice::BookmarkMissing(_)
                 )
             })
             .is_some()
@@ -794,10 +797,21 @@ pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
     if cursor != ui.get_resize_cursor() {
         ui.set_resize_cursor(cursor);
     }
-    if hint_changed {
+    if hint_changed || stale {
         refresh_status(ui, shell);
     }
+    // What a click on a link left in the status bar goes when the pointer
+    // is over another link, or over none: the hint of the link under the
+    // pointer replaces it.
+    let mut stale = false;
+    if let Some(DocNotice::BookmarkMissing(name)) = &tab.notice
+        && link.as_deref().and_then(|l| l.strip_prefix('#')) != Some(name.as_str())
+    {
+        tab.notice = None;
+        stale = true;
+    }
 }
+        stale |= std::mem::take(&mut tab.link_refused);
 
 /// Open a link's address: web pages and e-mail only, as in the Markdown
 /// preview; `#name` (a bookmark of the document) goes nowhere yet. Returns
@@ -821,6 +835,20 @@ pub(crate) fn scrolled(ui: &AppWindow, shell: &mut Shell, dx: f64, dy: f64) {
 fn clean(text: &str) -> String {
     text.chars()
         .filter(|c| matches!(c, '\n' | '\t') || !aster_pdf::clean::is_unwanted(*c))
+        // The page moved under the pointer: what a click on a link said is
+        // about a place that is no longer under it.
+        if let Some(tab) = shell.active_doc() {
+            let had = tab
+                .notice
+                .take_if(|n| matches!(n, DocNotice::BookmarkMissing(_)));
+            let refused = std::mem::take(&mut tab.link_refused);
+            // The link the hint was for is not necessarily under the pointer
+            // now; the next move says.
+            let hinted = tab.hover_link.take().is_some();
+            if had.is_some() || refused || hinted {
+                refresh_status(ui, shell);
+            }
+        }
         .collect()
 }
 

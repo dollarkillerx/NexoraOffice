@@ -34,6 +34,7 @@ mod box_tests;
 mod compose;
 mod editing;
 mod format;
+mod marks;
 mod modify;
 mod objects;
 mod page;
@@ -1132,6 +1133,20 @@ fn crop_page(page: &Page, area: [f64; 4]) -> Page {
                     });
                 }
             }
+            Item::Mark(mark) => {
+                let (top, bottom) = mark.span();
+                let reach = mark.width + pad;
+                if !(outside(top, bottom) || mark.x + reach < x0 || mark.x - pad > x1) {
+                    let mut mark = mark.clone();
+                    mark.x -= dx;
+                    mark.baseline -= dy;
+                    if let Some(label) = &mut mark.label {
+                        label.x -= dx;
+                        label.y -= dy;
+                    }
+                    items.push(Item::Mark(mark));
+                }
+            }
             // Clips stay, balanced: they are cheap.
             Item::PushClip(rect) => items.push(Item::PushClip(moved(rect))),
             Item::PopClip => items.push(Item::PopClip),
@@ -1225,6 +1240,18 @@ fn page_print(page: &Page) -> (u64, Vec<Arc<aster_text::Paragraph>>) {
                 rect(&mut hasher, r);
             }
             Item::PopClip => 9u8.hash(&mut hasher),
+            Item::Mark(mark) => {
+                10u8.hash(&mut hasher);
+                mark.kind.code().hash(&mut hasher);
+                for v in [mark.x, mark.baseline, mark.width, mark.size] {
+                    v.to_bits().hash(&mut hasher);
+                }
+                if let Some(label) = &mark.label {
+                    (Arc::as_ptr(&label.paragraph) as usize).hash(&mut hasher);
+                    label.x.to_bits().hash(&mut hasher);
+                    held.push(label.paragraph.clone());
+                }
+            }
         }
     }
     (hasher.finish(), held)

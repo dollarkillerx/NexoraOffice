@@ -1342,6 +1342,57 @@ pub struct Float {
     pub behind: bool,
     /// Kept clear around it: left, top, right, bottom, EMU.
     pub distance: [i64; 4],
+    /// The outline text follows for a tight or through wrap
+    /// (`wp:wrapPolygon`); `None` keeps the whole rectangle clear.
+    pub polygon: Option<WrapPolygon>,
+}
+
+/// The most points a [`WrapPolygon`] keeps.
+pub const WRAP_POLYGON_POINTS: usize = 96;
+
+/// The largest coordinate of a [`WrapPolygon`] point: twice the size of the
+/// picture (Word lets an outline reach a little outside it).
+pub const WRAP_POLYGON_MAX: u16 = 43_200;
+
+/// The outline of a tight or through wrap: a closed polygon whose points
+/// are in 1/21600 of the drawing's width (x) and height (y), from its
+/// top-left corner. At most [`WRAP_POLYGON_POINTS`] points, coordinates
+/// clamped to `0..=`[`WRAP_POLYGON_MAX`]; it stays `Copy` so a [`Float`]
+/// does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct WrapPolygon {
+    len: u8,
+    points: [(u16, u16); WRAP_POLYGON_POINTS],
+}
+
+impl WrapPolygon {
+    /// The polygon through `points`; `None` for fewer than three or more
+    /// than [`WRAP_POLYGON_POINTS`] of them (a damaged or oversized outline
+    /// is not used: the rectangle is kept clear instead).
+    pub fn new(points: &[(i64, i64)]) -> Option<Self> {
+        if points.len() < 3 || points.len() > WRAP_POLYGON_POINTS {
+            return None;
+        }
+        let clamp = |v: i64| v.clamp(0, i64::from(WRAP_POLYGON_MAX)) as u16;
+        let mut out = [(0, 0); WRAP_POLYGON_POINTS];
+        for (slot, (x, y)) in out.iter_mut().zip(points) {
+            *slot = (clamp(*x), clamp(*y));
+        }
+        Some(Self {
+            len: points.len() as u8,
+            points: out,
+        })
+    }
+
+    pub fn points(&self) -> &[(u16, u16)] {
+        &self.points[..usize::from(self.len)]
+    }
+}
+
+impl std::fmt::Debug for WrapPolygon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("WrapPolygon").field(&self.points()).finish()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

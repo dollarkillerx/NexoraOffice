@@ -408,3 +408,94 @@ fn the_side_text_goes_on_stays_when_the_wrap_changes() {
     let (_, xml) = saved(&bytes, &doc);
     assert!(xml.contains(r#"<wp:wrapSquare wrapText="bothSides"/>"#));
 }
+
+/// An anchor whose tight wrap has an outline (a triangle).
+fn tight_run() -> String {
+    anchor_run().replace(
+        r#"<wp:wrapSquare wrapText="largest"/>"#,
+        r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="1"><wp:start x="10800" y="0"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="10800" y="0"/></wp:wrapPolygon></wp:wrapTight>"#,
+    )
+}
+
+const TRIANGLE_XML: &str = r#"<wp:wrapPolygon edited="1"><wp:start x="10800" y="0"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="10800" y="0"/></wp:wrapPolygon>"#;
+
+#[test]
+fn the_outline_of_a_tight_wrap_is_read_and_kept_when_the_picture_is_moved_or_resized() {
+    let bytes = file(&tight_run());
+    let mut doc = read(&bytes);
+    let before = float_of(&doc);
+    assert_eq!(before.wrap, Wrap::Tight);
+    let polygon = before.polygon.expect("the outline is read");
+    assert_eq!(polygon.points(), &[(10800, 0), (21600, 21600), (0, 21600)]);
+    // Moved.
+    assert!(move_floating_drawing(
+        &mut doc,
+        &at(),
+        (50_000, 20_000),
+        (0, 3_000_000)
+    ));
+    let (bytes2, xml) = saved(&bytes, &doc);
+    assert!(xml.contains(TRIANGLE_XML), "{xml}");
+    assert_eq!(float_of(&read(&bytes2)).polygon, Some(polygon));
+    // Resized.
+    resize_drawing(&mut doc, &at(), (1_828_800, 914_400));
+    let bytes3 = save(bytes.clone(), &doc).unwrap();
+    let xml = main_xml(&bytes3);
+    assert!(xml.contains(r#"<wp:extent cx="1828800" cy="914400"/>"#));
+    assert!(xml.contains(TRIANGLE_XML), "{xml}");
+    assert_eq!(float_of(&read(&bytes3)).polygon, Some(polygon));
+    // Nothing edited: the file as it was.
+    assert_eq!(save(bytes.clone(), &read(&bytes)).unwrap(), bytes);
+}
+
+#[test]
+fn a_damaged_outline_is_ignored_and_the_frame_is_no_outline() {
+    for (polygon, expect_some) in [
+        (
+            r#"<wp:wrapPolygon><wp:start x="0" y="0"/><wp:lineTo x="5"/></wp:wrapPolygon>"#,
+            false,
+        ),
+        (
+            r#"<wp:wrapPolygon><wp:start x="0" y="0"/></wp:wrapPolygon>"#,
+            false,
+        ),
+        (
+            r#"<wp:wrapPolygon><wp:start x="a" y="0"/><wp:lineTo x="1" y="1"/><wp:lineTo x="2" y="1"/></wp:wrapPolygon>"#,
+            false,
+        ),
+        (
+            r#"<wp:wrapPolygon><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon>"#,
+            false,
+        ),
+        (
+            r#"<wp:wrapPolygon><wp:start x="-5" y="999999"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="0" y="21600"/></wp:wrapPolygon>"#,
+            true,
+        ),
+    ] {
+        let run = anchor_run().replace(
+            r#"<wp:wrapSquare wrapText="largest"/>"#,
+            &format!(r#"<wp:wrapThrough wrapText="bothSides">{polygon}</wp:wrapThrough>"#),
+        );
+        let float = float_of(&read(&file(&run)));
+        assert_eq!(float.wrap, Wrap::Tight);
+        assert_eq!(float.polygon.is_some(), expect_some, "{polygon}");
+        if let Some(p) = float.polygon {
+            // Clamped.
+            assert_eq!(p.points()[0], (0, 43_200));
+        }
+    }
+}
+
+#[test]
+fn a_changed_wrap_writes_the_outline_the_model_has() {
+    let bytes = file(&tight_run());
+    let mut doc = read(&bytes);
+    // Square and back to tight: the file says what the model says.
+    set_picture_layout(&mut doc, &at(), PictureLayout::Square);
+    let (bytes2, _) = saved(&bytes, &doc);
+    let mut doc = read(&bytes2);
+    assert_eq!(float_of(&doc).polygon, None);
+    set_picture_layout(&mut doc, &at(), PictureLayout::Tight);
+    let (_, xml) = saved(&bytes2, &doc);
+    assert!(xml.contains("<wp:wrapTight"), "{xml}");
+}

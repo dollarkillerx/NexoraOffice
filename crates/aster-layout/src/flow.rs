@@ -19,6 +19,7 @@ use crate::cx::{
     space_before,
 };
 use crate::display::{Item, Page, Rect, RuleStyle};
+use crate::outline::Clearance;
 use crate::query::{Layout, OutlineEntry, PageInfo, TableGrid};
 use crate::shape::{NoteNumbers, Obstacle, PageValues, emu_pt, outline_text, pt};
 use crate::table::{Slice, TableLayout};
@@ -171,25 +172,37 @@ impl PageState {
     /// and below it only.
     /// `side` says which sides of it text goes on; `column` is the column
     /// it is in, which a side taken away is taken to the end of.
-    fn keep_clear(&mut self, rect: Rect, wrap: Wrap, side: WrapText, column: (f32, f32)) {
-        match wrap {
+    fn keep_clear(&mut self, clear: &Clearance, column: (f32, f32)) {
+        match clear.wrap {
             Wrap::Square | Wrap::Tight => {
                 let (x0, x1) = (column.0, column.0 + column.1);
-                let obstacle = Obstacle {
-                    rect: match side {
-                        WrapText::Left => Rect::new(rect.x0, rect.y0, rect.x1.max(x1), rect.y1),
-                        WrapText::Right => Rect::new(rect.x0.min(x0), rect.y0, rect.x1, rect.y1),
-                        _ => rect,
-                    },
-                    largest: side == WrapText::Largest,
+                let side = clear.side;
+                let widen = |rect: Rect| match side {
+                    WrapText::Left => Rect::new(rect.x0, rect.y0, rect.x1.max(x1), rect.y1),
+                    WrapText::Right => Rect::new(rect.x0.min(x0), rect.y0, rect.x1, rect.y1),
+                    _ => rect,
                 };
-                if !self.wraps.contains(&obstacle) {
-                    self.wraps.push(obstacle);
+                let slabs = clear.outline.map(|o| o.slabs()).unwrap_or_default();
+                // Along the outline: one obstacle per slab of it; without
+                // one (or one that covers nothing) the whole rectangle.
+                let rects = if slabs.is_empty() {
+                    vec![clear.rect]
+                } else {
+                    slabs
+                };
+                for rect in rects {
+                    let obstacle = Obstacle {
+                        rect: widen(rect),
+                        largest: side == WrapText::Largest,
+                    };
+                    if !self.wraps.contains(&obstacle) {
+                        self.wraps.push(obstacle);
+                    }
                 }
             }
             Wrap::TopAndBottom => {
-                if !self.obstructions.contains(&rect) {
-                    self.obstructions.push(rect);
+                if !self.obstructions.contains(&clear.rect) {
+                    self.obstructions.push(clear.rect);
                 }
             }
             Wrap::None => {}
@@ -399,6 +412,14 @@ impl Layouter {
             .unwrap_or_default();
         let geom = geometry(&first);
         let first_section = first.clone();
+        let section_breaks = if self.marks() {
+            sections
+                .windows(2)
+                .map(|pair| (Arc::as_ptr(pair[0].1) as usize, pair[1].1.start))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut cx = Cx {
             lay: self,
             doc: document,
@@ -410,6 +431,7 @@ impl Layouter {
             page_values: None,
             markup,
             boxes: None,
+            section_breaks,
         };
         let mut flow = Flow {
             cx: &mut cx,
@@ -910,6 +932,7 @@ impl Flow<'_, '_> {
             record,
             depth: 0,
             clip: None,
+            cell_end: false,
         }
     }
 
@@ -1193,17 +1216,9 @@ impl Flow<'_, '_> {
                             origin_y + plain.paragraph.height(),
                         );
                         fixed.push((n, rect));
-                        if float.wrap != Wrap::None {
-                            let [dl, dt, dr, db] = float.distance.map(emu_pt);
-                            let around =
-                                Rect::new(rect.x0 - dl, rect.y0 - dt, rect.x1 + dr, rect.y1 + db);
+                        if let Some(clear) = Clearance::new(rect, &float) {
                             let column = self.col_rect();
-                            self.pages[page_index].keep_clear(
-                                around,
-                                float.wrap,
-                                float.wrap_text,
-                                column,
-                            );
+                            self.pages[page_index].keep_clear(&clear, column);
                         }
                     }
                 }
@@ -1422,7 +1437,7 @@ impl Flow<'_, '_> {
             let ec = self.ec(path.is_some());
             let end_line = line + k;
             let mut layers = std::mem::take(&mut self.pages.last_mut().expect("page").layers);
-            let clear: Vec<(Rect, Wrap, WrapText)> = {
+            let clear: Vec<Clearance> = {
                 let mut out = Out {
                     layers: &mut layers,
                     frags: &mut self.frags,
@@ -1450,8 +1465,8 @@ impl Flow<'_, '_> {
                 let page = self.pages.last_mut().expect("page");
                 page.layers = layers;
                 page.used = true;
-                for (rect, wrap, side) in clear {
-                    page.keep_clear(rect, wrap, side, column);
+                for c in &clear {
+                    page.keep_clear(c, column);
                 }
                 let col = self.col;
                 let region = page.regions.last_mut().expect("region");
@@ -1527,8 +1542,8 @@ impl Flow<'_, '_> {
         let page = self.pages.last_mut().expect("page");
         page.layers = layers;
         page.used = true;
-        for (rect, wrap, side) in clear {
-            page.keep_clear(rect, wrap, side, column);
+        for c in &clear {
+            page.keep_clear(c, column);
         }
     }
 
@@ -1785,6 +1800,7 @@ impl Flow<'_, '_> {
                 record: true,
                 depth: 0,
                 clip: None,
+                cell_end: false,
             };
             infos.push(PageInfo {
                 section: state.section,

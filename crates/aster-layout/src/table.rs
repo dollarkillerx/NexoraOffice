@@ -450,6 +450,7 @@ impl Cx<'_> {
                     bounds: Some(rect),
                     column: inner,
                     repeat: ec.repeat || slice.repeat,
+                    cell_end: true,
                     ..*ec
                 };
                 self.emit_stack(

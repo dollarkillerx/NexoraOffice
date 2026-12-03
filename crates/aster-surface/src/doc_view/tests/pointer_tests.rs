@@ -79,6 +79,7 @@ fn float_at(x: i64, y: i64, from: FloatFrom) -> Float {
         wrap_text: aster_writer::WrapText::BothSides,
         behind: false,
         distance: [0; 4],
+        polygon: None,
     }
 }
 

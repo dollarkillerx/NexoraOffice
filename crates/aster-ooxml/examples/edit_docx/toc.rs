@@ -74,7 +74,9 @@ pub fn run(source: Vec<u8>, output: &str) {
     let mut bookmark = "none";
     let mut word = String::new();
     if let Some((path, start, end)) = first_word(&document) {
-        word = document.paragraph(&path).map_or(String::new(), |p| p.text()[start..end].to_owned());
+        word = document
+            .paragraph(&path)
+            .map_or(String::new(), |p| p.text()[start..end].to_owned());
         let (from, to) = (Pos::new(path.clone(), start), Pos::new(path, end));
         match add_bookmark(&mut document, NAME, &from, &to) {
             Ok(()) => bookmark = "made",
@@ -144,9 +146,10 @@ pub fn run(source: Vec<u8>, output: &str) {
             fail("the bookmark is not there exactly once");
         };
         let text = back.paragraph(&mark.start.path).map(|p| p.text());
-        let covered = text.as_deref().and_then(|t| t.get(mark.start.offset..mark.end.offset));
-        if covered != Some(word.as_str()) && mark.start.path == mark.end.path && !word.is_empty()
-        {
+        let covered = text
+            .as_deref()
+            .and_then(|t| t.get(mark.start.offset..mark.end.offset));
+        if covered != Some(word.as_str()) && mark.start.path == mark.end.path && !word.is_empty() {
             // A table of contents at the start can take the word's place
             // only if the word is in an entry: say so.
             fail(&format!("the bookmark covers {covered:?}, not {word:?}"));

@@ -126,24 +126,44 @@ fn a_link_to_a_bookmark_is_a_jump_to_its_page() {
 fn links_in_headers_notes_and_boxes_are_written_like_those_of_the_body() {
     let mut document = headed();
     // The header.
-    let header = ensure_marginal(&mut document, 0, MarginalKind::Header, MarginalSlot::Default)
-        .expect("a header");
+    let header = ensure_marginal(
+        &mut document,
+        0,
+        MarginalKind::Header,
+        MarginalSlot::Default,
+    )
+    .expect("a header");
     let start = document.story_end(header).unwrap();
     let end = insert_text(&mut document, &start, "Head", None);
-    set_link(&mut document, &start, &end, Some(link("https://example.org/h")));
+    set_link(
+        &mut document,
+        &start,
+        &end,
+        Some(link("https://example.org/h")),
+    );
     // A note.
     let at = document.end().unwrap();
     let selection = insert_footnote(&mut document, &at).expect("a note");
     let from = selection.focus.clone();
     let to = insert_text(&mut document, &from, "Note", None);
-    set_link(&mut document, &from, &to, Some(link("https://example.org/n")));
+    set_link(
+        &mut document,
+        &from,
+        &to,
+        Some(link("https://example.org/n")),
+    );
     // A text box.
     let at = Pos::new(document.paragraphs()[0].0.clone(), 0);
     let story = insert_text_box(&mut document, &at).expect("a box");
     assert!(matches!(story, StoryId::TextBox(_)));
     let from = document.story_start(story).unwrap();
     let to = insert_text(&mut document, &from, "Box", None);
-    set_link(&mut document, &from, &to, Some(link("https://example.org/b")));
+    set_link(
+        &mut document,
+        &from,
+        &to,
+        Some(link("https://example.org/b")),
+    );
 
     let layout = Layouter::new().layout(&document);
     let wanted = layout.links(&document).len();

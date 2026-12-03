@@ -149,7 +149,10 @@ fn export(
     }
     // Where each bookmark starts, by name without case (the first of a name).
     let mut marks: HashMap<String, Pos> = HashMap::new();
-    if links.iter().any(|page| page.iter().any(|l| l.target.starts_with('#'))) {
+    if links
+        .iter()
+        .any(|page| page.iter().any(|l| l.target.starts_with('#')))
+    {
         for bookmark in document.bookmarks() {
             marks
                 .entry(bookmark.name.to_lowercase())

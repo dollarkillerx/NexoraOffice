@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use aster_writer::edit::same_content;
 use aster_writer::{
-    Annotation, Block, Document, Inline, Margins, NumberFormat, Paragraph, Path, Pos, Run,
-    RunLook, Section, Story,
+    Annotation, Block, Document, Inline, Margins, NumberFormat, Paragraph, Path, Pos, Run, RunLook,
+    Section, Story,
 };
 
 use super::*;
@@ -299,7 +299,10 @@ fn bookmarks_are_added_listed_followed_and_removed() {
     assert_eq!(view.add_bookmark("Spot"), Ok(true));
     assert_eq!(view.add_bookmark("_Hidden"), Ok(true));
     // Names that are not allowed.
-    assert_eq!(view.add_bookmark("two words"), Err(BookmarkError::BadCharacter));
+    assert_eq!(
+        view.add_bookmark("two words"),
+        Err(BookmarkError::BadCharacter)
+    );
     assert_eq!(view.add_bookmark("1st"), Err(BookmarkError::BadStart));
     assert_eq!(view.add_bookmark(""), Err(BookmarkError::Empty));
     let shown = view.bookmarks(false);

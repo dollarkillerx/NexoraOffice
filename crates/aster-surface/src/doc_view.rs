@@ -29,9 +29,9 @@
 //! Building a view lays the document out, which for a large document takes a
 //! few hundred milliseconds: do it on a worker thread, [`DocView`] is `Send`.
 
+mod bookmarks;
 #[cfg(test)]
 mod box_object_tests;
-mod bookmarks;
 mod box_objects;
 #[cfg(test)]
 mod box_tests;
@@ -60,10 +60,10 @@ mod stories;
 mod story_tests;
 mod table_look;
 mod tables;
-mod toc;
 #[cfg(test)]
 mod tests;
 mod text;
+mod toc;
 #[cfg(test)]
 mod toc_tests;
 
@@ -85,14 +85,15 @@ use crate::text_surface::{HAN_FALLBACK_FAMILIES, Rgba8};
 
 pub use crate::pdf_view::{LINE_STEP, ZOOM_MAX, ZOOM_MIN, Zoom};
 pub use aster_layout::MarkLabels;
+pub use aster_writer::edit::{BookmarkError, TocError};
 pub use aster_writer::edit::{
     BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MAX_COLUMNS,
     MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide, Orientation, PageScope,
     PageSetup, PageSetupError, ParagraphField, ParagraphFormatError, PictureLayout, SectionBreak,
     margin_limit,
 };
-pub use aster_writer::edit::{BookmarkError, TocError};
 pub use aster_writer::{Align, Break, LineSpacing};
+pub use bookmarks::BookmarkInfo;
 pub use dialog_format::{
     CharacterDialog, CharacterField, CharacterFormatError, CharacterPatch, LineRule,
     MAX_CHAR_SPACING, MAX_RAISE, ParagraphDialog,
@@ -101,7 +102,6 @@ pub use editing::Move;
 pub use format::{DocCommand, FormatState, Tri};
 pub use modify::Unit;
 pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
-pub use bookmarks::BookmarkInfo;
 pub use review::CommentInfo;
 pub use search::{DocQuery, MAX_MATCHES, Match};
 pub use stories::CountScope;

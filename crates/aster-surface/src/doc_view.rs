@@ -40,6 +40,9 @@ mod dialog_format;
 mod dialog_tests;
 mod editing;
 mod format;
+mod header_footer;
+#[cfg(test)]
+mod header_footer_tests;
 mod marks;
 mod modify;
 mod objects;
@@ -83,9 +86,9 @@ pub use crate::pdf_view::{LINE_STEP, ZOOM_MAX, ZOOM_MIN, Zoom};
 pub use aster_layout::MarkLabels;
 pub use aster_writer::edit::{
     BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MAX_COLUMNS,
-    MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide, Orientation, PageScope,
-    PageSetup, PageSetupError, ParagraphField, ParagraphFormatError, PictureLayout, SectionBreak,
-    margin_limit,
+    MAX_PAGE_START, MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide, Orientation,
+    PAGE_NUMBER_FORMATS, PageNumbering, PageNumberingError, PageScope, PageSetup, PageSetupError,
+    ParagraphField, ParagraphFormatError, PictureLayout, SectionBreak, margin_limit,
 };
 pub use aster_writer::{Align, Break, LineSpacing};
 pub use dialog_format::{
@@ -94,6 +97,7 @@ pub use dialog_format::{
 };
 pub use editing::Move;
 pub use format::{DocCommand, FormatState, Tri};
+pub use header_footer::{HeaderFooterOptions, MarginalPlace};
 pub use modify::Unit;
 pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
 pub use review::CommentInfo;

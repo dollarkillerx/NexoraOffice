@@ -274,11 +274,9 @@ fn is_blank(story: &Story) -> bool {
     }
 }
 
-/// Remove the header or footer the section shows in the slot (see the module
-/// documentation). Returns whether anything changed: `false` where the
-/// section shows none, or shows an empty story of its own already.
-pub fn remove_marginal(
-    doc: &mut Document,
+/// Whether [`remove_marginal`] would change anything.
+pub fn can_remove_marginal(
+    doc: &Document,
     section: usize,
     kind: MarginalKind,
     slot: MarginalSlot,
@@ -290,14 +288,35 @@ pub fn remove_marginal(
         .checked_sub(1)
         .and_then(|b| shown(doc, b, kind, slot))
         .flatten();
-    let linked = is_linked(doc, section, kind, slot);
+    let own_and_blank = before.is_some()
+        && !is_linked(doc, section, kind, slot)
+        && doc.marginals.get(old).is_some_and(|s| is_blank(s));
+    !own_and_blank
+}
+
+/// Remove the header or footer the section shows in the slot (see the module
+/// documentation). Returns whether anything changed: `false` where the
+/// section shows none, or shows an empty story of its own already.
+pub fn remove_marginal(
+    doc: &mut Document,
+    section: usize,
+    kind: MarginalKind,
+    slot: MarginalSlot,
+) -> bool {
+    if !can_remove_marginal(doc, section, kind, slot) {
+        return false;
+    }
+    let Some(Some(old)) = shown(doc, section, kind, slot) else {
+        return false;
+    };
+    let before = section
+        .checked_sub(1)
+        .and_then(|b| shown(doc, b, kind, slot))
+        .flatten();
     if before.is_none() {
         follow(doc, section, kind, slot, Some(old), None);
         drop_if_unused(doc, Some(old));
         return true;
-    }
-    if !linked && doc.marginals.get(old).is_some_and(|s| is_blank(s)) {
-        return false;
     }
     let index = doc.marginals.len();
     doc.marginals.push(Arc::new(empty_marginal(doc, kind)));

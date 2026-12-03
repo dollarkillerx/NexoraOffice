@@ -744,6 +744,7 @@ impl SheetTab {
         self.view
             .set_chart_words(aster_surface::sheet_view::ChartWords {
                 series: strings.chart_series.to_owned(),
+                title: strings.chart_title.to_owned(),
                 not_shown: strings.chart_partial.to_owned(),
             });
     }

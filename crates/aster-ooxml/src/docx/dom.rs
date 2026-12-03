@@ -160,8 +160,11 @@ pub struct Item<'n, 'a> {
 /// the first one whose required namespaces we understand, else the
 /// fallback, else the first choice.
 fn chosen<'n, 'a>(content: &'n Node<'a>) -> Option<&'n Node<'a>> {
-    const UNDERSTOOD: [&str; 10] = [
-        "wps", "wpg", "wp14", "w14", "w15", "w16se", "w16cid", "w16", "wpc", "a14",
+    // `cx1` and its successors: charts of the newer kind, which the chart
+    // reader draws (the fallback is a note that the chart is not there).
+    const UNDERSTOOD: [&str; 18] = [
+        "wps", "wpg", "wp14", "w14", "w15", "w16se", "w16cid", "w16", "wpc", "a14", "cx1", "cx2",
+        "cx3", "cx4", "cx5", "cx6", "cx7", "cx8",
     ];
     let understood = |choice: &Node<'_>| {
         choice

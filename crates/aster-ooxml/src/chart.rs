@@ -38,6 +38,11 @@ const MAX_TOTAL_CACHED: usize = 2_000_000;
 /// The chart a part describes. A part that cannot be read, or is too
 /// large, gives an empty chart that says so.
 pub fn read_chart(bytes: &[u8], part: &str, theme: &Theme) -> Chart {
+    // Waterfall, histogram, treemap and the like are a part type of their
+    // own.
+    if crate::chartex::is_chartex(bytes) {
+        return crate::chartex::read_chartex(bytes, part, theme);
+    }
     let palette: Vec<Rgba> = (1..=6)
         .map(|n| theme.color(&format!("accent{n}")))
         .collect();

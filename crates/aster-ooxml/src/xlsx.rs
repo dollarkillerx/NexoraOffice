@@ -1451,7 +1451,9 @@ fn pictures(package: &mut Package, part: &str, theme: &Theme) -> Result<Vec<Pict
             _ => None,
         };
         let chart = match content.chart.and_then(|id| rels.get(&id).cloned()) {
-            Some((kind, target)) if kind == "chart" && package.has(&target) => {
+            Some((kind, target))
+                if (kind == "chart" || kind == "chartEx") && package.has(&target) =>
+            {
                 match charts.get(&target) {
                     Some(chart) => Some(chart.clone()),
                     None => {

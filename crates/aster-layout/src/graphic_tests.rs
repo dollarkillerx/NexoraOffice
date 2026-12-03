@@ -96,6 +96,7 @@ fn a_shape_is_a_filled_and_stroked_path_in_its_frame() {
         look: look("rect", Some([9, 9, 9, 255]), Some(outline(2.0))),
         xform: Xform::default(),
         fill_other: false,
+        text_color: None,
     }));
     let items = page_with(graphic, (100 * PT, 40 * PT));
     assert!(!items.iter().any(|i| matches!(i, Item::Placeholder { .. })));
@@ -123,6 +124,7 @@ fn a_rotated_shape_turns_about_its_centre() {
             ..Xform::default()
         },
         fill_other: false,
+        text_color: None,
     }));
     let items = page_with(graphic, (100 * PT, 40 * PT));
     let item = shapes(&items)[0].clone();
@@ -149,6 +151,7 @@ fn an_arrow_line_gets_a_head() {
         look: look("straightConnector1", Some([5, 5, 5, 255]), Some(line)),
         xform: Xform::default(),
         fill_other: false,
+        text_color: None,
     }));
     let items = page_with(graphic, (80 * PT, 0));
     let all = shapes(&items);
@@ -308,4 +311,88 @@ fn text_in_a_group_is_drawn_inside_its_shape_and_cut_to_it() {
     );
     assert!(items.iter().any(|i| matches!(i, Item::PushClip(_))));
     let _ = Rect::default();
+}
+
+#[test]
+fn text_in_a_shape_takes_the_font_colour_of_the_shape_unless_it_has_its_own() {
+    use aster_writer::TextBox;
+    let plain = RunLook {
+        size: 12.0,
+        ..RunLook::default()
+    };
+    let red = RunLook {
+        color: Some([200, 0, 0, 255]),
+        ..plain.clone()
+    };
+    let inner = Paragraph {
+        runs: vec![Run::text("a", plain.clone()), Run::text("b", red)],
+        base: plain.clone(),
+        mark: plain.clone(),
+        ..Paragraph::default()
+    };
+    let shape = |text_color| {
+        Arc::new(BoxShape {
+            look: look("rect", Some([20, 30, 90, 255]), None),
+            xform: Xform::default(),
+            fill_other: false,
+            text_color,
+        })
+    };
+    let colours = |text_color: Option<[u8; 4]>| {
+        let text_box = TextBox {
+            blocks: vec![Block::paragraph(inner.clone())],
+            fill: Some([20, 30, 90, 255]),
+            line: None,
+            insets: [0; 4],
+            autofit: false,
+            shape: Some(shape(text_color)),
+            direction: aster_writer::TextDir::Horizontal,
+        };
+        let items = page_with_content(DrawingContent::TextBox(text_box), (100 * PT, 50 * PT));
+        let mut out = Vec::new();
+        for item in &items {
+            if let Item::Text(t) = item {
+                out.extend(t.paragraph.draw_runs(0.0, 100.0).iter().map(|r| r.color));
+            }
+        }
+        out
+    };
+    // The shape's colour wins over automatic, the run's own over both.
+    let green = [10, 200, 10, 255];
+    assert_eq!(colours(Some(green)), [green, [200, 0, 0, 255]]);
+    let none = colours(None);
+    assert_ne!(none[0], green);
+    assert_eq!(none[1], [200, 0, 0, 255]);
+}
+
+fn page_with_content(content: DrawingContent, size: (i64, i64)) -> Vec<Item> {
+    let look = RunLook {
+        size: 12.0,
+        ..RunLook::default()
+    };
+    let run = Run::object(
+        Inline::Drawing(Arc::new(Drawing {
+            size,
+            content,
+            float: None,
+            alt: None,
+            vml: false,
+        })),
+        look.clone(),
+    );
+    let paragraph = Paragraph {
+        runs: vec![run],
+        base: look.clone(),
+        mark: look,
+        ..Paragraph::default()
+    };
+    let document = Document {
+        body: Story {
+            blocks: vec![Block::paragraph(paragraph)],
+            part: None,
+        },
+        last_section: Arc::new(Section::default()),
+        ..Document::default()
+    };
+    Layouter::new().layout(&document).pages[0].items.clone()
 }

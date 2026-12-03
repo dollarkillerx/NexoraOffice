@@ -45,7 +45,18 @@ fn short_date(date: &str) -> String {
 /// 09:30`. Without an author the line starts at the kind; without a date it
 /// ends there.
 pub fn change_text(strings: &Strings, change: &ChangeInfo) -> String {
-    let what = kind_name(strings, change.kind);
+    change_text_of(strings, change, false)
+}
+
+/// [`change_text`], with `object` saying that an insertion or deletion is of
+/// an object (a picture, text box, shape, group or chart: the view says,
+/// [`DocView::change_object`]).
+pub fn change_text_of(strings: &Strings, change: &ChangeInfo, object: bool) -> String {
+    let what = match (change.kind, object) {
+        (ChangeKind::Inserted, true) => strings.change_object_inserted,
+        (ChangeKind::Deleted, true) => strings.change_object_deleted,
+        (kind, _) => kind_name(strings, kind),
+    };
     let author = change
         .author
         .as_deref()
@@ -69,8 +80,10 @@ pub fn change_text(strings: &Strings, change: &ChangeInfo) -> String {
 /// The line for the change the caret is in or the selection is on, `None`
 /// when there is none.
 pub fn at_caret(strings: &Strings, view: &DocView) -> Option<String> {
-    view.change_at_caret()
-        .map(|change| change_text(strings, &change))
+    view.change_at_caret().map(|change| {
+        let object = view.change_object(&change).is_some();
+        change_text_of(strings, &change, object)
+    })
 }
 
 #[cfg(test)]

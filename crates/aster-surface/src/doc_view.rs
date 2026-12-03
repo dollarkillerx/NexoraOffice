@@ -73,6 +73,7 @@ mod graphics;
 mod header_footer;
 #[cfg(test)]
 mod header_footer_tests;
+mod hidden_caret;
 mod link_hint;
 mod list_levels;
 #[cfg(test)]
@@ -102,6 +103,8 @@ mod structure_tests;
 mod style_list;
 #[cfg(test)]
 mod style_list_tests;
+#[cfg(test)]
+mod tab_list_tests;
 mod table_look;
 mod table_style;
 #[cfg(test)]

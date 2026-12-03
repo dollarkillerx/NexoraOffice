@@ -4,6 +4,7 @@
 use aster_layout::{Rect as PageRect, Turn};
 use aster_writer::Pos;
 
+use super::hidden_caret::Bias;
 use super::search::{self, Finding};
 use super::text::{
     floor_boundary, next_cluster, previous_cluster, sanitized, text_between, word_after, word_at,
@@ -98,6 +99,8 @@ impl DocView {
     }
 
     pub(super) fn set_sel(&mut self, anchor: Pos, focus: Pos) -> bool {
+        // The caret does not rest inside hidden text (marks off).
+        let (anchor, focus) = self.snap_selection(anchor, focus);
         let new = Sel { anchor, focus };
         // A header or footer that was only entered is left by going
         // anywhere else; the page matters for headers and footers only.
@@ -440,8 +443,16 @@ impl DocView {
         if !vertical {
             self.goal_x = None;
         }
+        // Hidden text (marks off) is one step: a target inside it goes to
+        // the edge in the direction of the move.
+        let bias = match movement {
+            Move::Left | Move::WordLeft | Move::LineStart => Bias::Back,
+            Move::Right | Move::WordRight | Move::LineEnd => Bias::Forward,
+            _ => Bias::Nearest,
+        };
         let target = target
             .and_then(|pos| sanitized(&self.document, pos))
+            .map(|pos| self.snap_hidden(pos, bias))
             .unwrap_or(focus);
         let anchor = if select { sel.anchor } else { target.clone() };
         let changed = self.set_sel(anchor, target);

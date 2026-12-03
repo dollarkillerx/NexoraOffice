@@ -170,7 +170,7 @@ export component ParaBorderDialog inherits Rectangle {
                 HorizontalLayout {
                     spacing: Tokens.space-md;
                     width-input := LabeledInput {
-                        label: Strings.bs-width + " (pt)";
+                        label: Strings.bs-width + Strings.unit-suffix;
                         text <=> root.line-width;
                         accepted => {
                             root.confirmed();
@@ -178,7 +178,7 @@ export component ParaBorderDialog inherits Rectangle {
                     }
 
                     LabeledInput {
-                        label: Strings.pbd-distance + " (pt)";
+                        label: Strings.pbd-distance + Strings.unit-suffix;
                         text <=> root.distance;
                         accepted => {
                             root.confirmed();

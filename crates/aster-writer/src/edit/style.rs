@@ -526,8 +526,8 @@ pub(super) fn record(
     based_on: bool,
 ) {
     match sheet.edits.iter_mut().find(|e| e.id == *id) {
-        // A style made here is written whole.
-        Some(edit) if edit.added => {}
+        // A style made here is written whole, with everything it sets
+        // itself: later changes are added to what it was made with.
         Some(edit) => {
             edit.para.insert(pf);
             edit.run.insert(rf);

@@ -693,3 +693,43 @@ fn a_shape_is_resized_and_the_saver_writes_only_the_size() {
     );
     assert!(saved.contains(r#"<a:prstGeom prst="ellipse"/>"#));
 }
+
+#[test]
+fn the_font_colour_of_the_shape_style_is_the_default_colour_of_its_text() {
+    let font = |scheme: &str| {
+        format!(
+            r#"<wps:style><a:fontRef idx="minor"><a:schemeClr val="{scheme}"/></a:fontRef></wps:style>"#
+        )
+    };
+    // A shape without text.
+    let s = shape(&read_inner(&wsp(
+        r#"<a:prstGeom prst="triangle"/>"#,
+        &font("lt1"),
+    )));
+    assert_eq!(s.text_color, Some([255, 255, 255, 255]));
+    // Black is automatic: nothing is kept.
+    let s = shape(&read_inner(&wsp(
+        r#"<a:prstGeom prst="triangle"/>"#,
+        &font("dk1"),
+    )));
+    assert_eq!(s.text_color, None);
+    // A plain rectangle with text keeps its plain look unless the style
+    // gives its text a colour.
+    let text =
+        r#"<wps:txbx><w:txbxContent><w:p><w:r><w:t>t</w:t></w:r></w:p></w:txbxContent></wps:txbx>"#;
+    let boxed = |style: &str| {
+        let d = read_inner(&format!(
+            r#"<wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr>{style}{text}<wps:bodyPr/></wps:wsp>"#
+        ));
+        match drawing(&d).content {
+            DrawingContent::TextBox(b) => b,
+            other => panic!("a text box, not {other:?}"),
+        }
+    };
+    assert!(boxed(&font("dk1")).shape.is_none());
+    let white = boxed(&font("lt1"));
+    assert_eq!(
+        white.shape.expect("kept for its text colour").text_color,
+        Some([255, 255, 255, 255])
+    );
+}

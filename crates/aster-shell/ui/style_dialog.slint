@@ -130,7 +130,7 @@ export component StyleDialog inherits Rectangle {
                         }
 
                         Text {
-                            text: Strings.style-list-head;
+                            text: root.kind == 1 ? Strings.style-list-head-char : Strings.style-list-head;
                             font-size: Tokens.font-sm;
                             color: Tokens.text-secondary;
                         }
@@ -210,7 +210,7 @@ export component StyleDialog inherits Rectangle {
                             }
 
                             Text {
-                                text: Strings.style-new-hint;
+                                text: root.kind == 1 ? Strings.style-new-hint-char : Strings.style-new-hint;
                                 font-size: Tokens.font-sm;
                                 color: Tokens.text-secondary;
                                 wrap: word-wrap;
@@ -335,7 +335,7 @@ export component StyleDialog inherits Rectangle {
                                     }
                                 }
 
-                                if root.kind == 1: HorizontalLayout {
+                                if root.kind == 1: VerticalLayout {
                                     spacing: Tokens.space-md;
                                     CheckLine {
                                         label: Strings.format-strike;
@@ -343,7 +343,7 @@ export component StyleDialog inherits Rectangle {
                                     }
 
                                     LabeledInput {
-                                        label: Strings.approval-word-highlight;
+                                        label: Strings.style-highlight;
                                         text <=> root.highlight;
                                         accepted => {
                                             root.apply();
@@ -373,7 +373,7 @@ export component StyleDialog inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: Tokens.space-md;
                                     LabeledInput {
-                                        label: Strings.para-left + " (pt)";
+                                        label: Strings.para-left + Strings.unit-suffix;
                                         text <=> root.left-indent;
                                         accepted => {
                                             root.apply();
@@ -381,7 +381,7 @@ export component StyleDialog inherits Rectangle {
                                     }
 
                                     LabeledInput {
-                                        label: Strings.para-right + " (pt)";
+                                        label: Strings.para-right + Strings.unit-suffix;
                                         text <=> root.right-indent;
                                         accepted => {
                                             root.apply();
@@ -412,7 +412,7 @@ export component StyleDialog inherits Rectangle {
                                     LabeledInput {
                                         horizontal-stretch: 0;
                                         width: 140px;
-                                        label: Strings.para-by + " (pt)";
+                                        label: Strings.para-by + Strings.unit-suffix;
                                         text <=> root.special-by;
                                         accepted => {
                                             root.apply();
@@ -423,7 +423,7 @@ export component StyleDialog inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: Tokens.space-md;
                                     LabeledInput {
-                                        label: Strings.spacing-before + " (pt)";
+                                        label: Strings.spacing-before + Strings.unit-suffix;
                                         text <=> root.before;
                                         accepted => {
                                             root.apply();
@@ -431,7 +431,7 @@ export component StyleDialog inherits Rectangle {
                                     }
 
                                     LabeledInput {
-                                        label: Strings.spacing-after + " (pt)";
+                                        label: Strings.spacing-after + Strings.unit-suffix;
                                         text <=> root.after;
                                         accepted => {
                                             root.apply();
@@ -462,7 +462,7 @@ export component StyleDialog inherits Rectangle {
                                     LabeledInput {
                                         horizontal-stretch: 0;
                                         width: 160px;
-                                        label: Strings.para-line-value + (root.line == 3 || root.line == 4 ? " (pt)" : "");
+                                        label: Strings.para-line-value + (root.line == 3 || root.line == 4 ? Strings.unit-suffix : "");
                                         editable: root.line >= 3;
                                         text <=> root.line-value;
                                         accepted => {

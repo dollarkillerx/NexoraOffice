@@ -60,6 +60,7 @@ pub mod numbering;
 pub mod table_style;
 pub mod textbox;
 pub mod track;
+pub mod track_object;
 pub mod track_table;
 
 pub use direction::TextDir;

@@ -310,3 +310,37 @@ fn a_shape_is_cut_copied_and_pasted_like_a_picture_and_inserted_tracked() {
     choose(ui, 146);
     assert!(with_doc(&app, |tab| tab.view.has_tracked_changes()));
 }
+
+#[test]
+fn a_tracked_object_change_says_object_and_a_tracked_text_change_says_text() {
+    review::fix_clock(Some("2031-02-03T04:05:06Z"));
+    let app = app();
+    let ui = &app.ui;
+    let zh = app.shell.borrow().language.strings();
+    // An inserted shape: the bar names an inserted object.
+    new_writer(&app);
+    type_text(ui, "ab");
+    with_doc(&app, |tab| tab.view.set_tracking(true));
+    writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+    choose(ui, 146);
+    let note = status_note(ui);
+    assert!(note.contains(zh.change_object_inserted), "{note}");
+    assert!(!note.contains(zh.change_inserted), "{note}");
+    // Text typed while tracking is still a text insertion.
+    key(ui, Key::RightArrow);
+    type_text(ui, "cd");
+    let note = status_note(ui);
+    assert!(note.contains(zh.change_inserted), "{note}");
+    assert!(!note.contains(zh.change_object_inserted), "{note}");
+    // A shape that was there before is a tracked deletion of an object.
+    with_shape(&app, 2);
+    with_doc(&app, |tab| tab.view.set_tracking(true));
+    key(ui, Key::Delete);
+    assert_eq!(selected(&app), None);
+    ui.invoke_review(1);
+    ui.invoke_review(2);
+    let note = status_note(ui);
+    assert!(note.contains(zh.change_object_deleted), "{note}");
+    assert!(!note.contains(zh.change_deleted), "{note}");
+    review::fix_clock(None);
+}

@@ -772,6 +772,7 @@ mod tests {
                 },
                 xform: Xform::default(),
                 fill_other: false,
+                text_color: None,
             }))
         };
         let page = page_of(shape(Dash::Solid), (100 * 12_700, 60 * 12_700));

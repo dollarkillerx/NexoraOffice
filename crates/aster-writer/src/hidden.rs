@@ -28,6 +28,24 @@ impl Paragraph {
         false
     }
 
+    /// The stretches of hidden text as byte ranges of the paragraph's text,
+    /// in order; hidden runs that touch are one stretch.
+    pub fn hidden_stretches(&self) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        let mut at = 0;
+        for run in &self.runs {
+            let stop = at + run.text.len();
+            if run.look.hidden && !run.text.is_empty() {
+                match out.last_mut() {
+                    Some(last) if last.1 == at => last.1 = stop,
+                    _ => out.push((at, stop)),
+                }
+            }
+            at = stop;
+        }
+        out
+    }
+
     /// Some run is hidden text.
     pub fn has_hidden(&self) -> bool {
         self.runs

@@ -523,10 +523,12 @@ impl Reader<'_> {
             b"wsp" => {
                 let (look, xform, _) = self.shape_look(node.child("spPr"), node.child("style"))?;
                 let fill_other = self.fill_is_other(node.child("spPr"));
+                let text_color = self.style_text_color(node.child("style"));
                 Some(Graphic::Shape(Arc::new(BoxShape {
                     look,
                     xform,
                     fill_other,
+                    text_color,
                 })))
             }
             b"wgp" | b"lockedCanvas" | b"wpc" => {
@@ -675,13 +677,29 @@ impl Reader<'_> {
             .as_ref()
             .is_none_or(|l| l.dash == Dash::Solid && l.head.is_none() && l.tail.is_none());
         let fill_other = self.fill_is_other(props);
-        (!(plain_geometry && plain_line && xform.is_identity() && !fill_other)).then(|| {
+        let text_color = self.style_text_color(shape.child("style"));
+        (!(plain_geometry
+            && plain_line
+            && xform.is_identity()
+            && !fill_other
+            && text_color.is_none()))
+        .then(|| {
             Arc::new(BoxShape {
                 look,
                 xform,
                 fill_other,
+                text_color,
             })
         })
+    }
+
+    /// The colour the style of a shape (`wps:style`) gives its text
+    /// (`a:fontRef`), unless it is black, which is what automatic text is.
+    fn style_text_color(&self, style: Option<&Node<'_>>) -> Option<Rgba> {
+        let color = style
+            .and_then(|s| s.child("fontRef"))
+            .and_then(|f| self.first_color(f, None))?;
+        (color[3] > 0 && color[..3] != [0, 0, 0]).then_some(color)
     }
 }
 

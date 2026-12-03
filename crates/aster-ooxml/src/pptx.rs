@@ -294,7 +294,13 @@ impl Images {
         let wanted = template
             .shapes
             .iter()
-            .flat_map(|shape| [shape.blip.as_ref().map(|b| &b.0), shape.fill_picture()])
+            .flat_map(|shape| {
+                [
+                    shape.blip.as_ref().map(|b| &b.0),
+                    shape.fill_picture(),
+                    shape.chart_fallback.as_ref().map(|b| &b.0),
+                ]
+            })
             .chain([template.background_picture()])
             .flatten()
             .next()
@@ -328,6 +334,9 @@ impl Images {
             if let Some(id) = shape.fill_picture().cloned() {
                 shape.fill_image = load(&id)?;
             }
+            if let Some((id, _)) = &shape.chart_fallback {
+                shape.fallback_image = load(id)?;
+            }
         }
         if let Some(id) = template.background_picture().cloned() {
             template.background_image = load(&id)?;
@@ -354,12 +363,39 @@ fn attach_charts(
         .collect();
     let mut read: HashMap<String, Option<Arc<aster_sheets::chart::Chart>>> = HashMap::new();
     for shape in &mut slide.shapes {
-        let Some(id) = &shape.chart_rel else { continue };
+        attach_chart(package, &rels, theme, &mut read, shape)?;
+        // A chart that cannot be drawn shows the picture the file gives for
+        // it, when it gives one.
+        if shape.chart_rel.is_some()
+            && shape.chart.is_none()
+            && let (Some(blip), Some(image)) = (&shape.chart_fallback, &shape.fallback_image)
+            && shape.blip.is_none()
+        {
+            shape.blip = Some(blip.clone());
+            shape.image = Some(image.clone());
+            shape.role = Role::Picture;
+        }
+    }
+    Ok(())
+}
+
+/// The chart of one shape, when its part can be drawn.
+fn attach_chart(
+    package: &mut Package,
+    rels: &HashMap<String, (String, String)>,
+    theme: &Theme,
+    read: &mut HashMap<String, Option<Arc<aster_sheets::chart::Chart>>>,
+    shape: &mut RawShape,
+) -> Result<()> {
+    {
+        let Some(id) = &shape.chart_rel else {
+            return Ok(());
+        };
         let Some((kind, target)) = rels.get(id) else {
-            continue;
+            return Ok(());
         };
         if !(kind == "chart" || kind == "chartEx") || !package.has(target) {
-            continue;
+            return Ok(());
         }
         if !read.contains_key(target) {
             let chart = match package.read(target) {
@@ -580,6 +616,11 @@ struct RawShape {
     /// A chart's relationship id, and the chart read from that part.
     chart_rel: Option<String>,
     chart: Option<Arc<aster_sheets::chart::Chart>>,
+    /// The picture the file gives for a chart of the newer kind in its
+    /// `AlternateContent` (relationship id and crop), and its bytes; shown
+    /// when the chart cannot be drawn.
+    chart_fallback: Option<(String, [f64; 4])>,
+    fallback_image: Option<Arc<[u8]>>,
     /// For a shape inside a group: child to slide coordinates.
     group: Option<Transform>,
 }
@@ -606,6 +647,8 @@ impl RawShape {
             table: None,
             chart_rel: None,
             chart: None,
+            chart_fallback: None,
+            fallback_image: None,
             group: None,
         }
     }
@@ -892,14 +935,26 @@ fn shape_tree(
                 // fallback repeats it for older readers.
                 let mut done = false;
                 let inner = transform.then(group);
+                let first = out.len();
+                let mut fallback: Vec<RawShape> = Vec::new();
+                let is_chart = |s: &RawShape| s.role == Role::Chart && s.chart_rel.is_some();
                 each_child(reader, |reader, child| {
                     if child.is("Choice") && !done {
                         done = true;
                         shape_tree(reader, inner, nested, out)
+                    } else if child.is("Fallback") && done && out[first..].iter().any(is_chart) {
+                        // The picture of a chart, in case the chart cannot
+                        // be drawn.
+                        shape_tree(reader, inner, nested, &mut fallback)
                     } else {
                         reader.skip()
                     }
                 })?;
+                if let Some(blip) = fallback.iter().find_map(|s| s.blip.clone())
+                    && let Some(chart) = out[first..].iter_mut().find(|s| is_chart(s))
+                {
+                    chart.chart_fallback = Some(blip);
+                }
             }
             _ => reader.skip()?,
         }

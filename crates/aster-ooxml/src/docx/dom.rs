@@ -154,6 +154,10 @@ pub fn parse<'a>(bytes: &'a [u8], part: &'a str) -> Result<Node<'a>> {
 pub struct Item<'n, 'a> {
     pub node: &'n Node<'a>,
     pub range: Range<usize>,
+    /// The `mc:Fallback` of the `AlternateContent` when the choice was one
+    /// for a chart of the newer kind: what to read when that chart cannot be
+    /// drawn.
+    pub fallback: Option<&'n Node<'a>>,
 }
 
 /// `AlternateContent` names a few ways to say the same thing. The choice is
@@ -203,7 +207,7 @@ pub fn flatten<'n, 'a>(
     descend: &dyn Fn(&Node<'a>) -> bool,
     out: &mut Vec<Item<'n, 'a>>,
 ) {
-    flatten_in(children, descend, out, None, 0);
+    flatten_in(children, descend, out, None, None, 0);
 }
 
 fn flatten_in<'n, 'a>(
@@ -211,6 +215,7 @@ fn flatten_in<'n, 'a>(
     descend: &dyn Fn(&Node<'a>) -> bool,
     out: &mut Vec<Item<'n, 'a>>,
     outer: Option<Range<usize>>,
+    fallback: Option<&'n Node<'a>>,
     depth: usize,
 ) {
     for child in children {
@@ -218,7 +223,17 @@ fn flatten_in<'n, 'a>(
             if child.is("AlternateContent") {
                 if let Some(branch) = chosen(child) {
                     let outer = outer.clone().or_else(|| Some(child.range()));
-                    flatten_in(&branch.children, descend, out, outer, depth + 1);
+                    // The picture the file gives for a chart of the newer
+                    // kind, for the reader to take when it cannot draw it.
+                    let fallback = if branch.is("Choice")
+                        && branch.attr("Requires").is_some_and(|req| {
+                            req.split_whitespace().any(|p| p.starts_with("cx"))
+                        }) {
+                        child.child("Fallback").or(fallback)
+                    } else {
+                        fallback
+                    };
+                    flatten_in(&branch.children, descend, out, outer, fallback, depth + 1);
                 }
                 continue;
             }
@@ -229,13 +244,14 @@ fn flatten_in<'n, 'a>(
                 } else {
                     &child.children[..]
                 };
-                flatten_in(inner, descend, out, outer.clone(), depth + 1);
+                flatten_in(inner, descend, out, outer.clone(), fallback, depth + 1);
                 continue;
             }
         }
         out.push(Item {
             node: child,
             range: outer.clone().unwrap_or_else(|| child.range()),
+            fallback,
         });
     }
 }

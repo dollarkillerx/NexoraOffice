@@ -1,10 +1,20 @@
 //! Which tracked change the selection is on, for the window's status bar.
 
 use aster_writer::track::ChangeInfo;
+use aster_writer::track_object::{self, ObjectKind};
 
 use super::DocView;
 
 impl DocView {
+    /// What kind of object a tracked change is about: `Some` for an insertion
+    /// of objects only (pictures, text boxes, shapes, groups, charts) and for
+    /// a deletion of objects only, `None` for text and for any other kind of
+    /// change. The window says "picture deleted" for `Some(Picture)` where it
+    /// says "text deleted" for `None` (see [`ChangeInfo::kind`]).
+    pub fn change_object(&self, change: &ChangeInfo) -> Option<ObjectKind> {
+        track_object::change_object(&self.document, change)
+    }
+
     /// The tracked change the caret is in or the selection is on, `None` when
     /// there is none (or no selection, or an input method composes).
     ///

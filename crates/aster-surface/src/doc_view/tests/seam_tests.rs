@@ -415,3 +415,33 @@ fn a_shape_inserted_while_tracking_is_removed_by_rejecting() {
         Some(aster_writer::edit::FillState::Solid([7, 7, 7, 255]))
     );
 }
+
+#[test]
+fn a_change_about_an_object_says_so_and_a_change_about_text_does_not() {
+    use aster_writer::track_object::ObjectKind;
+    let mut view = tracking(doc(vec![graphic_block("anchor", chart()), pb("tail")]));
+    // Delete the chart: a deletion of an object.
+    select_object(&mut view, pos(0, 6));
+    assert!(view.delete_forward(Unit::Cluster));
+    let changes = view.changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(view.change_object(&changes[0]), Some(ObjectKind::Chart));
+    // Text deleted next to it is not about an object.
+    view.set_selection(pos(1, 0), pos(1, 2));
+    assert!(view.delete_forward(Unit::Cluster));
+    let changes = view.changes();
+    assert_eq!(changes.len(), 2);
+    let objects: Vec<_> = changes.iter().map(|c| view.change_object(c)).collect();
+    assert_eq!(objects, [Some(ObjectKind::Chart), None]);
+    // A shape inserted while tracking: an insertion of an object.
+    let mut view = tracking(doc(vec![pb("alpha"), pb("beta")]));
+    view.set_selection(pos(0, 2), pos(0, 2));
+    assert!(view.insert_shape(ShapeKind::Ellipse));
+    let changes = view.changes();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(view.change_object(&changes[0]), Some(ObjectKind::Shape));
+    // With the caret on it the status line can ask.
+    select_object(&mut view, pos(0, 2));
+    let at = view.change_at_caret().expect("the insertion");
+    assert_eq!(view.change_object(&at), Some(ObjectKind::Shape));
+}

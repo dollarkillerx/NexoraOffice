@@ -68,6 +68,7 @@ fn float() -> Float {
         wrap: Wrap::None,
         behind: false,
         distance: [0; 4],
+        polygon: None,
     }
 }
 

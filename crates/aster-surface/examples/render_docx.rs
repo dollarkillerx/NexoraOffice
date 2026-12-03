@@ -1,6 +1,8 @@
 //! Read a DOCX file, lay it out and write one PNG per page.
 //!
-//! `cargo run -p aster-surface --example render_docx -- file.docx out-dir [scale]`
+//! `cargo run -p aster-surface --example render_docx -- file.docx out-dir [scale] [--marks]`
+//!
+//! With `--marks` the pages show formatting marks (labelled in English).
 
 use std::path::Path;
 
@@ -10,7 +12,9 @@ use aster_surface::doc_paint::DocPainter;
 use aster_text::Shaper;
 
 fn main() {
-    let mut args = std::env::args().skip(1);
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    let marks = all.iter().any(|a| a == "--marks");
+    let mut args = all.into_iter().filter(|a| a != "--marks");
     let file = args.next().expect("a .docx file");
     let out = args.next().expect("an output folder");
     let scale: f64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(1.5);
@@ -23,6 +27,18 @@ fn main() {
     let mut shaper = Shaper::new();
     shaper.set_han_fallbacks(&HAN_FALLBACK_FAMILIES);
     let mut layouter = Layouter::with_shaper(shaper);
+    if marks {
+        layouter.set_mark_labels(aster_layout::MarkLabels {
+            page_break: "Page Break".into(),
+            column_break: "Column Break".into(),
+            section_next_page: "Section Break (Next Page)".into(),
+            section_continuous: "Section Break (Continuous)".into(),
+            section_even_page: "Section Break (Even Page)".into(),
+            section_odd_page: "Section Break (Odd Page)".into(),
+            section_next_column: "Section Break (Next Column)".into(),
+        });
+        layouter.set_marks(true);
+    }
     let started = std::time::Instant::now();
     let layout = layouter.layout(&document);
     println!(

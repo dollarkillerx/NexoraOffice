@@ -36,7 +36,13 @@ use crate::{
 mod look;
 pub use look::{
     BorderLook, BorderPreset, BorderScope, BorderState, CellLook, MAX_BORDER, MIN_BORDER,
-    border_state, cell_look, set_cell_align, set_cell_borders, set_cell_shading,
+    border_state, cell_look, cell_look_in, set_cell_align, set_cell_borders, set_cell_shading,
+    set_shading,
+};
+mod whole;
+pub use whole::{
+    block_rows, column_widths, distribute_columns, distribute_rows, row_heights, set_columns_width,
+    set_table_align, table_align,
 };
 mod shape;
 pub use shape::{

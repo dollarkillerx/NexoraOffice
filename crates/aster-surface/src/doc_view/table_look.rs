@@ -12,13 +12,34 @@
 use aster_writer::edit::{
     self, BorderLook, BorderPreset, BorderScope, BorderState, CellLook, SpacingState,
 };
-use aster_writer::{CellAlign, Pos, Twips};
+use aster_writer::{Align, CellAlign, Pos, RowHeight, Twips};
 
 use super::DocView;
 use crate::text_surface::Rgba8;
 
 /// Twips in a point.
 const TWIPS_PT: f32 = 20.0;
+
+/// How the height of a row is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowRule {
+    /// As high as the content needs.
+    Auto,
+    AtLeast,
+    Exactly,
+}
+
+/// The sizes of the cells of a scope, in points, for the dialog.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellSizes {
+    /// The width of the grid columns the cells cover; `None` where they
+    /// differ.
+    pub column_width: Option<f32>,
+    /// How the rows' height is held; `None` where the rows differ in rule
+    /// or height. With the rule, `row_height` is the number (0 for `Auto`).
+    pub row_rule: Option<RowRule>,
+    pub row_height: Option<f32>,
+}
 
 /// What the paragraphs of the selection have of space and page breaks.
 /// Points; `None` where the paragraphs differ.
@@ -43,7 +64,7 @@ fn twips(points: f32) -> Twips {
 
 impl DocView {
     /// The ends of the selection (or the caret twice), in reading order.
-    fn look_ends(&self) -> Option<(Pos, Pos)> {
+    pub(super) fn look_ends(&self) -> Option<(Pos, Pos)> {
         let sel = self.sel.as_ref()?;
         Some(if sel.anchor <= sel.focus {
             (sel.anchor.clone(), sel.focus.clone())
@@ -122,6 +143,164 @@ impl DocView {
             let (from, to) = selection.ordered();
             edit::set_cell_borders(document, &from, &to, scope, preset, &look)
                 .then(|| selection.clone())
+        })
+    }
+
+    // --- The whole table ---
+
+    /// What the cells of `scope` look like (the selected cells, or the whole
+    /// table the caret is in), for the check marks of a menu: the shading
+    /// (`Some(None)` for none in any cell, `None` where cells differ), the
+    /// vertical alignment, and for each border preset whether the cells
+    /// have it now (see [`BorderState`]: false for every preset where the
+    /// cells differ). `None` outside tables.
+    pub fn cell_look_of(&self, scope: BorderScope) -> Option<CellLook> {
+        let (from, to) = self.look_ends()?;
+        edit::cell_look_in(&self.document, &from, &to, scope)
+    }
+
+    /// Shade the cells of `scope` with `fill`, any colour (`None` takes the
+    /// shading away). One step of undo. False where nothing changed.
+    pub fn set_shading(&mut self, scope: BorderScope, fill: Option<Rgba8>) -> bool {
+        if !self.can_style_cells() {
+            return false;
+        }
+        self.apply(None, true, |document, selection| {
+            let (from, to) = selection.ordered();
+            edit::set_shading(document, &from, &to, scope, fill).then(|| selection.clone())
+        })
+    }
+
+    /// How the table the caret is in sits between the margins; `None`
+    /// outside tables.
+    pub fn table_align(&self) -> Option<Align> {
+        let (from, _) = self.look_ends()?;
+        edit::table_align(&self.document, &from)
+    }
+
+    /// Put the table the caret is in left, in the middle or right (any other
+    /// alignment is refused). One step of undo. False where nothing changed.
+    pub fn set_table_align(&mut self, align: Align) -> bool {
+        if !self.can_style_cells() {
+            return false;
+        }
+        self.apply(None, true, |document, selection| {
+            let (from, _) = selection.ordered();
+            edit::set_table_align(document, &from, align).then(|| selection.clone())
+        })
+    }
+
+    /// Make the columns of `scope` equally wide: the grid columns the
+    /// selected cells cover (two or more of them) or all of the table's,
+    /// sharing the width they have together. One step of undo. False where
+    /// nothing changed.
+    pub fn distribute_columns(&mut self, scope: BorderScope) -> bool {
+        if !self.can_style_cells() {
+            return false;
+        }
+        self.apply(None, true, |document, selection| {
+            let (from, to) = selection.ordered();
+            edit::distribute_columns(document, &from, &to, scope).then(|| selection.clone())
+        })
+    }
+
+    /// Make the rows of `scope` (two or more) equally high: each at least
+    /// as high as the rows are on average now, as laid out. One step of
+    /// undo. False where nothing changed.
+    pub fn distribute_rows(&mut self, scope: BorderScope) -> bool {
+        if !self.can_style_cells() {
+            return false;
+        }
+        let Some((from, to)) = self.look_ends() else {
+            return false;
+        };
+        let Some((table, first, last)) = edit::block_rows(&self.document, &from, &to, scope) else {
+            return false;
+        };
+        let mut total = 0.0_f32;
+        for page in 0..self.page_count() {
+            for grid in self.layout.table_grids(page).filter(|g| g.table == table) {
+                total += grid
+                    .rows
+                    .iter()
+                    .filter(|r| r.starts && !r.repeat && (first..=last).contains(&r.row))
+                    .map(|r| r.height)
+                    .sum::<f32>();
+            }
+        }
+        let total = (total * TWIPS_PT).round().clamp(0.0, 1.0e9) as Twips;
+        self.apply(None, true, |document, selection| {
+            let (from, to) = selection.ordered();
+            edit::distribute_rows(document, &from, &to, scope, total).then(|| selection.clone())
+        })
+    }
+
+    /// The sizes the cells of `scope` have, for the dialog; `None` outside
+    /// tables.
+    pub fn cell_sizes(&self, scope: BorderScope) -> Option<CellSizes> {
+        let (from, to) = self.look_ends()?;
+        let widths = edit::column_widths(&self.document, &from, &to, scope)?;
+        let heights = edit::row_heights(&self.document, &from, &to, scope)?;
+        let first = widths.first().copied();
+        let column_width = first
+            .filter(|w| widths.iter().all(|x| x == w))
+            .map(|w| w as f32 / TWIPS_PT);
+        let rule_of = |h: &RowHeight| match h {
+            RowHeight::Auto => (RowRule::Auto, 0),
+            RowHeight::AtLeast(t) => (RowRule::AtLeast, *t),
+            RowHeight::Exactly(t) => (RowRule::Exactly, *t),
+        };
+        let first_row = heights.first().map(rule_of);
+        let same_row = first_row.filter(|f| heights.iter().all(|h| rule_of(h) == *f));
+        Some(CellSizes {
+            column_width,
+            row_rule: same_row.map(|(rule, _)| rule),
+            row_height: same_row.map(|(_, t)| t as f32 / TWIPS_PT),
+        })
+    }
+
+    /// Give every grid column of `scope` the width `width` points (at least a
+    /// sixth of an inch; the table changes in width, up to 22 inches). One
+    /// step of undo. False where nothing changed or `width` is not a number.
+    pub fn set_column_width(&mut self, scope: BorderScope, width: f32) -> bool {
+        if !self.can_style_cells() || !width.is_finite() {
+            return false;
+        }
+        let width = (width * TWIPS_PT).round().clamp(0.0, 1.0e6) as Twips;
+        self.apply(None, true, |document, selection| {
+            let (from, to) = selection.ordered();
+            edit::set_columns_width(document, &from, &to, scope, width).then(|| selection.clone())
+        })
+    }
+
+    /// Give every row of `scope` the height rule `rule` with `height` points
+    /// (ignored for [`RowRule::Auto`]; held to 0 to 1584, and at least 1 for
+    /// an exact one). One step of undo. False where nothing changed or
+    /// `height` is not a number.
+    pub fn set_row_height(&mut self, scope: BorderScope, rule: RowRule, height: f32) -> bool {
+        if !self.can_style_cells() || !height.is_finite() {
+            return false;
+        }
+        let t = (height * TWIPS_PT).round().clamp(0.0, 1.0e6) as Twips;
+        let wanted = match rule {
+            RowRule::Auto => RowHeight::Auto,
+            RowRule::AtLeast => RowHeight::AtLeast(t),
+            RowRule::Exactly => RowHeight::Exactly(t),
+        };
+        let Some((from, to)) = self.look_ends() else {
+            return false;
+        };
+        let Some((table, first, last)) = edit::block_rows(&self.document, &from, &to, scope) else {
+            return false;
+        };
+        let (Some(a), Some(b)) = (
+            edit::row_start(&self.document, &table, first),
+            edit::row_start(&self.document, &table, last),
+        ) else {
+            return false;
+        };
+        self.apply(None, true, |document, selection| {
+            edit::set_row_height(document, &a, &b, wanted).then(|| selection.clone())
         })
     }
 

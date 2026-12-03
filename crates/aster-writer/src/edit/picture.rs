@@ -261,6 +261,7 @@ fn first_float() -> Float {
         wrap_text: crate::WrapText::BothSides,
         behind: false,
         distance: [0; 4],
+        polygon: None,
     }
 }
 
@@ -287,6 +288,10 @@ pub fn set_picture_layout(doc: &mut Document, at: &Pos, layout: PictureLayout) -
         }
         let leaving = drawing.float.is_none();
         let mut float = drawing.float.unwrap_or_else(first_float);
+        // The outline of a tight wrap stays only while the wrap is that one.
+        if layout != PictureLayout::Tight || float.wrap != Wrap::Tight {
+            float.polygon = None;
+        }
         match layout {
             PictureLayout::Inline => {}
             PictureLayout::Square => (float.wrap, float.behind) = (Wrap::Square, false),

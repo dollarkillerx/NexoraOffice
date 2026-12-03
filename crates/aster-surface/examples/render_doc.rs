@@ -492,6 +492,7 @@ fn build() -> Document {
         wrap_text: aster_writer::WrapText::BothSides,
         behind: false,
         distance: [127_000; 4],
+        polygon: None,
     };
     body.push(para(
         vec![
@@ -524,6 +525,7 @@ fn build() -> Document {
             wrap_text: aster_writer::WrapText::BothSides,
             behind: false,
             distance: [0, 63_500, 0, 63_500],
+            polygon: None,
         }),
         alt: None,
     };

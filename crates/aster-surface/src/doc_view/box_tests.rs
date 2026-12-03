@@ -81,6 +81,7 @@ fn anchor(text: &str, blocks: Vec<Block>, y: i64) -> Block {
             wrap: Wrap::None,
             behind: false,
             distance: [0; 4],
+            polygon: None,
         }),
         alt: None,
     };

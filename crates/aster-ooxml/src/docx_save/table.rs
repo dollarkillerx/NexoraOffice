@@ -39,8 +39,18 @@ impl<'a> Saver<'a> {
         if model.props != ot.props
             && (aster_writer::TableProps {
                 indent: ot.props.indent,
+                align: ot.props.align,
                 ..model.props.clone()
             }) != ot.props
+        {
+            return self.table_from_model(model);
+        }
+        // A new alignment goes in the table's `tblPr`: a table without one
+        // is written from the model.
+        if model.props.align != ot.props.align
+            && !self
+                .slice(range)
+                .is_some_and(|e| children(e).iter().any(|c| c.name == "tblPr"))
         {
             return self.table_from_model(model);
         }
@@ -120,6 +130,7 @@ impl<'a> Saver<'a> {
                     &element[pr.start..pr.end],
                     (ot.columns.iter().sum(), model.columns.iter().sum()),
                     (ot.props.indent, model.props.indent),
+                    (ot.props.align, model.props.align),
                 ));
                 out.push_str(&element[pr.end..grid.start]);
             }
@@ -206,7 +217,13 @@ impl<'a> Saver<'a> {
     /// columns (it was the sum of the old ones, or it moves by the same
     /// amount), and the indent is the new one. A width in another unit
     /// (percent, automatic) is left.
-    fn patch_table_pr(&self, pr: &str, widths: (i32, i32), indents: (i32, i32)) -> String {
+    fn patch_table_pr(
+        &self,
+        pr: &str,
+        widths: (i32, i32),
+        indents: (i32, i32),
+        aligns: (Align, Align),
+    ) -> String {
         let mut pr = pr.to_owned();
         let (old, new) = widths;
         if old != new
@@ -230,6 +247,32 @@ impl<'a> Saver<'a> {
                     &pr[width.end..]
                 );
             }
+        }
+        if aligns.0 != aligns.1 {
+            let w = &self.w;
+            let value = match aligns.1 {
+                Align::Center => "center",
+                Align::Right => "right",
+                _ => "left",
+            };
+            let element = format!("<{w}jc {w}val=\"{value}\"/>");
+            pr = edit_children(
+                &pr,
+                &["jc"],
+                &element,
+                &[
+                    "tblCellSpacing",
+                    "tblInd",
+                    "tblBorders",
+                    "shd",
+                    "tblLayout",
+                    "tblCellMar",
+                    "tblLook",
+                    "tblCaption",
+                    "tblDescription",
+                    "tblPrChange",
+                ],
+            );
         }
         if indents.0 != indents.1 {
             let w = &self.w;

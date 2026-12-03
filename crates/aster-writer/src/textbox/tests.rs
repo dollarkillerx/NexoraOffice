@@ -38,6 +38,7 @@ fn drawing_of(text_box: TextBox) -> Run {
         wrap: Wrap::Square,
         behind: false,
         distance: [0; 4],
+        polygon: None,
     };
     Run::object(
         Inline::Drawing(Arc::new(Drawing {

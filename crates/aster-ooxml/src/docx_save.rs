@@ -142,6 +142,7 @@ mod blank;
 mod bookmark;
 mod boxes;
 mod drawing;
+mod numbering;
 mod page_settings;
 mod props;
 mod review;
@@ -210,6 +211,20 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
     if !document.styles.edits.is_empty() {
         aster_writer::edit::style::restyle(&mut original, document.styles.clone());
     }
+    // The same for the tables that were given another style or other look
+    // switches: their cells and the paragraphs in them follow.
+    let style_edits: HashSet<(usize, usize)> =
+        aster_writer::edit::follow_table_styles(&mut original, document)
+            .iter()
+            .filter_map(|path| {
+                original
+                    .block(path)?
+                    .as_table()?
+                    .source
+                    .as_ref()
+                    .map(range_key)
+            })
+            .collect();
     let bytes = package.read(&main)?;
     let text = String::from_utf8(bytes).map_err(|_| Error::broken(&main, "not UTF-8 text"))?;
 
@@ -228,6 +243,7 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
         .collect();
     let docpr_floor = other_docpr_max(&mut package, &main, document);
     let mut saver = Saver::new(&text, &original, &original.body.blocks, document, rels_text);
+    saver.style_edits = style_edits;
     saver.media = Media::new(&main, taken);
     saver.next_docpr = saver.next_docpr.max(docpr_floor);
     let rel_of = |part: &str| {
@@ -279,7 +295,8 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
         .iter()
         .map(|list| list.definition)
         .collect();
-    if !new_lists.is_empty() {
+    let level_edits = numbering::edits(&original, document);
+    if !new_lists.is_empty() || !level_edits.is_empty() {
         let existing = relationships
             .iter()
             .find(|r| r.kind == "numbering")
@@ -287,9 +304,17 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
         match existing.filter(|name| package.has(name)) {
             Some(name) => {
                 let old = String::from_utf8_lossy(&package.read(&name)?).into_owned();
-                let new = numbering_with(&old, &new_lists, &known_defs);
-                replaced.insert(name.to_ascii_lowercase(), new.into_bytes());
+                let mut new = if new_lists.is_empty() {
+                    old.clone()
+                } else {
+                    numbering_with(&old, &new_lists, &known_defs)
+                };
+                new = numbering::patch(&new, &level_edits);
+                if new != old {
+                    replaced.insert(name.to_ascii_lowercase(), new.into_bytes());
+                }
             }
+            None if new_lists.is_empty() => {}
             None => {
                 let name = free_part(&package, "word/numbering", "xml");
                 let target = name.rsplit('/').next().unwrap_or("numbering.xml");
@@ -650,6 +675,9 @@ struct Saver<'a> {
     /// A table is being written from the model: its cells name their own
     /// lines.
     explicit_borders: bool,
+    /// The original tables (by where they were read from) that have another
+    /// style or other look switches.
+    style_edits: HashSet<(usize, usize)>,
     /// The bookmark ids of the part, worked out when the first bookmark made
     /// here is written.
     bookmark_ids: Option<bookmark::BookmarkIds>,
@@ -844,6 +872,7 @@ impl<'a> Saver<'a> {
             dropped_rids: HashSet::new(),
             ref_changes: HashMap::new(),
             explicit_borders: false,
+            style_edits: HashSet::new(),
             bookmark_ids: None,
         }
     }
@@ -2586,6 +2615,12 @@ fn level_xml(index: usize, level: &ListLevel) -> String {
         Suffix::Nothing => "<w:suff w:val=\"nothing\"/>",
     };
     let legal = if level.legal { "<w:isLgl/>" } else { "" };
+    let restart = level
+        .restart_after
+        .map_or(String::new(), |n| format!("<w:lvlRestart w:val=\"{n}\"/>"));
+    let linked = level.style.as_deref().map_or(String::new(), |s| {
+        format!("<w:pStyle w:val=\"{}\"/>", escape_attribute(s))
+    });
     let jc = match level.align {
         Align::Center => "center",
         Align::Right => "right",
@@ -2603,7 +2638,7 @@ fn level_xml(index: usize, level: &ListLevel) -> String {
         )
     };
     format!(
-        "<w:lvl w:ilvl=\"{index}\"><w:start w:val=\"{}\"/><w:numFmt w:val=\"{}\"/>{legal}{suffix}<w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"{jc}\"/><w:pPr>{indent}</w:pPr></w:lvl>",
+        "<w:lvl w:ilvl=\"{index}\"><w:start w:val=\"{}\"/><w:numFmt w:val=\"{}\"/>{restart}{linked}{legal}{suffix}<w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"{jc}\"/><w:pPr>{indent}</w:pPr></w:lvl>",
         level.start,
         escape_attribute(&format_name(&level.format)),
         escape_attribute(&level.text)

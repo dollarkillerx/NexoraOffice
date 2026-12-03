@@ -15,8 +15,8 @@
 use std::sync::Arc;
 
 use aster_writer::{
-    Document, ParaFields, ParaProps, RunFields, RunLook, Style, StyleEdit, StyleSheet, TabStop,
-    Underline, UnderlineStyle, VertAlign,
+    Document, ParaFields, ParaProps, RunFields, RunLook, Style, StyleEdit, StyleKind, StyleSheet,
+    TabStop, Underline, UnderlineStyle, VertAlign,
 };
 
 use super::page_settings::{DECL_XML, SETTINGS_CT, W_NS};
@@ -296,6 +296,13 @@ fn modified_style(
     edit: &StyleEdit,
 ) -> String {
     let mut e = element.to_owned();
+    if edit.based_on {
+        let base = style
+            .based_on
+            .as_deref()
+            .map_or(String::new(), |b| val(w, "basedOn", b));
+        e = put(&e, STYLE_ORDER, "basedOn", &base);
+    }
     if edit.next {
         let next = style
             .next
@@ -355,8 +362,12 @@ fn new_style(w: &str, document: &Document, style: &Style, edit: &StyleEdit) -> S
     } else {
         String::new()
     };
+    let type_name = match style.kind {
+        StyleKind::Character => "character",
+        _ => "paragraph",
+    };
     let mut out = format!(
-        "<{w}style {w}type=\"paragraph\" {kind}{w}styleId=\"{}\"><{w}name {w}val=\"{}\"/>",
+        "<{w}style {w}type=\"{type_name}\" {kind}{w}styleId=\"{}\"><{w}name {w}val=\"{}\"/>",
         escape_attribute(&style.id),
         escape_attribute(&style.name)
     );
@@ -370,7 +381,7 @@ fn new_style(w: &str, document: &Document, style: &Style, edit: &StyleEdit) -> S
     if style.quick {
         out.push_str(&format!("<{w}qFormat/>"));
     }
-    if !edit.para.is_empty() {
+    if !edit.para.is_empty() && style.kind == StyleKind::Paragraph {
         out.push_str(&ppr_for_style(
             w,
             None,
@@ -426,6 +437,19 @@ fn ppr_for_style(
     if want(ParaFields::TABS) {
         let tabs = tabs_relative(w, Some(parent_tabs), &new.tabs);
         set!("tabs", tabs);
+    }
+    // The list a style carries is written whenever it was set: the fields
+    // compared above never include it.
+    if flags.contains(ParaFields::NUM)
+        && let Some(list) = new.list
+    {
+        let mut el = format!("<{w}numPr>");
+        if list.level > 0 {
+            el.push_str(&val(w, "ilvl", list.level));
+        }
+        el.push_str(&val(w, "numId", list.list));
+        el.push_str(&format!("</{w}numPr>"));
+        set!("numPr", el);
     }
     if want(ParaFields::SNAP) {
         set!("snapToGrid", toggle(w, "snapToGrid", new.snap_to_grid));

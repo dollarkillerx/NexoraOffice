@@ -95,6 +95,8 @@ fn parse_level(node: &Node<'_>, env: &Env, size: f32) -> LevelDef {
         indent_left: 0,
         first_line: 0,
         legal: false,
+        restart_after: None,
+        style: None,
     };
     if let Some(v) = node.child("start").and_then(|n| n.int("val")) {
         level.start = v.clamp(0, 1_000_000) as u32;
@@ -117,6 +119,14 @@ fn parse_level(node: &Node<'_>, env: &Env, size: f32) -> LevelDef {
         _ => Align::Left,
     };
     level.legal = node.toggle("isLgl").unwrap_or(false);
+    level.restart_after = node
+        .child("lvlRestart")
+        .and_then(|n| n.int("val"))
+        .map(|v| v.clamp(0, 9) as u8);
+    level.style = node
+        .child("pStyle")
+        .and_then(Node::val)
+        .map(|v| env.intern(&v));
     let mut indent = None;
     if let Some(ppr) = node.child("pPr") {
         let p = parse_ppr(ppr, env).props;

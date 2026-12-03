@@ -213,6 +213,8 @@ pub fn level_for(kind: ListKind, level: usize) -> ListLevel {
         indent_left: 720 + 360 * level as Twips,
         first_line: -360,
         legal: false,
+        restart_after: None,
+        style: None,
     }
 }
 
@@ -366,9 +368,7 @@ fn numbers(doc: &Document, story: StoryId) -> Vec<(Path, u32)> {
             _ => state[level].map_or(own.start, |n| n.saturating_add(1)),
         };
         state[level] = Some(number);
-        for deeper in &mut state[level + 1..] {
-            *deeper = None;
-        }
+        crate::numbering::start_again(list, level, state);
         if !matches!(own.format, NumberFormat::Bullet | NumberFormat::None) {
             out.push((path, number));
         }

@@ -171,6 +171,7 @@ fn table_style_sheet() -> Arc<StyleSheet> {
         default_run: look(),
         default_style: Some(Arc::from("Normal")),
         edits: Vec::new(),
+        links: Vec::new(),
     })
 }
 

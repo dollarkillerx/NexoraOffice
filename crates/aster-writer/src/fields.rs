@@ -201,4 +201,6 @@ pub struct StyleEdit {
     pub run: RunFields,
     /// The style after it (`w:next`) was set.
     pub next: bool,
+    /// The style it is based on (`w:basedOn`) was set.
+    pub based_on: bool,
 }

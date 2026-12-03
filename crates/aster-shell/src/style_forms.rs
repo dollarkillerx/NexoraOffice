@@ -144,9 +144,16 @@ pub fn style_message(strings: &Strings, error: StyleError, name: &str) -> String
             i18n::fill(strings.style_err_long, "max", &MAX_STYLE_NAME.to_string())
         }
         StyleError::NameTaken => i18n::fill(strings.style_err_taken, "name", name),
-        StyleError::UnknownStyle | StyleError::NotParagraphStyle | StyleError::UnknownBase => {
-            strings.style_err_unknown.to_owned()
-        }
+        // Words for the parent errors and the character-style error are
+        // left to the dialogs of the next step; until then they read as the
+        // generic "no such style" line.
+        StyleError::UnknownStyle
+        | StyleError::NotParagraphStyle
+        | StyleError::UnknownBase
+        | StyleError::BasedOnWrongKind
+        | StyleError::BasedOnSelf
+        | StyleError::BasedOnCycle
+        | StyleError::NotCharacterStyle => strings.style_err_unknown.to_owned(),
         StyleError::NoParagraph => strings.style_err_no_paragraph.to_owned(),
         StyleError::BadValue(field) => match field {
             StyleField::Size => range(Label::StyleSize, MIN_STYLE_SIZE, MAX_STYLE_SIZE, true),
@@ -323,6 +330,7 @@ mod tests {
             id: "Quote".into(),
             name: "Quote".into(),
             based_on: Some("Normal".into()),
+            based_on_choices: Vec::new(),
             next: None,
             font: Some("Georgia".into()),
             east_asian_font: None,

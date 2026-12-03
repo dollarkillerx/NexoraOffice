@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use aster_writer::{
-    Align, Block, Border, Cell, CellAlign, CellMerge, CellTrack, CellValues, CellWas, GridWas,
-    Rgba, Row, RowExWas, RowHeight, RowShape, RowWas, StyleKind, Table, TableProps, TableTrack,
-    TableWas, Twips, VMerge,
+    Align, Block, Border, Cell, CellAlign, CellMerge, CellOwn, CellTrack, CellValues, CellWas,
+    GridWas, Rgba, Row, RowExWas, RowHeight, RowShape, RowWas, StyleKind, Table, TableLook,
+    TableOwn, TableProps, TableTrack, TableWas, Twips, VMerge,
 };
 
 use super::body::change_of;
@@ -14,7 +14,8 @@ use super::dom::{Node, flatten};
 use super::props::{
     Env, Sides, finalize_para, finalize_run, merge_sides, parse_border, parse_sides, shading_of,
 };
-use super::styles::{Cond, CondFormat, final_sides};
+use super::styles::{CondFormat, final_sides};
+use super::table_styles::cond_mask;
 use super::{PartState, Reader};
 
 /// Tables inside tables are read this deep.
@@ -44,7 +45,13 @@ impl TblBorders {
     }
 
     /// What these borders give a cell at this place in the table.
-    fn for_cell(&self, first_row: bool, last_row: bool, first_col: bool, last_col: bool) -> Sides {
+    pub(super) fn for_cell(
+        &self,
+        first_row: bool,
+        last_row: bool,
+        first_col: bool,
+        last_col: bool,
+    ) -> Sides {
         [
             if first_col {
                 self.sides[0]
@@ -100,27 +107,9 @@ pub fn parse_cell_margins(node: &Node<'_>) -> [Option<Twips>; 4] {
     out
 }
 
-/// Which parts of a table style a table asks for (`tblLook`).
-#[derive(Clone, Copy)]
-struct Look {
-    first_row: bool,
-    last_row: bool,
-    first_col: bool,
-    last_col: bool,
-    no_h_band: bool,
-    no_v_band: bool,
-}
-
-fn parse_look(node: Option<&Node<'_>>) -> Look {
+fn parse_look(node: Option<&Node<'_>>) -> TableLook {
     // Word's default: 04A0.
-    let mut look = Look {
-        first_row: true,
-        last_row: false,
-        first_col: true,
-        last_col: false,
-        no_h_band: false,
-        no_v_band: true,
-    };
+    let mut look = TableLook::default();
     let Some(node) = node else {
         return look;
     };
@@ -128,14 +117,7 @@ fn parse_look(node: Option<&Node<'_>>) -> Look {
         .attr("val")
         .and_then(|v| u32::from_str_radix(v.trim(), 16).ok())
     {
-        look = Look {
-            first_row: bits & 0x20 != 0,
-            last_row: bits & 0x40 != 0,
-            first_col: bits & 0x80 != 0,
-            last_col: bits & 0x100 != 0,
-            no_h_band: bits & 0x200 != 0,
-            no_v_band: bits & 0x400 != 0,
-        };
+        look = TableLook::from_bits(bits);
     }
     let flag = |name: &str, slot: &mut bool| {
         if let Some(v) = node.attr(name) {
@@ -360,6 +342,11 @@ impl Reader<'_> {
         let whole = style.map(|s| self.styles.table_format(s, 0));
         let margins = final_margins(whole.as_ref(), props.cell_margins, &own_margins);
         props.cell_margins = margins;
+        props.look = look;
+        props.own = TableOwn {
+            borders: own_borders.to_own(),
+            margins: own_margins,
+        };
 
         // Tracked changes of the table's properties and grid.
         let mut table_track = TableTrack::default();
@@ -367,6 +354,7 @@ impl Reader<'_> {
         if let Some(change) = tbl_pr.and_then(|pr| pr.child("tblPrChange")) {
             let (mut old, old_own, old_margins, _) = self.tbl_props(change.child("tblPr"));
             old.cell_margins = final_margins(whole.as_ref(), old.cell_margins, &old_margins);
+            old.look = parse_look(change.child("tblPr").and_then(|pr| pr.child("tblLook")));
             table_track.was = Some(Arc::new(TableWas {
                 change: Arc::new(change_of(change, false)),
                 props: old.clone(),
@@ -582,6 +570,7 @@ impl Reader<'_> {
                     margins: now.margins,
                     align: now.align,
                     layer,
+                    own: own_of(pr, &self.env),
                     track,
                     source: Some(cell.range.clone()),
                     direction: cell
@@ -773,6 +762,27 @@ impl Reader<'_> {
     }
 }
 
+/// What a cell's own `tcPr` sets: sides of its borders (a side without a
+/// line included), shading, and margins.
+fn own_of(pr: Option<&Node<'_>>, env: &Env) -> CellOwn {
+    let mut own = CellOwn::default();
+    let Some(pr) = pr else {
+        return own;
+    };
+    if let Some(b) = pr.child("tcBorders") {
+        for (flag, side) in own.borders.iter_mut().zip(parse_tc_borders(b, env)) {
+            *flag = side.is_some();
+        }
+    }
+    own.shading = pr.child("shd").and_then(|s| shading_of(s, env)).is_some();
+    if let Some(m) = pr.child("tcMar") {
+        for (flag, side) in own.margins.iter_mut().zip(parse_cell_margins(m)) {
+            *flag = side.is_some();
+        }
+    }
+    own
+}
+
 /// What a cell's properties add up to.
 struct NowValues {
     borders: [Option<Border>; 4],
@@ -859,56 +869,4 @@ fn width_of(pr: &Node<'_>) -> Option<Twips> {
         .and_then(|w| w.int("w"))
         .filter(|w| *w > 0)
         .map(|w| w.min(1_000_000) as Twips)
-}
-
-/// Which conditional formats a cell has: the bits of [`Cond`].
-fn cond_mask(look: &Look, row: usize, rows: usize, cell: usize, cells: usize) -> u16 {
-    let mut mask = 0;
-    let first_row = look.first_row && row == 0;
-    let last_row = look.last_row && row + 1 == rows && rows > 1;
-    let first_col = look.first_col && cell == 0;
-    let last_col = look.last_col && cell + 1 == cells && cells > 1;
-    if first_row {
-        mask |= Cond::FirstRow.bit();
-    }
-    if last_row {
-        mask |= Cond::LastRow.bit();
-    }
-    if first_col {
-        mask |= Cond::FirstCol.bit();
-    }
-    if last_col {
-        mask |= Cond::LastCol.bit();
-    }
-    if !look.no_h_band && !first_row && !last_row {
-        let at = row - usize::from(look.first_row);
-        mask |= if at.is_multiple_of(2) {
-            Cond::Band1Horz
-        } else {
-            Cond::Band2Horz
-        }
-        .bit();
-    }
-    if !look.no_v_band && !first_col && !last_col {
-        let at = cell - usize::from(look.first_col);
-        mask |= if at.is_multiple_of(2) {
-            Cond::Band1Vert
-        } else {
-            Cond::Band2Vert
-        }
-        .bit();
-    }
-    if first_row && first_col {
-        mask |= Cond::NwCell.bit();
-    }
-    if first_row && last_col {
-        mask |= Cond::NeCell.bit();
-    }
-    if last_row && first_col {
-        mask |= Cond::SwCell.bit();
-    }
-    if last_row && last_col {
-        mask |= Cond::SeCell.bit();
-    }
-    mask
 }

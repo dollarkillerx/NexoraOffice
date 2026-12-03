@@ -93,6 +93,8 @@
 
 #[path = "edit_docx/borders.rs"]
 mod borders;
+#[path = "edit_docx/styles_more.rs"]
+mod styles_more;
 #[path = "edit_docx/toc.rs"]
 mod toc;
 
@@ -1412,7 +1414,15 @@ fn looks(document: &Document) -> Vec<String> {
         .paragraphs()
         .into_iter()
         .map(|(path, p)| {
-            let runs: Vec<_> = p.runs.iter().map(|r| (&r.text, &r.look)).collect();
+            // Runs without text and without a mark of any kind in them (only
+            // properties) are not content: a paragraph written again from
+            // the model leaves them out.
+            let runs: Vec<_> = p
+                .runs
+                .iter()
+                .filter(|r| !(r.text.is_empty() && r.annotation.is_none()))
+                .map(|r| (&r.text, &r.look))
+                .collect();
             format!(
                 "{path:?} {:?} {:?} {:?} {:?} {runs:?}",
                 p.props, p.base, p.mark, p.label
@@ -1525,12 +1535,16 @@ fn styles(source: Vec<u8>, output: &str) {
         cleared = "done";
     }
 
+    let more = styles_more::run(&mut document);
     let saved = save(source.clone(), &document).expect("the document saves");
     // Written first, so that a file that fails a check can be looked at.
     std::fs::write(output, &saved).expect("the output file is written");
     let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
     if back.plain_text() != document.plain_text() {
         fail("the text changed");
+    }
+    if let Err(what) = styles_more::verify(&more, &document, &back) {
+        fail(&what);
     }
     for id in [&modified_id, &added_id].into_iter().flatten() {
         let (a, b) = (
@@ -1573,7 +1587,10 @@ fn styles(source: Vec<u8>, output: &str) {
             fail(&format!("the part {name} differs"));
         }
     }
-    println!("styles modify={modified} add={added} tabs={tabs} list={listed} clear={cleared}");
+    println!(
+        "styles modify={modified} add={added} tabs={tabs} list={listed} clear={cleared} {}",
+        more.summary
+    );
 }
 
 /// The main part of the document (by its name).

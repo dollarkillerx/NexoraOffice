@@ -222,6 +222,7 @@ pub fn set_shading(
     };
     for (r, i) in wanted {
         table.rows[r].cells[i].shading = fill;
+        table.rows[r].cells[i].own.shading = true;
     }
     true
 }
@@ -349,6 +350,7 @@ pub fn set_cell_borders(
     };
     for (r, i, side) in plan {
         table.rows[r].cells[i].borders[side] = value;
+        table.rows[r].cells[i].own.borders[side] = true;
     }
     true
 }

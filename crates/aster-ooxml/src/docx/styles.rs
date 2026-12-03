@@ -62,7 +62,7 @@ pub enum Cond {
 }
 
 impl Cond {
-    const ALL: [Cond; 12] = [
+    pub(super) const ALL: [Cond; 12] = [
         Cond::Band1Vert,
         Cond::Band2Vert,
         Cond::Band1Horz,
@@ -113,6 +113,8 @@ pub struct RawStyle {
     pub kind: StyleKind,
     pub based_on: Option<Arc<str>>,
     pub next: Option<Arc<str>>,
+    /// `w:link`: the style of the other kind with the same run properties.
+    pub link: Option<Arc<str>>,
     pub default: bool,
     pub hidden: bool,
     pub quick: bool,
@@ -155,6 +157,7 @@ impl Styles {
             kind: StyleKind::Paragraph,
             based_on: None,
             next: None,
+            link: None,
             default: true,
             hidden: false,
             quick: true,
@@ -209,6 +212,10 @@ impl Styles {
                     .map(|v| env.intern(&v)),
                 next: node
                     .child("next")
+                    .and_then(Node::val)
+                    .map(|v| env.intern(&v)),
+                link: node
+                    .child("link")
                     .and_then(Node::val)
                     .map(|v| env.intern(&v)),
                 default: node
@@ -363,7 +370,32 @@ impl Styles {
             default_run: defaults,
             default_style: self.default_para_style.map(|i| self.raw[i].id.clone()),
             edits: Vec::new(),
+            links: self.links(),
         }
+    }
+
+    /// The pairs of a paragraph style and the character style it is linked
+    /// to, where both exist and name each other.
+    fn links(&self) -> Vec<(Arc<str>, Arc<str>)> {
+        let mut out = Vec::new();
+        for style in &self.raw {
+            if style.kind != StyleKind::Paragraph {
+                continue;
+            }
+            let Some(other) = style.link.as_deref().and_then(|l| self.index_of(l)) else {
+                continue;
+            };
+            let other = &self.raw[other];
+            if other.kind == StyleKind::Character
+                && other.link.as_deref() == Some(&*style.id)
+                && !out
+                    .iter()
+                    .any(|(p, _): &(Arc<str>, Arc<str>)| *p == style.id)
+            {
+                out.push((style.id.clone(), other.id.clone()));
+            }
+        }
+        out
     }
 }
 

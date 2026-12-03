@@ -63,6 +63,7 @@ fn styles() -> Arc<StyleSheet> {
         default_run: look(),
         default_style: Some("Normal".into()),
         edits: Vec::new(),
+        links: Vec::new(),
     })
 }
 

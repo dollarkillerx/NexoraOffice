@@ -88,15 +88,16 @@ pub use story::{
     insert_footnote, insert_page_number,
 };
 pub use table::{
-    BorderLook, BorderPreset, BorderScope, BorderState, CellLook, CellPos, CellRange, MAX_BORDER,
-    MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_BORDER, MIN_COLUMN, MIN_EXACT_ROW, available_width,
-    block_rows, border_state, can_merge_cells, can_split_cell, can_unmerge_cell, cell_at,
-    cell_look, cell_look_in, cell_range, check_table, column_widths, delete_columns, delete_rows,
-    delete_table, distribute_columns, distribute_rows, fit_table, insert_columns, insert_rows,
-    insert_table, merge_cells, move_column_border, row_heights, row_start, set_cell_align,
-    set_cell_borders, set_cell_shading, set_column_width, set_columns_width, set_row_height,
-    set_shading, set_table_align, space_for_block, split_cell, split_extent, table_align,
-    unmerge_cell,
+    BorderLook, BorderPreset, BorderScope, BorderState, CellLook, CellPos, CellRange, LookPatch,
+    MAX_BORDER, MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_BORDER, MIN_COLUMN, MIN_EXACT_ROW,
+    TableStyleError, TableStyleState, available_width, block_rows, border_state, can_merge_cells,
+    can_split_cell, can_unmerge_cell, cell_at, cell_look, cell_look_in, cell_range, check_table,
+    column_widths, delete_columns, delete_rows, delete_table, distribute_columns, distribute_rows,
+    fit_table, follow_table_styles, insert_columns, insert_rows, insert_table, merge_cells,
+    move_column_border, row_heights, row_start, set_cell_align, set_cell_borders, set_cell_shading,
+    set_column_width, set_columns_width, set_row_height, set_shading, set_table_align,
+    set_table_look, set_table_style, space_for_block, split_cell, split_extent, table_align,
+    table_style_of, table_styles, unmerge_cell,
 };
 pub use tabs::{
     MAX_TAB_POSITION, MAX_TAB_STOPS, MIN_TAB_GAP, TabError, default_tab, set_default_tab,
@@ -1284,6 +1285,8 @@ fn level_for(kind: ListKind, level: usize) -> ListLevel {
         indent_left: 720 + 360 * level as Twips,
         first_line: -360,
         legal: false,
+        restart_after: None,
+        style: None,
     }
 }
 
@@ -2004,10 +2007,12 @@ impl History {
 }
 
 pub mod bookmark;
+pub mod char_style;
 mod clear;
 mod comment;
 mod link;
 pub mod list;
+pub mod list_levels;
 mod marginal;
 mod page;
 mod page_number;
@@ -2040,9 +2045,13 @@ mod bookmark_lead_tests;
 #[cfg(test)]
 mod bookmark_tests;
 #[cfg(test)]
+mod char_style_tests;
+#[cfg(test)]
 mod comment_thread_tests;
 #[cfg(test)]
 mod dialog_tests;
+#[cfg(test)]
+mod list_levels_tests;
 #[cfg(test)]
 mod marginal_tests;
 #[cfg(test)]

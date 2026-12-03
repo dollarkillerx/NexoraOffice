@@ -35,6 +35,19 @@
 //! a paragraph (bookmarks, comment ranges, field codes, deleted text of
 //! tracked changes) are zero-width [`Inline::Marker`] runs.
 //!
+//! Simplifications in styles and lists: a style's parent can be any style of
+//! its own kind (no cycles); a style with a list of its own keeps the
+//! indents it had when the parent changes, and a list level without an
+//! `ilvl` in the style is read by Word from the parent, which the model does
+//! not follow. Linked styles are only those that name each other. A level
+//! edit changes the whole definition, so every list made from it follows;
+//! `w:lvlOverride` levels are not edited. Indents a style gives in characters
+//! are final twips in the model (the size at read time), so a size change
+//! does not move them. Table styles are definitions the reader keeps behind
+//! [`TableStyles`]: a table can be given one and its six look switches can be
+//! set (cells follow, except the sides a cell sets itself, see [`CellOwn`]),
+//! but the definitions cannot be edited or made.
+//!
 //! Nothing here reads files; `aster-ooxml` turns DOCX packages into this
 //! model. Nothing here knows about layout or the GUI toolkit either.
 
@@ -43,6 +56,7 @@ pub mod edit;
 pub mod fields;
 pub mod graphic;
 pub mod numbering;
+pub mod table_style;
 pub mod textbox;
 pub mod track;
 pub mod track_table;
@@ -50,6 +64,7 @@ pub mod track_table;
 pub use direction::TextDir;
 pub use fields::{ParaFields, RunFields, StyleEdit};
 pub use graphic::Graphic;
+pub use table_style::{CellOwn, TableLook, TableOwn, TableStyleSet, TableStyles};
 pub use textbox::{ID_DEPTH, TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
 pub use track_table::{
@@ -93,6 +108,9 @@ pub struct Document {
     pub footnotes: Notes,
     pub endnotes: Notes,
     pub styles: Arc<StyleSheet>,
+    /// The table styles, behind what the reader knows of them; empty for a
+    /// document made here (see [`table_style`]).
+    pub table_styles: TableStyleSet,
     pub numbering: Arc<Numbering>,
     pub settings: Settings,
     /// The comments of `word/comments.xml`; the text each is about is marked
@@ -1656,6 +1674,11 @@ pub struct TableProps {
     /// Column widths are as given; otherwise Word may widen columns to fit
     /// their content.
     pub fixed_layout: bool,
+    /// Which parts of the table style the table asks for.
+    pub look: TableLook,
+    /// What the table sets itself over its style: its lines and the margins
+    /// of its cells.
+    pub own: TableOwn,
 }
 
 impl Default for TableProps {
@@ -1667,6 +1690,8 @@ impl Default for TableProps {
             // Word's defaults: 0.08 inch left and right.
             cell_margins: [115, 0, 115, 0],
             fixed_layout: false,
+            look: TableLook::default(),
+            own: TableOwn::default(),
         }
     }
 }
@@ -1722,6 +1747,8 @@ pub struct Cell {
     /// Style changes in the cell need it to give the same result the reader
     /// would.
     pub layer: Option<Arc<CellLayer>>,
+    /// Which of the values above the cell sets itself (see [`CellOwn`]).
+    pub own: CellOwn,
     /// Tracked changes of the cell.
     pub track: CellTrack,
     /// The `<w:tc>` element.
@@ -1752,6 +1779,7 @@ impl Default for Cell {
             margins: [115, 0, 115, 0],
             align: CellAlign::Top,
             layer: None,
+            own: CellOwn::default(),
             track: CellTrack::default(),
             source: None,
             direction: TextDir::Horizontal,
@@ -2017,6 +2045,10 @@ pub struct StyleSheet {
     /// (`styles.xml` is rewritten only inside these styles). See
     /// [`edit::modify_style`].
     pub edits: Vec<StyleEdit>,
+    /// Paragraph styles and the character styles they are linked to
+    /// (`w:link`), as (paragraph style id, character style id). The two
+    /// carry the same run properties: editing one edits the other.
+    pub links: Vec<(Arc<str>, Arc<str>)>,
 }
 
 impl StyleSheet {
@@ -2039,10 +2071,41 @@ impl StyleSheet {
     /// The paragraph styles to offer in a style list: not hidden, best
     /// first.
     pub fn paragraph_styles(&self) -> Vec<&Style> {
+        self.styles_of(StyleKind::Paragraph)
+    }
+
+    /// The table styles to offer: not hidden, best first.
+    pub fn table_styles(&self) -> Vec<&Style> {
+        self.styles_of(StyleKind::Table)
+    }
+
+    /// The character styles to offer: not hidden, best first.
+    pub fn character_styles(&self) -> Vec<&Style> {
+        self.styles_of(StyleKind::Character)
+    }
+
+    /// The style `id` is linked to (`w:link`), a paragraph style for a
+    /// character style and the other way round.
+    pub fn linked(&self, id: &str) -> Option<&Style> {
+        self.links
+            .iter()
+            .find_map(|(p, c)| {
+                if &**p == id {
+                    Some(c)
+                } else if &**c == id {
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+            .and_then(|other| self.get(other))
+    }
+
+    fn styles_of(&self, kind: StyleKind) -> Vec<&Style> {
         let mut styles: Vec<&Style> = self
             .styles
             .iter()
-            .filter(|style| style.kind == StyleKind::Paragraph && !style.hidden)
+            .filter(|style| style.kind == kind && !style.hidden)
             .collect();
         styles.sort_by_key(|style| (!style.quick, style.priority));
         styles
@@ -2130,6 +2193,13 @@ pub struct ListLevel {
     /// Numbers in the label show as plain decimal whatever their own
     /// format (`isLgl`).
     pub legal: bool,
+    /// When the level starts again (`w:lvlRestart`): `None` after any
+    /// higher level is counted (the default); `Some(0)` never; `Some(n)`
+    /// only after level `n` (1 for the top level) is counted.
+    pub restart_after: Option<u8>,
+    /// The paragraph style linked to the level (`w:pStyle`): the style's
+    /// paragraphs are items at this level, which numbers headings.
+    pub style: Option<Arc<str>>,
 }
 
 impl Default for ListLevel {
@@ -2145,6 +2215,8 @@ impl Default for ListLevel {
             indent_left: 720,
             first_line: -360,
             legal: false,
+            restart_after: None,
+            style: None,
         }
     }
 }

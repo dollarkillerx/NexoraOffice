@@ -39,6 +39,9 @@ mod box_objects;
 #[cfg(test)]
 mod box_tests;
 mod change_at;
+mod char_style;
+#[cfg(test)]
+mod char_style_tests;
 #[cfg(test)]
 mod column_group_tests;
 mod compose;
@@ -54,6 +57,9 @@ mod header_footer;
 #[cfg(test)]
 mod header_footer_tests;
 mod link_hint;
+mod list_levels;
+#[cfg(test)]
+mod list_levels_tests;
 mod marks;
 mod modify;
 mod objects;
@@ -80,6 +86,9 @@ mod style_list;
 #[cfg(test)]
 mod style_list_tests;
 mod table_look;
+mod table_style;
+#[cfg(test)]
+mod table_style_tests;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -126,6 +135,7 @@ pub use aster_writer::edit::{
 pub use aster_writer::edit::{MAX_TAB_POSITION, MAX_TAB_STOPS, TabError};
 pub use aster_writer::{Align, Break, LineSpacing};
 pub use bookmarks::BookmarkInfo;
+pub use char_style::{CharStyleChange, CharStyleDialog};
 pub use dialog_format::{
     CharacterDialog, CharacterField, CharacterFormatError, CharacterPatch, LineRule,
     MAX_CHAR_SPACING, MAX_RAISE, ParagraphDialog,
@@ -134,6 +144,10 @@ pub use editing::Move;
 pub use format::{DocCommand, FormatState, Tri};
 pub use header_footer::{HeaderFooterOptions, MarginalPlace};
 pub use link_hint::{LinkHint, MAX_HINT_TEXT};
+pub use list_levels::{
+    LEVELS, LevelChange, LevelDialog, ListLevelError, MAX_LEVEL_START, MAX_LEVEL_TEXT,
+    MultilevelPreset,
+};
 pub use modify::Unit;
 pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
 pub use review::CommentInfo;
@@ -141,6 +155,7 @@ pub use search::{DocQuery, MAX_MATCHES, Match};
 pub use stories::CountScope;
 pub use style_list::{StyleChange, StyleDialog, TabStopDialog};
 pub use table_look::{CellSizes, ParagraphSpacing, RowRule};
+pub use table_style::{TableLook, TableLookChange, TableStyleDialog, TableStyleError};
 pub use text::text_between;
 
 /// Around and between pages, logical pixels.

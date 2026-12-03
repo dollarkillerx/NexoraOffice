@@ -582,7 +582,7 @@ impl Reader<'_> {
         }
         let bytes = self.package.read(&target).ok()?;
         let chart = crate::chart::read_chart(&bytes, &target, &self.env.theme);
-        let drawable = chart.plots.iter().any(|plot| !plot.series.is_empty());
+        let drawable = chart.ex.is_some() || chart.plots.iter().any(|plot| !plot.series.is_empty());
         drawable.then(|| Graphic::Chart(Arc::new(chart)))
     }
 

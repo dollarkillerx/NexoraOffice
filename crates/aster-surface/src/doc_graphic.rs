@@ -115,6 +115,9 @@ impl ChartCache {
                 series: &self.words.series,
                 title: &self.words.title,
                 not_shown: &self.words.not_shown,
+                increase: &self.words.increase,
+                decrease: &self.words.decrease,
+                total: &self.words.total,
             },
         ));
         let bytes = usize::from(w) * usize::from(h) * 4;

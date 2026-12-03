@@ -19,6 +19,7 @@ pub mod address;
 pub mod axis;
 pub mod calc;
 pub mod chart;
+pub mod chartex;
 pub mod clipboard;
 pub mod comment;
 pub mod cond;

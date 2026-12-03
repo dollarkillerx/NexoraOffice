@@ -163,10 +163,30 @@ fn chosen<'n, 'a>(content: &'n Node<'a>) -> Option<&'n Node<'a>> {
     const UNDERSTOOD: [&str; 10] = [
         "wps", "wpg", "wp14", "w14", "w15", "w16se", "w16cid", "w16", "wpc", "a14",
     ];
+    // `cx`, `cx1`, `cx2` ...: the prefixes of the namespaces of charts of
+    // the newer kind, which the chart reader draws (the fallback is a note
+    // that the chart is not there).
+    let known = |prefix: &str| {
+        UNDERSTOOD.contains(&prefix)
+            || prefix
+                .strip_prefix("cx")
+                .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+    };
+    // A choice that needs the chart namespace is taken when it names a
+    // chart part; one that does not has nothing to draw, and its fallback
+    // is the better picture.
+    fn names_chart(node: &Node<'_>, depth: usize) -> bool {
+        depth < 12
+            && node
+                .children
+                .iter()
+                .any(|c| (c.is("chart") && c.attr("id").is_some()) || names_chart(c, depth + 1))
+    }
     let understood = |choice: &Node<'_>| {
-        choice
-            .attr("Requires")
-            .is_some_and(|req| req.split_whitespace().all(|p| UNDERSTOOD.contains(&p)))
+        choice.attr("Requires").is_some_and(|req| {
+            req.split_whitespace().all(known)
+                && (!req.split_whitespace().any(|p| p.starts_with("cx")) || names_chart(choice, 0))
+        })
     };
     content
         .each("Choice")
@@ -256,5 +276,15 @@ mod tests {
         let names: Vec<_> = out.iter().map(|i| i.node.local().to_vec()).collect();
         assert_eq!(names, vec![b"x".to_vec(), b"y".to_vec()]);
         assert_eq!(&xml[out[0].range.clone()][..24], "<mc:AlternateContent><mc");
+    }
+
+    #[test]
+    fn charts_of_the_newer_kind_are_chosen_over_their_fallback() {
+        let xml = r#"<p xmlns:mc="m" xmlns:r="r" xmlns:c="c"><mc:AlternateContent><mc:Choice Requires="cx"><x><c:chart r:id="a"/></x></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent><mc:AlternateContent><mc:Choice Requires="cx1 cx2"><x><c:chart r:id="b"/></x></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent><mc:AlternateContent><mc:Choice Requires="cx"><x/></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent></p>"#;
+        let root = parse(xml.as_bytes(), "t.xml").unwrap();
+        let mut out = Vec::new();
+        flatten(&root.children, &|_| false, &mut out);
+        let names: Vec<_> = out.iter().map(|i| i.node.local().to_vec()).collect();
+        assert_eq!(names, vec![b"x".to_vec(), b"x".to_vec(), b"y".to_vec()]);
     }
 }

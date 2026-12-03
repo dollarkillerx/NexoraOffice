@@ -489,6 +489,9 @@ dependencies = [
 [[package]]
 name = "aster-slides"
 version = "0.0.1"
+dependencies = [
+ "aster-sheets",
+]
 
 [[package]]
 name = "aster-storage"

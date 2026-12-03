@@ -430,6 +430,9 @@ pub struct Shape {
     pub picture: Option<Picture>,
     /// For tables.
     pub table: Option<Table>,
+    /// For charts the file has a model of (drawn from the values saved in
+    /// the chart part).
+    pub chart: Option<Arc<aster_sheets::chart::Chart>>,
     /// Comes from the layout or the master, not from the slide itself.
     pub inherited: bool,
     /// For a placeholder: which one.
@@ -452,6 +455,7 @@ impl Shape {
             text: None,
             picture: None,
             table: None,
+            chart: None,
             inherited: false,
             placeholder: None,
             source: None,

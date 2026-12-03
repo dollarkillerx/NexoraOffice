@@ -14,6 +14,7 @@
 //! ([`docx_save`], [`pptx_save`], [`xlsx_save`]).
 
 pub mod chart;
+pub mod chartex;
 pub mod docx;
 pub mod docx_save;
 pub mod drawingml;

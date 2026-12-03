@@ -374,6 +374,8 @@ dependencies = [
 name = "aster-layout"
 version = "0.0.1"
 dependencies = [
+ "aster-shapes",
+ "aster-sheets",
  "aster-text",
  "aster-writer",
 ]
@@ -414,6 +416,7 @@ dependencies = [
 name = "aster-ooxml"
 version = "0.0.1"
 dependencies = [
+ "aster-shapes",
  "aster-sheets",
  "aster-slides",
  "aster-writer",
@@ -444,6 +447,10 @@ dependencies = [
  "trash",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "aster-shapes"
+version = "0.0.1"
 
 [[package]]
 name = "aster-sheets"
@@ -502,6 +509,7 @@ dependencies = [
  "aster-ooxml",
  "aster-pdf",
  "aster-platform",
+ "aster-shapes",
  "aster-sheets",
  "aster-slides",
  "aster-text",
@@ -549,6 +557,10 @@ dependencies = [
 [[package]]
 name = "aster-writer"
 version = "0.0.1"
+dependencies = [
+ "aster-shapes",
+ "aster-sheets",
+]
 
 [[package]]
 name = "async-broadcast"

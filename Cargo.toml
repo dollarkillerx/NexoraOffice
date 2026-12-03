@@ -12,6 +12,7 @@ members = [
     "crates/aster-ooxml",
     "crates/aster-pdf",
     "crates/aster-sheets",
+    "crates/aster-shapes",
     "crates/aster-shell",
     "crates/aster-slides",
     "crates/aster-storage",
@@ -51,6 +52,7 @@ aster-mcp = { path = "crates/aster-mcp" }
 aster-ooxml = { path = "crates/aster-ooxml" }
 aster-pdf = { path = "crates/aster-pdf" }
 aster-platform = { path = "crates/aster-platform" }
+aster-shapes = { path = "crates/aster-shapes" }
 aster-sheets = { path = "crates/aster-sheets" }
 aster-slides = { path = "crates/aster-slides" }
 aster-storage = { path = "crates/aster-storage" }

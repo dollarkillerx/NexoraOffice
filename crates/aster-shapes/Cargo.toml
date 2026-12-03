@@ -1,0 +1,10 @@
+[package]
+name = "aster-shapes"
+version.workspace = true
+license.workspace = true
+description = "The outlines of preset and custom shapes, dashes and arrowheads, with no document types in the interface"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]

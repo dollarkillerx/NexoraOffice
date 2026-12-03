@@ -92,6 +92,7 @@ pub fn insert_text_box(doc: &mut Document, at: &Pos) -> Option<StoryId> {
             }),
             insets: INSETS,
             autofit: true,
+            shape: None,
         }),
         float: Some(Float {
             x: FloatAxis {

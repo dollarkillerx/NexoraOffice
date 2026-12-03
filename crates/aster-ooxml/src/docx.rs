@@ -29,6 +29,7 @@ mod drawing;
 mod numbering;
 mod props;
 mod section;
+mod shapes;
 mod styles;
 mod symbol;
 mod table;

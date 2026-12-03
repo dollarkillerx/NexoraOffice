@@ -88,6 +88,7 @@ fn boxed(
                 line: None,
                 insets,
                 autofit,
+                shape: None,
             }),
             float,
             alt: None,

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 aster-sheets = { workspace = true }
+aster-shapes = { workspace = true }
 aster-slides = { workspace = true }
 aster-writer = { workspace = true }
 quick-xml = { workspace = true }

@@ -273,6 +273,13 @@ fn run_line(run: &Run, base: &RunLook, depth: usize) {
                     border(&t.line),
                     t.insets
                 ),
+                aster_writer::DrawingContent::Graphic(g) => match g {
+                    aster_writer::Graphic::Shape(s) => format!("shape {:?}", s.look.geometry),
+                    aster_writer::Graphic::Group { group, .. } => {
+                        format!("group of {}", group.count())
+                    }
+                    aster_writer::Graphic::Chart(c) => format!("chart of {} plots", c.plots.len()),
+                },
                 aster_writer::DrawingContent::Other(what) => format!("other {what}"),
             };
             let float = d.float.map_or("inline".to_owned(), |f| {

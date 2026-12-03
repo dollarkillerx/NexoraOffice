@@ -14,6 +14,7 @@ aster-layout = { workspace = true }
 aster-markdown = { workspace = true }
 aster-platform = { workspace = true }
 aster-sheets = { workspace = true }
+aster-shapes = { workspace = true }
 aster-slides = { workspace = true }
 aster-text = { workspace = true }
 aster-writer = { workspace = true }

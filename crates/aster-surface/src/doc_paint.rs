@@ -14,6 +14,7 @@ use vello_cpu::kurbo::{Affine, Line, Rect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill};
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
 
+use crate::doc_graphic::{ChartCache, bez_path};
 use crate::glyphs::{self, Face};
 use crate::picture::{ImageCache, draw_image};
 
@@ -31,11 +32,18 @@ pub struct DocPainter {
     resources: Resources,
     images: ImageCache,
     buffer: Vec<Glyph>,
+    charts: ChartCache,
 }
 
 impl DocPainter {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The words charts write themselves (a series without a name, the note
+    /// for parts that are not drawn).
+    pub fn set_chart_words(&mut self, words: crate::sheet_view::ChartWords) {
+        self.charts.set_words(words);
     }
 
     /// Paint `page` with its top-left corner at `(x, y)` device pixels, one
@@ -56,6 +64,7 @@ impl DocPainter {
             resources: &mut self.resources,
             images: &mut self.images,
             buffer: &mut self.buffer,
+            charts: &mut self.charts,
             x,
             y,
             s,
@@ -96,6 +105,7 @@ struct Pen<'a> {
     resources: &'a mut Resources,
     images: &'a mut ImageCache,
     buffer: &'a mut Vec<Glyph>,
+    charts: &'a mut ChartCache,
     x: f64,
     y: f64,
     s: f64,
@@ -173,6 +183,14 @@ impl Pen<'_> {
                     self.ctx.stroke_rect(&rect);
                 }
             }
+            Item::Shape(shape) => self.shape(shape),
+            Item::Chart(chart) => {
+                let rect = self.rect(&chart.rect);
+                let pixels = self
+                    .charts
+                    .pixmap(&chart.chart, rect.width(), rect.height(), self.s);
+                draw_image(self.ctx, &pixels, rect, None, Affine::IDENTITY);
+            }
             Item::Placeholder { rect, .. } => {
                 let rect = self.rect(rect);
                 self.placeholder(rect);
@@ -188,6 +206,26 @@ impl Pen<'_> {
                     self.clips -= 1;
                 }
             }
+        }
+    }
+
+    /// One path of a shape: filled, then stroked.
+    fn shape(&mut self, shape: &aster_layout::ShapeItem) {
+        let path = bez_path(shape, self.x, self.y, self.s);
+        if let Some(fill) = shape.fill {
+            self.ctx.set_paint(color(fill));
+            self.ctx.fill_path(&path);
+        }
+        if let Some(line) = shape.stroke {
+            let width = (f64::from(line.width) * self.s).max(0.5);
+            let mut stroke = Stroke::new(width);
+            let pattern = line.dash.pattern();
+            if !pattern.is_empty() {
+                stroke = stroke.with_dashes(0.0, pattern.iter().map(|p| p * width));
+            }
+            self.ctx.set_paint(color(line.color));
+            self.ctx.set_stroke(stroke);
+            self.ctx.stroke_path(&path);
         }
     }
 
@@ -564,5 +602,127 @@ mod tests {
         let (middle, left) = picture_colours([0.0, 0.0, 0.5, 0.0]);
         assert!(middle[0] > 200 && middle[2] < 60, "{middle:?}");
         assert!(left[0] > 200 && left[2] < 60, "{left:?}");
+    }
+
+    fn page_of(graphic: aster_writer::Graphic, size: (i64, i64)) -> aster_layout::Page {
+        let look = RunLook {
+            size: 12.0,
+            ..RunLook::default()
+        };
+        let object = Run::object(
+            Inline::Drawing(Arc::new(Drawing {
+                size,
+                content: DrawingContent::Graphic(graphic),
+                float: None,
+                alt: None,
+                vml: false,
+            })),
+            look.clone(),
+        );
+        let paragraph = Paragraph {
+            runs: vec![object],
+            base: look.clone(),
+            mark: look,
+            ..Paragraph::default()
+        };
+        let document = Document {
+            body: Story {
+                blocks: vec![Block::paragraph(paragraph)],
+                part: None,
+            },
+            last_section: Arc::new(Section::default()),
+            ..Document::default()
+        };
+        Layouter::new().layout(&document).pages[0].clone()
+    }
+
+    #[test]
+    fn a_shape_is_painted_in_its_colour_and_a_dashed_line_has_gaps() {
+        use aster_shapes::Dash;
+        use aster_writer::graphic::{BoxShape, Geometry, Outline, ShapeLook, Xform};
+        let shape = |dash| {
+            aster_writer::Graphic::Shape(Arc::new(BoxShape {
+                look: ShapeLook {
+                    geometry: Geometry::Preset {
+                        name: "ellipse".into(),
+                        adjust: vec![],
+                    },
+                    fill: Some([200, 20, 20, 255]),
+                    line: Some(Outline {
+                        width: 4.0,
+                        color: [0, 0, 200, 255],
+                        dash,
+                        head: None,
+                        tail: None,
+                    }),
+                },
+                xform: Xform::default(),
+            }))
+        };
+        let page = page_of(shape(Dash::Solid), (100 * 12_700, 60 * 12_700));
+        let bounds = page
+            .items
+            .iter()
+            .find_map(|i| match i {
+                aster_layout::Item::Shape(s) => Some(s.bounds),
+                _ => None,
+            })
+            .expect("a shape");
+        let pixmap = DocPainter::new().render(&page, 1.0);
+        let w = usize::from(pixmap.width());
+        let at = |x: f32, y: f32| {
+            let p = pixmap.data()[y as usize * w + x as usize];
+            [p.r, p.g, p.b]
+        };
+        let (cx, cy) = ((bounds.x0 + bounds.x1) / 2.0, (bounds.y0 + bounds.y1) / 2.0);
+        assert_eq!(at(cx, cy), [200, 20, 20]);
+        // The corner of the frame is outside an ellipse: paper.
+        assert_eq!(at(bounds.x0 + 3.0, bounds.y0 + 3.0), [255, 255, 255]);
+        // The outline at the top of the ellipse is blue where it is
+        // solid; a dashed one has paper in it somewhere.
+        let blue = |page: &aster_layout::Page| {
+            let pixmap = DocPainter::new().render(page, 1.0);
+            let y = (bounds.y0 + 2.0) as usize;
+            (0..usize::from(pixmap.width()))
+                .filter(|x| {
+                    let p = pixmap.data()[y * usize::from(pixmap.width()) + x];
+                    p.b > 150 && p.r < 80
+                })
+                .count()
+        };
+        let solid = blue(&page);
+        let dashed = blue(&page_of(shape(Dash::Dash), (100 * 12_700, 60 * 12_700)));
+        assert!(solid > 20, "{solid}");
+        assert!(dashed < solid, "{dashed} {solid}");
+    }
+
+    #[test]
+    fn a_chart_is_painted_from_its_saved_values() {
+        let chart = aster_ooxml::chart::read_chart(
+            br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numRef><c:f>Sheet1!$B$2:$B$3</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#,
+            "chart1.xml",
+            &aster_ooxml::drawingml::Theme::default(),
+        );
+        let page = page_of(
+            aster_writer::Graphic::Chart(Arc::new(chart)),
+            (200 * 12_700, 120 * 12_700),
+        );
+        assert!(
+            page.items
+                .iter()
+                .any(|i| matches!(i, aster_layout::Item::Chart(_)))
+        );
+        let mut painter = DocPainter::new();
+        let pixmap = painter.render(&page, 1.0);
+        // The first series is the theme's first accent colour.
+        let blue = pixmap
+            .data()
+            .iter()
+            .filter(|p| p.b > 150 && p.r < 120 && p.g > 80 && p.g < 160)
+            .count();
+        assert!(blue > 500, "{blue}");
+        // Again from the cache gives the same pixels.
+        let again = painter.render(&page, 1.0);
+        assert!(pixmap.data() == again.data());
     }
 }

@@ -619,6 +619,9 @@ impl Cx<'_> {
             DrawingContent::TextBox(text_box) => {
                 self.emit_text_box(text_box, source, rect, layer, ec, out);
             }
+            DrawingContent::Graphic(graphic) => {
+                self.emit_graphic(graphic, rect, layer, ec, out);
+            }
             DrawingContent::Other(label) => {
                 layer.of(out.layers).push(Item::Placeholder {
                     rect,

@@ -133,15 +133,24 @@ impl Cx<'_> {
                 .as_ref()
                 .map(|border| (border.width.max(0.25), border_color(border))),
         };
-        layer.of(out.layers).push(Item::Frame(frame));
+        match &text_box.shape {
+            Some(shape) => self.emit_box_shape(shape, rect, layer, out),
+            None => layer.of(out.layers).push(Item::Frame(frame)),
+        }
         if ec.depth >= 3 {
             return;
         }
+        // A box that is drawn as another shape keeps its text in that
+        // shape's text rectangle.
+        let base = text_box
+            .shape
+            .as_ref()
+            .map_or(rect, |shape| self.box_text_rect(shape, rect));
         let inner = Rect::new(
-            rect.x0 + l,
-            rect.y0 + t,
-            (rect.x1 - r).max(rect.x0 + l),
-            (rect.y1 - b).max(rect.y0 + t),
+            base.x0 + l,
+            base.y0 + t,
+            (base.x1 - r).max(base.x0 + l),
+            (base.y1 - b).max(base.y0 + t),
         );
         let story = source
             .and_then(|(path, offset)| self.text_box_story(path, offset))

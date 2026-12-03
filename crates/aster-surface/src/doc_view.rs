@@ -1153,6 +1153,21 @@ fn crop_page(page: &Page, area: [f64; 4]) -> Page {
                     items.push(Item::Frame(frame));
                 }
             }
+            Item::Shape(shape) => {
+                if !outside_rect(&shape.bounds) {
+                    let mut shape = shape.clone();
+                    shape.at = (shape.at.0 - dx, shape.at.1 - dy);
+                    shape.bounds = moved(&shape.bounds);
+                    items.push(Item::Shape(shape));
+                }
+            }
+            Item::Chart(chart) => {
+                if !outside_rect(&chart.rect) {
+                    let mut chart = chart.clone();
+                    chart.rect = moved(&chart.rect);
+                    items.push(Item::Chart(chart));
+                }
+            }
             Item::Placeholder { rect, label } => {
                 if !outside_rect(rect) {
                     items.push(Item::Placeholder {
@@ -1257,6 +1272,22 @@ fn page_print(page: &Page) -> (u64, Vec<Arc<aster_text::Paragraph>>) {
                 6u8.hash(&mut hasher);
                 rect(&mut hasher, &frame.rect);
                 format!("{:?}{:?}", frame.fill, frame.line).hash(&mut hasher);
+            }
+            Item::Shape(shape) => {
+                11u8.hash(&mut hasher);
+                shape.cmds.len().hash(&mut hasher);
+                for cmd in shape.cmds.iter() {
+                    format!("{cmd:?}").hash(&mut hasher);
+                }
+                shape.at.0.to_bits().hash(&mut hasher);
+                shape.at.1.to_bits().hash(&mut hasher);
+                rect(&mut hasher, &shape.bounds);
+                format!("{:?}{:?}", shape.fill, shape.stroke).hash(&mut hasher);
+            }
+            Item::Chart(chart) => {
+                12u8.hash(&mut hasher);
+                (Arc::as_ptr(&chart.chart) as usize).hash(&mut hasher);
+                rect(&mut hasher, &chart.rect);
             }
             Item::Placeholder { rect: r, label } => {
                 7u8.hash(&mut hasher);

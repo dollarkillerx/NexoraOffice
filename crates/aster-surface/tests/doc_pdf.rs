@@ -4,9 +4,11 @@
 use std::sync::Arc;
 
 use aster_layout::{
-    FrameItem, Item, Layout, Layouter, LeaderItem, Page, PictureItem, Rect, RuleStyle,
+    ChartItem, FrameItem, Item, Layout, Layouter, LeaderItem, Page, PictureItem, Rect, RuleStyle,
+    ShapeItem, StrokeItem,
 };
 use aster_pdf::{Document as PdfDocument, Limits};
+use aster_shapes::{Cmd, Dash};
 use aster_surface::doc_paint::DocPainter;
 use aster_surface::doc_pdf::{DocPdfInfo, export_doc_pdf};
 use aster_text::Leader;
@@ -194,6 +196,8 @@ fn links_become_annotations() {
 
 /// Items of every kind on an empty page; no text, as glyphs are smoothed
 /// differently by the two drawing routes.
+const BAR_CHART: &str = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:strRef><c:f>Sheet1!$A$2:$A$4</c:f><c:strCache><c:ptCount val="3"/><c:pt idx="0"><c:v>a</c:v></c:pt><c:pt idx="1"><c:v>b</c:v></c:pt><c:pt idx="2"><c:v>c</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:f>Sheet1!$B$2:$B$4</c:f><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>5</c:v></c:pt><c:pt idx="2"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
+
 fn items_page() -> (Document, Layout) {
     let document = Document::default();
     let mut layout = Layouter::new().layout(&document);
@@ -312,6 +316,31 @@ fn items_page() -> (Document, Layout) {
             rect: Rect::new(210.0, 320.0, 330.0, 380.0),
             fill: Some([0xdd, 0xee, 0xff, 0xff]),
             line: Some((2.0, [0x20, 0x20, 0x80, 0xff])),
+        }),
+        // A triangle with a dashed outline, and a chart.
+        Item::Shape(ShapeItem {
+            at: (0.0, 0.0),
+            cmds: Arc::from(vec![
+                Cmd::Move((60.0, 480.0)),
+                Cmd::Line((140.0, 480.0)),
+                Cmd::Cubic((130.0, 450.0), (100.0, 440.0), (60.0, 430.0)),
+                Cmd::Close,
+            ]),
+            fill: Some([0x20, 0x80, 0xd0, 0xff]),
+            stroke: Some(StrokeItem {
+                width: 3.0,
+                color: [0x80, 0x00, 0x00, 0xff],
+                dash: Dash::Dash,
+            }),
+            bounds: Rect::new(55.0, 425.0, 145.0, 485.0),
+        }),
+        Item::Chart(ChartItem {
+            rect: Rect::new(250.0, 400.0, 450.0, 520.0),
+            chart: Arc::new(aster_ooxml::chart::read_chart(
+                BAR_CHART.as_bytes(),
+                "chart1.xml",
+                &aster_ooxml::drawingml::Theme::default(),
+            )),
         }),
         // Content cut to a clip, and a clip left open.
         Item::PushClip(Rect::new(350.0, 320.0, 420.0, 380.0)),

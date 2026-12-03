@@ -108,6 +108,34 @@ pub struct FrameItem {
     pub line: Option<(f32, Rgba)>,
 }
 
+/// How the outline of a [`ShapeItem`] is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StrokeItem {
+    /// Points.
+    pub width: f32,
+    pub color: Rgba,
+    pub dash: aster_shapes::Dash,
+}
+
+/// A path of a shape: filled, stroked, or both. The points are those of
+/// `cmds` moved by `at` and are on the page; `bounds` is the rectangle the
+/// drawing touches, the outline's width included.
+#[derive(Clone, Debug)]
+pub struct ShapeItem {
+    pub at: (f32, f32),
+    pub cmds: Arc<[aster_shapes::Cmd]>,
+    pub fill: Option<Rgba>,
+    pub stroke: Option<StrokeItem>,
+    pub bounds: Rect,
+}
+
+/// A chart to draw in `rect`, from the values its part saved.
+#[derive(Clone, Debug)]
+pub struct ChartItem {
+    pub rect: Rect,
+    pub chart: Arc<aster_sheets::chart::Chart>,
+}
+
 /// The colour formatting marks are drawn in: a muted blue-grey.
 pub const MARK_COLOR: Rgba = [0x7c, 0x8b, 0xa3, 0xff];
 
@@ -201,6 +229,10 @@ pub enum Item {
     Leader(LeaderItem),
     Picture(PictureItem),
     Frame(FrameItem),
+    /// A shape's path (see [`aster_writer::graphic`]).
+    Shape(ShapeItem),
+    /// A chart.
+    Chart(ChartItem),
     /// A drawing this version does not draw (`chart`, `shape`, ...).
     Placeholder {
         rect: Rect,
@@ -228,6 +260,11 @@ impl Item {
             Item::Leader(leader) => leader.baseline += dy,
             Item::Picture(picture) => picture.rect = picture.rect.shifted(dy),
             Item::Frame(frame) => frame.rect = frame.rect.shifted(dy),
+            Item::Shape(shape) => {
+                shape.at.1 += dy;
+                shape.bounds = shape.bounds.shifted(dy);
+            }
+            Item::Chart(chart) => chart.rect = chart.rect.shifted(dy),
             Item::Mark(mark) => {
                 mark.baseline += dy;
                 if let Some(label) = &mut mark.label {

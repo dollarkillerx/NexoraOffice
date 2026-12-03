@@ -9,4 +9,6 @@ publish.workspace = true
 
 [dependencies]
 aster-text = { workspace = true }
+aster-shapes = { workspace = true }
+aster-sheets = { workspace = true }
 aster-writer = { workspace = true }

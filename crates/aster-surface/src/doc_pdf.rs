@@ -76,6 +76,7 @@ use krilla::surface::Surface;
 use krilla::{Data, Document as PdfDocument, SerializeSettings};
 use vello_cpu::kurbo::Rect;
 
+use crate::doc_graphic::{ChartCache, PDF_PIXELS_PER_POINT, bez_path};
 use crate::pdf_common::{Fonts, bookmarks, clusters, draw_runs, fill, path, stroke};
 
 const PLACEHOLDER_FILL: [u8; 4] = [0xee, 0xee, 0xee, 0xff];
@@ -244,6 +245,9 @@ struct Writer {
     /// Pictures by the address of their bytes (the layout keeps them alive
     /// for the whole export); `None` for one that cannot be shown.
     images: HashMap<usize, Option<Image>>,
+    /// Charts, drawn once at [`PDF_PIXELS_PER_POINT`] pixels to the point.
+    charts: ChartCache,
+    chart_images: HashMap<(usize, u32, u32), Option<Image>>,
 }
 
 fn rect_of(rect: &PageRect) -> Rect {
@@ -296,6 +300,8 @@ impl Writer {
             Item::Leader(leader) => leader_marks(surface, leader),
             Item::Picture(picture) => self.picture(surface, picture),
             Item::Frame(frame) => frame_of(surface, frame),
+            Item::Shape(shape) => shape_of(surface, shape),
+            Item::Chart(chart) => self.chart(surface, chart),
             Item::Placeholder { rect, .. } => placeholder(surface, &rect_of(rect)),
             // Formatting marks are for the screen.
             Item::Mark(_) | Item::PushClip(_) | Item::PopClip => {}
@@ -328,6 +334,55 @@ impl Writer {
         }
     }
 
+    /// A chart as an image of the pixels the screen would draw it with, at
+    /// a fixed number of pixels to the point (so that the bytes depend on
+    /// the chart only).
+    fn chart(&mut self, surface: &mut Surface<'_>, item: &aster_layout::ChartItem) {
+        let rect = rect_of(&item.rect);
+        let (w, h) = (
+            rect.width() * PDF_PIXELS_PER_POINT,
+            rect.height() * PDF_PIXELS_PER_POINT,
+        );
+        let key = (
+            Arc::as_ptr(&item.chart) as usize,
+            w.round() as u32,
+            h.round() as u32,
+        );
+        let image = match self.chart_images.get(&key) {
+            Some(found) => found.clone(),
+            None => {
+                let pixmap = self.charts.pixmap(&item.chart, w, h, PDF_PIXELS_PER_POINT);
+                let (pw, ph) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
+                let mut bytes = Vec::with_capacity(pixmap.data().len() * 4);
+                for p in pixmap.data() {
+                    // The pixmap is premultiplied; the chart is opaque
+                    // paper, but a background of the file may not be.
+                    let un = |c: u8| {
+                        if p.a == 0 || p.a == 255 {
+                            c
+                        } else {
+                            (u32::from(c) * 255 / u32::from(p.a)).min(255) as u8
+                        }
+                    };
+                    bytes.extend_from_slice(&[un(p.r), un(p.g), un(p.b), p.a]);
+                }
+                let image = Some(Image::from_rgba8(bytes, pw, ph));
+                self.chart_images.insert(key, image.clone());
+                image
+            }
+        };
+        let (Some(image), Some(size)) = (
+            image,
+            Size::from_wh(rect.width() as f32, rect.height() as f32),
+        ) else {
+            placeholder(surface, &rect);
+            return;
+        };
+        surface.push_transform(&Transform::from_translate(rect.x0 as f32, rect.y0 as f32));
+        surface.draw_image(image, size);
+        surface.pop();
+    }
+
     fn picture(&mut self, surface: &mut Surface<'_>, picture: &PictureItem) {
         let rect = rect_of(&picture.rect);
         let image = self
@@ -353,6 +408,33 @@ impl Writer {
         surface.draw_image(image, size);
         surface.pop();
         surface.pop();
+    }
+}
+
+/// One path of a shape: filled, then stroked (dashed as the line says).
+fn shape_of(surface: &mut Surface<'_>, shape: &aster_layout::ShapeItem) {
+    let Some(outline) = path(&bez_path(shape, 0.0, 0.0, 1.0)) else {
+        return;
+    };
+    if let Some(color) = shape.fill {
+        surface.set_fill(Some(fill(color)));
+        surface.set_stroke(None);
+        surface.draw_path(&outline);
+    }
+    if let Some(line) = shape.stroke {
+        let width = f64::from(line.width).max(HAIRLINE);
+        let mut pen = stroke(line.color, width);
+        let pattern = line.dash.pattern();
+        if !pattern.is_empty() {
+            pen.dash = Some(StrokeDash {
+                array: pattern.iter().map(|p| (p * width) as f32).collect(),
+                offset: 0.0,
+            });
+        }
+        surface.set_fill(None);
+        surface.set_stroke(Some(pen));
+        surface.draw_path(&outline);
+        surface.set_stroke(None);
     }
 }
 

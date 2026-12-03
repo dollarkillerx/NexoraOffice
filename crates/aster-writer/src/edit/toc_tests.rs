@@ -673,3 +673,78 @@ fn two_tables_are_both_found_and_a_table_in_a_cell_too() {
     assert_eq!(tocs[2].first.steps, vec![6, 0, 0, 0]);
     assert_eq!(tocs[1].levels, 1..=1);
 }
+
+fn heading_style(id: &str, name: &str, level: u8) -> Style {
+    let mut style = toc_style(id, name, 0);
+    style.para.outline_level = Some(level - 1);
+    style.para.indent_left = 0;
+    style.para.style = Some(Arc::from(id));
+    style
+}
+
+#[test]
+fn modifying_a_toc_style_shows_on_the_entries_and_an_update_keeps_it() {
+    use super::style::{self, StylePatch};
+    let mut doc = sample();
+    with_toc_styles(&mut doc);
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    assert_eq!(
+        doc.paragraph(&Path::body(1)).unwrap().props.indent_left,
+        220
+    );
+    let patch = StylePatch {
+        left_indent: Some(600),
+        space_after: Some(40),
+        ..StylePatch::default()
+    };
+    assert_eq!(style::modify_style(&mut doc, "TOC2", &patch), Ok(true));
+    // The entry of level 2 follows its style and keeps it.
+    let entry = doc.paragraph(&Path::body(1)).unwrap();
+    assert_eq!(entry.props.style.as_deref(), Some("TOC2"));
+    assert_eq!(entry.props.indent_left, 600);
+    assert_eq!(entry.props.space_after, 40);
+    // The entries of the other levels are as they were.
+    assert_eq!(
+        doc.paragraph(&Path::body(0)).unwrap().props.space_after,
+        100
+    );
+    // An update rebuilds the entries in the style as it is now.
+    let toc = doc.tocs().remove(0);
+    let fresh = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &fresh).unwrap();
+    let entry = doc.paragraph(&Path::body(1)).unwrap();
+    assert_eq!(entry.props.style.as_deref(), Some("TOC2"));
+    assert_eq!(entry.props.indent_left, 600);
+    assert_eq!(entry.props.space_after, 40);
+    assert_eq!(doc.tocs().len(), 1);
+}
+
+#[test]
+fn a_style_made_from_a_heading_style_is_a_heading_for_the_table_of_contents() {
+    use super::style;
+    let mut doc = doc_of(vec![
+        body_para("plain"),
+        body_para("Chapter"),
+        body_para("x"),
+    ]);
+    let mut sheet = StyleSheet::default();
+    sheet.styles.push(heading_style("Heading1", "heading 1", 1));
+    doc.styles = Arc::new(sheet);
+    let id = style::add_style(&mut doc, "My heading", Some("Heading1"), None).unwrap();
+    set_style(&mut doc, &at(1, 0), &at(1, 0), &id);
+    // The outline level comes with the style, as it does in Word.
+    assert_eq!(
+        doc.paragraph(&Path::body(1)).unwrap().props.outline_level,
+        Some(0)
+    );
+    let list = entries(&doc, DEFAULT_LEVELS);
+    assert_eq!(
+        list.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+        ["Chapter"]
+    );
+    // A style that is not based on a heading is not one.
+    let plain = style::add_style(&mut doc, "Not a heading", None, None).unwrap();
+    set_style(&mut doc, &at(2, 0), &at(2, 0), &plain);
+    assert_eq!(entries(&doc, DEFAULT_LEVELS).len(), 1);
+}

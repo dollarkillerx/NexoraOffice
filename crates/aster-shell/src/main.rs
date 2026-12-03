@@ -84,6 +84,7 @@ mod slides_ui;
 mod writer_dialogs;
 mod writer_marginal;
 mod writer_nav;
+mod writer_styles;
 mod writer_ui;
 
 #[cfg(target_os = "macos")]
@@ -315,6 +316,10 @@ struct Shell {
     doc_toc: Option<writer_nav::TocState>,
     /// The Bookmarks dialog is open for this Word document.
     doc_bookmarks: Option<writer_nav::BookmarkState>,
+    /// The Styles dialog is open for this Word document.
+    doc_styles: Option<writer_styles::StylesState>,
+    /// The Tabs dialog is open for this Word document.
+    doc_tabs: Option<writer_styles::TabsState>,
     /// The paragraph, font, borders and shading, and row height and column
     /// width dialogs are open for a Word document, with what they were
     /// opened with.
@@ -407,6 +412,8 @@ impl Shell {
             doc_numbering: None,
             doc_toc: None,
             doc_bookmarks: None,
+            doc_styles: None,
+            doc_tabs: None,
             doc_para: None,
             doc_font: None,
             doc_borders: None,
@@ -1885,6 +1892,52 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_story_footer_even(strings.story_footer_even.into());
     s.set_story_in_section(strings.story_in_section.into());
     s.set_story_same_as_previous(strings.story_same_as_previous.into());
+    s.set_format_styles(strings.format_styles.into());
+    s.set_menu_bullets(strings.menu_bullets.into());
+    s.set_menu_numbering(strings.menu_numbering.into());
+    s.set_list_none(strings.list_none.into());
+    s.set_numbering_restart(strings.numbering_restart.into());
+    s.set_numbering_continue(strings.numbering_continue.into());
+    s.set_numbering_set_value(strings.numbering_set_value.into());
+    s.set_format_tabs(strings.format_tabs.into());
+    s.set_format_clear(strings.format_clear.into());
+    s.set_style_title(strings.style_title.into());
+    s.set_style_list_head(strings.style_list_head.into());
+    s.set_style_based_on(strings.style_based_on.into());
+    s.set_style_next(strings.style_next.into());
+    s.set_style_east_font(strings.style_east_font.into());
+    s.set_style_size(strings.style_size.into());
+    s.set_style_color(strings.style_color.into());
+    s.set_style_align(strings.style_align.into());
+    s.set_align_left(strings.align_left.into());
+    s.set_align_center(strings.align_center.into());
+    s.set_align_right(strings.align_right.into());
+    s.set_align_justify(strings.align_justify.into());
+    s.set_style_apply(strings.style_apply.into());
+    s.set_style_new(strings.style_new.into());
+    s.set_style_update(strings.style_update.into());
+    s.set_style_create(strings.style_create.into());
+    s.set_style_back(strings.style_back.into());
+    s.set_style_new_name(strings.style_new_name.into());
+    s.set_style_from_caret(strings.style_from_caret.into());
+    s.set_style_pick_hint(strings.style_pick_hint.into());
+    s.set_style_new_hint(strings.style_new_hint.into());
+    s.set_tabs_title(strings.tabs_title.into());
+    s.set_tabs_list_head(strings.tabs_list_head.into());
+    s.set_tabs_position(strings.tabs_position.into());
+    s.set_tabs_leader(strings.tabs_leader.into());
+    s.set_tabs_decimal(strings.tabs_decimal.into());
+    s.set_tabs_bar(strings.tabs_bar.into());
+    s.set_tabs_leader_dots(strings.tabs_leader_dots.into());
+    s.set_tabs_leader_hyphens(strings.tabs_leader_hyphens.into());
+    s.set_tabs_leader_underscore(strings.tabs_leader_underscore.into());
+    s.set_tabs_leader_middle(strings.tabs_leader_middle.into());
+    s.set_tabs_add(strings.tabs_add.into());
+    s.set_tabs_remove(strings.tabs_remove.into());
+    s.set_tabs_clear(strings.tabs_clear.into());
+    s.set_tabs_default(strings.tabs_default.into());
+    s.set_tabs_none(strings.tabs_none.into());
+    s.set_tabs_mixed(strings.tabs_mixed.into());
     ui.set_heading_names(model(
         toolbar::heading_names(strings)
             .into_iter()
@@ -4416,6 +4469,8 @@ enum Prompt {
     DocComment(TabId, Option<i64>),
     /// What an answer to this comment of this Word document says.
     DocReply(TabId, i64),
+    /// The number the list item at the caret of this Word document gets.
+    DocNumber(TabId),
     /// The password of this PDF file.
     PdfPassword(PathBuf),
     /// A page of this PDF to go to.
@@ -7050,6 +7105,51 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_bm_close(handler!(|ui, shell| {
         writer_nav::close_bookmarks(&ui, shell);
     }));
+    ui.on_sty_row_chosen(handler!(|ui, shell, index| {
+        writer_styles::style_row_chosen(&ui, shell, index);
+    }));
+    ui.on_sty_line_picked(handler!(|ui, shell, old, new| {
+        writer_styles::style_line_picked(&ui, shell, old, new);
+    }));
+    ui.on_sty_pick_next(handler!(|ui, shell| {
+        writer_styles::style_pick_next(&ui, shell);
+    }));
+    ui.on_sty_apply(handler!(|ui, shell| {
+        writer_styles::style_apply(&ui, shell);
+    }));
+    ui.on_sty_new(handler!(|ui, shell| {
+        writer_styles::style_new(&ui, shell);
+    }));
+    ui.on_sty_update(handler!(|ui, shell| {
+        writer_styles::style_update(&ui, shell);
+    }));
+    ui.on_sty_create(handler!(|ui, shell| {
+        writer_styles::style_create(&ui, shell);
+    }));
+    ui.on_sty_back(handler!(|ui, shell| {
+        writer_styles::style_back(&ui, shell);
+    }));
+    ui.on_sty_close(handler!(|ui, shell| {
+        writer_styles::style_close(&ui, shell);
+    }));
+    ui.on_tstop_row_chosen(handler!(|ui, shell, index| {
+        writer_styles::tab_row_chosen(&ui, shell, index);
+    }));
+    ui.on_tstop_add(handler!(|ui, shell| {
+        writer_styles::tab_add(&ui, shell);
+    }));
+    ui.on_tstop_remove(handler!(|ui, shell| {
+        writer_styles::tab_remove(&ui, shell);
+    }));
+    ui.on_tstop_clear(handler!(|ui, shell| {
+        writer_styles::tab_clear(&ui, shell);
+    }));
+    ui.on_tstop_accept(handler!(|ui, shell| {
+        writer_styles::tab_accept(&ui, shell);
+    }));
+    ui.on_tstop_cancel(handler!(|ui, shell| {
+        writer_styles::tab_cancel(&ui, shell);
+    }));
     ui.on_encoding_accept(handler!(|ui, shell| {
         accept_encoding(&ui, shell);
     }));
@@ -7228,6 +7328,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                     }
                 }
             }
+            Some(Prompt::DocNumber(id)) => writer_styles::accept_number(&ui, shell, id),
             Some(Prompt::DocReply(id, comment)) => {
                 let typed = ui.get_prompt_text().to_string();
                 hide_prompt(&ui, shell);
@@ -12483,7 +12584,9 @@ mod ui_tests {
         choose_review(ui, 8, |ui| ui.set_mark_tracking(!ui.get_mark_tracking()));
         assert!(!ui.get_mark_tracking());
         assert!(!with_doc(&app, |tab| tab.view.is_tracking()));
-        assert_eq!(status_note(ui), "");
+        // The caret is at the end of the change just typed: the note names it.
+        assert!(status_note(ui).starts_with("修订：Ann Lee"));
+        assert!(!status_note(ui).contains(strings.status_tracking));
         type_text(ui, "more");
         assert_eq!(with_doc(&app, |tab| tab.view.changes().len()), recorded);
         let read = with_doc(&app, |tab| {
@@ -13508,4 +13611,5 @@ mod ui_tests {
     mod writer_dialog_tests;
     mod writer_nav_tests;
     mod writer_object_tests;
+    mod writer_style_tests;
 }

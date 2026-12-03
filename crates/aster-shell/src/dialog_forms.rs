@@ -48,6 +48,12 @@ pub enum Label {
     ShadingColor,
     Column,
     Height,
+    /// The Styles dialog's size and colour, the Tabs dialog's position and
+    /// default distance.
+    StyleSize,
+    StyleColor,
+    TabPosition,
+    TabDefault,
 }
 
 impl Label {
@@ -66,6 +72,10 @@ impl Label {
             Label::ShadingColor => strings.bs_shading_color,
             Label::Column => strings.sz_column,
             Label::Height => strings.sz_height,
+            Label::StyleSize => strings.style_size,
+            Label::StyleColor => strings.approval_word_color,
+            Label::TabPosition => strings.tabs_position,
+            Label::TabDefault => strings.tabs_default,
         }
     }
 }
@@ -116,7 +126,7 @@ pub fn parse_hex(text: &str) -> Option<[u8; 4]> {
 }
 
 /// A number of points that was typed, within `min` and `max`.
-fn points_in(label: Label, text: &str, min: f32, max: f32) -> Result<f32, Problem> {
+pub(crate) fn points_in(label: Label, text: &str, min: f32, max: f32) -> Result<f32, Problem> {
     let value = parse_points(text).ok_or(Problem::Number(label))?;
     if (min..=max).contains(&value) {
         Ok(value)
@@ -125,7 +135,7 @@ fn points_in(label: Label, text: &str, min: f32, max: f32) -> Result<f32, Proble
     }
 }
 
-fn same(now: &str, shown: &str) -> bool {
+pub(crate) fn same(now: &str, shown: &str) -> bool {
     now.trim() == shown.trim()
 }
 

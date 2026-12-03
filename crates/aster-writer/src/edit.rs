@@ -1723,11 +1723,54 @@ fn same_kind(a: &Inline, b: &Inline) -> bool {
                             && p.insets == q.insets
                             && same_blocks(&p.blocks, &q.blocks)
                     }
+                    (crate::DrawingContent::Graphic(p), crate::DrawingContent::Graphic(q)) => {
+                        same_graphic(p, q)
+                    }
                     (p, q) => p == q,
                 }
         }
         _ => a == b,
     }
+}
+
+/// The same graphic; the text in shapes by its content (the byte ranges of
+/// the runs change with the part they are read from).
+fn same_graphic(a: &crate::Graphic, b: &crate::Graphic) -> bool {
+    use crate::Graphic;
+    match (a, b) {
+        (Graphic::Group { group: p, xform: x }, Graphic::Group { group: q, xform: y }) => {
+            x == y && same_group(p, q)
+        }
+        (p, q) => p == q,
+    }
+}
+
+fn same_group(a: &crate::graphic::Group, b: &crate::graphic::Group) -> bool {
+    use crate::graphic::Node;
+    a.child_off == b.child_off
+        && a.child_ext == b.child_ext
+        && a.children.len() == b.children.len()
+        && a.children.iter().zip(&b.children).all(|(c, d)| {
+            c.frame == d.frame
+                && c.xform == d.xform
+                && match (&c.node, &d.node) {
+                    (Node::Shape { look: l, text: t }, Node::Shape { look: m, text: u }) => {
+                        l == m
+                            && match (t, u) {
+                                (Some(t), Some(u)) => {
+                                    t.insets == u.insets
+                                        && t.anchor == u.anchor
+                                        && t.frame == u.frame
+                                        && same_blocks(&t.blocks, &u.blocks)
+                                }
+                                (None, None) => true,
+                                _ => false,
+                            }
+                    }
+                    (Node::Group(p), Node::Group(q)) => same_group(p, q),
+                    (p, q) => p == q,
+                }
+        })
 }
 
 /// The same annotation; the looks of the text a deletion holds are not

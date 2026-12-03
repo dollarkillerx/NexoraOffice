@@ -133,7 +133,10 @@ impl Cx<'_> {
                 .as_ref()
                 .map(|border| (border.width.max(0.25), border_color(border))),
         };
-        layer.of(out.layers).push(Item::Frame(frame));
+        match &text_box.shape {
+            Some(shape) => self.emit_box_shape(shape, rect, layer, out),
+            None => layer.of(out.layers).push(Item::Frame(frame)),
+        }
         if ec.depth >= 3 {
             return;
         }

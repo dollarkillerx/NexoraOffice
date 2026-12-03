@@ -82,6 +82,7 @@ fn anchor(text: &str, blocks: Vec<Block>) -> Block {
             line: None,
             insets: [0; 4],
             autofit: false,
+            shape: None,
         }),
         float: Some(float()),
         alt: None,

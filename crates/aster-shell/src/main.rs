@@ -12423,6 +12423,7 @@ mod ui_tests {
                 line: None,
                 insets: [0; 4],
                 autofit: false,
+                shape: None,
             }),
             float: Some(Float {
                 wrap_text: WrapText::BothSides,

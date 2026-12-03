@@ -14,6 +14,7 @@ use vello_cpu::kurbo::{Affine, Line, Rect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill};
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
 
+use crate::doc_graphic::{ChartCache, bez_path};
 use crate::glyphs::{self, Face};
 use crate::picture::{ImageCache, draw_image};
 
@@ -31,11 +32,18 @@ pub struct DocPainter {
     resources: Resources,
     images: ImageCache,
     buffer: Vec<Glyph>,
+    charts: ChartCache,
 }
 
 impl DocPainter {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The words charts write themselves (a series without a name, the note
+    /// for parts that are not drawn).
+    pub fn set_chart_words(&mut self, words: crate::sheet_view::ChartWords) {
+        self.charts.set_words(words);
     }
 
     /// Paint `page` with its top-left corner at `(x, y)` device pixels, one
@@ -56,6 +64,7 @@ impl DocPainter {
             resources: &mut self.resources,
             images: &mut self.images,
             buffer: &mut self.buffer,
+            charts: &mut self.charts,
             x,
             y,
             s,
@@ -96,6 +105,7 @@ struct Pen<'a> {
     resources: &'a mut Resources,
     images: &'a mut ImageCache,
     buffer: &'a mut Vec<Glyph>,
+    charts: &'a mut ChartCache,
     x: f64,
     y: f64,
     s: f64,
@@ -173,6 +183,14 @@ impl Pen<'_> {
                     self.ctx.stroke_rect(&rect);
                 }
             }
+            Item::Shape(shape) => self.shape(shape),
+            Item::Chart(chart) => {
+                let rect = self.rect(&chart.rect);
+                let pixels = self
+                    .charts
+                    .pixmap(&chart.chart, rect.width(), rect.height(), self.s);
+                draw_image(self.ctx, &pixels, rect, None, Affine::IDENTITY);
+            }
             Item::Placeholder { rect, .. } => {
                 let rect = self.rect(rect);
                 self.placeholder(rect);
@@ -188,6 +206,26 @@ impl Pen<'_> {
                     self.clips -= 1;
                 }
             }
+        }
+    }
+
+    /// One path of a shape: filled, then stroked.
+    fn shape(&mut self, shape: &aster_layout::ShapeItem) {
+        let path = bez_path(shape, self.x, self.y, self.s);
+        if let Some(fill) = shape.fill {
+            self.ctx.set_paint(color(fill));
+            self.ctx.fill_path(&path);
+        }
+        if let Some(line) = shape.stroke {
+            let width = (f64::from(line.width) * self.s).max(0.5);
+            let mut stroke = Stroke::new(width);
+            let pattern = line.dash.pattern();
+            if !pattern.is_empty() {
+                stroke = stroke.with_dashes(0.0, pattern.iter().map(|p| p * width));
+            }
+            self.ctx.set_paint(color(line.color));
+            self.ctx.set_stroke(stroke);
+            self.ctx.stroke_path(&path);
         }
     }
 

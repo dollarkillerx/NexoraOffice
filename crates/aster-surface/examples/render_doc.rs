@@ -513,6 +513,7 @@ fn build() -> Document {
             line: Some(border(1.0, [0xb0, 0x80, 0x20, 255])),
             insets: [91_440, 45_720, 91_440, 45_720],
             autofit: false,
+            shape: None,
         }),
         float: Some(Float {
             x: FloatAxis {

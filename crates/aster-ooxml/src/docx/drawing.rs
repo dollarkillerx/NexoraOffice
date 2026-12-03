@@ -134,7 +134,7 @@ impl Reader<'_> {
         let float = anchor.map(float_of);
         let data = holder.child("graphic").and_then(|g| g.child("graphicData"));
         let content = match data.and_then(|d| d.children.first()) {
-            Some(content) => self.drawing_content(content, part),
+            Some(content) => self.drawing_content(content, part, size),
             None => DrawingContent::Other("shape".to_owned()),
         };
         Drawing {
@@ -146,21 +146,32 @@ impl Reader<'_> {
         }
     }
 
-    fn drawing_content(&mut self, node: &Node<'_>, part: &mut PartState) -> DrawingContent {
+    fn drawing_content(
+        &mut self,
+        node: &Node<'_>,
+        part: &mut PartState,
+        size: (i64, i64),
+    ) -> DrawingContent {
+        // What is drawn from the model, else the placeholder named for it.
+        let mut drawn = |this: &mut Self, label: &str| match this.graphic(node, part, size) {
+            Some(graphic) => DrawingContent::Graphic(graphic),
+            None => DrawingContent::Other(label.to_owned()),
+        };
         match node.local() {
             b"pic" => self.picture(node, part),
             b"wsp" => match node.child("txbx").and_then(|t| t.child("txbxContent")) {
                 Some(content) => self.text_box(content, node, part),
-                None => DrawingContent::Other("shape".to_owned()),
+                None => drawn(self, "shape"),
             },
-            b"wgp" | b"lockedCanvas" => DrawingContent::Other("group".to_owned()),
-            b"chart" | b"chartex" => DrawingContent::Other("chart".to_owned()),
-            b"relIds" => DrawingContent::Other("diagram".to_owned()),
+            b"wgp" | b"lockedCanvas" | b"wpc" => drawn(self, "group"),
+            b"chart" => drawn(self, "chart"),
+            b"chartex" => DrawingContent::Other("chart".to_owned()),
+            b"relIds" => drawn(self, "diagram"),
             _ => DrawingContent::Other("shape".to_owned()),
         }
     }
 
-    fn picture(&mut self, node: &Node<'_>, part: &mut PartState) -> DrawingContent {
+    pub(super) fn picture(&mut self, node: &Node<'_>, part: &mut PartState) -> DrawingContent {
         let Some(fill) = node.child("blipFill") else {
             return DrawingContent::Other("picture".to_owned());
         };
@@ -231,6 +242,7 @@ impl Reader<'_> {
             line,
             insets,
             autofit,
+            shape: self.box_shape(shape),
         })
     }
 
@@ -286,6 +298,7 @@ impl Reader<'_> {
                 line,
                 insets: [91_440, 45_720, 91_440, 45_720],
                 autofit: false,
+                shape: None,
             })
         } else if node.is("pict")
             && let Some(id) = descendant(node, 3, &|n| n.is("imagedata")).and_then(|d| {

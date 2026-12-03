@@ -39,10 +39,12 @@
 //! model. Nothing here knows about layout or the GUI toolkit either.
 
 pub mod edit;
+pub mod graphic;
 pub mod numbering;
 pub mod textbox;
 pub mod track;
 
+pub use graphic::Graphic;
 pub use textbox::{TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
 
@@ -1406,6 +1408,9 @@ pub struct Drawing {
 pub enum DrawingContent {
     Picture(Picture),
     TextBox(TextBox),
+    /// A shape, group, canvas, chart or diagram that is drawn from the
+    /// model (see [`graphic`]); the file's bytes are kept as they are.
+    Graphic(Graphic),
     /// Something this version does not draw, kept in the file: what it is
     /// (`chart`, `shape`, `diagram`, `object`), for a placeholder.
     Other(String),
@@ -1433,6 +1438,10 @@ pub struct TextBox {
     /// the width stays. Without it the box keeps its height and cuts off
     /// text that does not fit.
     pub autofit: bool,
+    /// How the box is drawn when the file says more than a rectangle with
+    /// a fill and a line (another outline, a dashed line); `None` is the
+    /// plain rectangle of `fill` and `line`.
+    pub shape: Option<Arc<graphic::BoxShape>>,
 }
 
 /// Where a floating drawing goes and how text gets out of its way.

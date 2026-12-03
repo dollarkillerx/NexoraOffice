@@ -622,6 +622,19 @@ impl<'a> Saver<'a> {
             column += span;
             out.push_str(&self.cell_xml(cell, width, columns_changed));
         }
+        // The cells a tracked merge or split replaced follow, marked
+        // deleted; they lie beyond the grid.
+        if let Some(shape) = row.track.shape.as_ref().filter(|s| !s.rejected) {
+            let mut column = shape.grid_before as usize;
+            for old in &shape.cells {
+                let span = old.span.max(1) as usize;
+                let width: i32 = shape.grid.iter().skip(column).take(span).sum();
+                column += span;
+                let mut old = old.clone();
+                old.track.deleted = Some(shape.change.clone());
+                out.push_str(&self.cell_xml(&old, width, columns_changed));
+            }
+        }
         out.push_str(&end);
         out
     }

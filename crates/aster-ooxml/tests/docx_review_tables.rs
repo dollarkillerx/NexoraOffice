@@ -386,3 +386,134 @@ fn recorded_columns_are_tracked_cells() {
     let (resaved, _) = round_trip(&saved, &rejected);
     assert_eq!(leftovers(&main_xml(&resaved)), Vec::<&str>::new());
 }
+
+/// The same edit untracked, tracked and written, read back, accepted and
+/// rejected: accepting is the untracked edit, rejecting the original, and
+/// no record is left in the files saved after resolving.
+fn check_shape_edit(
+    bytes: &[u8],
+    kind: ChangeKind,
+    edit: impl Fn(&mut Document, Option<&Reviewer>),
+) -> String {
+    let original = read(bytes);
+    let who = ann();
+    let mut plain = original.clone();
+    edit(&mut plain, None);
+    assert!(!same_content(&plain, &original), "the edit did nothing");
+    let mut doc = original.clone();
+    edit(&mut doc, Some(&who));
+    assert_eq!(
+        doc.changes().iter().map(|c| c.kind).collect::<Vec<_>>(),
+        [kind]
+    );
+    let (saved, back) = round_trip(bytes, &doc);
+    let xml = main_xml(&saved);
+    assert!(xml.contains("<w:cellDel "), "{xml}");
+    assert_eq!(
+        back.changes().iter().map(|c| c.kind).collect::<Vec<_>>(),
+        [kind]
+    );
+    // Saved again unchanged.
+    let again = save(saved.clone(), &back).unwrap();
+    assert_eq!(main_xml(&again), xml);
+    let mut accepted = back.clone();
+    assert_eq!(accept_all(&mut accepted), 1);
+    assert!(same_content(&accepted, &plain));
+    let (resaved, _) = round_trip(&saved, &accepted);
+    assert_eq!(leftovers(&main_xml(&resaved)), Vec::<&str>::new());
+    let mut rejected = back.clone();
+    assert_eq!(reject_all(&mut rejected), 1);
+    assert!(same_content(&rejected, &original));
+    let (resaved, _) = round_trip(&saved, &rejected);
+    assert_eq!(leftovers(&main_xml(&resaved)), Vec::<&str>::new());
+    xml
+}
+
+#[test]
+fn recorded_merges_and_splits_are_written_read_back_and_resolved() {
+    let bytes = plain_table();
+    check_shape_edit(&bytes, ChangeKind::CellsMerged, |d, who| {
+        record::merge_cells(d, who, &cell(0, 0), &cell(0, 1));
+    });
+    check_shape_edit(&bytes, ChangeKind::CellsMerged, |d, who| {
+        record::merge_cells(d, who, &cell(0, 1), &cell(1, 2));
+    });
+    check_shape_edit(&bytes, ChangeKind::CellsSplit, |d, who| {
+        record::split_cell(d, who, &cell(1, 1), 2, 1);
+    });
+    // A merge made untracked first, taken apart tracked.
+    let mut merged = read(&bytes);
+    edit::merge_cells(&mut merged, &cell(0, 0), &cell(1, 1));
+    let merged_bytes = save(bytes.clone(), &merged).unwrap();
+    check_shape_edit(&merged_bytes, ChangeKind::CellsSplit, |d, who| {
+        record::unmerge_cell(d, who, &cell(0, 0));
+    });
+}
+
+/// A tracked edit written, read back to the same model, saved again with the
+/// same bytes, accepted (the plain edit) and rejected (the original) with no
+/// record left in the files saved after resolving.
+fn check_page_edit(
+    bytes: &[u8],
+    kinds: &[ChangeKind],
+    edit: impl Fn(&mut Document, Option<&Reviewer>),
+) -> String {
+    let original = read(bytes);
+    let who = ann();
+    let mut plain = original.clone();
+    edit(&mut plain, None);
+    assert!(!same_content(&plain, &original), "the edit did nothing");
+    let mut doc = original.clone();
+    edit(&mut doc, Some(&who));
+    let kinds_of = |d: &Document| d.changes().iter().map(|c| c.kind).collect::<Vec<_>>();
+    assert_eq!(kinds_of(&doc), kinds);
+    let (saved, back) = round_trip(bytes, &doc);
+    let xml = main_xml(&saved);
+    assert_eq!(kinds_of(&back), kinds, "{xml}");
+    let again = save(saved.clone(), &back).unwrap();
+    assert_eq!(main_xml(&again), xml);
+    let mut accepted = back.clone();
+    assert_eq!(accept_all(&mut accepted), 1);
+    assert!(same_content(&accepted, &plain));
+    let (resaved, _) = round_trip(&saved, &accepted);
+    assert_eq!(leftovers(&main_xml(&resaved)), Vec::<&str>::new());
+    assert!(
+        !main_xml(&resaved).contains("<w:ins "),
+        "{}",
+        main_xml(&resaved)
+    );
+    let mut rejected = back.clone();
+    assert_eq!(reject_all(&mut rejected), 1);
+    assert!(same_content(&rejected, &original));
+    let (resaved, _) = round_trip(&saved, &rejected);
+    assert_eq!(leftovers(&main_xml(&resaved)), Vec::<&str>::new());
+    assert!(
+        !main_xml(&resaved).contains("<w:ins "),
+        "{}",
+        main_xml(&resaved)
+    );
+    xml
+}
+
+#[test]
+fn a_recorded_table_is_written_read_back_and_resolved() {
+    let bytes = plain_table();
+    check_page_edit(&bytes, &[ChangeKind::TableInserted], |d, who| {
+        record::insert_table(d, who, &Pos::new(Path::body(1), 0), 2, 2, 6000);
+    });
+    check_page_edit(&bytes, &[ChangeKind::TableInserted], |d, who| {
+        record::insert_table(d, who, &Pos::new(Path::body(1), 2), 2, 2, 6000);
+    });
+}
+
+#[test]
+fn a_recorded_section_break_is_written_read_back_and_resolved() {
+    let bytes = plain_table();
+    let at = Pos::new(Path::body(1), 2);
+    check_page_edit(&bytes, &[ChangeKind::MarkInserted], |d, who| {
+        record::insert_section_break(d, who, &at, aster_writer::SectionStart::Continuous);
+    });
+    check_page_edit(&bytes, &[ChangeKind::MarkInserted], |d, who| {
+        record::insert_section_break(d, who, &at, aster_writer::SectionStart::NextPage);
+    });
+}

@@ -18,7 +18,7 @@ fn look() -> RunLook {
     }
 }
 
-fn para(s: &str) -> Block {
+pub(super) fn para(s: &str) -> Block {
     Block::paragraph(Paragraph {
         runs: vec![Run::text(s, look())],
         base: look(),
@@ -52,7 +52,7 @@ fn cell(text: &str) -> Cell {
 
 /// A table of `rows` rows and two columns as wide as the text area, after a
 /// paragraph, with tracking on.
-fn document(rows: usize) -> Document {
+pub(super) fn document(rows: usize) -> Document {
     let mut document = Document {
         body: Story {
             blocks: vec![
@@ -78,7 +78,7 @@ fn document(rows: usize) -> Document {
     document
 }
 
-fn view_of(document: Document) -> DocView {
+pub(super) fn view_of(document: Document) -> DocView {
     let mut view = DocView::new(document);
     view.resize(600, 500, 1.0);
     view.set_zoom(Zoom::Percent(100.0));
@@ -87,28 +87,28 @@ fn view_of(document: Document) -> DocView {
     view
 }
 
-fn cell_pos(row: usize, cell: usize) -> Pos {
+pub(super) fn cell_pos(row: usize, cell: usize) -> Pos {
     Pos::new(Path::body(1).cell_block(row, cell, 0), 0)
 }
 
-fn table(view: &DocView) -> Table {
+pub(super) fn table(view: &DocView) -> Table {
     view.document().body.blocks[1].as_table().cloned().unwrap()
 }
 
-fn widths(view: &DocView) -> Vec<usize> {
+pub(super) fn widths(view: &DocView) -> Vec<usize> {
     table(view).rows.iter().map(|r| r.cells.len()).collect()
 }
 
-fn count(view: &DocView, kind: ChangeKind) -> usize {
+pub(super) fn count(view: &DocView, kind: ChangeKind) -> usize {
     view.changes().iter().filter(|c| c.kind == kind).count()
 }
 
-fn caret(view: &mut DocView, row: usize, cell: usize) {
+pub(super) fn caret(view: &mut DocView, row: usize, cell: usize) {
     let at = cell_pos(row, cell);
     view.set_selection(at.clone(), at);
 }
 
-fn focus(view: &DocView) -> Pos {
+pub(super) fn focus(view: &DocView) -> Pos {
     view.selection_value().unwrap().focus
 }
 

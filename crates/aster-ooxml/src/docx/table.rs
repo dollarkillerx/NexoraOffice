@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use aster_writer::{
     Align, Block, Border, Cell, CellAlign, CellMerge, CellTrack, CellValues, CellWas, GridWas,
-    Rgba, Row, RowExWas, RowHeight, RowWas, StyleKind, Table, TableProps, TableTrack, TableWas,
-    Twips, VMerge,
+    Rgba, Row, RowExWas, RowHeight, RowShape, RowWas, StyleKind, Table, TableProps, TableTrack,
+    TableWas, Twips, VMerge,
 };
 
 use super::body::change_of;
@@ -167,6 +167,10 @@ struct RawRow<'n, 'a> {
     before: u32,
     after: u32,
     cells: Vec<RawCell<'n, 'a>>,
+    /// The cells a tracked merge or split replaced: extra cells with
+    /// `w:cellDel` that follow the cells that fill the grid (see
+    /// `aster_writer::RowShape`).
+    shadow: Vec<RawCell<'n, 'a>>,
 }
 
 fn is_container(node: &Node<'_>) -> bool {
@@ -196,6 +200,9 @@ impl Reader<'_> {
         let mut items = Vec::new();
         flatten(&node.children, &is_container, &mut items);
         let mut rows: Vec<RawRow<'_, '_>> = Vec::new();
+        let declared = node
+            .child("tblGrid")
+            .map_or(0, |g| g.each("gridCol").take(MAX_COLUMNS).count());
         // Bookmark markers between rows, then between cells, wait for the
         // next cell.
         let mut waiting: Vec<&Node<'_>> = Vec::new();
@@ -213,6 +220,7 @@ impl Reader<'_> {
                 before: 0,
                 after: 0,
                 cells: Vec::new(),
+                shadow: Vec::new(),
             };
             if let Some(pr) = tr.child("trPr") {
                 row.before = pr
@@ -229,6 +237,8 @@ impl Reader<'_> {
             let mut cells = Vec::new();
             flatten(&tr.children, &is_container, &mut cells);
             let mut col = row.before as usize;
+            let mut shadow_col = row.before as usize;
+            let mut seen = 0usize;
             for cell in &cells {
                 if matches!(cell.node.local(), b"bookmarkStart" | b"bookmarkEnd") {
                     if waiting.len() < 1024 {
@@ -236,11 +246,24 @@ impl Reader<'_> {
                     }
                     continue;
                 }
-                if !cell.node.is("tc") || row.cells.len() >= MAX_COLUMNS {
+                if !cell.node.is("tc") {
                     continue;
+                }
+                seen += 1;
+                if seen > MAX_COLUMNS * 2 {
+                    break;
                 }
                 let tc = cell.node;
                 let pr = tc.child("tcPr");
+                // Cells after the ones that fill the grid and that are
+                // marked deleted are the cells a merge or split replaced.
+                let shadowed = declared > 0
+                    && !row.cells.is_empty()
+                    && col + row.after as usize >= declared
+                    && pr.is_some_and(|p| p.child("cellDel").is_some());
+                if row.cells.len() >= MAX_COLUMNS && !shadowed {
+                    break;
+                }
                 let span = pr
                     .and_then(|p| p.child("gridSpan"))
                     .and_then(Node::val)
@@ -259,6 +282,19 @@ impl Reader<'_> {
                     .and_then(|w| w.int("w"))
                     .filter(|w| *w > 0)
                     .map(|w| w.min(1_000_000) as Twips);
+                if shadowed {
+                    row.shadow.push(RawCell {
+                        node: tc,
+                        range: tc.range(),
+                        span,
+                        merge,
+                        width,
+                        col: shadow_col,
+                        lead: Vec::new(),
+                    });
+                    shadow_col += span as usize;
+                    continue;
+                }
                 row.cells.push(RawCell {
                     node: tc,
                     range: tc.range(),
@@ -361,24 +397,49 @@ impl Reader<'_> {
 
         // How far down each merged cell goes, for its bottom edge.
         let row_count = rows.len();
-        let mut merged_to: Vec<Vec<usize>> = rows
-            .iter()
-            .enumerate()
-            .map(|(r, row)| vec![r; row.cells.len()])
-            .collect();
-        for r in (0..row_count).rev() {
-            for c in 0..rows[r].cells.len() {
-                let (col, span) = (rows[r].cells[c].col, rows[r].cells[c].span);
-                if r + 1 < row_count
-                    && let Some(below) = rows[r + 1]
-                        .cells
-                        .iter()
-                        .position(|b| b.col == col && b.span == span && b.merge == VMerge::Continue)
-                {
-                    merged_to[r][c] = merged_to[r + 1][below];
+        let merged_down = |view: &[Vec<&RawCell<'_, '_>>]| -> Vec<Vec<usize>> {
+            let mut merged_to: Vec<Vec<usize>> = view
+                .iter()
+                .enumerate()
+                .map(|(r, cells)| vec![r; cells.len()])
+                .collect();
+            for r in (0..view.len()).rev() {
+                for c in 0..view[r].len() {
+                    let (col, span) = (view[r][c].col, view[r][c].span);
+                    if r + 1 < view.len()
+                        && let Some(below) = view[r + 1].iter().position(|b| {
+                            b.col == col && b.span == span && b.merge == VMerge::Continue
+                        })
+                    {
+                        merged_to[r][c] = merged_to[r + 1][below];
+                    }
                 }
             }
-        }
+            merged_to
+        };
+        let current: Vec<Vec<&RawCell<'_, '_>>> =
+            rows.iter().map(|row| row.cells.iter().collect()).collect();
+        let merged_to = merged_down(&current);
+        // The cells the rows had before a tracked merge or split.
+        let old_grid = table_track
+            .grid_was
+            .as_ref()
+            .map_or(grid, |w| w.columns.len());
+        let merged_to_old = if rows.iter().any(|r| !r.shadow.is_empty()) {
+            let view: Vec<Vec<&RawCell<'_, '_>>> = rows
+                .iter()
+                .map(|row| {
+                    if row.shadow.is_empty() {
+                        row.cells.iter().collect()
+                    } else {
+                        row.shadow.iter().collect()
+                    }
+                })
+                .collect();
+            merged_down(&view)
+        } else {
+            Vec::new()
+        };
 
         part.depth += 1;
         let mut out_rows = Vec::with_capacity(row_count);
@@ -423,12 +484,30 @@ impl Reader<'_> {
                 }));
             }
             let count = row.cells.len();
-            for (c, cell) in row.cells.iter().enumerate() {
+            let shadow_count = row.shadow.len();
+            let mut shadow_cells: Vec<Cell> = Vec::new();
+            let mut shadow_change: Option<Arc<aster_writer::Change>> = None;
+            let both = row
+                .cells
+                .iter()
+                .map(|cell| (cell, false))
+                .chain(row.shadow.iter().map(|cell| (cell, true)));
+            for (c, (cell, is_shadow)) in both.enumerate() {
                 let first_row = r == 0;
-                let last_row = merged_to[r][c] + 1 == row_count;
+                let (c, n) = if is_shadow {
+                    (c - count, shadow_count)
+                } else {
+                    (c, count)
+                };
+                let last_row = if is_shadow {
+                    merged_to_old[r][c] + 1 == row_count
+                } else {
+                    merged_to[r][c] + 1 == row_count
+                };
                 let first_col = cell.col == 0;
-                let last_col = cell.col + cell.span as usize >= grid;
-                let mask = cond_mask(&look, r, row_count, c, count);
+                let last_col =
+                    cell.col + cell.span as usize >= if is_shadow { old_grid } else { grid };
+                let mask = cond_mask(&look, r, row_count, c, n);
                 let format = style.map(|s| self.cell_format(s, mask));
                 let layer = style.map(|s| self.cell_layer(s, mask));
                 let cf = format.as_deref();
@@ -436,7 +515,7 @@ impl Reader<'_> {
 
                 let at = (first_row, last_row, first_col, last_col);
                 let now = self.cell_values(cf, &own_borders, margins, &own_margins, at, pr);
-                if let Some((old_own, _)) = &old_table {
+                if let Some((old_own, _)) = old_table.as_ref().filter(|_| !is_shadow) {
                     old_cell_borders.push(
                         self.cell_values(cf, old_own, margins, &own_margins, at, pr)
                             .borders,
@@ -446,6 +525,9 @@ impl Reader<'_> {
                 if let Some(pr) = pr {
                     track.inserted = pr.child("cellIns").map(|n| Arc::new(change_of(n, false)));
                     track.deleted = pr.child("cellDel").map(|n| Arc::new(change_of(n, false)));
+                    if is_shadow {
+                        shadow_change = shadow_change.or_else(|| track.deleted.clone());
+                    }
                     track.merged = pr.child("cellMerge").map(|n| {
                         Arc::new(CellMerge {
                             change: Arc::new(change_of(n, false)),
@@ -474,6 +556,14 @@ impl Reader<'_> {
                     }
                 }
 
+                if is_shadow {
+                    // What the file says of such a cell is the record's;
+                    // the deletion stays, as the file has it.
+                    track = CellTrack {
+                        deleted: track.deleted.clone(),
+                        ..CellTrack::default()
+                    };
+                }
                 let previous = std::mem::replace(&mut part.cell, format.clone());
                 for node in &cell.lead {
                     self.wait_for_paragraph(node);
@@ -483,7 +573,7 @@ impl Reader<'_> {
                 if blocks.is_empty() {
                     blocks.push(Block::paragraph(self.empty_paragraph(part)));
                 }
-                out.cells.push(Cell {
+                let built = Cell {
                     blocks,
                     span: cell.span,
                     merge: cell.merge,
@@ -494,7 +584,27 @@ impl Reader<'_> {
                     layer,
                     track,
                     source: Some(cell.range.clone()),
-                });
+                };
+                if is_shadow {
+                    shadow_cells.push(built);
+                } else {
+                    out.cells.push(built);
+                }
+            }
+            if let Some(change) = shadow_change {
+                let end = row.shadow.last().map_or(0, |s| s.col + s.span as usize);
+                out.track.shape = Some(Arc::new(RowShape {
+                    change,
+                    cells: shadow_cells,
+                    grid_before: row.before,
+                    grid_after: old_grid.saturating_sub(end) as u32,
+                    grid: table_track
+                        .grid_was
+                        .as_ref()
+                        .map_or_else(|| columns.clone(), |w| w.columns.clone()),
+                    after: out.cells.iter().map(|c| c.blocks.clone()).collect(),
+                    rejected: false,
+                }));
             }
             out_rows.push(out);
         }

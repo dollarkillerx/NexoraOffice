@@ -589,7 +589,12 @@ impl Reader<'_> {
                     let rpr = child.child("rPr").map(|n| parse_rpr(n, &self.env));
                     let (look, style) = self.run_look(cx.base, rpr.as_ref());
                     // A picture in the run is read as the run it is.
-                    if child.children.iter().any(|n| n.is("drawing")) {
+                    if child.children.iter().any(|n| {
+                        n.is("drawing")
+                            || n.is("pict")
+                            || n.is("object")
+                            || n.is("AlternateContent")
+                    }) {
                         let plain = Cx {
                             base: cx.base,
                             link: cx.link.clone(),
@@ -598,18 +603,14 @@ impl Reader<'_> {
                         let mut read = Vec::new();
                         self.run(child, item.range.clone(), part, &plain, &mut read);
                         out.extend(read.into_iter().filter_map(|mut run| {
-                            // Pictures, shapes, groups and charts are kept (the
-                            // model draws them); a text box is not (its text is
-                            // a story of its own).
-                            let picture = matches!(&run.kind, Inline::Drawing(d)
-                            if matches!(
-                                d.content,
-                                aster_writer::DrawingContent::Picture(_)
-                                    | aster_writer::DrawingContent::Graphic(_)
-                            ));
+                            // Pictures, shapes, groups, charts and text boxes are
+                            // kept (the model draws them). The text of a box in a
+                            // deletion is part of it: it is not a story of its
+                            // own there, so it cannot be edited.
+                            let drawing = matches!(&run.kind, Inline::Drawing(_));
                             run.annotation = None;
                             run.was = None;
-                            picture.then_some(run)
+                            drawing.then_some(run)
                         }));
                     }
                     for part_node in &child.children {

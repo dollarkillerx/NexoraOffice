@@ -16,12 +16,25 @@
 //!   first one deleted ([`crate::ParaChanges::deleted_mark`]); a mark the
 //!   same reviewer inserted is really joined. Neighbouring deletions of one
 //!   reviewer made here are one marker.
-//! - **Not recorded**: pictures, notes, page numbers, rubies and page or
-//!   column breaks (deleting them removes them; inserting them is recorded
-//!   only where this module wraps the ordinary insertion), changes to
-//!   formatting, the structure of tables (a range that covers a table
-//!   deletes the text in it and keeps the table), and what the assistant's
-//!   tools do.
+//! - **Objects**: pictures, shapes, charts and text boxes are kept in a
+//!   deletion like text (the marker holds the drawing; it is laid out,
+//!   tinted and struck through, and the text of a deleted box cannot be
+//!   edited). Making one is a tracked insertion.
+//! - **Tables and sections**: [`insert_table`] (one change for the whole
+//!   table), [`merge_cells`], [`unmerge_cell`] and [`split_cell`]
+//!   (`record_shape`), [`insert_section_break`] and [`remove_section_break`]
+//!   (`record_page`), rows, columns and the properties of tables, cells,
+//!   rows and sections (`record_table`, `record_cells`). A combination that
+//!   cannot be represented is refused by the matching `can_*` function (see
+//!   `record_shape` for the list).
+//! - **Links**: linked text typed is an insertion ([`insert_link`]); a link
+//!   put on text that is there is not recorded (the file format has no
+//!   record for it; see `record_link`).
+//! - **Not recorded**: notes, page numbers, rubies and page or column
+//!   breaks (deleting them removes them; inserting them is recorded only
+//!   where this module wraps the ordinary insertion), a range that covers a
+//!   table deletes the text in it and keeps the table, and what the
+//!   assistant's tools do except where they call these functions.
 //!
 //! Where the caret goes: back or forward over deleted text is free, since
 //! the text is zero-width: the next Backspace deletes the character before
@@ -38,6 +51,13 @@ use super::{ends, locate, merge_runs, paths_between, snap, split_run};
 
 pub use super::record_cells::{delete_columns, insert_columns, insert_text_box, tracked};
 pub use super::record_format::format;
+pub use super::record_link::insert_link;
+pub use super::record_page::{
+    can_insert_section_break, insert_section_break, insert_table, remove_section_break,
+};
+pub use super::record_shape::{
+    can_merge_cells, can_split_cell, can_unmerge_cell, merge_cells, split_cell, unmerge_cell,
+};
 pub use super::record_table::{delete_blocks, delete_rows, insert_rows};
 
 /// Hands out change ids above every one the document has.
@@ -329,10 +349,9 @@ struct Group {
 fn keepable(run: &Run) -> bool {
     match &run.kind {
         Inline::Text | Inline::Tab | Inline::Break(Break::Line) => true,
-        Inline::Drawing(drawing) => matches!(
-            drawing.content,
-            crate::DrawingContent::Picture(_) | crate::DrawingContent::Graphic(_)
-        ),
+        // Text boxes too: the box stays in the deletion, laid out, and its
+        // text is not editable there.
+        Inline::Drawing(_) => true,
         _ => false,
     }
 }

@@ -320,7 +320,11 @@ fn first_difference(a: &Document, b: &Document) -> String {
                     Some(_) => "cmt",
                     None => "",
                 };
-                format!("{:?}{mark}{:?}", r.kind, r.text)
+                let inside = match &r.annotation {
+                    Some(Annotation::Deleted(d)) => format!("{:?}", d.runs),
+                    _ => String::new(),
+                };
+                format!("{:?}{mark}{:?}{inside}", r.kind, r.text)
             })
             .collect();
         format!(
@@ -337,12 +341,14 @@ fn first_difference(a: &Document, b: &Document) -> String {
             &[aster_writer::Block::Paragraph(a.clone())],
             &[aster_writer::Block::Paragraph(b.clone())],
         ) {
+            let (x, y) = (describe(a), describe(b));
+            // Where the descriptions differ, with the start of the first.
             return format!(
-                "{:?}: {} / {:?}: {}",
+                "{:?} / {:?}: {} (the first starts {:?})",
                 pa.steps,
-                describe(a),
                 pb.steps,
-                describe(b)
+                where_texts_differ(&x, &y),
+                x.chars().take(60).collect::<String>()
             );
         }
     }
@@ -417,7 +423,11 @@ fn first_difference(a: &Document, b: &Document) -> String {
             .collect()
     };
     format!(
-        "outside the paragraphs: tables {:?} / {:?}; threads {:?} / {:?}; notes {}+{} / {}+{}",
+        "outside the paragraphs ({} / {} of them, {} / {} blocks): tables {:?} / {:?}; threads {:?} / {:?}; notes {}+{} / {}+{}",
+        a.paragraphs().len(),
+        b.paragraphs().len(),
+        a.body.blocks.len(),
+        b.body.blocks.len(),
         tables(a),
         tables(b),
         a.threads,
@@ -435,7 +445,7 @@ fn where_texts_differ(a: &str, b: &str) -> String {
     let cut = |s: &str| -> String {
         s.chars()
             .skip(at.saturating_sub(10))
-            .take(30)
+            .take(240)
             .collect::<String>()
             .escape_debug()
             .to_string()
@@ -812,14 +822,31 @@ fn apply_tables(doc: &mut Document, who: Option<&Reviewer>) -> Vec<&'static str>
     done
 }
 
+/// Edits made the same way tracked (`Some`) or not (`None`); which were made.
+type Apply = fn(&mut Document, Option<&Reviewer>) -> Vec<&'static str>;
+
 fn check_tables(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<String, String> {
+    check_edits(bytes, doc, keep, apply_tables, "tables", false)
+}
+
+/// Edits recorded, saved, read back, accepted and rejected: accepting is the
+/// untracked edits, rejecting the original; after resolving no record is
+/// left (with `revisions`, no `w:ins` or `w:del` more than the file had).
+fn check_edits(
+    bytes: &[u8],
+    doc: &Document,
+    keep: Option<&str>,
+    apply: Apply,
+    file: &str,
+    revisions: bool,
+) -> Result<String, String> {
     let who = reviewer();
     let mut base = doc.clone();
     accept_all(&mut base);
     let prepared = save(bytes.to_vec(), &base).map_err(|e| format!("save prepared: {e}"))?;
     let base = read(prepared.clone()).map_err(|e| format!("reread prepared: {e}"))?;
     let mut plain = base.clone();
-    apply_tables(&mut plain, None);
+    apply(&mut plain, None);
     let plain_saved = match save(prepared.clone(), &plain) {
         Ok(saved) => saved,
         Err(e) if e.to_string().starts_with("damaged") => return Ok("damaged".into()),
@@ -832,13 +859,13 @@ fn check_tables(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<Stri
         return Ok("plain-unsaved".into());
     }
     let mut tracked = base.clone();
-    let done = apply_tables(&mut tracked, Some(&who));
+    let done = apply(&mut tracked, Some(&who));
     if done.is_empty() {
         return Ok("-".into());
     }
     let saved = save(prepared.clone(), &tracked).map_err(|e| format!("save tracked: {e}"))?;
     if let Some(dir) = keep {
-        let _ = std::fs::write(format!("{dir}/recorded-tables.docx"), &saved);
+        let _ = std::fs::write(format!("{dir}/recorded-{file}.docx"), &saved);
     }
     let back = read(saved.clone()).map_err(|e| format!("reread tracked: {e}"))?;
     if !same_content(&tracked, &back) {
@@ -869,6 +896,9 @@ fn check_tables(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<Stri
         if !left.is_empty() {
             return Err(format!("{} left after {name}", describe_elements(&left)));
         }
+        if revisions && revision_marks(&out) > revision_marks(&prepared) {
+            return Err(format!("w:ins or w:del left after {name}"));
+        }
         let again = read(out.clone()).map_err(|e| format!("reread {name}: {e}"))?;
         if !same_content(&again, copy) {
             return Err(format!(
@@ -883,6 +913,114 @@ fn check_tables(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<Stri
         }
     }
     Ok(done.join("+"))
+}
+
+/// How many insertion and deletion records the main part has.
+fn revision_marks(bytes: &[u8]) -> usize {
+    let Some(part) = main_part(bytes) else {
+        return 0;
+    };
+    let text = String::from_utf8_lossy(&part);
+    [
+        "<w:ins ",
+        "<w:ins>",
+        "<w:ins/",
+        "<w:del ",
+        "<w:del>",
+        "<w:del/",
+        "<w:delText",
+    ]
+    .iter()
+    .map(|m| text.matches(m).count())
+    .sum()
+}
+
+/// The edits of the structure kind, made the same way tracked or not: the
+/// first two cells of the first row of the first plain table merged and the
+/// last cell of its last row split in two, the first floating object taken
+/// out, a section break and a table put in. Whether an edit that tracking
+/// would refuse is made is decided with a reviewer in both runs, so that the
+/// tracked and the untracked run make the same edits.
+fn apply_structure(doc: &mut Document, who: Option<&Reviewer>) -> Vec<&'static str> {
+    let guard = reviewer();
+    let guard = Some(&guard);
+    let mut done = Vec::new();
+    let table = doc.body.blocks.iter().position(|b| {
+        b.as_table().is_some_and(|t| {
+            t.columns.len() >= 2
+                && t.rows.iter().all(|r| {
+                    r.cells.len() == t.columns.len() && r.cells.iter().all(|c| c.span == 1)
+                })
+        })
+    });
+    if let Some(t) = table {
+        let cell = |r: usize, c: usize| Pos::new(Path::body(t).cell_block(r, c, 0), 0);
+        let (rows, columns) = doc.body.blocks[t]
+            .as_table()
+            .map_or((0, 0), |x| (x.rows.len(), x.columns.len()));
+        if doc.paragraph(&cell(0, 0).path).is_some()
+            && doc.paragraph(&cell(0, 1).path).is_some()
+            && record::can_merge_cells(doc, guard, &cell(0, 0), &cell(0, 1))
+        {
+            record::merge_cells(doc, who, &cell(0, 0), &cell(0, 1));
+            done.push("merge");
+        }
+        let last = cell(rows - 1, columns - 1);
+        if rows >= 2
+            && doc.paragraph(&last.path).is_some()
+            && record::can_split_cell(doc, guard, &last, 2, 1)
+        {
+            record::split_cell(doc, who, &last, 2, 1);
+            done.push("split");
+        }
+    }
+    // The first floating object in a paragraph of the body.
+    let object = doc.paragraphs().into_iter().find_map(|(path, p)| {
+        if !path.story.is_body() || path.steps.len() != 1 {
+            return None;
+        }
+        let mut at = 0;
+        for run in &p.runs {
+            if let Inline::Drawing(d) = &run.kind
+                && d.float.is_some()
+            {
+                return Some((path, at, at + run.text.len()));
+            }
+            at += run.text.len();
+        }
+        None
+    });
+    if let Some((path, a, b)) = object
+        && b > a
+    {
+        record::delete(doc, who, &Pos::new(path.clone(), a), &Pos::new(path, b));
+        done.push("object");
+    }
+    let section = candidates(doc)
+        .into_iter()
+        .find(|(_, text)| text.chars().count() >= 2);
+    if let Some((path, text)) = section {
+        let at = Pos::new(path, char_offset(&text, 1));
+        if record::can_insert_section_break(doc, &at)
+            && record::insert_section_break(doc, who, &at, aster_writer::SectionStart::Continuous)
+                .is_some()
+        {
+            done.push("section");
+        }
+    }
+    let paragraph = candidates(doc).into_iter().next_back();
+    if let Some((path, text)) = paragraph {
+        let at = Pos::new(path, char_offset(&text, text.chars().count() / 2));
+        let caret = record::insert_table(doc, who, &at, 2, 2, 6000);
+        if caret != at {
+            done.push("table");
+        }
+    }
+    done
+}
+
+fn check_structure(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<String, String> {
+    check_edits(bytes, doc, keep, apply_structure, "structure", true)
 }
 
 /// A comment added and taken away again.
@@ -1025,10 +1163,11 @@ fn check_review(bytes: Vec<u8>, keep: Option<&str>) -> Result<String, String> {
     let recorded = check_recorded(&bytes, &doc, keep).map_err(|e| format!("record: {e}"))?;
     let more = check_more(&bytes, &doc, keep).map_err(|e| format!("more: {e}"))?;
     let tables = check_tables(&bytes, &doc, keep).map_err(|e| format!("tables: {e}"))?;
+    let structure = check_structure(&bytes, &doc, keep).map_err(|e| format!("structure: {e}"))?;
     let comments = check_comments(&bytes, &doc, keep).map_err(|e| format!("comment: {e}"))?;
     let switch = check_switch(&bytes, &doc).map_err(|e| format!("switch: {e}"))?;
     Ok(format!(
-        "{recorded}\t{more}\t{tables}\t{comments}\t{switch}"
+        "{recorded}\t{more}\t{tables}\t{structure}\t{comments}\t{switch}"
     ))
 }
 

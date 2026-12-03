@@ -41,7 +41,7 @@ type Range = Option<(Pos, Pos)>;
 
 /// The range reaches the stretch `a..b`: a caret in it or at its edge, a
 /// selection that overlaps it.
-fn overlaps(range: &Range, a: &Pos, b: &Pos) -> bool {
+pub(super) fn overlaps(range: &Range, a: &Pos, b: &Pos) -> bool {
     match range {
         None => true,
         Some((from, to)) => from <= b && a <= to,
@@ -49,7 +49,7 @@ fn overlaps(range: &Range, a: &Pos, b: &Pos) -> bool {
 }
 
 /// The paths of the paragraphs of a cell.
-fn cell_paragraphs(table: &Path, r: usize, c: usize, blocks: &[Block]) -> Vec<Path> {
+pub(super) fn cell_paragraphs(table: &Path, r: usize, c: usize, blocks: &[Block]) -> Vec<Path> {
     paragraphs_of(blocks)
         .into_iter()
         .map(|(inner, _)| {
@@ -62,7 +62,7 @@ fn cell_paragraphs(table: &Path, r: usize, c: usize, blocks: &[Block]) -> Vec<Pa
 }
 
 /// The first place and the last place of the paragraphs `paths`.
-fn span_of(doc: &Document, paths: &[Path]) -> Option<(Pos, Pos)> {
+pub(super) fn span_of(doc: &Document, paths: &[Path]) -> Option<(Pos, Pos)> {
     let first = paths.first()?;
     let last = paths.last()?;
     let end = doc.paragraph(last).map_or(0, |p| p.len());
@@ -91,15 +91,17 @@ pub(super) fn resolve(doc: &mut Document, story: StoryId, range: &Range, accept:
 }
 
 fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -> usize {
+    // Merged and split cells first: they change the cells of rows.
+    let shapes = super::track_shape::resolve(doc, path, range, accept);
     let Some(table) = doc.block(path).and_then(Block::as_table) else {
-        return 0;
+        return shapes;
     };
     let busy = table.track.open()
         || table.rows.iter().any(|row| {
             row.track.open() || row.cells.iter().any(|cell| !cell.track.open().is_empty())
         });
     if !busy {
-        return 0;
+        return shapes;
     }
     // Which of the table's records the range touches.
     let all: Vec<Path> = table
@@ -148,13 +150,13 @@ fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -
         }
     }
 
-    let mut count = 0;
+    let mut count = shapes;
     let mut remove: Vec<(usize, usize)> = Vec::new();
     let mut resolve_paths: Vec<Path> = Vec::new();
     let mut widths: Vec<(usize, crate::Twips)> = Vec::new();
-    let mut grid_restore: Option<Vec<crate::Twips>> = None;
+    let mut grid_restore: Option<Arc<crate::GridWas>> = None;
     let Some(Block::Table(t)) = doc.block_mut(path) else {
-        return 0;
+        return shapes;
     };
     let t = Arc::make_mut(t);
 
@@ -185,15 +187,14 @@ fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -
         if t.track.grid_was.as_ref().is_some_and(|w| !w.rejected) {
             if accept {
                 t.track.grid_was = None;
-            } else if let Some(was) = t.track.grid_was.take() {
+                count += 1;
+            } else {
                 // Put back once the cells of columns that were put in have
-                // gone (below): the old grid has fewer columns.
-                grid_restore = Some(was.columns.clone());
-                let mut was = (*was).clone();
-                was.rejected = true;
-                t.track.grid_was = Some(Arc::new(was));
+                // gone (below): the old grid has fewer columns. When other
+                // inserted columns stay it is not rejected yet: it still is
+                // the grid before them.
+                grid_restore = t.track.grid_was.clone();
             }
-            count += 1;
         }
     }
 
@@ -329,11 +330,23 @@ fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -
     if !remove.is_empty() {
         remove_cells(doc, path, remove);
     }
-    if let Some(columns) = grid_restore
+    if let Some(was) = grid_restore
         && let Some(Block::Table(t)) = doc.block_mut(path)
-        && columns.len() == t.columns.len()
     {
-        Arc::make_mut(t).columns = columns;
+        let t = Arc::make_mut(t);
+        let inserted_left = t
+            .rows
+            .iter()
+            .any(|r| r.cells.iter().any(|c| c.track.inserted.is_some()));
+        if !inserted_left {
+            if was.columns.len() == t.columns.len() {
+                t.columns = was.columns.clone();
+            }
+            let mut done = (*was).clone();
+            done.rejected = true;
+            t.track.grid_was = Some(Arc::new(done));
+            count += 1;
+        }
     }
     count
 }
@@ -438,6 +451,8 @@ pub(super) fn remove_cells(doc: &mut Document, path: &Path, remove: Vec<(usize, 
 /// paragraph it reaches).
 fn resolve_sections(doc: &mut Document, range: &Range, accept: bool) -> usize {
     let mut count = 0;
+    // The record of a break made here goes with the break's mark.
+    let made = super::track_section::open_marks(doc);
     let paragraphs: Vec<(Path, usize, bool)> = doc
         .paragraphs_in(StoryId::Body)
         .iter()
@@ -448,7 +463,7 @@ fn resolve_sections(doc: &mut Document, range: &Range, accept: bool) -> usize {
                 p.section
                     .as_ref()
                     .and_then(|s| s.was.as_ref())
-                    .is_some_and(|w| !w.rejected),
+                    .is_some_and(|w| !w.rejected && !made.contains(&w.change.id)),
             )
         })
         .collect();
@@ -480,14 +495,20 @@ fn resolve_sections(doc: &mut Document, range: &Range, accept: bool) -> usize {
         ),
         None => range.is_none(),
     };
-    if doc.last_section.was.as_ref().is_some_and(|w| !w.rejected) && reached {
+    if doc
+        .last_section
+        .was
+        .as_ref()
+        .is_some_and(|w| !w.rejected && !made.contains(&w.change.id))
+        && reached
+    {
         resolve_section(Arc::make_mut(&mut doc.last_section), accept);
         count += 1;
     }
     count
 }
 
-fn resolve_section(section: &mut crate::Section, accept: bool) {
+pub(super) fn resolve_section(section: &mut crate::Section, accept: bool) {
     let Some(was) = section.was.take() else {
         return;
     };

@@ -155,10 +155,12 @@ fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize
     };
     let mut count = 0;
     let mut joins: Vec<Path> = Vec::new();
+    let breaks = super::track_section::open_marks(doc);
     for story in stories {
         // Cells, tables and sections, then rows: removing one changes paths
         // in its table only, and the paragraphs to resolve are looked for
         // afterwards.
+        count += super::track_whole::resolve(doc, story, &range, accept);
         count += super::track_table::resolve(doc, story, &range, accept);
         count += resolve_rows(doc, story, &range, accept);
         let work: Vec<Path> = doc
@@ -180,6 +182,7 @@ fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize
     for path in joins.into_iter().rev() {
         joined |= join_with_next(doc, &path);
     }
+    super::track_section::settle(doc, &breaks, accept);
     // Rejected formatting can have taken a paragraph into or out of a list.
     if joined || (!accept && count > 0) {
         doc.renumber();

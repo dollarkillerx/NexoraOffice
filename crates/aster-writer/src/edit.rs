@@ -1769,7 +1769,7 @@ fn seen(p: &Paragraph) -> Vec<Seen<'_>> {
 
 /// The same kind of run; drawings are compared by what they show, and the
 /// text boxes in them by their content.
-fn same_kind(a: &Inline, b: &Inline) -> bool {
+pub(crate) fn same_kind(a: &Inline, b: &Inline) -> bool {
     match (a, b) {
         (Inline::Drawing(x), Inline::Drawing(y)) => {
             x.size == y.size
@@ -2011,6 +2011,9 @@ mod picture;
 pub mod record;
 mod record_cells;
 mod record_format;
+mod record_link;
+mod record_page;
+mod record_shape;
 mod record_table;
 mod story;
 pub mod style;
@@ -2019,7 +2022,11 @@ mod tabs;
 mod text_box;
 pub mod toc;
 mod track;
+mod track_section;
+mod track_shape;
+pub use track_shape::nearest_pos;
 mod track_table;
+mod track_whole;
 
 #[cfg(test)]
 mod bookmark_lead_tests;
@@ -2035,6 +2042,12 @@ mod marginal_tests;
 mod page_tests;
 #[cfg(test)]
 mod record_format_tests;
+#[cfg(test)]
+mod record_object_tests;
+#[cfg(test)]
+mod record_page_tests;
+#[cfg(test)]
+mod record_shape_tests;
 #[cfg(test)]
 mod record_table_tests;
 #[cfg(test)]

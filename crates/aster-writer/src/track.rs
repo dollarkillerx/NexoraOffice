@@ -93,7 +93,7 @@ impl Deleted {
                 .runs
                 .iter()
                 .zip(&other.runs)
-                .all(|(a, b)| a.text == b.text && a.kind == b.kind)
+                .all(|(a, b)| a.text == b.text && crate::edit::same_kind(&a.kind, &b.kind))
     }
 }
 
@@ -279,6 +279,15 @@ pub enum ChangeKind {
     /// The properties of a section changed (`w:sectPrChange`); the entry
     /// covers the last paragraph of the section.
     SectionFormatting,
+    /// Cells of a table were merged (horizontally, vertically or both); at
+    /// the first cell of the first row it touches. The rows of one merge are
+    /// one change.
+    CellsMerged,
+    /// A cell of a table was split into several.
+    CellsSplit,
+    /// A whole table was inserted (every row is an insertion by one author
+    /// at one date); at the table's first place.
+    TableInserted,
 }
 
 /// A change in the text, for stepping through them and listing them.
@@ -439,6 +448,9 @@ impl Document {
                             }
                             for change in crate::track_table::row_changes_of(row) {
                                 add(&change.author);
+                            }
+                            if let Some(shape) = &row.track.shape {
+                                add(&shape.change.author);
                             }
                             for cell in &row.cells {
                                 for change in crate::track_table::cell_changes_of(cell) {

@@ -9,7 +9,7 @@
 //! held to and what a section break makes.
 
 use aster_writer::edit::{
-    self, PageScope, PageSetup, PageSetupError, SectionBreak, validate_page_setup,
+    self, PageScope, PageSetup, PageSetupError, SectionBreak, record, validate_page_setup,
 };
 
 use super::DocView;
@@ -103,7 +103,7 @@ impl DocView {
         let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let at = Self::clear_range(document, selection, who.as_ref());
-            edit::insert_section_break(document, &at, start)
+            record::insert_section_break(document, who.as_ref(), &at, start)
         })
     }
 
@@ -127,8 +127,10 @@ impl DocView {
         if !self.has_section_break() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
-            edit::remove_section_break(document, &selection.focus.path).then(|| selection.clone())
+            record::remove_section_break(document, who.as_ref(), &selection.focus.path)
+                .then(|| selection.clone())
         })
     }
 

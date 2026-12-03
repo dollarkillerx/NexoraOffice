@@ -67,8 +67,10 @@ impl DocView {
         if self.compose.is_some() || self.new_marginal.is_some() {
             return false;
         }
-        self.ordered_ends()
-            .is_some_and(|(from, to)| edit::can_merge_cells(&self.document, &from, &to))
+        let who = self.recorder();
+        self.ordered_ends().is_some_and(|(from, to)| {
+            record::can_merge_cells(&self.document, who.as_ref(), &from, &to)
+        })
     }
 
     /// Merge the selected cells into one; the caret goes to its start. One
@@ -77,10 +79,11 @@ impl DocView {
         if !self.can_merge_cells() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            edit::can_merge_cells(document, &from, &to)
-                .then(|| Selection::caret(edit::merge_cells(document, &from, &to)))
+            record::can_merge_cells(document, who.as_ref(), &from, &to)
+                .then(|| Selection::caret(record::merge_cells(document, who.as_ref(), &from, &to)))
         })
     }
 
@@ -91,8 +94,10 @@ impl DocView {
         if self.compose.is_some() || self.new_marginal.is_some() {
             return false;
         }
-        self.ordered_ends()
-            .is_some_and(|(from, _)| edit::can_split_cell(&self.document, &from, columns, rows))
+        let who = self.recorder();
+        self.ordered_ends().is_some_and(|(from, _)| {
+            record::can_split_cell(&self.document, who.as_ref(), &from, columns, rows)
+        })
     }
 
     /// Cut the cell the selection starts in into `columns` cells side by side
@@ -102,10 +107,18 @@ impl DocView {
         if !self.can_split_cell(columns, rows) {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, _) = selection.ordered();
-            edit::can_split_cell(document, &from, columns, rows)
-                .then(|| Selection::caret(edit::split_cell(document, &from, columns, rows)))
+            record::can_split_cell(document, who.as_ref(), &from, columns, rows).then(|| {
+                Selection::caret(record::split_cell(
+                    document,
+                    who.as_ref(),
+                    &from,
+                    columns,
+                    rows,
+                ))
+            })
         })
     }
 
@@ -115,8 +128,9 @@ impl DocView {
         if self.compose.is_some() || self.new_marginal.is_some() {
             return false;
         }
+        let who = self.recorder();
         self.ordered_ends()
-            .is_some_and(|(from, _)| edit::can_unmerge_cell(&self.document, &from))
+            .is_some_and(|(from, _)| record::can_unmerge_cell(&self.document, who.as_ref(), &from))
     }
 
     /// Take the merged cell the selection starts in apart again; the caret
@@ -125,10 +139,11 @@ impl DocView {
         if !self.can_unmerge_cell() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, _) = selection.ordered();
-            edit::can_unmerge_cell(document, &from)
-                .then(|| Selection::caret(edit::unmerge_cell(document, &from)))
+            record::can_unmerge_cell(document, who.as_ref(), &from)
+                .then(|| Selection::caret(record::unmerge_cell(document, who.as_ref(), &from)))
         })
     }
 

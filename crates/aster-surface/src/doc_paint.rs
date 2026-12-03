@@ -204,6 +204,7 @@ impl Pen<'_> {
                 self.ctx.push_clip_layer(&rect.to_path(0.1));
                 self.clips += 1;
             }
+            Item::Object(_) => {}
             Item::PopClip => {
                 if self.clips > 1 {
                     self.ctx.pop_layer();

@@ -147,6 +147,8 @@ pub enum ObjectKind {
     /// A text box of the body or of a header or footer (see
     /// [`DocView::selected_text_box`]).
     TextBox,
+    /// A shape, group or chart (see `graphics.rs`).
+    Graphic,
 }
 
 /// The picture or text box that is selected as an object.
@@ -165,6 +167,9 @@ pub struct ObjectInfo {
     pub rect: PageRect,
     /// How it sits in relation to the text.
     pub layout: PictureLayout,
+    /// A press inside its frame is on it (a picture, a filled shape, a
+    /// group, a chart); otherwise only its outline is.
+    pub solid: bool,
 }
 
 /// What the link dialog starts from.
@@ -542,6 +547,11 @@ impl DocView {
             DrawingContent::TextBox(_) if edit::can_select_text_box(&self.document, &pos) => {
                 Some((pos, drawing, ObjectKind::TextBox))
             }
+            DrawingContent::Graphic(_)
+                if edit::drawing_editable(drawing) && !pos.path.story.is_text_box() =>
+            {
+                Some((pos, drawing, ObjectKind::Graphic))
+            }
             _ => None,
         }
     }
@@ -555,9 +565,15 @@ impl DocView {
     /// The picture or text box that is selected as an object, if one is.
     pub fn selected_object(&self) -> Option<ObjectInfo> {
         let (pos, drawing, kind) = self.selected_object_drawing()?;
+        let mut solid = true;
         let (page, rect) = match &drawing.content {
             DrawingContent::Picture(picture) => {
                 self.picture_rect(&picture.image, drawing.size, &pos)?
+            }
+            DrawingContent::Graphic(_) => {
+                let (page, rect, filled) = self.graphic_frame(&pos)?;
+                solid = filled;
+                (page, rect)
             }
             _ => self.text_box_rect(&pos)?,
         };
@@ -569,6 +585,7 @@ impl DocView {
             pos,
             page,
             rect,
+            solid,
         })
     }
 
@@ -687,24 +704,38 @@ impl DocView {
     /// in the text, so that it can be selected, and the page it is on. Found
     /// in the story the point is in: a picture of a note, or of a header or
     /// footer the caret is in, is one like those of the body.
-    fn object_at(&self, x: f64, y: f64) -> Option<(Pos, Pos, usize)> {
+    pub(super) fn object_at(&self, x: f64, y: f64) -> Option<(Pos, Pos, usize)> {
         if !self.is_over_page(x, y) {
             return None;
         }
         let (page, px, py) = self.locate(x, y);
         let story = self.pointer_story(page, px, py)?;
         let items = &self.layout.pages.get(page)?.items;
-        let hit = items.iter().rev().find_map(|item| match item {
-            Item::Picture(p)
-                if p.rect.contains(px, py)
-                    && p.source
-                        .as_ref()
-                        .is_none_or(|s| self.shows_at(page, &s.path, px, py)) =>
-            {
-                Some(p)
-            }
-            _ => None,
-        })?;
+        let picture = items
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, item)| match item {
+                Item::Picture(p)
+                    if p.rect.contains(px, py)
+                        && p.source
+                            .as_ref()
+                            .is_none_or(|s| self.shows_at(page, &s.path, px, py)) =>
+                {
+                    Some((index, p))
+                }
+                _ => None,
+            });
+        // A shape, group or chart above the picture (or with none): the
+        // one drawn last is the one pressed.
+        if let Some((index, found)) = self.graphic_hit(page, px, py)
+            && picture.is_none_or(|(at, _)| index > at)
+            && self.document.paragraph(&found.path).is_some()
+        {
+            let end = Pos::new(found.path.clone(), found.offset + OBJECT.len());
+            return Some((found, end, page));
+        }
+        let hit = picture?.1;
         // The layout says which drawing this is.
         if let Some(source) = &hit.source
             && self
@@ -804,7 +835,7 @@ impl DocView {
     /// of the picture `info`.
     fn over_object(&self, info: &ObjectInfo, x: f64, y: f64) -> bool {
         // A text box is moved by its border; its inside is its text.
-        if info.kind == ObjectKind::TextBox {
+        if info.kind == ObjectKind::TextBox || (info.kind == ObjectKind::Graphic && !info.solid) {
             return self.on_border(info.page, &info.rect, x, y);
         }
         let rect = self.page_rect(info.page);
@@ -893,7 +924,7 @@ impl DocView {
             // A text box is resized from the frame as it is drawn: one that
             // fits its text is not as tall as its size says.
             let start = match info.kind {
-                ObjectKind::Picture => info.size,
+                ObjectKind::Picture | ObjectKind::Graphic => info.size,
                 ObjectKind::TextBox => (
                     (f64::from(info.rect.width()) * EMU_PT).round() as i64,
                     (f64::from(info.rect.height()) * EMU_PT).round() as i64,
@@ -973,7 +1004,22 @@ impl DocView {
         );
         let dx = (f64::from(px - resize.fixed.0) * sx).max(0.0) * EMU_PT;
         let dy = (f64::from(py - resize.fixed.1) * sy).max(0.0) * EMU_PT;
-        let size = if resize.kind == ObjectKind::Picture || shift {
+        let size = if resize.kind == ObjectKind::Graphic {
+            // Free; a flat line (no height or no width) stays flat.
+            let least = MIN_SIDE * EMU_PT;
+            (
+                if resize.start.0 == 0 {
+                    0
+                } else {
+                    dx.max(least).round().max(1.0) as i64
+                },
+                if resize.start.1 == 0 {
+                    0
+                } else {
+                    dy.max(least).round().max(1.0) as i64
+                },
+            )
+        } else if resize.kind == ObjectKind::Picture || shift {
             let least = MIN_SIDE * EMU_PT / w0.min(h0);
             let scale = (dx / w0).max(dy / h0).max(least);
             (

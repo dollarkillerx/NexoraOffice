@@ -136,6 +136,17 @@ pub struct ChartItem {
     pub chart: Arc<aster_sheets::chart::Chart>,
 }
 
+/// Where a shape, group or chart of the document is: nothing is drawn for
+/// it. The frame is what the user selects and moves; `solid` says a press
+/// inside the frame is on the drawing (it has a fill, or is a group or
+/// chart), not on the text behind it.
+#[derive(Clone, Debug)]
+pub struct ObjectItem {
+    pub rect: Rect,
+    pub source: Arc<PictureSource>,
+    pub solid: bool,
+}
+
 /// The colour formatting marks are drawn in: a muted blue-grey.
 pub const MARK_COLOR: Rgba = [0x7c, 0x8b, 0xa3, 0xff];
 
@@ -233,6 +244,8 @@ pub enum Item {
     Shape(ShapeItem),
     /// A chart.
     Chart(ChartItem),
+    /// The frame of a shape, group or chart (not drawn).
+    Object(ObjectItem),
     /// A drawing this version does not draw (`chart`, `shape`, ...).
     Placeholder {
         rect: Rect,
@@ -265,6 +278,7 @@ impl Item {
                 shape.bounds = shape.bounds.shifted(dy);
             }
             Item::Chart(chart) => chart.rect = chart.rect.shifted(dy),
+            Item::Object(object) => object.rect = object.rect.shifted(dy),
             Item::Mark(mark) => {
                 mark.baseline += dy;
                 if let Some(label) = &mut mark.label {

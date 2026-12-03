@@ -13,7 +13,7 @@ use aster_writer::{
 };
 
 use crate::display::{
-    Item, LeaderItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem,
+    Item, LeaderItem, ObjectItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem,
 };
 use crate::fonts::Families;
 use crate::marks::MarkLabels;
@@ -620,6 +620,23 @@ impl Cx<'_> {
                 self.emit_text_box(text_box, source, rect, layer, ec, out);
             }
             DrawingContent::Graphic(graphic) => {
+                if let Some((path, offset)) = source {
+                    let filled = match graphic {
+                        aster_writer::Graphic::Shape(shape) => {
+                            shape.look.fill.is_some() || shape.fill_other
+                        }
+                        _ => true,
+                    };
+                    let behind = drawing.float.is_some_and(|f| f.behind);
+                    layer.of(out.layers).push(Item::Object(ObjectItem {
+                        rect,
+                        source: Arc::new(PictureSource {
+                            path: path.clone(),
+                            offset,
+                        }),
+                        solid: filled && !behind,
+                    }));
+                }
                 self.emit_graphic(graphic, rect, layer, ec, out);
             }
             DrawingContent::Other(label) => {

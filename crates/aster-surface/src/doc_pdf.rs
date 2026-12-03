@@ -328,7 +328,7 @@ impl Writer {
             Item::Chart(chart) => self.chart(surface, chart),
             Item::Placeholder { rect, .. } => placeholder(surface, &rect_of(rect)),
             // Formatting marks are for the screen.
-            Item::Mark(_) | Item::PushClip(_) | Item::PopClip => {}
+            Item::Mark(_) | Item::PushClip(_) | Item::PopClip | Item::Object(_) => {}
         }
     }
 

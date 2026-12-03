@@ -225,6 +225,11 @@ impl DocView {
         // stories: pictures and tables of notes, headers and footers are
         // worked on like those of the body.
         if !extend {
+            if clicks == 2
+                && let Some(changed) = self.press_shape_text(x, y)
+            {
+                return changed;
+            }
             if let Some(changed) = self.press_selected_object(x, y) {
                 return changed;
             }

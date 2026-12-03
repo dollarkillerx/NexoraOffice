@@ -1,0 +1,492 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { LabeledInput } from "link_dialog.slint";
+import { Chips, CheckLine } from "dialog_parts.slint";
+
+// The Styles dialog of a Word document: the paragraph styles in a list, and
+// for the one chosen its fields. `mode` is 0 for editing the chosen style
+// and 1 for making a new one (a name, a check box, and the style marked in
+// the list as the one it is based on). While `pick` is on, a click on the
+// list chooses the style of the next paragraph instead. The lengths are texts
+// in points; a field left as it was is not sent. The Rust side reads the
+// fields and says what is wrong in `problem` (or under the name field) without
+// closing the dialog, and what was done in `info`. Escape closes.
+export component StyleDialog inherits Rectangle {
+    in property <[string]> rows;
+    in property <int> selected: -1;
+    in property <int> mode;
+    in property <bool> pick;
+    // The chosen style, what it is based on, and the style after it, as words.
+    in property <string> style-name;
+    in property <string> based-on;
+    in property <string> next-name;
+    in-out property <string> font;
+    in-out property <string> east-font;
+    in-out property <string> size;
+    in-out property <int> bold;
+    in-out property <int> italic;
+    in-out property <int> underline;
+    in-out property <string> text-color;
+    // 0 left, 1 centre, 2 right, 3 justified, -1 another one.
+    in-out property <int> align;
+    in-out property <string> left-indent;
+    in-out property <string> right-indent;
+    // 0 none, 1 first line, 2 hanging.
+    in-out property <int> special;
+    in-out property <string> special-by;
+    in-out property <string> before;
+    in-out property <string> after;
+    // 0 single, 1 one and a half, 2 double, 3 at least, 4 exactly, 5 multiple.
+    in-out property <int> line;
+    in-out property <string> line-value;
+    in-out property <int> keep-next;
+    in-out property <int> page-break;
+    in-out property <string> new-name;
+    in-out property <int> from-caret;
+    in property <string> name-problem;
+    in property <string> problem;
+    in property <string> info;
+    callback row-chosen(int);
+    callback line-picked(int, int);
+    callback pick-next();
+    callback apply();
+    callback new-style();
+    callback update();
+    callback create();
+    callback back();
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 780px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: Strings.style-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    VerticalLayout {
+                        width: 220px;
+                        spacing: 4px;
+                        Text {
+                            text: Strings.style-list-head;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                        }
+
+                        Rectangle {
+                            height: 11 * (Tokens.control-height + 2px);
+                            border-radius: Tokens.radius-md;
+                            border-width: 1px;
+                            border-color: root.pick ? Tokens.accent : Tokens.hairline;
+                            clip: true;
+                            Flickable {
+                                content-height: root.rows.length * (Tokens.control-height + 2px);
+                                for row[index] in root.rows: Rectangle {
+                                    y: index * (Tokens.control-height + 2px);
+                                    height: Tokens.control-height + 2px;
+                                    width: parent.width;
+                                    background: index == root.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
+                                    accessible-role: button;
+                                    accessible-label: row;
+                                    accessible-action-default => {
+                                        root.row-chosen(index);
+                                    }
+                                    Text {
+                                        x: Tokens.space-sm;
+                                        width: parent.width - 2 * Tokens.space-sm;
+                                        text: row;
+                                        font-size: Tokens.font-md;
+                                        color: Tokens.text;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    touch := TouchArea {
+                                        clicked => {
+                                            root.row-chosen(index);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 11 * (Tokens.control-height + 2px) + 20px;
+                        clip: true;
+                        if root.mode == 1: VerticalLayout {
+                            alignment: start;
+                            spacing: Tokens.space-md;
+                            LabeledInput {
+                                label: Strings.style-new-name;
+                                text <=> root.new-name;
+                                accepted => {
+                                    root.create();
+                                }
+                            }
+
+                            if root.name-problem != "": Text {
+                                text: root.name-problem;
+                                font-size: Tokens.font-sm;
+                                color: Tokens.text;
+                                wrap: word-wrap;
+                            }
+
+                            Text {
+                                text: Strings.style-based-on + ": " + root.based-on;
+                                font-size: Tokens.font-md;
+                                color: Tokens.text;
+                                wrap: word-wrap;
+                            }
+
+                            Text {
+                                text: Strings.style-new-hint;
+                                font-size: Tokens.font-sm;
+                                color: Tokens.text-secondary;
+                                wrap: word-wrap;
+                            }
+
+                            CheckLine {
+                                label: Strings.style-from-caret;
+                                state <=> root.from-caret;
+                            }
+                        }
+
+                        if root.mode == 0: ScrollView {
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: Tokens.space-md;
+                                padding-right: Tokens.space-md;
+                                Text {
+                                    text: root.style-name;
+                                    font-size: Tokens.font-md;
+                                    font-weight: 600;
+                                    color: Tokens.text;
+                                    overflow: elide;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    Text {
+                                        text: Strings.style-based-on + ": " + root.based-on;
+                                        font-size: Tokens.font-sm;
+                                        color: Tokens.text-secondary;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+
+                                    TextButton {
+                                        text: Strings.style-next + ": " + root.next-name;
+                                        clicked => {
+                                            root.pick-next();
+                                        }
+                                    }
+                                }
+
+                                if root.pick: Text {
+                                    text: Strings.style-pick-hint;
+                                    font-size: Tokens.font-sm;
+                                    color: Tokens.accent;
+                                    wrap: word-wrap;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    LabeledInput {
+                                        label: Strings.font-title;
+                                        text <=> root.font;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+
+                                    LabeledInput {
+                                        label: Strings.style-east-font;
+                                        text <=> root.east-font;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    LabeledInput {
+                                        width: 160px;
+                                        horizontal-stretch: 0;
+                                        label: Strings.style-size;
+                                        text <=> root.size;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+
+                                    LabeledInput {
+                                        label: Strings.style-color;
+                                        text <=> root.text-color;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    CheckLine {
+                                        label: Strings.format-bold;
+                                        state <=> root.bold;
+                                    }
+
+                                    CheckLine {
+                                        label: Strings.format-italic;
+                                        state <=> root.italic;
+                                    }
+
+                                    CheckLine {
+                                        label: Strings.format-underline;
+                                        state <=> root.underline;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: Strings.style-align;
+                                        font-size: Tokens.font-sm;
+                                        color: Tokens.text-secondary;
+                                    }
+
+                                    Chips {
+                                        items: [Strings.align-left, Strings.align-center, Strings.align-right, Strings.align-justify];
+                                        selected: root.align;
+                                        chosen(index) => {
+                                            root.align = index;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    LabeledInput {
+                                        label: Strings.para-left + " (pt)";
+                                        text <=> root.left-indent;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+
+                                    LabeledInput {
+                                        label: Strings.para-right + " (pt)";
+                                        text <=> root.right-indent;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: Strings.para-special;
+                                            font-size: Tokens.font-sm;
+                                            color: Tokens.text-secondary;
+                                        }
+
+                                        Chips {
+                                            items: [Strings.para-special-none, Strings.para-first-line, Strings.para-hanging];
+                                            selected: root.special;
+                                            chosen(index) => {
+                                                root.special = index;
+                                            }
+                                        }
+                                    }
+
+                                    LabeledInput {
+                                        horizontal-stretch: 0;
+                                        width: 140px;
+                                        label: Strings.para-by + " (pt)";
+                                        text <=> root.special-by;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    LabeledInput {
+                                        label: Strings.spacing-before + " (pt)";
+                                        text <=> root.before;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+
+                                    LabeledInput {
+                                        label: Strings.spacing-after + " (pt)";
+                                        text <=> root.after;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: Strings.para-line;
+                                        font-size: Tokens.font-sm;
+                                        color: Tokens.text-secondary;
+                                    }
+
+                                    Chips {
+                                        items: [Strings.para-line-single, Strings.para-line-15, Strings.para-line-double, Strings.para-line-at-least, Strings.para-line-exactly, Strings.para-line-multiple];
+                                        selected: root.line;
+                                        chosen(index) => {
+                                            root.line-picked(root.line, index);
+                                            root.line = index;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    LabeledInput {
+                                        horizontal-stretch: 0;
+                                        width: 160px;
+                                        label: Strings.para-line-value + (root.line == 3 || root.line == 4 ? " (pt)" : "");
+                                        editable: root.line >= 3;
+                                        text <=> root.line-value;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    CheckLine {
+                                        label: Strings.para-keep-next;
+                                        state <=> root.keep-next;
+                                    }
+
+                                    CheckLine {
+                                        label: Strings.spacing-page-break;
+                                        state <=> root.page-break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.problem != "": Text {
+                    text: root.problem;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text;
+                    wrap: word-wrap;
+                }
+
+                if root.problem == "" && root.info != "": Text {
+                    text: root.info;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-sm;
+                    if root.mode == 0: TextButton {
+                        text: Strings.style-new;
+                        clicked => {
+                            root.new-style();
+                        }
+                    }
+
+                    if root.mode == 0: TextButton {
+                        text: Strings.style-update;
+                        clicked => {
+                            root.update();
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+
+                    if root.mode == 0: TextButton {
+                        text: Strings.style-apply;
+                        clicked => {
+                            root.apply();
+                        }
+                    }
+
+                    if root.mode == 1: TextButton {
+                        text: Strings.style-back;
+                        clicked => {
+                            root.back();
+                        }
+                    }
+
+                    if root.mode == 1: TextButton {
+                        text: Strings.style-create;
+                        primary: true;
+                        clicked => {
+                            root.create();
+                        }
+                    }
+
+                    if root.mode == 0: TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

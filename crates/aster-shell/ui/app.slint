@@ -27,6 +27,8 @@ import { PageDialog } from "page_dialog.slint";
 import { PageNumberDialog } from "numbering_dialog.slint";
 import { TocDialog } from "toc_dialog.slint";
 import { BookmarkDialog } from "bookmark_dialog.slint";
+import { StyleDialog } from "style_dialog.slint";
+import { TabsDialog } from "tabs_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
@@ -275,6 +277,71 @@ export component AppWindow inherits Window {
     callback bm-remove();
     callback bm-go();
     callback bm-close();
+    // The Styles dialog of a Word document: open, the paragraph styles (their
+    // names), the row marked, 0 editing the chosen style and 1 making a new
+    // one, whether a click on the list picks the style of the next paragraph,
+    // the chosen style, what it is based on and the style after it, as words,
+    // its fields (see `StyleDialog`), the name of a new style and whether it
+    // takes the formatting of the paragraph at the cursor (1 on), what is wrong
+    // with the name, what is wrong otherwise, and what was done.
+    in property <bool> sty-open;
+    in property <[string]> sty-rows;
+    in property <int> sty-selected: -1;
+    in property <int> sty-mode;
+    in property <bool> sty-pick;
+    in property <string> sty-name;
+    in property <string> sty-based-on;
+    in property <string> sty-next-name;
+    in-out property <string> sty-font;
+    in-out property <string> sty-east-font;
+    in-out property <string> sty-size;
+    in-out property <int> sty-bold;
+    in-out property <int> sty-italic;
+    in-out property <int> sty-underline;
+    in-out property <string> sty-color;
+    in-out property <int> sty-align;
+    in-out property <string> sty-left;
+    in-out property <string> sty-right;
+    in-out property <int> sty-special;
+    in-out property <string> sty-by;
+    in-out property <string> sty-before;
+    in-out property <string> sty-after;
+    in-out property <int> sty-line;
+    in-out property <string> sty-line-value;
+    in-out property <int> sty-keep-next;
+    in-out property <int> sty-page-break;
+    in-out property <string> sty-new-name;
+    in-out property <int> sty-from-caret;
+    in property <string> sty-name-problem;
+    in property <string> sty-problem;
+    in property <string> sty-info;
+    callback sty-row-chosen(int);
+    callback sty-line-picked(int, int);
+    callback sty-pick-next();
+    callback sty-apply();
+    callback sty-new();
+    callback sty-update();
+    callback sty-create();
+    callback sty-back();
+    callback sty-close();
+    // The Tabs dialog of a Word document: open, the tab stops as rows, the
+    // row marked, whether the paragraphs have different ones, the fields of the
+    // stop being made, the default distance, and what is wrong.
+    in property <bool> tstop-open;
+    in property <[string]> tstop-rows;
+    in property <int> tstop-selected: -1;
+    in property <bool> tstop-mixed;
+    in-out property <string> tstop-position;
+    in-out property <int> tstop-align;
+    in-out property <int> tstop-leader;
+    in-out property <string> tstop-default;
+    in property <string> tstop-problem;
+    callback tstop-row-chosen(int);
+    callback tstop-add();
+    callback tstop-remove();
+    callback tstop-clear();
+    callback tstop-accept();
+    callback tstop-cancel();
     callback file-page-setup();
     // What the Word document in front allows, for its menus: where the
     // caret is (0 body, 1 header or footer, 2 note, 3 text box), whether the selected
@@ -341,6 +408,17 @@ export component AppWindow inherits Window {
     in property <bool> doc-can-page-field;
     // The numbering of the caret's section can be set.
     in property <bool> doc-can-page-numbering;
+    // The kind of list the selection is in (the index in `ListKind::ALL`, -1
+    // when it is not all of one kind), the list can be taken off, the
+    // numbering of the item at the caret can be restarted, continued or set.
+    in property <int> doc-list-kind: -1;
+    in property <bool> doc-can-list-off;
+    in property <bool> doc-can-restart;
+    in property <bool> doc-can-continue;
+    in property <bool> doc-can-set-value;
+    // The styles, tab stops and clear formatting commands can be used (an
+    // input method is not composing).
+    in property <bool> doc-can-styles;
     // The Review menu: 0 show markup, 1 previous change, 2 next, 3 accept
     // this one, 4 reject it, 5 accept all, 6 reject all, 7 the comments panel,
     // 8 track changes, 9 a new comment, 10 the reviewer dialog, 11 answer the
@@ -388,6 +466,20 @@ export component AppWindow inherits Window {
     in-out property <bool> mark-hf-title-page;
     in-out property <bool> mark-hf-odd-even;
     in-out property <bool> mark-hf-link;
+    in-out property <bool> mark-list-0;
+    in-out property <bool> mark-list-1;
+    in-out property <bool> mark-list-2;
+    in-out property <bool> mark-list-3;
+    in-out property <bool> mark-list-4;
+    in-out property <bool> mark-list-5;
+    in-out property <bool> mark-list-6;
+    in-out property <bool> mark-list-7;
+    in-out property <bool> mark-list-8;
+    in-out property <bool> mark-list-9;
+    in-out property <bool> mark-list-10;
+    in-out property <bool> mark-list-11;
+    in-out property <bool> mark-list-12;
+    in-out property <bool> mark-list-13;
     in-out property <bool> mark-comments;
     in-out property <bool> mark-wrap-0;
     in-out property <bool> mark-wrap-1;
@@ -486,7 +578,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.crop-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.tstop-open || root.crop-open;
     // Its source is on screen, so the Format menu can write into it.
     property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1917,6 +2009,255 @@ export component AppWindow inherits Window {
                 enabled: root.doc-editing;
                 activated => {
                     root.format(65);
+                }
+            }
+
+            // Styles, tab stops, lists and numbering, and clear formatting of a
+            // Word document (codes 123 to 143 of `format`; the kinds of list are
+            // 130 plus their index in `ListKind::ALL`).
+            if root.viewer == 4: MenuItem {
+                title: Strings.format-tabs;
+                enabled: root.doc-editing && root.doc-can-styles;
+                activated => {
+                    root.format(124);
+                }
+            }
+
+            if root.viewer == 4: MenuItem {
+                title: Strings.format-styles;
+                enabled: root.doc-editing && root.doc-can-styles;
+                activated => {
+                    root.format(123);
+                }
+            }
+
+            if root.viewer == 4: Menu {
+                title: Strings.menu-bullets;
+
+                MenuItem {
+                    title: "•";
+                    checkable: true;
+                    checked <=> root.mark-list-0;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(130);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "○";
+                    checkable: true;
+                    checked <=> root.mark-list-1;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(131);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "■";
+                    checkable: true;
+                    checked <=> root.mark-list-2;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(132);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "–";
+                    checkable: true;
+                    checked <=> root.mark-list-3;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(133);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "✓";
+                    checkable: true;
+                    checked <=> root.mark-list-4;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(134);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.list-none;
+                    enabled: root.doc-editing && root.doc-can-list-off;
+                    activated => {
+                        root.format(126);
+                    }
+                }
+            }
+
+            if root.viewer == 4: Menu {
+                title: Strings.menu-numbering;
+
+                MenuItem {
+                    title: "1.";
+                    checkable: true;
+                    checked <=> root.mark-list-5;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(135);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "1)";
+                    checkable: true;
+                    checked <=> root.mark-list-6;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(136);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "a.";
+                    checkable: true;
+                    checked <=> root.mark-list-7;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(137);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "A.";
+                    checkable: true;
+                    checked <=> root.mark-list-8;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(138);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "i.";
+                    checkable: true;
+                    checked <=> root.mark-list-9;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(139);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "I.";
+                    checkable: true;
+                    checked <=> root.mark-list-10;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(140);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "一、";
+                    checkable: true;
+                    checked <=> root.mark-list-11;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(141);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "（一）";
+                    checkable: true;
+                    checked <=> root.mark-list-12;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(142);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "①";
+                    checkable: true;
+                    checked <=> root.mark-list-13;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(143);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.list-none;
+                    enabled: root.doc-editing && root.doc-can-list-off;
+                    activated => {
+                        root.format(126);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.numbering-restart;
+                    enabled: root.doc-editing && root.doc-can-restart;
+                    activated => {
+                        root.format(127);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.numbering-continue;
+                    enabled: root.doc-editing && root.doc-can-continue;
+                    activated => {
+                        root.format(128);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.numbering-set-value;
+                    enabled: root.doc-editing && root.doc-can-set-value;
+                    activated => {
+                        root.format(129);
+                    }
+                }
+            }
+
+            if root.viewer == 4: MenuItem {
+                title: Strings.format-clear;
+                enabled: root.doc-editing && root.doc-can-styles;
+                activated => {
+                    root.format(125);
                 }
             }
 
@@ -3661,6 +4002,95 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.bm-close();
+        }
+    }
+
+    if root.sty-open: StyleDialog {
+        rows: root.sty-rows;
+        selected: root.sty-selected;
+        mode: root.sty-mode;
+        pick: root.sty-pick;
+        style-name: root.sty-name;
+        based-on: root.sty-based-on;
+        next-name: root.sty-next-name;
+        font <=> root.sty-font;
+        east-font <=> root.sty-east-font;
+        size <=> root.sty-size;
+        bold <=> root.sty-bold;
+        italic <=> root.sty-italic;
+        underline <=> root.sty-underline;
+        text-color <=> root.sty-color;
+        align <=> root.sty-align;
+        left-indent <=> root.sty-left;
+        right-indent <=> root.sty-right;
+        special <=> root.sty-special;
+        special-by <=> root.sty-by;
+        before <=> root.sty-before;
+        after <=> root.sty-after;
+        line <=> root.sty-line;
+        line-value <=> root.sty-line-value;
+        keep-next <=> root.sty-keep-next;
+        page-break <=> root.sty-page-break;
+        new-name <=> root.sty-new-name;
+        from-caret <=> root.sty-from-caret;
+        name-problem: root.sty-name-problem;
+        problem: root.sty-problem;
+        info: root.sty-info;
+        row-chosen(index) => {
+            root.sty-row-chosen(index);
+        }
+        line-picked(old, new) => {
+            root.sty-line-picked(old, new);
+        }
+        pick-next => {
+            root.sty-pick-next();
+        }
+        apply => {
+            root.sty-apply();
+        }
+        new-style => {
+            root.sty-new();
+        }
+        update => {
+            root.sty-update();
+        }
+        create => {
+            root.sty-create();
+        }
+        back => {
+            root.sty-back();
+        }
+        dismissed => {
+            root.sty-close();
+        }
+    }
+
+    if root.tstop-open: TabsDialog {
+        rows: root.tstop-rows;
+        selected: root.tstop-selected;
+        mixed: root.tstop-mixed;
+        position <=> root.tstop-position;
+        align <=> root.tstop-align;
+        leader <=> root.tstop-leader;
+        default-stop <=> root.tstop-default;
+        problem: root.tstop-problem;
+        row-chosen(index) => {
+            root.tstop-row-chosen(index);
+        }
+        add => {
+            root.tstop-add();
+        }
+        remove => {
+            root.tstop-remove();
+        }
+        clear => {
+            root.tstop-clear();
+        }
+        confirmed => {
+            root.tstop-accept();
+        }
+        dismissed => {
+            root.tstop-cancel();
         }
     }
 

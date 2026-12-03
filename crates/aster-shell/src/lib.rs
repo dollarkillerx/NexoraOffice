@@ -7,6 +7,7 @@
 //! binds it to the Slint UI under `ui/`.
 
 pub mod assistant;
+pub mod change_names;
 pub mod cli;
 pub mod content;
 pub mod dialog_forms;
@@ -24,6 +25,7 @@ pub mod settings;
 pub mod sheet_tools;
 pub mod sidebar;
 pub mod stats;
+pub mod style_forms;
 pub mod tabs;
 pub mod theme;
 pub mod toolbar;

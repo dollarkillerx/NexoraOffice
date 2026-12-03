@@ -35,6 +35,7 @@ mod box_object_tests;
 mod box_objects;
 #[cfg(test)]
 mod box_tests;
+mod change_at;
 mod compose;
 mod dialog_format;
 #[cfg(test)]

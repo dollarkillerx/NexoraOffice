@@ -83,6 +83,9 @@ pub struct DocTab {
     /// The header or footer the status bar was last told the caret is in,
     /// with the section and the number of sections.
     pub shown_marginal: Option<(MarginalPlace, usize, usize)>,
+    /// The words of the tracked change the status bar was last told the caret
+    /// is on.
+    pub shown_change: Option<String>,
 }
 
 /// A line for the status bar that a click on a link left behind.
@@ -90,6 +93,8 @@ pub struct DocTab {
 pub enum DocNotice {
     /// A link to a bookmark (its name) the document does not have.
     BookmarkMissing(String),
+    /// Next or Previous Change found no change in the document.
+    NoChanges,
 }
 
 /// One row of the comments panel.
@@ -399,6 +404,7 @@ impl DocTab {
             shown_tracking: false,
             shown_box: false,
             shown_marginal: None,
+            shown_change: None,
         }
     }
 

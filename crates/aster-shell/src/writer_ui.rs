@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aster_platform::dialogs::{self, FileType};
+use aster_shell::change_names;
 use aster_shell::page_form::{self, PageForm};
 use aster_shell::recovery::{Candidate, RecordInfo};
 use aster_shell::review::Reviewer;
@@ -33,6 +34,7 @@ use super::{
     AfterSave, AppWindow, CommentItem, Content, OutlineItem, Prompt, Shell, deliver, files, host,
     i18n, model, present, refresh_chrome, refresh_sidebar, refresh_status, refresh_tabs,
     refresh_toolbar, show_dialog, show_prompt, writer_dialogs, writer_marginal, writer_nav,
+    writer_styles,
 };
 
 /// How deep outline rows are indented at most, as levels.
@@ -42,10 +44,22 @@ const OUTLINE_INDENT: u8 = 8;
 /// sidebar's outline marking the heading the caret is under.
 pub(crate) fn after_move(ui: &AppWindow, shell: &mut Shell) {
     shell.wake_caret();
+    forget_no_changes(ui, shell);
     sync_flags(ui, shell);
     sync_toolbar(ui, shell);
     sync_outline(ui, shell);
     present(ui, shell);
+}
+
+/// The status bar's "no tracked changes" (what Next Change said when there
+/// were none) goes away at the next move or edit.
+fn forget_no_changes(ui: &AppWindow, shell: &mut Shell) {
+    let stale = shell
+        .active_doc()
+        .is_some_and(|tab| tab.notice.take_if(|n| *n == DocNotice::NoChanges).is_some());
+    if stale {
+        refresh_status(ui, shell);
+    }
 }
 
 /// Rebuild the toolbar only when what it shows has changed: the look of the
@@ -96,6 +110,7 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     ui.set_mark_talign_2(talign == 2);
     ui.set_mark_fmarks(ui.get_doc_marks());
     writer_marginal::sync_marks(ui);
+    writer_styles::sync_marks(ui);
     let wrap = ui.get_doc_wrap();
     ui.set_mark_wrap_0(wrap == 0);
     ui.set_mark_wrap_1(wrap == 1);
@@ -177,6 +192,7 @@ pub(crate) fn comment_at_caret(view: &DocView, comments: &[CommentInfo]) -> Opti
 /// is, what is selected, and what there is to review. The status bar and
 /// the comments panel follow.
 pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
+    let strings = shell.language.strings();
     let Some(tab) = shell.active_doc() else {
         ui.set_in_table(false);
         ui.set_doc_story(0);
@@ -208,6 +224,7 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         ui.set_doc_marks(false);
         writer_marginal::clear(ui);
         writer_nav::clear(ui);
+        writer_styles::clear(ui);
         sync_menu_marks(ui, false);
         return;
     };
@@ -258,7 +275,8 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         _ => -1,
     });
     ui.set_doc_markup(view.show_markup());
-    ui.set_doc_has_changes(view.has_tracked_changes());
+    let has_changes = view.has_tracked_changes();
+    ui.set_doc_has_changes(has_changes);
     ui.set_doc_has_comments(!comments.is_empty());
     let tracking = view.is_tracking();
     ui.set_doc_tracking(tracking);
@@ -320,17 +338,27 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
     ui.set_doc_marks(view.show_marks());
     writer_marginal::sync(ui, tab);
     writer_nav::sync(ui, tab);
+    writer_styles::sync(ui, tab);
     sync_menu_marks(ui, false);
     let boxed = view.selected_text_box().is_some();
     let marginal = writer_marginal::shown_key(tab);
+    // The tracked change the caret is on, named in the status bar. Looked for
+    // only where the document has changes at all.
+    let change = if has_changes {
+        change_names::at_caret(strings, &tab.view)
+    } else {
+        None
+    };
     let moved = tab.shown_place != place
         || tab.shown_tracking != tracking
         || tab.shown_box != boxed
-        || tab.shown_marginal != marginal;
+        || tab.shown_marginal != marginal
+        || tab.shown_change != change;
     tab.shown_place = place;
     tab.shown_tracking = tracking;
     tab.shown_box = boxed;
     tab.shown_marginal = marginal;
+    tab.shown_change = change;
     if moved {
         refresh_status(ui, shell);
     }
@@ -433,6 +461,7 @@ const COUNT_DELAY: Duration = Duration::from_millis(500);
 /// and the picture.
 pub(crate) fn after_edit(ui: &AppWindow, shell: &mut Shell) {
     shell.wake_caret();
+    forget_no_changes(ui, shell);
     sync_flags(ui, shell);
     if shell.sync_modified() {
         refresh_tabs(ui, shell);
@@ -910,15 +939,28 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
         .is_some()
         .then_some(strings.story_textbox);
     let tracking = tab.view.is_tracking().then_some(strings.status_tracking);
-    let note: Vec<&str> = [Some(place).filter(|p| !p.is_empty()), boxed, tracking]
-        .into_iter()
-        .flatten()
-        .collect();
+    // Whose tracked change the caret is on, and what kind.
+    let change = if tab.view.has_tracked_changes() {
+        change_names::at_caret(strings, &tab.view)
+    } else {
+        None
+    };
+    let note: Vec<&str> = [
+        Some(place).filter(|p| !p.is_empty()),
+        boxed,
+        tracking,
+        change.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     ui.set_status_note(note.join(" · ").into());
     ui.set_status_notice(if tab.link_refused {
         strings.notice_link_refused.into()
     } else if let Some(DocNotice::BookmarkMissing(name)) = &tab.notice {
         i18n::fill(strings.notice_bookmark_missing, "name", name).into()
+    } else if let Some(DocNotice::NoChanges) = &tab.notice {
+        strings.status_no_changes.into()
     } else if writer_marginal::unlink_refused(tab) {
         strings.notice_unlink_refused.into()
     } else if let Some(address) = &tab.hover_link {
@@ -1191,6 +1233,7 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
         115..=117 => return writer_marginal::page_item(ui, shell, code),
         118..=121 => return writer_nav::toc_command(ui, shell, code),
         122 => return writer_nav::open_bookmarks(ui, shell),
+        123..=143 => return writer_styles::command(ui, shell, code),
         65 => return writer_dialogs::open_paragraph(ui, shell),
         66 => return writer_dialogs::open_font(ui, shell),
         67 => return writer_dialogs::toggle_marks(ui, shell),
@@ -1370,12 +1413,19 @@ pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
         }
         _ => return,
     };
+    // Stepping to a change when the document has none says so.
+    let none = !done && matches!(code, 1 | 2) && !view.is_composing() && view.changes().is_empty();
     if done {
         if edits {
             after_edit(ui, shell);
         } else {
             after_move(ui, shell);
         }
+    } else if none {
+        if let Some(tab) = shell.active_doc() {
+            tab.notice = Some(DocNotice::NoChanges);
+        }
+        refresh_status(ui, shell);
     }
     ui.invoke_focus_document();
 }

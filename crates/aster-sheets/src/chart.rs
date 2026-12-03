@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use crate::address::{CellRange, CellRef};
+use crate::chartex::ExChart;
 use crate::format::Format;
 use crate::model::{Value, Workbook};
 use crate::style::Rgba;
@@ -191,6 +192,9 @@ pub struct Chart {
     /// Parts of the chart that are not drawn: unsupported kinds and
     /// elements, by their names in the file.
     pub not_shown: Vec<String>,
+    /// A chart of the newer kind (waterfall, histogram, treemap ...): what
+    /// the part saved. Such a chart has no `plots`.
+    pub ex: Option<Arc<ExChart>>,
 }
 
 /// One series, ready to draw.
@@ -259,6 +263,8 @@ pub struct DrawnChart {
     pub plot_background: Option<Rgba>,
     pub not_shown: Vec<String>,
     pub date1904: bool,
+    /// A chart of the newer kind, with the current values of its cells.
+    pub ex: Option<Arc<ExChart>>,
 }
 
 fn clip(text: &str) -> String {
@@ -637,7 +643,56 @@ impl Workbook {
             plot_background: chart.plot_background,
             not_shown,
             date1904: self.date1904,
+            ex: chart
+                .ex
+                .as_ref()
+                .map(|ex| Arc::new(self.resolve_ex(ex, chart.visible_only, &mut budget))),
         }
+    }
+}
+
+impl Workbook {
+    /// A chart of the newer kind with the cells it names read as they are
+    /// now: the values, and the categories of a chart of one level. What
+    /// cannot be followed keeps what the part saved.
+    fn resolve_ex(&self, ex: &ExChart, visible_only: bool, budget: &mut usize) -> ExChart {
+        let mut out = ex.clone();
+        for series in &mut out.series {
+            if let Some(formula) = series.value_formula.clone() {
+                let source = Source {
+                    formula: Some(formula),
+                    ..Source::default()
+                };
+                if let Some(cells) = self.source_cells(&source, visible_only, budget) {
+                    series.values = cells
+                        .iter()
+                        .map(|(v, _)| match v {
+                            Value::Number(n) if n.is_finite() => *n,
+                            _ => f64::NAN,
+                        })
+                        .collect();
+                }
+            }
+            if series.levels.len() <= 1
+                && let Some(formula) = series.category_formula.clone()
+            {
+                let source = Source {
+                    formula: Some(formula),
+                    ..Source::default()
+                };
+                if let Some(cells) = self.source_cells(&source, visible_only, budget) {
+                    let texts: Vec<Option<String>> = cells
+                        .iter()
+                        .map(|(v, f)| {
+                            let t = clip(&self.text_of(v, f.as_deref()));
+                            (!t.is_empty()).then_some(t)
+                        })
+                        .collect();
+                    series.levels = vec![texts];
+                }
+            }
+        }
+        out
     }
 }
 

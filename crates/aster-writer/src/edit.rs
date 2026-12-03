@@ -2083,4 +2083,6 @@ mod text_box_tests;
 #[cfg(test)]
 mod toc_tests;
 #[cfg(test)]
+mod seam_tests;
+#[cfg(test)]
 mod track_tests;

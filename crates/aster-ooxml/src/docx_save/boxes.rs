@@ -500,6 +500,7 @@ fn pt(emu: i64) -> String {
 /// The old-format copy of a text box made here: a `w:pict` with a
 /// `v:rect` that has the size, the place, the wrap, the fill, the outline
 /// and the text of the box.
+#[allow(clippy::too_many_arguments)]
 fn vml_copy(
     names: &Names,
     drawing: &Drawing,

@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use aster_writer::edit::{FillState, LineStyle, ShapeKind};
 use aster_writer::graphic::{
     BoxShape, Child, Dash, Frame, Geometry, Group, Node, Outline, ShapeLook, Xform,
 };
@@ -11,6 +10,8 @@ use aster_writer::{
     Block, Document, Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Graphic,
     Inline, Margins, Paragraph, Path, Run, RunLook, Section, Story, Wrap, WrapText,
 };
+
+use aster_writer::edit::{FillState, LineStyle, ShapeKind};
 
 use super::objects::ObjectKind;
 use super::*;

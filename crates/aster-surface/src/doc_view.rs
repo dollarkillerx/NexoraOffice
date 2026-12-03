@@ -44,6 +44,7 @@ mod dialog_format;
 mod dialog_tests;
 mod editing;
 mod format;
+#[cfg(test)]
 mod graphic_tests;
 mod graphics;
 mod header_footer;

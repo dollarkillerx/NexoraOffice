@@ -137,3 +137,72 @@ fn text_on_a_line_with_several_stretches_fills_each_that_is_wide_enough() {
         }
     }
 }
+
+/// The lines of the tight wrap around `NOTCH` as the code before the
+/// through wrap laid them out (top, left, right of each stretch; numbers
+/// taken from a build of that code): the notch stays clear, and text goes
+/// to the sides the wrap allows.
+const TIGHT_BOTH: [(f32, f32, f32); 13] = [
+    (20.00, 20.00, 36.67),
+    (31.78, 20.00, 43.27),
+    (43.55, 20.00, 46.69),
+    (55.33, 20.00, 32.55),
+    (67.11, 20.00, 46.09),
+    (78.89, 20.00, 38.42),
+    (90.66, 20.00, 33.88),
+    (102.44, 20.00, 37.03),
+    (114.22, 20.00, 36.69),
+    (126.00, 20.00, 272.14),
+    (137.77, 20.00, 264.86),
+    (149.55, 20.00, 276.38),
+    (161.33, 20.00, 273.30),
+];
+
+const TIGHT_RIGHT: [(f32, f32, f32); 13] = [
+    (20.00, 250.00, 266.67),
+    (31.78, 250.00, 273.27),
+    (43.55, 250.00, 276.69),
+    (55.33, 250.00, 262.55),
+    (67.11, 250.00, 276.09),
+    (78.89, 250.00, 268.42),
+    (90.66, 250.00, 263.88),
+    (102.44, 250.00, 267.03),
+    (114.22, 250.00, 266.69),
+    (126.00, 20.00, 272.14),
+    (137.77, 20.00, 264.86),
+    (149.55, 20.00, 276.38),
+    (161.33, 20.00, 273.30),
+];
+
+#[test]
+fn a_tight_wrap_lays_out_the_same_lines_as_before_the_through_wrap() {
+    let same = |got: Vec<(f32, f32, f32)>, want: &[(f32, f32, f32)], what: &str| {
+        assert_eq!(got.len(), want.len(), "{what}: {got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!(
+                (g.0 - w.0).abs() < 0.02 && (g.1 - w.1).abs() < 0.02 && (g.2 - w.2).abs() < 0.02,
+                "{what}: {g:?} against {w:?}"
+            );
+        }
+    };
+    same(
+        rows(&lay(&notched(false, WrapText::BothSides))),
+        &TIGHT_BOTH,
+        "both",
+    );
+    same(
+        rows(&lay(&notched(false, WrapText::Left))),
+        &TIGHT_BOTH,
+        "left",
+    );
+    same(
+        rows(&lay(&notched(false, WrapText::Largest))),
+        &TIGHT_BOTH,
+        "largest",
+    );
+    same(
+        rows(&lay(&notched(false, WrapText::Right))),
+        &TIGHT_RIGHT,
+        "right",
+    );
+}

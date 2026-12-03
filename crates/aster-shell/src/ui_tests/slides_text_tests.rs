@@ -590,3 +590,71 @@ fn indent_keys_still_change_the_level_in_a_body() {
     }
     assert_eq!(level(&app), before + 1);
 }
+
+#[test]
+fn text_formats_work_with_two_shapes_selected() {
+    let app = slides_app();
+    let ui = &app.ui;
+    with_text(&app, "one");
+    choose(ui, 145);
+    with_slides(&app, |tab| {
+        let n = tab.view.presentation().slides[0].shapes.len();
+        tab.view.select_shapes(&[0, n - 1]);
+    });
+    after_change_in(&app);
+    assert_eq!(
+        with_slides(&app, |tab| tab.view.selection().shapes().len()),
+        2
+    );
+    // The items ask the view.
+    let can = with_slides(&app, |tab| tab.view.look().is_some());
+    assert_eq!(ui.get_slide_can_text(), can);
+    assert!(ui.get_slide_can_anchor());
+    choose(ui, 341);
+    assert_eq!(
+        with_slides(&app, |tab| tab.view.anchor()),
+        Some(Anchor::Middle)
+    );
+    if can {
+        choose(ui, 334);
+        assert_eq!(look(&app).line_spacing, Some(LineSpacing::Percent(1.5)));
+    }
+}
+
+#[test]
+fn formats_and_find_work_with_the_caret_in_a_table_cell() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let s = strings(&app);
+    assert!(with_slides(&app, |tab| tab.view.insert_table(2, 2)));
+    with_slides(&app, |tab| {
+        tab.view.type_text("cellword");
+    });
+    after_change_in(&app);
+    assert!(ui.get_slide_can_text());
+    ui.invoke_sheet_format(4);
+    assert!(look(&app).superscript);
+    choose(ui, 335);
+    assert_eq!(look(&app).line_spacing, Some(LineSpacing::Percent(2.0)));
+    assert!(ui.get_mark_spacing_3());
+    assert!(ui.get_slide_can_anchor());
+    choose(ui, 342);
+    assert_eq!(
+        with_slides(&app, |tab| tab.view.anchor()),
+        Some(Anchor::Bottom)
+    );
+    // Find and replace reach the cell.
+    ui.invoke_menu_replace();
+    ui.invoke_find_query_edited("cellword".into());
+    assert_eq!(
+        ui.get_find_position().as_str(),
+        aster_shell::i18n::fill(s.find_found, "count", "1")
+    );
+    ui.invoke_find_replacement_edited("done".into());
+    ui.invoke_replace_all();
+    assert_eq!(
+        ui.get_status_notice().as_str(),
+        aster_shell::i18n::fill(s.notice_replaced, "count", "1")
+    );
+    assert_eq!(ui.get_find_position().as_str(), s.find_none);
+}

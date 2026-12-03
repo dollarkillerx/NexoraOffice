@@ -37,7 +37,7 @@ fn child_of<'x>(xml: &'x str, name: &str) -> Option<&'x str> {
 }
 
 /// The `sectPrChange` element for the old values `was`.
-fn record(w: &str, was: &SectionWas) -> String {
+fn record(w: &str, was: &SectionWas, current: &str) -> String {
     let mut old = Section::default();
     was.restore(&mut old);
     let mut out = format!(
@@ -49,7 +49,23 @@ fn record(w: &str, was: &SectionWas) -> String {
         out.push_str(&format!(" {w}date=\"{}\"", escape_attribute(date)));
     }
     out.push('>');
-    out.push_str(&from_model(w, &old, ""));
+    let mut inner = from_model(w, &old, "");
+    // What the model has no field for is the same as it is now (an edit of the
+    // page setup does not touch it): the old element keeps it, so that
+    // rejecting the change gives it back.
+    for name in RESTORED {
+        if child_of(&inner, name).is_none()
+            && let Some(element) = child_of(current, name)
+        {
+            inner = edit_children(
+                &inner,
+                &[],
+                element,
+                &["bidi", "rtlGutter", "docGrid", "printerSettings"],
+            );
+        }
+    }
+    out.push_str(&inner);
     out.push_str(&format!("</{w}sectPrChange>"));
     out
 }
@@ -77,7 +93,7 @@ pub(super) fn patch_record(
         }
     }
     let element = match now.was.as_ref().filter(|was| !was.rejected) {
-        Some(was) => record(w, was),
+        Some(was) => record(w, was, &xml),
         None => String::new(),
     };
     edit_children(&xml, &["sectPrChange"], &element, &[])

@@ -294,6 +294,13 @@ fn markers_of(p: &Paragraph) -> impl Iterator<Item = &Run> {
     p.runs
         .iter()
         .filter(|run| matches!(run.kind, Inline::Marker))
+        // A tracked insertion or deletion goes with the content it is in.
+        .filter(|run| {
+            !matches!(
+                run.annotation,
+                Some(crate::Annotation::Inserted(_) | crate::Annotation::Deleted(_))
+            )
+        })
 }
 
 /// Every marker under `block`, in reading order.

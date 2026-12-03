@@ -327,13 +327,54 @@ impl<'a> Saver<'a> {
         }
         let element = match model.track.was.as_ref().filter(|was| !was.rejected) {
             Some(was) => format!(
-                "<{w}tblPrChange{}><{w}tblPr>{}</{w}tblPr></{w}tblPrChange>",
+                "<{w}tblPrChange{}>{}</{w}tblPrChange>",
                 self.change_attrs(&was.change),
-                self.table_props_pr(&was.props)
+                self.old_tbl_pr(&was.props, &pr)
             ),
             None => String::new(),
         };
         edit_children(&pr, &["tblPrChange"], &element, &[])
+    }
+
+    /// The old `tblPr` of a record: the properties the model holds as they
+    /// were, and what an edit does not touch (the width, the borders, the
+    /// shading and what the model has no field for) as the current `tblPr`
+    /// `now` has it.
+    fn old_tbl_pr(&self, props: &TableProps, now: &str) -> String {
+        const ORDER: [&str; 17] = [
+            "tblStyle",
+            "tblpPr",
+            "tblOverlap",
+            "bidiVisual",
+            "tblStyleRowBandSize",
+            "tblStyleColBandSize",
+            "tblW",
+            "jc",
+            "tblCellSpacing",
+            "tblInd",
+            "tblBorders",
+            "shd",
+            "tblLayout",
+            "tblCellMar",
+            "tblLook",
+            "tblCaption",
+            "tblDescription",
+        ];
+        let w = &self.w;
+        let mut old = format!("<{w}tblPr>{}</{w}tblPr>", self.table_props_pr(props));
+        for (i, name) in ORDER.iter().enumerate() {
+            let carried = *name == "tblW"
+                || *name == "tblBorders"
+                || *name == "shd"
+                || TBLPR_UNMODELED.contains(name);
+            if carried
+                && child_of(&old, name).is_none()
+                && let Some(element) = child_of(now, name)
+            {
+                old = edit_children(&old, &[], element, &ORDER[i + 1..]);
+            }
+        }
+        old
     }
 
     /// The children of a `tblPr` for the properties the model holds.

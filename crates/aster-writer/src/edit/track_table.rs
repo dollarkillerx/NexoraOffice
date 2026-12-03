@@ -157,10 +157,13 @@ fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -
                 t.props = was.props.clone();
                 let cells: usize = t.rows.iter().map(|r| r.cells.len()).sum();
                 if was.borders.len() == cells {
-                    let mut at = 0;
-                    for cell in t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()) {
-                        cell.borders = was.borders[at];
-                        at += 1;
+                    for (cell, borders) in t
+                        .rows
+                        .iter_mut()
+                        .flat_map(|r| r.cells.iter_mut())
+                        .zip(&was.borders)
+                    {
+                        cell.borders = *borders;
                     }
                 }
                 let mut was = (*was).clone();
@@ -391,31 +394,28 @@ pub(super) fn remove_cells(doc: &mut Document, path: &Path, remove: Vec<(usize, 
             .collect();
     }
     // A row with no cell goes.
+    let first_gone = remove.iter().min().copied().unwrap_or((0, 0));
+    let emptied_before = t.rows[..first_gone.0.min(t.rows.len())]
+        .iter()
+        .filter(|row| row.cells.is_empty())
+        .count();
     t.rows.retain(|row| !row.cells.is_empty());
     let empty = t.rows.is_empty();
     repair_merges(t);
     if empty {
         remove_table(doc, path);
-    } else if let Some((first, _)) = paragraphs_in_table(doc, path).into_iter().next() {
-        rehome(doc, &Pos::new(first, 0), moved);
+    } else {
+        // The markers go where the same cells' removal without tracking
+        // puts them: into the cell that took the place of the first removed.
+        let row = (first_gone.0 - emptied_before.min(first_gone.0)).min(t.rows.len() - 1);
+        let cell = first_gone.1.min(t.rows[row].cells.len().saturating_sub(1));
+        let target = cell_paragraphs(path, row, cell, &t.rows[row].cells[cell].blocks);
+        if let Some(first) = target.into_iter().next() {
+            rehome(doc, &Pos::new(first, 0), moved);
+        }
     }
     drop_lost_notes(doc, &notes);
     doc.renumber();
-}
-
-fn paragraphs_in_table(doc: &Document, path: &Path) -> Vec<(Path, usize)> {
-    let Some(table) = doc.block(path).and_then(Block::as_table) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for (r, row) in table.rows.iter().enumerate() {
-        for (c, cell) in row.cells.iter().enumerate() {
-            for p in cell_paragraphs(path, r, c, &cell.blocks) {
-                out.push((p, 0));
-            }
-        }
-    }
-    out
 }
 
 /// Resolve the section changes the range touches (those whose last
@@ -454,14 +454,17 @@ fn resolve_sections(doc: &mut Document, range: &Range, accept: bool) -> usize {
             count += 1;
         }
     }
-    if doc.last_section.was.as_ref().is_some_and(|w| !w.rejected)
-        && let Some((path, len, _)) = paragraphs.last()
-        && overlaps(
+    // A body with no paragraph has none to point at: only "everything"
+    // reaches the change then.
+    let reached = match paragraphs.last() {
+        Some((path, len, _)) => overlaps(
             range,
             &Pos::new(path.clone(), 0),
             &Pos::new(path.clone(), *len),
-        )
-    {
+        ),
+        None => range.is_none(),
+    };
+    if doc.last_section.was.as_ref().is_some_and(|w| !w.rejected) && reached {
         resolve_section(Arc::make_mut(&mut doc.last_section), accept);
         count += 1;
     }

@@ -289,6 +289,8 @@ pub fn insert_columns(
         return caret;
     };
     let table = Arc::make_mut(table);
+    let mut added: Vec<(usize, [Option<crate::Border>; 4])> = Vec::new();
+    let mut flat = 0;
     for row in &mut table.rows {
         let mut column = row.grid_before as usize;
         for cell in &mut row.cells {
@@ -296,8 +298,20 @@ pub fn insert_columns(
             // A new cell is one column wide and starts in the new columns.
             if span == 1 && column >= at && column < at + count && cell.source.is_none() {
                 cell.track.inserted = Some(tracker.change());
+                added.push((flat, cell.borders));
             }
             column += span;
+            flat += 1;
+        }
+    }
+    // The old borders of a table's change are one entry for each cell: the
+    // new cells have the borders they have.
+    if let Some(was) = table.track.was.as_mut() {
+        let was = Arc::make_mut(was);
+        if was.borders.len() + added.len() == flat {
+            for (at, borders) in added {
+                was.borders.insert(at, borders);
+            }
         }
     }
     caret
@@ -392,6 +406,31 @@ pub fn delete_columns(doc: &mut Document, who: Option<&Reviewer>, from: &Pos, to
         }
     }
     if !own.is_empty() {
+        // The cells go, and so do their entries in the old borders of the
+        // table's change.
+        if let Some(Block::Table(t)) = doc.block_mut(&sel.table) {
+            let t = Arc::make_mut(t);
+            let total: usize = t.rows.iter().map(|r| r.cells.len()).sum();
+            let offsets: Vec<usize> = t
+                .rows
+                .iter()
+                .scan(0, |n, r| {
+                    let at = *n;
+                    *n += r.cells.len();
+                    Some(at)
+                })
+                .collect();
+            if let Some(was) = t.track.was.as_mut()
+                && was.borders.len() == total
+            {
+                let was = Arc::make_mut(was);
+                let mut gone: Vec<usize> = own.iter().map(|&(r, c)| offsets[r] + c).collect();
+                gone.sort_unstable();
+                for at in gone.into_iter().rev() {
+                    was.borders.remove(at);
+                }
+            }
+        }
         remove_cells(doc, &sel.table, own);
     }
     from.clone()

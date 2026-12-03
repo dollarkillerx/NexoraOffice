@@ -194,7 +194,15 @@ pub struct TableTrack {
 impl TableTrack {
     /// The same open changes (rejected records are no changes).
     pub fn same_open(&self, other: &TableTrack) -> bool {
-        let was = |t: &TableTrack| t.was.as_deref().filter(|w| !w.rejected).cloned();
+        // The old borders are one entry for each cell as the table was read:
+        // cells put in since have entries of the reader's making and the
+        // model's own differ, so they are not compared.
+        let was = |t: &TableTrack| {
+            t.was.as_deref().filter(|w| !w.rejected).map(|w| TableWas {
+                borders: Vec::new(),
+                ..w.clone()
+            })
+        };
         let grid = |t: &TableTrack| t.grid_was.as_deref().filter(|w| !w.rejected).cloned();
         was(self) == was(other) && grid(self) == grid(other)
     }

@@ -183,7 +183,7 @@ fn accepting_everything_leaves_no_record_and_keeps_the_state() {
     assert_eq!(table.props.align, Align::Center);
     assert_eq!(table.columns, vec![2000, 2000]);
     assert!(table.rows[0].cant_split);
-    assert_eq!(table.rows[1].cells[0].shading.is_some(), true);
+    assert!(table.rows[1].cells[0].shading.is_some());
     assert_eq!(table.rows[2].cells[0].merge, VMerge::Start);
     assert_eq!(back.last_section.page, (11_906, 16_838));
     // The unmodeled parts of the new properties stay: `noWrap`.

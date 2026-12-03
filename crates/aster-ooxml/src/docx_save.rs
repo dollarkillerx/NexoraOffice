@@ -1009,7 +1009,17 @@ impl<'a> Saver<'a> {
             }
             return xml;
         }
-        section::from_model(&self.w, section, refs.map_or("", String::as_str))
+        let xml = section::from_model(&self.w, section, refs.map_or("", String::as_str));
+        // A tracked change of the page setup of a section made here (the file
+        // had none for the last section) is written too.
+        if section.was.as_ref().is_some_and(|w| !w.rejected) {
+            let then = Section {
+                was: None,
+                ..(**section).clone()
+            };
+            return section_track::patch_record(&self.w, &xml, xml.clone(), &then, section);
+        }
+        xml
     }
 
     /// The section edit that takes a paragraph's `pPr` from what it carried

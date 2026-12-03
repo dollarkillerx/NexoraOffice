@@ -42,9 +42,9 @@ pub enum LineRule {
 impl LineRule {
     fn of(line: LineSpacing) -> LineRule {
         match line {
-            LineSpacing::Multiple(m) if m == 1.0 => LineRule::Single,
-            LineSpacing::Multiple(m) if m == 1.5 => LineRule::OnePointFive,
-            LineSpacing::Multiple(m) if m == 2.0 => LineRule::Double,
+            LineSpacing::Multiple(1.0) => LineRule::Single,
+            LineSpacing::Multiple(1.5) => LineRule::OnePointFive,
+            LineSpacing::Multiple(2.0) => LineRule::Double,
             LineSpacing::Multiple(m) => LineRule::Multiple(m),
             LineSpacing::AtLeast(t) => LineRule::AtLeast(t as f32 / TWIPS_PT),
             LineSpacing::Exactly(t) => LineRule::Exactly(t as f32 / TWIPS_PT),

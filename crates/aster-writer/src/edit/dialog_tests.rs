@@ -116,3 +116,40 @@ fn a_patch_sets_scripts_without_touching_the_other_and_strikes_exclusively() {
     assert!(look.caps && look.small_caps && look.hidden);
     assert_eq!((look.spacing, look.raise), (-30, 3.5));
 }
+
+#[test]
+fn header_footer_distance_and_gutter_are_set_and_refused_by_name() {
+    let mut doc = sample();
+    let mut setup = page_setup(&doc, 0).unwrap();
+    setup.margins.header = 300;
+    setup.margins.footer = 500;
+    setup.margins.gutter = 360;
+    assert_eq!(
+        set_page_setup(&mut doc, PageScope::Section(0), &setup),
+        Ok(true)
+    );
+    let now = page_setup(&doc, 0).unwrap();
+    assert_eq!(
+        (now.margins.header, now.margins.footer, now.margins.gutter),
+        (300, 500, 360)
+    );
+    // The other margins are as they were.
+    assert_eq!(now.margins.top, setup.margins.top);
+    for (side, change) in [
+        (MarginSide::Header, 0),
+        (MarginSide::Footer, 1),
+        (MarginSide::Gutter, 2),
+    ] {
+        let mut bad = now;
+        match change {
+            0 => bad.margins.header = -1,
+            1 => bad.margins.footer = MAX_PAPER + 1,
+            _ => bad.margins.gutter = -20,
+        }
+        assert_eq!(
+            set_page_setup(&mut doc, PageScope::Section(0), &bad),
+            Err(PageSetupError::Margin(side))
+        );
+    }
+    assert_eq!(page_setup(&doc, 0), Some(now));
+}

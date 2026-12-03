@@ -33,6 +33,8 @@
 mod box_tests;
 mod compose;
 mod dialog_format;
+#[cfg(test)]
+mod dialog_tests;
 mod editing;
 mod format;
 mod modify;

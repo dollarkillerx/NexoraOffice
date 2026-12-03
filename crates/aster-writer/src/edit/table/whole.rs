@@ -181,9 +181,10 @@ pub fn set_columns_width(
     let Some(before) = table_of(doc, &b.table).map(|t| t.columns.clone()) else {
         return false;
     };
-    for column in b.columns.0..b.columns.1.min(before.len()) {
-        let width = width.max(MIN_COLUMN);
-        if before[column] != width {
+    let width = width.max(MIN_COLUMN);
+    let end = b.columns.1.min(before.len());
+    for (column, old) in before.iter().enumerate().take(end).skip(b.columns.0) {
+        if *old != width {
             set_column_width(doc, &b.table, column, width);
         }
     }

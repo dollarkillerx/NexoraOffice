@@ -138,6 +138,15 @@ fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -
         });
         cell_hit.push(cells);
     }
+    // A range that touches one cell of a column operation takes every cell of
+    // it: the table is never left with a ragged row.
+    for group in crate::track_table::cell_groups(table) {
+        if group.cells.iter().any(|(r, c)| cell_hit[*r][*c].0) {
+            for (r, c) in &group.cells {
+                cell_hit[*r][*c].0 = true;
+            }
+        }
+    }
 
     let mut count = 0;
     let mut remove: Vec<(usize, usize)> = Vec::new();

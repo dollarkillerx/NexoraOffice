@@ -349,7 +349,8 @@ fn recorded_columns_are_tracked_cells() {
             .iter()
             .filter(|c| c.kind == ChangeKind::CellInserted)
             .count(),
-        2
+        // The cells of one column are listed as one change.
+        1
     );
     record::delete_columns(&mut doc, Some(&who), &cell(0, 0), &cell(0, 0));
     let table = doc.body.blocks[0].as_table().unwrap();

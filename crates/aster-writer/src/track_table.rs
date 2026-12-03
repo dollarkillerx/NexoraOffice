@@ -422,6 +422,7 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
         author: Some(change.author.clone()),
         date: change.date.clone(),
     };
+    let mut hidden: Vec<(Path, Arc<str>, Option<Arc<str>>)> = Vec::new();
     if let Some(blocks) = doc.story_blocks(story) {
         walk_tables(story, blocks, &mut Vec::new(), &mut |path, table| {
             let first = table
@@ -432,6 +433,32 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
             if let Some(first) = &first {
                 for change in table_changes_of(table) {
                     out.push(entry(ChangeKind::TableFormatting, first.clone(), change));
+                }
+            }
+            // The cells of one column operation are listed once, at the first.
+            let followers: Vec<(CellChangeKind, usize, usize)> = cell_groups(table)
+                .iter()
+                .flat_map(|g| g.cells.iter().skip(1).map(|(r, c)| (g.kind, *r, *c)))
+                .collect();
+            // The text inside such a cell is part of the same operation.
+            for group in cell_groups(table) {
+                for (r, c) in &group.cells {
+                    let cell = &table.rows[*r].cells[*c];
+                    let change = match group.kind {
+                        CellChangeKind::Inserted => &cell.track.inserted,
+                        _ => &cell.track.deleted,
+                    };
+                    let Some(change) = change else { continue };
+                    for (inner, _) in paragraphs_of(&cell.blocks) {
+                        let mut steps = path.steps.clone();
+                        steps.extend([*r as u32, *c as u32]);
+                        steps.extend(inner.steps);
+                        hidden.push((
+                            path.with_steps(steps),
+                            change.author.clone(),
+                            change.date.clone(),
+                        ));
+                    }
                 }
             }
             for (r, row) in table.rows.iter().enumerate() {
@@ -457,6 +484,9 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
                         continue;
                     };
                     for (kind, change) in cell.track.open() {
+                        if followers.contains(&(kind, r, c)) {
+                            continue;
+                        }
                         let kind = match kind {
                             CellChangeKind::Inserted => ChangeKind::CellInserted,
                             CellChangeKind::Deleted => ChangeKind::CellDeleted,
@@ -486,7 +516,23 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
             out.push(section_entry(&path, p.len(), &was.change));
         }
     }
-    out.len() > before
+    let added = out.len() > before;
+    if !hidden.is_empty() {
+        out.retain(|e| {
+            let text = matches!(
+                e.kind,
+                ChangeKind::Inserted
+                    | ChangeKind::Deleted
+                    | ChangeKind::MarkInserted
+                    | ChangeKind::MarkDeleted
+            );
+            !(text
+                && hidden.iter().any(|(p, author, date)| {
+                    e.start.path == *p && e.author.as_ref() == Some(author) && e.date == *date
+                }))
+        });
+    }
+    added
 }
 
 fn section_entry(path: &Path, len: usize, change: &Arc<Change>) -> ChangeInfo {
@@ -591,4 +637,142 @@ pub fn max_change_id(doc: &Document) -> i64 {
         see(&was.change);
     }
     max
+}
+
+// ---------------------------------------------------------------------------
+// Cells of one column operation
+// ---------------------------------------------------------------------------
+
+/// The cells of one tracked column operation: inserted (or deleted) cells in
+/// adjacent rows, in the same grid column (same start and same span), by the
+/// same author at the same date. The model keeps one record for each cell
+/// because the file has one element for each; to the user they are one change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellGroup {
+    /// `CellChangeKind::Inserted` or `CellChangeKind::Deleted`.
+    pub kind: CellChangeKind,
+    /// The grid column the cells start in, and how many columns they cover.
+    pub column: usize,
+    pub span: usize,
+    /// `(row, cell)` of every member, the rows ascending and adjacent.
+    pub cells: Vec<(usize, usize)>,
+}
+
+/// The groups of inserted and deleted cells of a table, in the order of their
+/// first cell. A cell no neighbour in the rows above or below joins is a group
+/// of one.
+pub fn cell_groups(table: &Table) -> Vec<CellGroup> {
+    struct Open {
+        key: (CellChangeKind, usize, usize, Arc<str>, Option<Arc<str>>),
+        last_row: usize,
+        group: CellGroup,
+    }
+    let mut groups: Vec<Open> = Vec::new();
+    for (r, row) in table.rows.iter().enumerate() {
+        let mut column = row.grid_before as usize;
+        for (c, cell) in row.cells.iter().enumerate() {
+            let at = column;
+            let span = cell.span.max(1) as usize;
+            column += span;
+            for (kind, change) in [
+                (CellChangeKind::Inserted, &cell.track.inserted),
+                (CellChangeKind::Deleted, &cell.track.deleted),
+            ] {
+                let Some(change) = change else { continue };
+                let key = (kind, at, span, change.author.clone(), change.date.clone());
+                match groups
+                    .iter_mut()
+                    .rev()
+                    .find(|g| g.key == key && r > 0 && g.last_row == r - 1)
+                {
+                    Some(open) => {
+                        open.last_row = r;
+                        open.group.cells.push((r, c));
+                    }
+                    None => groups.push(Open {
+                        key,
+                        last_row: r,
+                        group: CellGroup {
+                            kind,
+                            column: at,
+                            span,
+                            cells: vec![(r, c)],
+                        },
+                    }),
+                }
+            }
+        }
+    }
+    groups.into_iter().map(|g| g.group).collect()
+}
+
+/// The inserted or deleted cell (the whole column operation it belongs to,
+/// listed as [`table_changes`] lists it) that holds both places, when they are
+/// in the same cell. Of nested tables the innermost cell that is tracked wins.
+pub fn cell_change_at(doc: &Document, from: &Pos, to: &Pos) -> Option<ChangeInfo> {
+    if from.path.story != to.path.story {
+        return None;
+    }
+    let story = from.path.story;
+    let blocks = doc.story_blocks(story)?;
+    let mut found: Option<(usize, ChangeInfo)> = None;
+    walk_tables(story, blocks, &mut Vec::new(), &mut |path, table| {
+        let n = path.steps.len();
+        let inside = |pos: &Pos| pos.path.steps.len() >= n + 2 && pos.path.steps[..n] == path.steps;
+        if !inside(from) || !inside(to) {
+            return;
+        }
+        let (r, c) = (from.path.steps[n] as usize, from.path.steps[n + 1] as usize);
+        if (to.path.steps[n] as usize, to.path.steps[n + 1] as usize) != (r, c) {
+            return;
+        }
+        let Some(cell) = table.rows.get(r).and_then(|row| row.cells.get(c)) else {
+            return;
+        };
+        if cell.track.inserted.is_none() && cell.track.deleted.is_none() {
+            return;
+        }
+        // Inserted first when a cell has both (rejecting takes the cell away).
+        let wanted = if cell.track.inserted.is_some() {
+            CellChangeKind::Inserted
+        } else {
+            CellChangeKind::Deleted
+        };
+        let Some(group) = cell_groups(table)
+            .into_iter()
+            .find(|g| g.kind == wanted && g.cells.contains(&(r, c)))
+        else {
+            return;
+        };
+        let (fr, fc) = group.cells[0];
+        let Some(first) = table
+            .rows
+            .get(fr)
+            .and_then(|row| row.cells.get(fc))
+            .and_then(|cell| cell_first_pos(path, fr, fc, cell))
+        else {
+            return;
+        };
+        let change = if wanted == CellChangeKind::Inserted {
+            &cell.track.inserted
+        } else {
+            &cell.track.deleted
+        };
+        let Some(change) = change else { return };
+        let info = ChangeInfo {
+            kind: match wanted {
+                CellChangeKind::Inserted => ChangeKind::CellInserted,
+                _ => ChangeKind::CellDeleted,
+            },
+            end: first.clone(),
+            start: first,
+            author: Some(change.author.clone()),
+            date: change.date.clone(),
+        };
+        // Outer tables come first: a later (inner) hit replaces it.
+        if found.as_ref().is_none_or(|(depth, _)| n >= *depth) {
+            found = Some((n, info));
+        }
+    });
+    found.map(|(_, info)| info)
 }

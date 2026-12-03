@@ -77,6 +77,11 @@ pub use picture::{
     resize_drawing, set_fitted_height, set_picture_crop, set_picture_layout, set_wrap_side,
     wrap_side,
 };
+pub use shapes::{
+    FillState, GraphicKind, LineStyle, MAX_LINE, MIN_LINE, SHAPE_SIZE, ShapeKind, add_shape_text,
+    can_add_shape_text, can_insert_shape, can_style, graphic_kind, insert_shape, set_shape_fill,
+    set_shape_line, shape_fill, shape_line,
+};
 pub use story::{
     drop_notes_without_references, ensure_marginal, existing_marginal, insert_endnote,
     insert_footnote, insert_page_number,
@@ -2008,6 +2013,7 @@ pub mod record;
 mod record_cells;
 mod record_format;
 mod record_table;
+mod shapes;
 mod story;
 pub mod style;
 mod table;

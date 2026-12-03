@@ -95,6 +95,7 @@ fn a_shape_is_a_filled_and_stroked_path_in_its_frame() {
     let graphic = Graphic::Shape(Arc::new(BoxShape {
         look: look("rect", Some([9, 9, 9, 255]), Some(outline(2.0))),
         xform: Xform::default(),
+        fill_other: false,
     }));
     let items = page_with(graphic, (100 * PT, 40 * PT));
     assert!(!items.iter().any(|i| matches!(i, Item::Placeholder { .. })));
@@ -121,6 +122,7 @@ fn a_rotated_shape_turns_about_its_centre() {
             rotation: 90.0,
             ..Xform::default()
         },
+        fill_other: false,
     }));
     let items = page_with(graphic, (100 * PT, 40 * PT));
     let item = shapes(&items)[0].clone();
@@ -146,6 +148,7 @@ fn an_arrow_line_gets_a_head() {
     let graphic = Graphic::Shape(Arc::new(BoxShape {
         look: look("straightConnector1", Some([5, 5, 5, 255]), Some(line)),
         xform: Xform::default(),
+        fill_other: false,
     }));
     let items = page_with(graphic, (80 * PT, 0));
     let all = shapes(&items);

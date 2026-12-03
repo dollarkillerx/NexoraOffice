@@ -268,6 +268,7 @@ pub fn read_package(package: &mut Package) -> Result<Document> {
         Some(h) => (h.settings, h.ea_lang, h.lang),
         None => (Settings::default(), String::new(), None),
     };
+    settings.theme_accent1 = Some(theme.color("accent1"));
     let env = Env::new(theme, ea_lang);
 
     let styles_bytes = optional(package, related(&main_rels, "styles"));

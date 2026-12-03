@@ -169,6 +169,9 @@ pub struct Settings {
     /// The gutter is added to the top margin instead of the left one
     /// (`w:gutterAtTop`). For the whole document.
     pub gutter_at_top: bool,
+    /// The first accent colour of the document's theme, where it has one:
+    /// what a new shape is filled with.
+    pub theme_accent1: Option<Rgba>,
 }
 
 impl Default for Settings {
@@ -185,6 +188,7 @@ impl Default for Settings {
             endnote_format: NumberFormat::LowerRoman,
             mirror_margins: false,
             gutter_at_top: false,
+            theme_accent1: None,
         }
     }
 }

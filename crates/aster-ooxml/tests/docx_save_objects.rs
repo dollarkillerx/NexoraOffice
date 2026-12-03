@@ -387,7 +387,8 @@ fn a_new_text_box_survives_editing_saving_and_reopening() {
         (0, 0)
     ));
     let (second, xml) = saved(&first, &doc);
-    assert_eq!(xml.matches("Typed here").count(), 1);
+    // In the DrawingML choice and in the old-format copy.
+    assert_eq!(xml.matches("Typed here").count(), 2);
     assert!(xml.contains("<wp:posOffset>500000</wp:posOffset>"));
     assert_eq!(xml.matches("<wp:docPr id=").count(), 1);
     let back = read(&second);

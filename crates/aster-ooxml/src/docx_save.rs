@@ -125,9 +125,9 @@ use std::sync::Arc;
 
 use aster_writer::edit::{image_format, rebase_look};
 use aster_writer::{
-    Align, Annotation, Block, Break, CellAlign, Change, Document, Drawing, DrawingContent, Inline,
-    Link, List, ListLevel, NumberFormat, ParaSource, Paragraph, Picture, Row, RowHeight, RunLook,
-    RunSource, Section, Suffix, Table, VMerge,
+    Align, Annotation, Block, Break, CellAlign, Change, Document, Drawing, DrawingContent, Graphic,
+    Inline, Link, List, ListLevel, NumberFormat, ParaSource, Paragraph, Picture, Row, RowHeight,
+    RunLook, RunSource, Section, Suffix, Table, VMerge,
 };
 
 use crate::docx;
@@ -147,6 +147,7 @@ mod props;
 mod review;
 mod section;
 mod section_track;
+mod shapes;
 mod stories;
 mod styles;
 mod table;
@@ -1730,7 +1731,16 @@ impl<'a> Saver<'a> {
         let content = if run.is_text() {
             self.text_element(&run.text)
         } else if let Some((then, now)) = self.drawing_change(run, origin) {
-            drawing::patch_drawing(&content, then, now)
+            let (then, now) = (then.clone(), now.clone());
+            // A shape that was given text: its `wps:txbx`, written here
+            // from the model.
+            let text = match &now.content {
+                DrawingContent::TextBox(text_box) if shapes::text_added(&then, &now) => {
+                    self.shape_text_xml(&content, text_box)
+                }
+                _ => None,
+            };
+            drawing::patch_drawing(&content, &then, &now, text.as_deref())
         } else {
             content
         };
@@ -1882,6 +1892,9 @@ impl<'a> Saver<'a> {
             Inline::Drawing(drawing) => match &drawing.content {
                 DrawingContent::Picture(picture) => self.picture_xml(drawing, picture)?,
                 DrawingContent::TextBox(text_box) => self.text_box_xml(drawing, text_box)?,
+                DrawingContent::Graphic(Graphic::Shape(shape)) => {
+                    self.new_shape_xml(drawing, shape)?
+                }
                 _ => return None,
             },
             Inline::Marker => return self.marker_xml(run, base),

@@ -18,6 +18,7 @@ use aster_writer::{
     Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapPolygon, WrapText,
 };
 
+use super::shapes;
 use crate::xml_edit::{
     Span, attribute, children, find_all, inner, prefix_of, qualified_name, remove_attribute,
     set_attribute,
@@ -32,7 +33,9 @@ pub(super) fn changed<'d>(
     (then.size != now.size
         || then.float != now.float
         || crop_of(then) != crop_of(now)
-        || autofit_of(then) != autofit_of(now))
+        || autofit_of(then) != autofit_of(now)
+        || shapes::paint_of(then) != shapes::paint_of(now)
+        || shapes::text_added(then, now))
     .then_some((then, now))
 }
 
@@ -54,16 +57,35 @@ fn autofit_of(drawing: &Drawing) -> Option<bool> {
 /// element written for `now`, which is `then` changed in size or place.
 /// Content without such an element (an old VML shape) is returned as it
 /// is.
-pub(super) fn patch_drawing(content: &str, then: &Drawing, now: &Drawing) -> String {
+///
+/// `text` is the `wps:txbx` of a shape that now has text (see
+/// [`shapes::text_added`]).
+pub(super) fn patch_drawing(
+    content: &str,
+    then: &Drawing,
+    now: &Drawing,
+    text: Option<&str>,
+) -> String {
     let Some(span) = holder(content) else {
         return content.to_owned();
     };
     let element = &content[span.start..span.end];
-    let mut element = if then.size != now.size {
-        super::patch_extent(element, then.size, now.size)
-    } else {
+    let mut element = if then.size == now.size {
         element.to_owned()
+    } else if let DrawingContent::Graphic(graphic) = &now.content {
+        shapes::patch_size(element, graphic, now.size)
+    } else {
+        super::patch_extent(element, then.size, now.size)
     };
+    let paint = (shapes::paint_of(then), shapes::paint_of(now));
+    if let (Some(a), Some(b)) = &paint
+        && a != b
+    {
+        element = shapes::patch_look(&element, a, b);
+    }
+    if let Some(txbx) = text {
+        element = shapes::put_text(&element, txbx);
+    }
     if let (Some(a), Some(b)) = (crop_of(then), crop_of(now))
         && a != b
     {
@@ -86,7 +108,18 @@ pub(super) fn patch_drawing(content: &str, then: &Drawing, now: &Drawing) -> Str
         &content[..span.start],
         &content[span.end..]
     );
-    if then.size != now.size {
+    // A shape, group or chart, and a text box whose look or text is new,
+    // loses the old-format copy, which would not show it.
+    let in_fallback = find_all(content, "Fallback")
+        .into_iter()
+        .next()
+        .is_some_and(|f| f.start <= span.start && span.end <= f.end);
+    let look_changed = paint.0 != paint.1 || text.is_some();
+    let graphic = matches!(now.content, DrawingContent::Graphic(_));
+    let text_box = matches!(now.content, DrawingContent::TextBox(_));
+    if graphic || (text_box && look_changed) {
+        shapes::without_fallback(&out, in_fallback)
+    } else if then.size != now.size {
         patch_vml_size(&out, then.size, now.size)
     } else {
         out

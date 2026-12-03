@@ -39,6 +39,7 @@ use super::{ends, locate, merge_runs, paths_between, snap, split_run};
 pub use super::record_cells::{delete_columns, insert_columns, insert_text_box, tracked};
 pub use super::record_format::format;
 pub use super::record_table::{delete_blocks, delete_rows, insert_rows};
+pub use super::shapes::insert_shape_recorded as insert_shape;
 
 /// Hands out change ids above every one the document has.
 pub(super) struct Tracker<'a> {

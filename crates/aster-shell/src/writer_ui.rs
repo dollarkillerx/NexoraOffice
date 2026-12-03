@@ -840,9 +840,19 @@ pub(crate) fn option(
     ui.invoke_focus_document();
 }
 
-/// The Format menu's bold, italic, underline and strikethrough.
+/// The Format menu's bold, italic, underline and strikethrough (0 to 3),
+/// superscript and subscript (4 and 5).
 pub(crate) fn format_menu(ui: &AppWindow, shell: &mut Shell, code: i32) {
     use aster_shell::toolbar::Command;
+    if code == 4 || code == 5 {
+        if shell
+            .active_doc()
+            .is_some_and(|tab| tab.run_position(code == 5))
+        {
+            after_edit(ui, shell);
+        }
+        return;
+    }
     let command = match code {
         0 => Command::Bold,
         1 => Command::Italic,

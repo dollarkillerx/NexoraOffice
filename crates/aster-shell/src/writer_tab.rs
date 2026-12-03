@@ -797,6 +797,20 @@ impl DocTab {
         view.command(doc)
     }
 
+    /// The Format menu's superscript (or, with `sub`, subscript): on, or off
+    /// again when the text has it. Refused while an input method composes.
+    /// Returns whether the document changed.
+    pub fn run_position(&mut self, sub: bool) -> bool {
+        if self.view.is_composing() {
+            return false;
+        }
+        self.view.command(if sub {
+            DocCommand::Subscript
+        } else {
+            DocCommand::Superscript
+        })
+    }
+
     /// An entry chosen from a toolbar list: a paragraph style, a font, a
     /// size, a line spacing, or a colour (index 0 for automatic or none).
     pub fn option(&mut self, command: Command, index: usize) -> bool {
@@ -894,6 +908,8 @@ fn look_of(state: &FormatState, view: &DocView) -> DocLook {
         italic: state.italic == Tri::On,
         underline: state.underline == Tri::On,
         strike: state.strike == Tri::On,
+        superscript: state.superscript == Tri::On,
+        subscript: state.subscript == Tri::On,
         font: state.font.clone().unwrap_or_default(),
         size: state.size.unwrap_or(0.0),
         style: state

@@ -43,11 +43,13 @@ use aster_shell::office::{self, SheetTab, SlidesTab};
 use aster_shell::pdf::{self, PdfTab};
 use aster_shell::recovery::{self, Age, Candidate, RecordInfo};
 use aster_shell::review;
+use aster_shell::settings::{self, Settings};
 use aster_shell::sidebar::{self, Look, SIDEBAR_RECENT};
 use aster_shell::stats::{ImeState, TextStats, group_digits};
 use aster_shell::tabs::{DocKind, TabId, Tabs};
 use aster_shell::theme::{self, Rgba, ThemeMode};
 use aster_shell::toolbar::{self, CellLook, Command, Control, ViewMode, ViewState, zoom_step};
+use aster_shell::toolbar_overflow::{self, Slot, SlotKind, slot_of};
 use aster_shell::writer_tab::{DocTab, shown_style_name};
 use aster_storage::{
     Contents, Event, FileState, Fingerprint, RecordKey, RecordWriter, RecoveryRoot,
@@ -317,6 +319,9 @@ struct Shell {
     /// setting for the session, applied to the open documents and to those
     /// opened later.
     show_marks: bool,
+    /// The switches kept in the data folder (and the lines of keys this
+    /// build does not know, which are written back).
+    settings: Settings,
     /// Who tracked changes and comments are recorded for in every Word
     /// document: an application setting.
     reviewer: review::Reviewer,
@@ -397,6 +402,7 @@ impl Shell {
             doc_sizes: None,
             doc_crop: None,
             show_marks: false,
+            settings: Settings::default(),
             reviewer: review::Reviewer::default(),
             workspace_loaded: false,
             filter: None,
@@ -478,6 +484,14 @@ impl Shell {
             if let Content::Doc(tab) = content {
                 writer_dialogs::apply_marks_to(tab, self.show_marks, strings);
             }
+        }
+    }
+
+    /// Keep the switches for the next start (written by the store's thread).
+    fn save_settings(&mut self) {
+        self.settings.show_marks = self.show_marks;
+        if let (Some(store), Some(file)) = (&self.store, settings_file()) {
+            store.write(file, self.settings.encode().into_bytes());
         }
     }
 
@@ -1707,6 +1721,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_cells_mixed_hint(strings.cells_mixed_hint.into());
     s.set_text_mixed_hint(strings.text_mixed_hint.into());
     s.set_menu_show_marks(strings.menu_show_marks.into());
+    s.set_toolbar_more(strings.toolbar_more.into());
     s.set_menu_font(strings.menu_font.into());
     s.set_table_align_menu(strings.table_align_menu.into());
     s.set_tbl_left(strings.tbl_left.into());
@@ -1838,6 +1853,7 @@ fn tool_item(item: &toolbar::Item) -> ToolItem {
         enabled: item.enabled,
         active: item.active,
         command: item.command.map_or(-1, Command::id),
+        sticky: item.command.is_some_and(Command::keeps_panel_open),
         options: model(
             item.options
                 .iter()
@@ -1892,6 +1908,104 @@ fn tool_item(item: &toolbar::Item) -> ToolItem {
         Control::Spacer => out.control = 5,
     }
     out
+}
+
+/// The toolbar's items for the window, each with the right edge it has in a
+/// bar that has room (`button` is the width of a square control).
+fn tool_items(items: &[toolbar::Item], button: f32) -> Vec<ToolItem> {
+    let slots: Vec<Slot> = items.iter().map(|item| slot_of(item, button)).collect();
+    items
+        .iter()
+        .zip(toolbar_overflow::ends(&slots))
+        .map(|(item, end)| ToolItem {
+            end,
+            ..tool_item(item)
+        })
+        .collect()
+}
+
+/// Make the panel of the toolbar's "more" button for the room the bar has
+/// now: the items it does not show, wrapped into rows. Called when the
+/// toolbar's items or its width change.
+fn refresh_overflow(ui: &AppWindow) {
+    let items = ui.get_toolbar_items();
+    let button = ui.global::<Tokens>().get_control_height();
+    let mut slots = Vec::with_capacity(items.row_count());
+    let mut at = 0.0_f32;
+    for index in 0..items.row_count() {
+        let Some(item) = items.row_data(index) else {
+            break;
+        };
+        // The width is what the edge says, less the gap before it.
+        let width = item.end
+            - at
+            - if index > 0 {
+                toolbar_overflow::ITEM_GAP
+            } else {
+                0.0
+            };
+        at = item.end;
+        slots.push(Slot {
+            kind: match item.control {
+                4 => SlotKind::Separator,
+                5 => SlotKind::Spacer,
+                _ => SlotKind::Item,
+            },
+            width: width.max(0.0),
+        });
+    }
+    let panel = toolbar_overflow::panel(
+        &slots,
+        ui.get_toolbar_available(),
+        ui.get_toolbar_row(),
+        button,
+    );
+    let placed: Vec<OverflowItem> = panel
+        .as_ref()
+        .map(|panel| {
+            panel
+                .placed
+                .iter()
+                .filter_map(|placed| {
+                    Some(OverflowItem {
+                        item: items.row_data(placed.index)?,
+                        x: placed.x,
+                        y: placed.y,
+                        width: placed.width,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ui.set_toolbar_overflow_height(panel.map_or(0.0, |panel| panel.height));
+    // The panel's controls are changed where they stand when only their
+    // state changed: a control that is replaced while one of its lists is
+    // being chosen from (a palette opened from the panel) is torn down in
+    // the middle of the click that chose, which Slint does not survive.
+    let current = ui.get_toolbar_overflow();
+    let Some(rows) = current.as_any().downcast_ref::<VecModel<OverflowItem>>() else {
+        ui.set_toolbar_overflow(model(placed));
+        return;
+    };
+    let same_shape = rows.row_count() == placed.len()
+        && placed.iter().enumerate().all(|(index, new)| {
+            rows.row_data(index).is_some_and(|old| {
+                old.item.command == new.item.command
+                    && old.item.control == new.item.control
+                    && old.x == new.x
+                    && old.y == new.y
+                    && old.width == new.width
+            })
+        });
+    if same_shape {
+        for (index, new) in placed.into_iter().enumerate() {
+            if rows.row_data(index).is_some_and(|old| old != new) {
+                rows.set_row_data(index, new);
+            }
+        }
+    } else {
+        rows.set_vec(placed);
+    }
 }
 
 /// The tab strip.
@@ -1953,6 +2067,7 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
     ui.set_can_redo(can_redo);
     let Some(kind) = shell.tabs.active().map(|tab| tab.kind) else {
         ui.set_toolbar_items(model(Vec::new()));
+        refresh_overflow(ui);
         return;
     };
     let view = ViewState {
@@ -1984,6 +2099,8 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
     };
     let mut view = view;
     let mut doc_look = toolbar::DocLook::default();
+    ui.set_doc_super(false);
+    ui.set_doc_sub(false);
     if let Some(tab) = shell.active_doc() {
         let look = tab.look();
         view.cell = CellLook {
@@ -1993,6 +2110,8 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
             strike: look.strike,
             ..CellLook::default()
         };
+        ui.set_doc_super(look.superscript);
+        ui.set_doc_sub(look.subscript);
         doc_look = look;
         // The file names built-in styles in English; the box shows Word's
         // name in the interface language, as the list does.
@@ -2040,6 +2159,9 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
     }
     if let Some(tab) = shell.active_doc() {
         let styles = tab.style_names(strings);
+        let can_save = ui.get_can_save();
+        let composing = tab.view.is_composing();
+        let can_comment = tab.view.can_add_comment();
         for item in &mut items {
             match item.command {
                 Some(Command::ParagraphStyle) => item.options = styles.clone(),
@@ -2048,6 +2170,10 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
                         .iter()
                         .map(|name| (*name).to_owned())
                         .collect();
+                }
+                // The same rule as the Review menu's "New Comment...".
+                Some(Command::InsertComment) => {
+                    item.enabled = can_save && !composing && can_comment;
                 }
                 Some(Command::FontSize) => {
                     item.options = toolbar::FONT_SIZES
@@ -2059,7 +2185,9 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
             }
         }
     }
-    ui.set_toolbar_items(model(items.iter().map(tool_item).collect()));
+    let button = ui.global::<Tokens>().get_control_height();
+    ui.set_toolbar_items(model(tool_items(&items, button)));
+    refresh_overflow(ui);
 }
 
 /// What the status bar says about a file's encoding and line endings.
@@ -5689,6 +5817,26 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The file the switches are kept in.
+fn settings_file() -> Option<PathBuf> {
+    // Each test thread has a folder of its own (see `ui_tests::app_opening`),
+    // so the switches one test flips do not reach the others.
+    #[cfg(test)]
+    if let Some(dir) =
+        ui_tests::SETTINGS_DIR.with(|dir| dir.borrow().as_ref().map(|d| d.path().to_owned()))
+    {
+        return Some(dir.join(settings::FILE_NAME));
+    }
+    aster_platform::paths::data_dir().map(|dir| dir.join(settings::FILE_NAME))
+}
+
+/// The switches saved by an earlier run (the defaults when there are none).
+fn load_settings() -> Settings {
+    settings_file()
+        .map(|file| Settings::load(&file))
+        .unwrap_or_default()
+}
+
 /// The reviewer saved by an earlier run (empty when there is none).
 fn load_reviewer() -> review::Reviewer {
     aster_platform::paths::reviewer()
@@ -5708,6 +5856,13 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     let shell = Rc::new(RefCell::new(Shell::new(options.theme, language)));
     // The reviewer is a few bytes: read here, before anything is edited.
     shell.borrow_mut().reviewer = load_reviewer();
+    {
+        // The switches too, before the first document is made, which takes
+        // the marks setting.
+        let mut shell = shell.borrow_mut();
+        shell.settings = load_settings();
+        shell.show_marks = shell.settings.show_marks;
+    }
     // Workbook records are written at most every few seconds; this writes
     // the last change of a burst once it is old enough.
     let record_tick = Timer::default();
@@ -6535,6 +6690,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 Some(Command::InsertLink) => return writer_ui::open_link_dialog(&ui, shell),
                 Some(Command::InsertImage) => return writer_ui::insert_picture(&ui, shell),
                 Some(Command::InsertTable) => return writer_ui::open_table_dialog(&ui, shell),
+                Some(Command::InsertComment) => return writer_ui::new_comment(&ui, shell),
                 _ => {}
             }
         }
@@ -6574,6 +6730,17 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             after_edit(&ui, shell, true);
         }
     }));
+
+    // Not through `handler!`: the panel only needs the window, and it must be
+    // made right even when the shell was busy.
+    ui.on_toolbar_layout({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_overflow(&ui);
+            }
+        }
+    });
 
     ui.on_toolbar_option(handler!(|ui, shell, id, index| {
         if shell.active_doc().is_some() {
@@ -9148,6 +9315,12 @@ mod ui_tests {
     use slint::platform::{Key, PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize};
 
+    thread_local! {
+        /// The folder this thread's apps keep their switches in.
+        pub(crate) static SETTINGS_DIR: std::cell::RefCell<Option<tempfile::TempDir>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
     /// The app with a new workbook in front, its data kept out of the
     /// user's folders.
     fn app() -> App {
@@ -9163,6 +9336,10 @@ mod ui_tests {
             // SAFETY: set once, before any test reads it, under the lock.
             unsafe { std::env::set_var(aster_platform::paths::DATA_DIR_ENV, dir.path()) };
             dir
+        });
+        SETTINGS_DIR.with(|dir| {
+            dir.borrow_mut()
+                .get_or_insert_with(|| tempfile::tempdir().unwrap());
         });
         i_slint_backend_testing::init_no_event_loop();
         let app = setup(cli::Options {
@@ -9209,8 +9386,13 @@ mod ui_tests {
         window.dispatch_event(WindowEvent::KeyReleased { text: control });
     }
 
-    /// The toolbar's control for a command.
+    /// The toolbar's control for a command. A command the bar has no room
+    /// for is in the panel of the "more" button: the panel is opened (a
+    /// click on the button) and its control is returned.
     fn tool(ui: &AppWindow, command: Command) -> ElementHandle {
+        // The change handlers (the toolbar tells the shell how wide it is
+        // from one) run as the event loop would run them.
+        slint::platform::update_timers_and_animations();
         let items = ui.get_toolbar_items();
         let index = (0..items.row_count())
             .position(|i| {
@@ -9219,8 +9401,48 @@ mod ui_tests {
                     .is_some_and(|item| item.command == command.id())
             })
             .expect("the command is on the toolbar");
-        ElementHandle::find_by_element_type_name(ui, "ToolControl")
-            .nth(index)
+        let place_of = |ui: &AppWindow| {
+            let panel = ui.get_toolbar_overflow();
+            (0..panel.row_count()).position(|i| {
+                panel
+                    .row_data(i)
+                    .is_some_and(|placed| placed.item.command == command.id())
+            })
+        };
+        if place_of(ui).is_some() {
+            if ElementHandle::find_by_element_id(ui, "Toolbar::panel-control")
+                .next()
+                .is_none()
+            {
+                let more = ElementHandle::find_by_accessible_label(ui, "更多工具")
+                    .next()
+                    .expect("a button for the items that do not fit");
+                click(&more);
+                // The click lets time pass (the side panels slide), which
+                // may change the room: the panel is made again.
+                slint::platform::update_timers_and_animations();
+            }
+            let place = place_of(ui).expect("the command stays in the panel");
+            // In reading order, the order of the model.
+            let mut controls: Vec<ElementHandle> =
+                ElementHandle::find_by_element_id(ui, "Toolbar::panel-control").collect();
+            controls.sort_by(|a, b| {
+                let (a, b) = (a.absolute_position(), b.absolute_position());
+                (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap()
+            });
+            return controls.swap_remove(place);
+        }
+        let panel = ui.get_toolbar_overflow();
+        // A bar that does not hold everything draws no spacer.
+        let spacers = if panel.row_count() > 0 {
+            (0..index)
+                .filter(|i| items.row_data(*i).is_some_and(|item| item.control == 5))
+                .count()
+        } else {
+            0
+        };
+        ElementHandle::find_by_element_id(ui, "Toolbar::bar-control")
+            .nth(index - spacers)
             .expect("a control for each item")
     }
 
@@ -13122,6 +13344,7 @@ mod ui_tests {
                 s.menu_paragraph,
                 s.para_title,
                 s.menu_show_marks,
+                s.toolbar_more,
                 s.menu_font,
                 s.table_align_menu,
                 s.tbl_left,
@@ -13167,6 +13390,7 @@ mod ui_tests {
         }
     }
 
+    mod toolbar_tests;
     mod writer_dialog_tests;
     mod writer_object_tests;
 }

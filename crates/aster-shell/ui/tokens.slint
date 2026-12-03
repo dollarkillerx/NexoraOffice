@@ -359,6 +359,8 @@ export global Strings {
     in property <string> cells-mixed-hint;
     in property <string> text-mixed-hint;
     in property <string> menu-show-marks;
+    // The toolbar's button for the items that do not fit.
+    in property <string> toolbar-more;
     in property <string> menu-font;
     in property <string> table-align-menu;
     in property <string> tbl-left;
@@ -506,6 +508,20 @@ export struct ToolItem {
     swatch: color,
     has-swatch: bool,
     colours: [color],
+    // The item's right edge from the left end of the bar's content, with the
+    // gaps between items counted: what the bar compares with the room it has
+    // to see whether the item fits (see `toolbar_overflow.rs`).
+    end: length,
+    // The "more" panel stays open after the item's command.
+    sticky: bool,
+}
+
+// An item in the panel of the toolbar's "more" button, and where it goes.
+export struct OverflowItem {
+    item: ToolItem,
+    x: length,
+    y: length,
+    width: length,
 }
 
 export struct KindItem {

@@ -20,12 +20,14 @@ pub mod page_form;
 pub mod pdf;
 pub mod recovery;
 pub mod review;
+pub mod settings;
 pub mod sheet_tools;
 pub mod sidebar;
 pub mod stats;
 pub mod tabs;
 pub mod theme;
 pub mod toolbar;
+pub mod toolbar_overflow;
 pub mod writer_tab;
 
 #[cfg(test)]
@@ -40,11 +42,13 @@ mod tests {
             ("i18n.rs", include_str!("i18n.rs")),
             ("icons.rs", include_str!("icons.rs")),
             ("recovery.rs", include_str!("recovery.rs")),
+            ("settings.rs", include_str!("settings.rs")),
             ("sidebar.rs", include_str!("sidebar.rs")),
             ("stats.rs", include_str!("stats.rs")),
             ("tabs.rs", include_str!("tabs.rs")),
             ("theme.rs", include_str!("theme.rs")),
             ("toolbar.rs", include_str!("toolbar.rs")),
+            ("toolbar_overflow.rs", include_str!("toolbar_overflow.rs")),
         ];
         for (name, source) in sources {
             for (number, line) in source.lines().enumerate() {

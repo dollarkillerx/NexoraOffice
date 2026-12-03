@@ -1259,6 +1259,9 @@ fn patch_shape(
         out.replace_range(span.start..span.end, &tag);
         // The copy is a shape of its own: its creation id is too.
         out = edits::with_new_creation_id(&out, id, context.part);
+        // A copied connector is not glued to the shapes the original is
+        // glued to: their ids are not its own.
+        out = edits::without_connections(&out);
     }
     // A copy is written at the top of the tree, in slide coordinates.
     let group = if new_id.is_some() { None } else { source.group };
@@ -1815,8 +1818,26 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         let rel = context
             .rels
             .add(&context.kinds.of("image"), &relative(context.part, &media));
+        // The crop, the outline's shape and the line round it are kept.
+        let mut crop = String::new();
+        if picture.crop.iter().any(|c| *c != 0.0) {
+            crop.push_str(&format!("<{a}srcRect"));
+            for (name, share) in ["l", "t", "r", "b"].iter().zip(picture.crop) {
+                let value = (share.clamp(-1.0, 1.0) * 100_000.0).round() as i64;
+                if value != 0 {
+                    crop.push_str(&format!(" {name}=\"{value}\""));
+                }
+            }
+            crop.push_str("/>");
+        }
+        let (geometry, _) = geometry_xml(shape, a);
+        let outline = if shape.line.is_some() {
+            look::line_xml(shape.line.as_ref(), a)
+        } else {
+            String::new()
+        };
         return Ok(format!(
-            "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/><{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr><{p}nvPr/></{p}nvPicPr><{p}blipFill><{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/><{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom></{p}spPr></{p}pic>",
+            "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/><{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr><{p}nvPr/></{p}nvPicPr><{p}blipFill><{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/>{crop}<{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}{geometry}{outline}</{p}spPr></{p}pic>",
             frame_xml(shape, a)
         ));
     }
@@ -1896,16 +1917,42 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
     if text_box {
         let baseline = look.text.clone();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
-        let fit = if body.grow {
-            format!("<{a}spAutoFit/>")
-        } else {
-            String::new()
-        };
+        let body_pr = text::new_body_pr(body, false, true, a);
         let plain = look::new_look(shape, look.accent, look.accent_line, true, a);
         return Ok(format!(
-            "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"TextBox {name_number}\"/><{p}cNvSpPr txBox=\"1\"/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom>{plain}</{p}spPr><{p}txBody><{a}bodyPr wrap=\"square\" rtlCol=\"0\">{fit}</{a}bodyPr><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
+            "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"TextBox {name_number}\"/><{p}cNvSpPr txBox=\"1\"/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom>{plain}</{p}spPr><{p}txBody>{body_pr}<{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
             frame_xml(shape, a)
         ));
+    }
+    let (geometry, name) = geometry_xml(shape, a);
+    let own_look = look::new_look(shape, look.accent, look.accent_line, false, a);
+    let body_pr = text::new_body_pr(body, true, false, a);
+    // What a shape's text inherits: the text styles in the shape style's
+    // colour, left aligned.
+    let mut baseline = (*look.text).clone();
+    for level in &mut baseline {
+        level.color = Some(look.on_accent);
+    }
+    let paragraphs = if body.is_empty() && body.paragraphs.len() <= 1 {
+        format!(
+            "<{a}p><{a}pPr algn=\"ctr\"/><{a}endParaRPr lang=\"{}\" dirty=\"0\"/></{a}p>",
+            language_for("", context.ea)
+        )
+    } else {
+        paragraphs_xml(body, &baseline, a, context)?
+    };
+    Ok(format!(
+        "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"{name} {name_number}\"/><{p}cNvSpPr/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}{geometry}{own_look}</{p}spPr><{p}style><{a}lnRef idx=\"2\"><{a}schemeClr val=\"accent1\"><{a}shade val=\"15000\"/></{a}schemeClr></{a}lnRef><{a}fillRef idx=\"1\"><{a}schemeClr val=\"accent1\"/></{a}fillRef><{a}effectRef idx=\"0\"><{a}schemeClr val=\"accent1\"/></{a}effectRef><{a}fontRef idx=\"minor\"><{a}schemeClr val=\"lt1\"/></{a}fontRef></{p}style><{p}txBody>{body_pr}<{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
+        frame_xml(shape, a)
+    ))
+}
+
+/// A new shape's geometry element (a preset with its adjust values, or a
+/// custom geometry with its paths) and the name PowerPoint gives such a
+/// shape.
+fn geometry_xml(shape: &Shape, a: &str) -> (String, String) {
+    if let Geometry::Custom(paths) = &shape.geometry {
+        return (custom_geometry_xml(paths, a), "Freeform".to_owned());
     }
     let (preset, name) = match &shape.geometry {
         Geometry::RoundRect => ("roundRect", "Rounded Rectangle".to_owned()),
@@ -1932,25 +1979,63 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
     } else {
         format!("<{a}avLst>{adjust}</{a}avLst>")
     };
-    let own_look = look::new_look(shape, look.accent, look.accent_line, false, a);
-    // What a shape's text inherits: the text styles in the shape style's
-    // colour, left aligned.
-    let mut baseline = (*look.text).clone();
-    for level in &mut baseline {
-        level.color = Some(look.on_accent);
-    }
-    let paragraphs = if body.is_empty() && body.paragraphs.len() <= 1 {
+    (
+        format!("<{a}prstGeom prst=\"{preset}\">{guides}</{a}prstGeom>"),
+        name,
+    )
+}
+
+/// `a:custGeom` for paths as read: moves, lines, curves and closes in the
+/// paths' own coordinates.
+fn custom_geometry_xml(paths: &[aster_slides::CustomPath], a: &str) -> String {
+    use aster_shapes::Cmd;
+    let point = |(x, y): (f64, f64)| {
         format!(
-            "<{a}p><{a}pPr algn=\"ctr\"/><{a}endParaRPr lang=\"{}\" dirty=\"0\"/></{a}p>",
-            language_for("", context.ea)
+            "<{a}pt x=\"{}\" y=\"{}\"/>",
+            x.round() as i64,
+            y.round() as i64
         )
-    } else {
-        paragraphs_xml(body, &baseline, a, context)?
     };
-    Ok(format!(
-        "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"{name} {name_number}\"/><{p}cNvSpPr/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"{preset}\">{guides}</{a}prstGeom>{own_look}</{p}spPr><{p}style><{a}lnRef idx=\"2\"><{a}schemeClr val=\"accent1\"><{a}shade val=\"15000\"/></{a}schemeClr></{a}lnRef><{a}fillRef idx=\"1\"><{a}schemeClr val=\"accent1\"/></{a}fillRef><{a}effectRef idx=\"0\"><{a}schemeClr val=\"accent1\"/></{a}effectRef><{a}fontRef idx=\"minor\"><{a}schemeClr val=\"lt1\"/></{a}fontRef></{p}style><{p}txBody><{a}bodyPr rtlCol=\"0\" anchor=\"ctr\"/><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
-        frame_xml(shape, a)
-    ))
+    let mut list = String::new();
+    for path in paths {
+        let mut out = format!("<{a}path");
+        if path.w > 0.0 {
+            out.push_str(&format!(" w=\"{}\"", path.w.round() as i64));
+        }
+        if path.h > 0.0 {
+            out.push_str(&format!(" h=\"{}\"", path.h.round() as i64));
+        }
+        if !path.fill {
+            out.push_str(" fill=\"none\"");
+        }
+        if !path.stroke {
+            out.push_str(" stroke=\"0\"");
+        }
+        out.push('>');
+        for cmd in &path.cmds {
+            match *cmd {
+                Cmd::Move(p) => out.push_str(&format!("<{a}moveTo>{}</{a}moveTo>", point(p))),
+                Cmd::Line(p) => out.push_str(&format!("<{a}lnTo>{}</{a}lnTo>", point(p))),
+                Cmd::Quad(c, p) => out.push_str(&format!(
+                    "<{a}quadBezTo>{}{}</{a}quadBezTo>",
+                    point(c),
+                    point(p)
+                )),
+                Cmd::Cubic(c1, c2, p) => out.push_str(&format!(
+                    "<{a}cubicBezTo>{}{}{}</{a}cubicBezTo>",
+                    point(c1),
+                    point(c2),
+                    point(p)
+                )),
+                Cmd::Close => out.push_str(&format!("<{a}close/>")),
+            }
+        }
+        out.push_str(&format!("</{a}path>"));
+        list.push_str(&out);
+    }
+    format!(
+        "<{a}custGeom><{a}avLst/><{a}gdLst/><{a}ahLst/><{a}cxnLst/><{a}rect l=\"l\" t=\"t\" r=\"r\" b=\"b\"/><{a}pathLst>{list}</{a}pathLst></{a}custGeom>"
+    )
 }
 
 /// The name PowerPoint shows for a new shape of a preset: its words, as

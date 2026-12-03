@@ -19,6 +19,7 @@ use aster_writer::{
     Underline, UnderlineStyle, VertAlign,
 };
 
+use super::page_settings::{DECL_XML, SETTINGS_CT, W_NS};
 use super::props::{PPR_ORDER, align_name, child_text, put, rpr_patch, tabs_relative, toggle, val};
 use super::review::Out;
 use super::{Rels, free_part};
@@ -169,18 +170,37 @@ pub fn write(
             }
         }
     }
-    if old_tab != document.settings.default_tab
-        && let Some(name) = settings_name
-    {
-        let key = name.to_ascii_lowercase();
-        let (bom, text) = match replaced.get(&key) {
-            // Another change of the settings part is already in.
-            Some(bytes) => text_of(bytes),
-            None => text_of(&package.read(&name)?),
-        };
-        let new = settings_with_tab(&text, document.settings.default_tab);
-        if new != text {
-            replaced.insert(key, [bom, new.into_bytes()].concat());
+    if old_tab != document.settings.default_tab {
+        let tab = document.settings.default_tab;
+        if let Some(name) = settings_name {
+            let key = name.to_ascii_lowercase();
+            let (bom, text) = match replaced.get(&key) {
+                // Another change of the settings part is already in.
+                Some(bytes) => text_of(bytes),
+                None => text_of(&package.read(&name)?),
+            };
+            let new = settings_with_tab(&text, tab);
+            if new != text {
+                replaced.insert(key, [bom, new.into_bytes()].concat());
+            }
+        } else if let Some(entry) = added
+            .iter_mut()
+            .find(|(name, _)| name.to_ascii_lowercase().starts_with("word/settings"))
+        {
+            // A settings part made by this save (for change tracking or a
+            // page switch) is added to, not made twice.
+            let text = String::from_utf8_lossy(&entry.1).into_owned();
+            entry.1 = settings_with_tab(&text, tab).into_bytes();
+        } else {
+            let empty = format!("{DECL_XML}<w:settings xmlns:w=\"{W_NS}\"></w:settings>");
+            let name = free_part(package, "word/settings", "xml");
+            let target = name.rsplit('/').next().unwrap_or("settings.xml");
+            rels.add("settings", target, false);
+            added.push((name.clone(), settings_with_tab(&empty, tab).into_bytes()));
+            types_edit.push(format!(
+                "<Override PartName=\"/{}\" ContentType=\"{SETTINGS_CT}\"/>",
+                escape_attribute(&name)
+            ));
         }
     }
     Ok(())

@@ -538,3 +538,54 @@ fn nothing_changes_in_a_file_when_no_style_was_touched() {
     let (out, _) = saved(&source, &d);
     assert_eq!(out, source);
 }
+
+fn settings_parts(out: &[u8]) -> Vec<String> {
+    parts(out)
+        .keys()
+        .filter(|k| k.starts_with("word/settings"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_file_without_a_settings_part_gets_one_for_the_default_tab() {
+    let source = doc(r#"<w:p><w:r><w:t>plain</w:t></w:r></w:p>"#).bytes();
+    assert!(!parts(&source).contains_key("word/settings.xml"));
+    let mut d = read(&source);
+    assert_eq!(set_default_tab(&mut d, 360), Ok(true));
+    let (out, back) = saved(&source, &d);
+    assert_eq!(default_tab(&back), 360);
+    assert_eq!(settings_parts(&out), vec!["word/settings.xml"]);
+    let xml = part(&out, "word/settings.xml");
+    assert!(xml.contains(r#"<w:defaultTabStop w:val="360"/>"#), "{xml}");
+    assert!(part(&out, "[Content_Types].xml").contains("/word/settings.xml"));
+    assert!(part(&out, "word/_rels/document.xml.rels").contains("settings.xml"));
+}
+
+#[test]
+fn the_default_tab_and_another_switch_share_one_new_settings_part() {
+    let source = doc(r#"<w:p><w:r><w:t>plain</w:t></w:r></w:p>"#).bytes();
+    // With a page switch (made first) ...
+    let mut d = read(&source);
+    assert_eq!(set_default_tab(&mut d, 360), Ok(true));
+    assert!(set_different_odd_even(&mut d, true));
+    let (out, back) = saved(&source, &d);
+    assert_eq!(settings_parts(&out), vec!["word/settings.xml"]);
+    assert_eq!(default_tab(&back), 360);
+    assert!(different_odd_even(&back));
+    // ... and with change tracking (made before both).
+    let mut d = read(&source);
+    d.settings.track_changes = true;
+    assert_eq!(set_default_tab(&mut d, 1000), Ok(true));
+    assert!(set_different_odd_even(&mut d, true));
+    let (out, back) = saved(&source, &d);
+    assert_eq!(settings_parts(&out), vec!["word/settings.xml"]);
+    assert_eq!(default_tab(&back), 1000);
+    assert!(back.settings.track_changes && different_odd_even(&back));
+    assert_eq!(
+        part(&out, "[Content_Types].xml")
+            .matches("/word/settings.xml")
+            .count(),
+        1
+    );
+}

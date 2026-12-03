@@ -23,7 +23,7 @@ use aster_slides::{
 };
 
 use aster_text::{Align, Family, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle};
-pub use editing::{CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
+pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
 use vello_cpu::kurbo::{Affine, BezPath, Ellipse, Line, Rect, RoundedRect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill as FillRule};
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
@@ -187,6 +187,8 @@ pub struct SlideView {
     strip_focus: bool,
     /// Where the caret goes up and down from, physical pixels.
     goal_x: Option<f64>,
+    /// Which view this is and how far its clip was pasted.
+    pasting: editing::clipboard::Pasting,
 }
 
 impl SlideView {
@@ -222,6 +224,7 @@ impl SlideView {
             presenting: false,
             strip_focus: false,
             goal_x: None,
+            pasting: Default::default(),
         }
     }
 

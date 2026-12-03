@@ -10,6 +10,13 @@
 //! paragraph. Every change is one step of the history; typed characters
 //! join the step before them while the caret stays in the same text.
 
+pub(super) mod clipboard;
+pub use multi::AlignEdge;
+mod multi;
+mod slide_commands;
+#[cfg(test)]
+mod tests_batch2;
+
 use std::sync::Arc;
 
 use aster_slides::edit::{LINE_BREAK, TextPos};
@@ -33,6 +40,9 @@ pub enum Selection {
     None,
     /// A shape, by index into the slide's shapes.
     Shape(usize),
+    /// Two or more shapes, by index into the slide's shapes, ascending.
+    /// Built with [`Selection::of`].
+    Shapes(Vec<usize>),
     /// The caret, or a range from `anchor` to `caret`, in a shape's text.
     Text {
         shape: usize,
@@ -42,10 +52,23 @@ pub enum Selection {
 }
 
 impl Selection {
+    /// The one selected shape; `None` for nothing or for several.
     pub fn shape(&self) -> Option<usize> {
         match self {
-            Selection::None => None,
+            Selection::None | Selection::Shapes(_) => None,
             Selection::Shape(shape) | Selection::Text { shape, .. } => Some(*shape),
+        }
+    }
+
+    /// The selection of exactly these shapes (in any order, duplicates
+    /// allowed): nothing, one shape, or several.
+    pub fn of(mut shapes: Vec<usize>) -> Selection {
+        shapes.sort_unstable();
+        shapes.dedup();
+        match shapes.len() {
+            0 => Selection::None,
+            1 => Selection::Shape(shapes[0]),
+            _ => Selection::Shapes(shapes),
         }
     }
 
@@ -54,7 +77,10 @@ impl Selection {
     /// align) take their shapes from here, so that they follow a selection
     /// of several shapes.
     pub fn shapes(&self) -> Vec<usize> {
-        self.shape().into_iter().collect()
+        match self {
+            Selection::Shapes(shapes) => shapes.clone(),
+            _ => self.shape().into_iter().collect(),
+        }
     }
 }
 
@@ -201,6 +227,24 @@ pub(crate) enum Drag {
     },
     /// A thumbnail, perhaps being dragged to another place.
     Slide { from: usize, y: f64, moving: bool },
+    /// Several shapes selected, a press on one of them: they all move when
+    /// the pointer does; a click that does not move selects `collapse`
+    /// alone.
+    Many {
+        from: Point,
+        frames: Vec<(usize, Frame)>,
+        before: Box<Slide>,
+        moved: bool,
+        collapse: Option<usize>,
+    },
+    /// A rubber band from an empty place: it selects `base` and the shapes
+    /// it touches.
+    Band {
+        from: Point,
+        to: Point,
+        base: Vec<usize>,
+        moved: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -385,6 +429,11 @@ impl SlideView {
         };
         match selection {
             Selection::Shape(i) if i < slide.shapes.len() => selection,
+            Selection::Shapes(list) => Selection::of(
+                list.into_iter()
+                    .filter(|&i| i < slide.shapes.len())
+                    .collect(),
+            ),
             Selection::Text {
                 shape,
                 anchor,
@@ -728,6 +777,12 @@ impl SlideView {
     /// A press of the main button, physical pixels. `clicks` counts a
     /// double or triple click. Returns whether anything changed.
     pub fn press(&mut self, x: f64, y: f64, shift: bool, clicks: u32) -> bool {
+        self.press_with(x, y, shift, false, clicks)
+    }
+
+    /// [`SlideView::press`] with `toggle`: Cmd (or Ctrl) is held, which adds
+    /// the shape under the pointer to the selection or takes it out.
+    pub fn press_with(&mut self, x: f64, y: f64, shift: bool, toggle: bool, clicks: u32) -> bool {
         if self.presenting {
             return self.show_step(true).is_some();
         }
@@ -766,6 +821,9 @@ impl SlideView {
             });
             return true;
         }
+        if let Some(done) = self.multi_press(point, shift, toggle, was_strip) {
+            return done;
+        }
         // In the text being typed into: the caret.
         if let Selection::Text { shape, anchor, .. } = self.selection.clone()
             && self.inside_text(shape, point)
@@ -779,7 +837,7 @@ impl SlideView {
             let changed = self.selection != Selection::None || was_strip;
             self.leave_text();
             self.selection = Selection::None;
-            self.drag = None;
+            self.drag = self.band_from(point);
             self.touch();
             return changed;
         };
@@ -863,6 +921,7 @@ impl SlideView {
             return false;
         };
         match drag {
+            Drag::Many { .. } | Drag::Band { .. } => self.multi_drag(drag, point, shift),
             Drag::Pending { shape, from, .. } => {
                 if (point - from).hypot() <= CLICK_SLOP * s {
                     return false;
@@ -1056,6 +1115,7 @@ impl SlideView {
                 true
             }
             Drag::Text { .. } => false,
+            Drag::Many { .. } | Drag::Band { .. } => self.multi_release(drag),
             Drag::Slide { from, y, moving } => {
                 self.touch();
                 if moving {
@@ -1168,7 +1228,7 @@ impl SlideView {
                 };
                 true
             }
-            Selection::None => false,
+            Selection::None | Selection::Shapes(_) => false,
         }
     }
 
@@ -1302,7 +1362,7 @@ impl SlideView {
                     true
                 })
             }
-            Selection::Shape(_) => self.delete_shape(),
+            Selection::Shape(_) | Selection::Shapes(_) => self.delete_shape(),
             Selection::None => false,
         }
     }
@@ -1361,7 +1421,7 @@ impl SlideView {
                 self.leave_text();
                 true
             }
-            Selection::Shape(_) => {
+            Selection::Shape(_) | Selection::Shapes(_) => {
                 self.selection = Selection::None;
                 self.touch();
                 true
@@ -1373,7 +1433,7 @@ impl SlideView {
     /// Select all of the text being typed into.
     pub fn select_all(&mut self) -> bool {
         let Selection::Text { shape, .. } = self.selection else {
-            return false;
+            return self.select_all_shapes();
         };
         let Some(body) = self.body(shape) else {
             return false;
@@ -1583,7 +1643,7 @@ impl SlideView {
                 let body = self.body(shape)?;
                 Some((shape, TextPos::default(), body.end()))
             }
-            Selection::None => None,
+            Selection::None | Selection::Shapes(_) => None,
         }
     }
 
@@ -1801,90 +1861,129 @@ impl SlideView {
         })
     }
 
-    /// Delete the selected shape.
+    /// Delete the selected shape, or all the selected shapes.
     pub fn delete_shape(&mut self) -> bool {
-        let Some(shape) = self.selection.shape() else {
+        let shapes = self.selection.shapes();
+        if shapes.is_empty() {
             return false;
-        };
+        }
         self.preedit = None;
         self.edit(None, |slide, selection, _| {
-            if shape >= slide.shapes.len() || slide.shapes[shape].inherited {
-                return false;
+            let mut changed = false;
+            for &shape in shapes.iter().rev() {
+                if shape >= slide.shapes.len() || slide.shapes[shape].inherited {
+                    continue;
+                }
+                slide.shapes.remove(shape);
+                changed = true;
             }
-            slide.shapes.remove(shape);
-            *selection = Selection::None;
-            true
+            if changed {
+                *selection = Selection::None;
+            }
+            changed
         })
     }
 
-    /// A copy of the selected shape, a little down and to the right.
+    /// A copy of the selected shape, or of each selected shape, a little
+    /// down and to the right; the copies are selected.
     pub fn duplicate_shape(&mut self) -> bool {
         self.commit_preedit();
-        let Some(shape) = self.selection.shape() else {
+        let shapes = self.selection.shapes();
+        if shapes.is_empty() {
             return false;
-        };
+        }
         self.edit(None, |slide, selection, _| {
-            let Some(found) = slide.shapes.get(shape) else {
-                return false;
-            };
-            let mut copy = found.clone();
-            copy.frame.x += 228_600;
-            copy.frame.y += 228_600;
-            if let Some(source) = &mut copy.source {
-                source.copy = true;
+            let mut made = Vec::new();
+            for &shape in &shapes {
+                let Some(found) = slide.shapes.get(shape) else {
+                    continue;
+                };
+                let mut copy = found.clone();
+                copy.frame.x += 228_600;
+                copy.frame.y += 228_600;
+                if let Some(source) = &mut copy.source {
+                    source.copy = true;
+                }
+                made.push(copy);
             }
-            slide.shapes.push(copy);
-            *selection = Selection::Shape(slide.shapes.len() - 1);
+            if made.is_empty() {
+                return false;
+            }
+            let first = slide.shapes.len();
+            slide.shapes.extend(made);
+            *selection = Selection::of((first..slide.shapes.len()).collect());
             true
         })
     }
 
-    /// Bring the selected shape in front of all others, or behind them all
-    /// (still in front of the layout's and master's).
+    /// Bring the selected shape (or shapes, in the order they have) in
+    /// front of all others, or behind them all (still in front of the
+    /// layout's and master's).
     pub fn order_shape(&mut self, front: bool) -> bool {
         self.commit_preedit();
-        let Some(shape) = self.selection.shape() else {
+        let shapes = self.selection.shapes();
+        if shapes.is_empty() {
             return false;
-        };
+        }
         self.edit(None, |slide, selection, _| {
-            if shape >= slide.shapes.len() {
+            let shapes: Vec<usize> = shapes
+                .iter()
+                .copied()
+                .filter(|&i| i < slide.shapes.len())
+                .collect();
+            if shapes.is_empty() {
                 return false;
             }
-            let to = if front {
-                slide.shapes.len() - 1
+            let count = slide.shapes.len();
+            let behind = slide.shapes.iter().take_while(|s| s.inherited).count();
+            // Where they are afterwards: the end, or just after what is
+            // inherited.
+            let wanted: Vec<usize> = if front {
+                (count - shapes.len()..count).collect()
             } else {
-                slide.shapes.iter().take_while(|s| s.inherited).count()
+                (behind..behind + shapes.len()).collect()
             };
-            if to == shape {
+            if wanted == shapes {
                 return false;
             }
-            let moved = slide.shapes.remove(shape);
-            slide.shapes.insert(to, moved);
+            let mut moved = Vec::with_capacity(shapes.len());
+            for &i in shapes.iter().rev() {
+                moved.push(slide.shapes.remove(i));
+            }
+            moved.reverse();
+            let at = if front { slide.shapes.len() } else { behind };
+            for (k, shape) in moved.into_iter().enumerate() {
+                slide.shapes.insert(at + k, shape);
+            }
             *selection = match selection.clone() {
                 Selection::Text { anchor, caret, .. } => Selection::Text {
-                    shape: to,
+                    shape: wanted[0],
                     anchor,
                     caret,
                 },
-                _ => Selection::Shape(to),
+                _ => Selection::of(wanted),
             };
             true
         })
     }
 
-    /// Move the selected shape by EMU, or with nothing selected change
-    /// nothing.
+    /// Move the selected shape, or all the selected shapes, by EMU, or with
+    /// nothing selected change nothing.
     pub fn nudge(&mut self, dx: i64, dy: i64) -> bool {
-        let Selection::Shape(shape) = self.selection else {
-            return false;
+        let shapes = match &self.selection {
+            Selection::Shape(_) | Selection::Shapes(_) => self.selection.shapes(),
+            _ => return false,
         };
         self.edit(None, |slide, _, _| {
-            let Some(found) = slide.shapes.get_mut(shape) else {
-                return false;
-            };
-            found.frame.x += dx;
-            found.frame.y += dy;
-            true
+            let mut changed = false;
+            for shape in shapes {
+                if let Some(found) = slide.shapes.get_mut(shape) {
+                    found.frame.x += dx;
+                    found.frame.y += dy;
+                    changed = true;
+                }
+            }
+            changed
         })
     }
 
@@ -2128,6 +2227,7 @@ impl SlideView {
             );
             self.ctx.set_transform(Affine::IDENTITY);
         }
+        self.draw_multi(page);
         let Some(shape_index) = self.selection.shape() else {
             return;
         };

@@ -98,6 +98,9 @@ pub enum DocNotice {
     /// What a menu command was refused for, in the interface language; it
     /// goes away at the next move or edit.
     Refused(String),
+    /// A paste from another document left this many objects out; it goes
+    /// away at the next move or edit.
+    PasteLeftOut(usize),
 }
 
 /// One row of the comments panel.

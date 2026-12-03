@@ -277,8 +277,10 @@ struct Shell {
     /// Runs once typing has paused, to count a Word document's words.
     doc_count_timer: Timer,
     /// What the last copy from a Word document put on the clipboard: the
-    /// text, and the formatted paragraphs.
-    doc_clip: Option<(String, Vec<aster_writer::Block>)>,
+    /// text, the formatted paragraphs and the tab they came from (a
+    /// document closed and opened again is another tab, so another
+    /// document).
+    doc_clip: Option<(String, Vec<aster_writer::Block>, TabId)>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -13812,6 +13814,7 @@ mod ui_tests {
     mod writer_list_tests;
     mod writer_nav_tests;
     mod writer_object_tests;
+    mod writer_paste_tests;
     mod writer_shape_tests;
     mod writer_style_tests;
 }

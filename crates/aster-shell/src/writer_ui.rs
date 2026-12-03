@@ -56,7 +56,12 @@ pub(crate) fn after_move(ui: &AppWindow, shell: &mut Shell) {
 fn forget_no_changes(ui: &AppWindow, shell: &mut Shell) {
     let stale = shell.active_doc().is_some_and(|tab| {
         tab.notice
-            .take_if(|n| matches!(n, DocNotice::NoChanges | DocNotice::Refused(_)))
+            .take_if(|n| {
+                matches!(
+                    n,
+                    DocNotice::NoChanges | DocNotice::Refused(_) | DocNotice::PasteLeftOut(_)
+                )
+            })
             .is_some()
     });
     if stale {
@@ -822,6 +827,7 @@ fn clean(text: &str) -> String {
 /// Copy: the selected text goes on the clipboard, and the formatted
 /// paragraphs are kept here for pasting into a Writer document.
 pub(crate) fn copy(ui: &AppWindow, shell: &mut Shell) {
+    let from = shell.tabs.active_id();
     let Some(tab) = shell.active_doc() else {
         return;
     };
@@ -833,7 +839,9 @@ pub(crate) fn copy(ui: &AppWindow, shell: &mut Shell) {
     let Some(text) = clipboard_text(shell.language.strings(), text, fragment.is_some()) else {
         return;
     };
-    shell.doc_clip = fragment.map(|blocks| (text.clone(), blocks));
+    shell.doc_clip = from
+        .zip(fragment)
+        .map(|(id, blocks)| (text.clone(), blocks, id));
     ui.invoke_copy_to_clipboard(text.into());
 }
 
@@ -858,6 +866,7 @@ fn clipboard_text(
 
 /// Cut: copy, then take the selection out.
 pub(crate) fn cut(ui: &AppWindow, shell: &mut Shell) {
+    let from = shell.tabs.active_id();
     let Some(tab) = shell.active_doc() else {
         return;
     };
@@ -869,7 +878,9 @@ pub(crate) fn cut(ui: &AppWindow, shell: &mut Shell) {
     };
     let text = clipboard_text(shell.language.strings(), clean(&text), fragment.is_some());
     if let Some(text) = text {
-        shell.doc_clip = fragment.map(|blocks| (text.clone(), blocks));
+        shell.doc_clip = from
+            .zip(fragment)
+            .map(|(id, blocks)| (text.clone(), blocks, id));
         ui.invoke_copy_to_clipboard(text.into());
     }
     after_edit(ui, shell);
@@ -889,20 +900,35 @@ pub(crate) fn paste(ui: &AppWindow, shell: &mut Shell) {
     if text.is_empty() {
         return;
     }
+    let here = shell.tabs.active_id();
+    // The fragment, and whether it came from another document: what only
+    // exists as bytes of that file cannot be written here.
     let fragment = shell
         .doc_clip
         .as_ref()
-        .filter(|(copied, _)| *copied == text)
-        .map(|(_, blocks)| blocks.clone());
+        .filter(|(copied, _, _)| *copied == text)
+        .map(|(_, blocks, from)| (blocks.clone(), Some(*from) != here));
     let Some(tab) = shell.active_doc() else {
         return;
     };
+    let mut left_out = 0;
     let changed = match fragment {
-        Some(blocks) => tab.view.paste_fragment(&blocks),
+        Some((blocks, false)) => tab.view.paste_fragment(&blocks),
+        Some((blocks, true)) => {
+            let (changed, count) = tab.view.paste_foreign_fragment(&blocks);
+            left_out = count;
+            changed
+        }
         None => tab.view.paste_text(&text),
     };
     if changed {
         after_edit(ui, shell);
+    }
+    if left_out > 0
+        && let Some(tab) = shell.active_doc()
+    {
+        tab.notice = Some(DocNotice::PasteLeftOut(left_out));
+        refresh_status(ui, shell);
     }
 }
 
@@ -1011,6 +1037,8 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
         strings.status_no_changes.into()
     } else if let Some(DocNotice::Refused(words)) = &tab.notice {
         words.as_str().into()
+    } else if let Some(DocNotice::PasteLeftOut(count)) = &tab.notice {
+        i18n::fill(strings.paste_left_out, "count", &count.to_string()).into()
     } else if writer_marginal::unlink_refused(tab) {
         strings.notice_unlink_refused.into()
     } else if let Some(address) = &tab.hover_link {

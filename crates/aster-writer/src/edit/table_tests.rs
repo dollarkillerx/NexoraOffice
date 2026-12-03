@@ -130,6 +130,8 @@ fn table_style_sheet() -> Arc<StyleSheet> {
         hidden: false,
         quick: true,
         priority: 0,
+        own_para: Default::default(),
+        own_run: Default::default(),
     };
     let heading = Style {
         id: Arc::from("Heading1"),
@@ -168,6 +170,7 @@ fn table_style_sheet() -> Arc<StyleSheet> {
         },
         default_run: look(),
         default_style: Some(Arc::from("Normal")),
+        edits: Vec::new(),
     })
 }
 
@@ -989,6 +992,8 @@ fn hyperlink_styles() -> Arc<StyleSheet> {
         hidden: false,
         quick: false,
         priority: 0,
+        own_para: Default::default(),
+        own_run: Default::default(),
     });
     Arc::new(sheet)
 }

@@ -450,6 +450,8 @@ fn endnotes_take_their_own_styles_where_the_document_has_them() {
         hidden: false,
         quick: false,
         priority: 0,
+        own_para: Default::default(),
+        own_run: Default::default(),
     };
     let reference = Style {
         id: Arc::from("EndnoteReference"),

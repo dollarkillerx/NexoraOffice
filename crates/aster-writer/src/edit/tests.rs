@@ -4,11 +4,11 @@ use crate::{
     Style, StyleKind, StyleSheet, Table,
 };
 
-fn look() -> RunLook {
+pub(super) fn look() -> RunLook {
     RunLook::default()
 }
 
-fn bold() -> RunLook {
+pub(super) fn bold() -> RunLook {
     RunLook {
         bold: true,
         ..look()
@@ -19,7 +19,7 @@ fn marker() -> Run {
     Run::object(Inline::Marker, look())
 }
 
-fn text_para(text: &str) -> Paragraph {
+pub(super) fn text_para(text: &str) -> Paragraph {
     Paragraph {
         runs: vec![Run::text(text, look())],
         ..Paragraph::default()
@@ -28,7 +28,7 @@ fn text_para(text: &str) -> Paragraph {
 
 /// The paragraph as if it had been read: every run and the paragraph have a
 /// source describing them as they are.
-fn read(mut p: Paragraph) -> Paragraph {
+pub(super) fn read(mut p: Paragraph) -> Paragraph {
     let mut at = 100;
     let mut sources = Vec::new();
     for run in &mut p.runs {
@@ -40,6 +40,7 @@ fn read(mut p: Paragraph) -> Paragraph {
             style: run.style.clone(),
             link: run.link.clone(),
             annotation: run.annotation.clone(),
+            direct: Default::default(),
         });
         at += 10;
         run.source = Some(source.clone());
@@ -52,11 +53,14 @@ fn read(mut p: Paragraph) -> Paragraph {
         mark: p.mark.clone(),
         section: p.section.clone(),
         changes: p.changes.clone(),
+        direct: Default::default(),
+        mark_direct: Default::default(),
+        mark_style: None,
     }));
     p
 }
 
-fn doc_of(paragraphs: Vec<Paragraph>) -> Document {
+pub(super) fn doc_of(paragraphs: Vec<Paragraph>) -> Document {
     Document {
         body: Story {
             blocks: paragraphs.into_iter().map(Block::paragraph).collect(),
@@ -66,7 +70,7 @@ fn doc_of(paragraphs: Vec<Paragraph>) -> Document {
     }
 }
 
-fn pos(block: usize, offset: usize) -> Pos {
+pub(super) fn pos(block: usize, offset: usize) -> Pos {
     Pos::new(Path::body(block), offset)
 }
 
@@ -74,7 +78,7 @@ fn texts(doc: &Document) -> Vec<String> {
     doc.paragraphs().iter().map(|(_, p)| p.text()).collect()
 }
 
-fn p(doc: &Document, block: usize) -> &Paragraph {
+pub(super) fn p(doc: &Document, block: usize) -> &Paragraph {
     doc.paragraph(&Path::body(block)).unwrap()
 }
 
@@ -109,7 +113,7 @@ fn cell_pos(table: usize, row: usize, cell: usize, block: usize, offset: usize) 
     Pos::new(Path::body(table).cell_block(row, cell, block), offset)
 }
 
-fn styles() -> Arc<StyleSheet> {
+pub(super) fn styles() -> Arc<StyleSheet> {
     let normal = Style {
         id: Arc::from("Normal"),
         name: "Normal".to_owned(),
@@ -124,6 +128,8 @@ fn styles() -> Arc<StyleSheet> {
         hidden: false,
         quick: true,
         priority: 0,
+        own_para: Default::default(),
+        own_run: Default::default(),
     };
     let heading = Style {
         id: Arc::from("Heading1"),
@@ -147,6 +153,7 @@ fn styles() -> Arc<StyleSheet> {
         default_para: ParaProps::default(),
         default_run: look(),
         default_style: Some(Arc::from("Normal")),
+        edits: Vec::new(),
     })
 }
 

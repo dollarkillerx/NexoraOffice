@@ -145,6 +145,7 @@ mod props;
 mod review;
 mod section;
 mod stories;
+mod styles;
 mod table;
 mod track;
 mod xml;
@@ -196,7 +197,14 @@ fn range_key(range: &Range<usize>) -> (usize, usize) {
 pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
     let mut package = Package::open(source.clone())?;
     let main = package.expect(Kind::Docx)?;
-    let original = docx::read(source.clone())?;
+    let mut original = docx::read(source.clone())?;
+    // Paragraphs and runs that only followed a style that was changed are
+    // as they were read: the file's paragraphs are resolved against the new
+    // styles before they are compared with the model's.
+    let old_styles = original.styles.clone();
+    if !document.styles.edits.is_empty() {
+        aster_writer::edit::style::restyle(&mut original, document.styles.clone());
+    }
     let bytes = package.read(&main)?;
     let text = String::from_utf8(bytes).map_err(|_| Error::broken(&main, "not UTF-8 text"))?;
 
@@ -249,6 +257,14 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
         .iter()
         .filter(|list| original.numbering.get(list.id).is_none())
         .collect();
+    // The definitions the file has lists of: a list made here on one of them
+    // is a `w:num` on it, not a new definition.
+    let known_defs: HashSet<u32> = original
+        .numbering
+        .lists
+        .iter()
+        .map(|list| list.definition)
+        .collect();
     if !new_lists.is_empty() {
         let existing = relationships
             .iter()
@@ -257,14 +273,17 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
         match existing.filter(|name| package.has(name)) {
             Some(name) => {
                 let old = String::from_utf8_lossy(&package.read(&name)?).into_owned();
-                let new = numbering_with(&old, &new_lists);
+                let new = numbering_with(&old, &new_lists, &known_defs);
                 replaced.insert(name.to_ascii_lowercase(), new.into_bytes());
             }
             None => {
                 let name = free_part(&package, "word/numbering", "xml");
                 let target = name.rsplit('/').next().unwrap_or("numbering.xml");
                 saver.rels.add("numbering", target, false);
-                added.push((name.clone(), numbering_new(&new_lists).into_bytes()));
+                added.push((
+                    name.clone(),
+                    numbering_new(&new_lists, &known_defs).into_bytes(),
+                ));
                 types_edit.push(format!(
                     "<Override PartName=\"/{}\" ContentType=\"{NUMBERING_CT}\"/>",
                     escape_attribute(&name)
@@ -277,6 +296,19 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
         &mut package,
         &relationships,
         &original,
+        document,
+        &mut saver.rels,
+        review::Out {
+            replaced: &mut replaced,
+            added: &mut added,
+            types_edit: &mut types_edit,
+        },
+    )?;
+    styles::write(
+        &mut package,
+        &relationships,
+        &old_styles,
+        original.settings.default_tab,
         document,
         &mut saver.rels,
         review::Out {
@@ -2457,8 +2489,10 @@ fn level_xml(index: usize, level: &ListLevel) -> String {
 }
 
 /// The `abstractNum` and `num` elements for new lists; the abstract
-/// numbers are `free` where the file already has them.
-fn list_elements(text: &str, lists: &[&List]) -> (String, String) {
+/// numbers are `free` where the file already has them. A list on a
+/// definition the file has (`known`) refers to it, and writes the start
+/// override of each level that restarts.
+fn list_elements(text: &str, lists: &[&List], known: &HashSet<u32>) -> (String, String) {
     let mut taken: Vec<u32> = find_all(text, "abstractNum")
         .iter()
         .filter_map(|s| attribute(&text[s.start..s.end], "w:abstractNumId"))
@@ -2469,6 +2503,9 @@ fn list_elements(text: &str, lists: &[&List]) -> (String, String) {
     let mut assigned: HashMap<u32, u32> = HashMap::new();
     for list in lists {
         let id = *assigned.entry(list.definition).or_insert_with(|| {
+            if known.contains(&list.definition) {
+                return list.definition;
+            }
             let id = if taken.contains(&list.definition) {
                 taken.iter().max().map_or(0, |m| m + 1)
             } else {
@@ -2484,16 +2521,28 @@ fn list_elements(text: &str, lists: &[&List]) -> (String, String) {
             abstracts.push_str("</w:abstractNum>");
             id
         });
+        let overrides: String = list
+            .levels
+            .iter()
+            .enumerate()
+            .filter_map(|(i, level)| {
+                level.restart.map(|n| {
+                    format!(
+                        "<w:lvlOverride w:ilvl=\"{i}\"><w:startOverride w:val=\"{n}\"/></w:lvlOverride>"
+                    )
+                })
+            })
+            .collect();
         nums.push_str(&format!(
-            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{id}\"/></w:num>",
+            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{id}\"/>{overrides}</w:num>",
             list.id
         ));
     }
     (abstracts, nums)
 }
 
-fn numbering_new(lists: &[&List]) -> String {
-    let (abstracts, nums) = list_elements("", lists);
+fn numbering_new(lists: &[&List], known: &HashSet<u32>) -> String {
+    let (abstracts, nums) = list_elements("", lists, known);
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{abstracts}{nums}</w:numbering>"
     )
@@ -2501,13 +2550,24 @@ fn numbering_new(lists: &[&List]) -> String {
 
 /// `numbering.xml` with the new lists added: abstract definitions after the
 /// last one, lists after the last list.
-fn numbering_with(text: &str, lists: &[&List]) -> String {
-    let (abstracts, nums) = list_elements(text, lists);
+fn numbering_with(text: &str, lists: &[&List], known: &HashSet<u32>) -> String {
+    let (abstracts, nums) = list_elements(text, lists, known);
     let root = text
         .match_indices('<')
         .map(|(i, _)| i)
         .find(|&i| text[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic()))
         .unwrap_or(0);
+    // A root without content (`<w:numbering .../>`) is opened first.
+    if let Some(gt) = text[root..].find('>').map(|i| root + i)
+        && text[..gt].ends_with('/')
+    {
+        let name: String = text[root + 1..]
+            .chars()
+            .take_while(|c| !c.is_whitespace() && *c != '/' && *c != '>')
+            .collect();
+        let opened = format!("{}></{name}>{}", &text[..gt - 1], &text[gt + 1..]);
+        return numbering_with(&opened, lists, known);
+    }
     let (root_open, _) = inner(&text[root..]);
     let root_open = root + root_open;
     let end = text.rfind("</").unwrap_or(text.len());

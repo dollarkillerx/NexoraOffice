@@ -529,6 +529,7 @@ impl Layouter {
             grid: None,
             max_object: 1.0,
             background: None,
+            text_color: None,
             redirects: Vec::new(),
             page_values: None,
             markup,

@@ -317,6 +317,8 @@ pub(crate) struct Cx<'a> {
     pub grid: Option<f32>,
     pub max_object: f32,
     pub background: Option<[u8; 4]>,
+    /// The colour text gets where it has none, inside a shape that has one.
+    pub text_color: Option<[u8; 4]>,
     /// Cells covered by a vertical merge, and where their places are.
     pub redirects: Vec<(Path, Path)>,
     pub page_values: Option<PageValues>,
@@ -461,6 +463,7 @@ impl Cx<'_> {
             page: self.page_values.as_ref(),
             max_object: self.max_object,
             background: self.background,
+            text_color: self.text_color,
             show_hidden: self.lay.marks,
         };
         let key = Key {

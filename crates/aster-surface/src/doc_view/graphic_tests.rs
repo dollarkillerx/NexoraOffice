@@ -74,6 +74,7 @@ fn shape(fill: Option<[u8; 4]>) -> Graphic {
         },
         xform: Xform::default(),
         fill_other: false,
+        text_color: None,
     }))
 }
 

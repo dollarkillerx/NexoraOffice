@@ -347,6 +347,7 @@ fn a_shape_group_and_chart_deleted_while_tracking_stay_as_deletions_that_nothing
         },
         xform: aster_writer::graphic::Xform::default(),
         fill_other: false,
+        text_color: None,
     }));
     for graphic in [rectangle, group, chart()] {
         let original = doc(vec![graphic_block("anchor", graphic), pb("tail")]);

@@ -128,6 +128,9 @@ pub(crate) struct Env<'a> {
     pub max_object: f32,
     /// What text is on, where the paragraph itself has no shading (a cell's).
     pub background: Option<[u8; 4]>,
+    /// The colour of text that has none of its own, where the shape it is in
+    /// gives one (`aster_writer::graphic::BoxShape::text_color`).
+    pub text_color: Option<[u8; 4]>,
     /// Places text flows around, from the paragraph's top-left corner
     /// (floating drawings that text wraps beside).
     pub obstacles: &'a [Obstacle],
@@ -278,6 +281,7 @@ pub(crate) fn context(para: &Paragraph, env: &Env<'_>) -> u64 {
     env.grid.map(f32::to_bits).hash(&mut hasher);
     env.max_object.to_bits().hash(&mut hasher);
     env.background.hash(&mut hasher);
+    env.text_color.hash(&mut hasher);
     if env.show_hidden {
         // Only where something is hidden does it make a difference.
         let any = para.mark.hidden || para.runs.iter().any(|run| run.look.hidden);
@@ -371,6 +375,7 @@ fn text_style(
     look: &RunLook,
     small: bool,
     background: Option<[u8; 4]>,
+    default_color: Option<[u8; 4]>,
 ) -> Style {
     let mut size = look.size.max(1.0);
     let mut rise = look.raise;
@@ -391,7 +396,10 @@ fn text_style(
     Style {
         family: families.get(look),
         size: size.max(1.0),
-        color: look.color.unwrap_or_else(|| automatic(look, background)),
+        color: look
+            .color
+            .or(default_color)
+            .unwrap_or_else(|| automatic(look, background)),
         bold: look.bold,
         italic: look.italic,
         underline: false,
@@ -421,6 +429,7 @@ struct Builder<'a, 'e> {
     scaling: Vec<Scaling>,
     rubies: Vec<RubyMark>,
     background: Option<[u8; 4]>,
+    text_color: Option<[u8; 4]>,
     spacing: Vec<Spacing>,
     objects: Vec<InlineObject>,
     drawings: Vec<(usize, Arc<Drawing>, usize)>,
@@ -666,11 +675,12 @@ impl Builder<'_, '_> {
             copy: copy && end - start == orig.len(),
         });
         if small_runs.is_empty() {
-            let style = text_style(self.families, look, false, self.background);
+            let style = text_style(self.families, look, false, self.background, self.text_color);
             self.span(start..end, style);
         } else {
             for (range, small) in small_runs {
-                let style = text_style(self.families, look, small, self.background);
+                let style =
+                    text_style(self.families, look, small, self.background, self.text_color);
                 self.span(range, style);
             }
         }
@@ -679,7 +689,8 @@ impl Builder<'_, '_> {
             && end > start
             && !hidden
         {
-            let mut style = text_style(self.families, look, false, self.background);
+            let mut style =
+                text_style(self.families, look, false, self.background, self.text_color);
             style.size = ruby.size.max(1.0);
             style.rise = 0.0;
             self.above.push(Above {
@@ -755,6 +766,7 @@ pub(crate) fn shape(
         scaling: Vec::new(),
         rubies: Vec::new(),
         background: para.props.shading.or(env.background),
+        text_color: env.text_color,
         spacing: Vec::new(),
         objects: Vec::new(),
         drawings: Vec::new(),
@@ -783,7 +795,13 @@ pub(crate) fn shape(
         };
         let label_end = builder.text.len();
         builder.text.push_str(suffix);
-        let style = text_style(builder.families, &label.look, false, builder.background);
+        let style = text_style(
+            builder.families,
+            &label.look,
+            false,
+            builder.background,
+            builder.text_color,
+        );
         builder.span(0..builder.text.len(), style);
         builder.decorate(0..label_end, &label.look);
         if let Some(ratio) = builder.families.ratio(&label.look, &builder.text) {
@@ -843,7 +861,13 @@ pub(crate) fn shape(
         &para.base
     };
     let builder_base_natural = builder.families.ratio(base_look, "");
-    let base = text_style(builder.families, base_look, false, builder.background);
+    let base = text_style(
+        builder.families,
+        base_look,
+        false,
+        builder.background,
+        builder.text_color,
+    );
     let text = std::mem::take(&mut builder.text);
     let has_tabs = text.contains('\t');
 
@@ -906,7 +930,13 @@ pub(crate) fn shape(
     let grid_fit = grid;
     let base_natural = builder_base_natural;
     let mark = (para.mark != *base_look && !text.is_empty()).then(|| aster_text::Mark {
-        style: text_style(builder.families, &para.mark, false, builder.background),
+        style: text_style(
+            builder.families,
+            &para.mark,
+            false,
+            builder.background,
+            builder.text_color,
+        ),
         natural: builder.families.ratio(&para.mark, ""),
     });
     let text_width = width.max(1.0);

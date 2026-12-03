@@ -315,5 +315,9 @@ pub fn set_comment_resolved(doc: &mut Document, id: i64, resolved: bool) -> bool
     }
     // Only replies and resolved threads have an entry.
     doc.threads.retain(|t| t.parent.is_some() || t.resolved);
+    // In the order of the comments, as a file read gives them.
+    let order: Vec<i64> = doc.comments.iter().map(|c| c.id).collect();
+    doc.threads
+        .sort_by_key(|t| order.iter().position(|&id| id == t.id));
     true
 }

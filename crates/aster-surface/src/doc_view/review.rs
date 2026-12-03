@@ -54,8 +54,17 @@ pub struct CommentInfo {
     /// pictures, tables or links in it is left as the file has it) and no
     /// input method is composing.
     pub can_edit: bool,
-    /// It can be deleted (not while an input method composes).
+    /// It can be deleted (not while an input method composes). Deleting the
+    /// first comment of a thread deletes its replies.
     pub can_delete: bool,
+    /// The id of the first comment of the thread this one answers; `None`
+    /// for a comment that starts a thread. Replies follow their first
+    /// comment in [`DocView::comments`].
+    pub parent: Option<i64>,
+    /// The thread is marked resolved (the same for all its comments).
+    pub resolved: bool,
+    /// It can be answered (not while an input method composes).
+    pub can_reply: bool,
 }
 
 /// What the view remembers between calls, for what is worked out from the
@@ -159,6 +168,9 @@ impl DocView {
                 color: self.layout.author_color(&comment.author),
                 can_edit: self.can_edit_comment(comment.id),
                 can_delete: self.compose.is_none(),
+                parent: self.document.comment_parent(comment.id),
+                resolved: self.document.comment_resolved(comment.id),
+                can_reply: self.can_reply_comment(comment.id),
             });
         }
         // Comments no text refers to come last.
@@ -178,9 +190,19 @@ impl DocView {
                 color: self.layout.author_color(&comment.author),
                 can_edit: self.can_edit_comment(comment.id),
                 can_delete: self.compose.is_none(),
+                parent: self.document.comment_parent(comment.id),
+                resolved: self.document.comment_resolved(comment.id),
+                can_reply: self.can_reply_comment(comment.id),
             });
         }
-        out
+        // A reply follows the first comment of its thread.
+        let has = |id: i64, list: &[CommentInfo]| list.iter().any(|c| c.id == id);
+        let mut ordered: Vec<CommentInfo> = Vec::with_capacity(out.len());
+        for c in out.iter().filter(|c| c.parent.is_none_or(|p| !has(p, &out))) {
+            ordered.push(c.clone());
+            ordered.extend(out.iter().filter(|r| r.parent == Some(c.id)).cloned());
+        }
+        ordered
     }
 
     /// The page the range starts on and its first rectangle there.
@@ -500,8 +522,48 @@ impl DocView {
         })
     }
 
-    /// Delete a comment, its range marks and its reference with it. One step
-    /// of undo.
+    /// A reply can be made to the comment (any comment of a thread).
+    pub fn can_reply_comment(&self, id: i64) -> bool {
+        self.compose.is_none() && edit::can_reply_comment(&self.document, id)
+    }
+
+    /// Answer a comment, by the reviewer and at the date last set. The reply
+    /// is anchored on the first comment's range and joins its thread. One
+    /// step of undo. Returns the reply's id.
+    pub fn reply_comment(&mut self, id: i64, text: &str) -> Option<i64> {
+        if !self.can_reply_comment(id) {
+            return None;
+        }
+        let reviewer = self.review.reviewer();
+        let initials = self.review.initials.clone();
+        let mut made = None;
+        self.apply(None, true, |document, selection| {
+            made = edit::reply_comment(
+                document,
+                id,
+                &reviewer.author,
+                &initials,
+                reviewer.date.as_deref(),
+                text,
+            );
+            made.map(|_| selection.clone())
+        });
+        made
+    }
+
+    /// Mark the thread of the comment resolved or open again. One step of
+    /// undo. `false` when it already was so, or there is no such comment.
+    pub fn set_comment_resolved(&mut self, id: i64, resolved: bool) -> bool {
+        if self.compose.is_some() {
+            return false;
+        }
+        self.apply(None, true, |document, selection| {
+            edit::set_comment_resolved(document, id, resolved).then(|| selection.clone())
+        })
+    }
+
+    /// Delete a comment, its range marks and its reference with it (and the
+    /// replies, when it is the first comment of a thread). One step of undo.
     pub fn delete_comment(&mut self, id: i64) -> bool {
         if self.compose.is_some() {
             return false;

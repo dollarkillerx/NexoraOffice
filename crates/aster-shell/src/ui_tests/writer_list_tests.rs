@@ -278,6 +278,48 @@ fn a_character_style_is_made_applied_checked_changed_and_removed() {
 }
 
 #[test]
+fn the_character_page_names_its_kind_and_gives_the_highlight_field_room() {
+    let app = app();
+    let ui = &app.ui;
+    let words = strings(&app);
+    new_writer(&app);
+    type_text(ui, "plain words");
+    // The chips above the list carry the kind's name too (in Chinese the
+    // same words as the headings), so the headings are told apart by how
+    // often the words are on screen.
+    let count = |label: &str| ElementHandle::find_by_accessible_label(ui, label).count();
+    let found = |label: &str| count(label) > 0;
+    choose(ui, 123);
+    // The paragraph page: its own heading and the based-on hint.
+    assert!(count(words.style_list_head) > count(words.style_list_head_char));
+    ui.invoke_sty_new();
+    assert!(found(words.style_new_hint));
+    assert!(!found(words.style_new_hint_char));
+    ui.invoke_sty_back();
+    // The character page: the heading and the hint are true for the kind.
+    ui.invoke_sty_kind_chosen(1);
+    if with_doc(&app, |tab| tab.view.character_styles().len()) > 0 {
+        ui.invoke_sty_new();
+    }
+    assert_eq!(ui.get_sty_mode(), 1);
+    assert!(found(words.style_new_hint_char));
+    assert!(!found(words.style_new_hint));
+    ui.set_sty_new_name("Loud".into());
+    ui.set_sty_from_caret(0);
+    ui.invoke_sty_create();
+    assert_eq!(ui.get_sty_mode(), 0);
+    assert!(count(words.style_list_head_char) > count(words.style_list_head));
+    // The highlight field says its format and is as wide as a normal field.
+    let field = ElementHandle::find_by_accessible_label(ui, words.style_highlight)
+        .next()
+        .expect("the highlight field")
+        .size()
+        .width;
+    assert!(field >= 120.0, "{field}");
+    ui.invoke_sty_close();
+}
+
+#[test]
 fn the_character_style_item_is_off_without_text_and_while_composing() {
     let app = app();
     let ui = &app.ui;

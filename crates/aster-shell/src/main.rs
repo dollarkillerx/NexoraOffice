@@ -1918,6 +1918,9 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_style_next(strings.style_next.into());
     s.set_style_east_font(strings.style_east_font.into());
     s.set_style_size(strings.style_size.into());
+    s.set_style_list_head_char(strings.style_list_head_char.into());
+    s.set_style_new_hint_char(strings.style_new_hint_char.into());
+    s.set_style_highlight(strings.style_highlight.into());
     s.set_style_color(strings.style_color.into());
     s.set_style_align(strings.style_align.into());
     s.set_align_left(strings.align_left.into());

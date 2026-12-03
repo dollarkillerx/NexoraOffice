@@ -130,7 +130,7 @@ export component StyleDialog inherits Rectangle {
                         }
 
                         Text {
-                            text: Strings.style-list-head;
+                            text: root.kind == 1 ? Strings.style-list-head-char : Strings.style-list-head;
                             font-size: Tokens.font-sm;
                             color: Tokens.text-secondary;
                         }
@@ -210,7 +210,7 @@ export component StyleDialog inherits Rectangle {
                             }
 
                             Text {
-                                text: Strings.style-new-hint;
+                                text: root.kind == 1 ? Strings.style-new-hint-char : Strings.style-new-hint;
                                 font-size: Tokens.font-sm;
                                 color: Tokens.text-secondary;
                                 wrap: word-wrap;
@@ -335,7 +335,7 @@ export component StyleDialog inherits Rectangle {
                                     }
                                 }
 
-                                if root.kind == 1: HorizontalLayout {
+                                if root.kind == 1: VerticalLayout {
                                     spacing: Tokens.space-md;
                                     CheckLine {
                                         label: Strings.format-strike;
@@ -343,7 +343,7 @@ export component StyleDialog inherits Rectangle {
                                     }
 
                                     LabeledInput {
-                                        label: Strings.approval-word-highlight;
+                                        label: Strings.style-highlight;
                                         text <=> root.highlight;
                                         accepted => {
                                             root.apply();

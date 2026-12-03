@@ -26,7 +26,9 @@
 //! Nothing here reads files; `aster-ooxml` turns PPTX packages into this
 //! model. Nothing here knows about the GUI toolkit either.
 
+pub mod clip;
 pub mod edit;
+pub mod layout;
 
 use std::sync::Arc;
 

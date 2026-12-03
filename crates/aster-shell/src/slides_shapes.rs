@@ -446,6 +446,8 @@ pub(crate) fn selection_name(strings: &Strings, view: &SlideView) -> Option<Stri
             "count",
             &shapes.len().to_string(),
         )),
-        Selection::Text { .. } | Selection::None => None,
+        // A range of cells gets no name yet: the table part of the window
+        // says what it is.
+        Selection::Text { .. } | Selection::Cells { .. } | Selection::None => None,
     }
 }

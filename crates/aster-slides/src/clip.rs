@@ -15,7 +15,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Geometry, Paragraph, Role, Run, Shape, Slide, TextBody};
+use crate::table::DEFAULT_STYLE_ID;
+use crate::{Geometry, Paragraph, Role, Run, Shape, Slide, Table, TextBody};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -90,27 +91,35 @@ pub fn slide_key(slide: &Slide, index: usize) -> String {
 }
 
 /// Whether the saver can write `shape` as a new element in a slide it does
-/// not come from: text boxes, autoshapes with a preset outline of the kinds
-/// it writes, lines and pictures. Charts, diagrams and other graphics
-/// cannot, and neither can tables yet, nor shapes with a custom or other
-/// preset outline (written as rectangles today).
+/// not come from: text boxes and autoshapes (a preset with its adjust
+/// values, or a custom outline), lines, pictures and tables, with their
+/// fill, outline, turn, flips and text body properties. Charts, diagrams and
+/// other graphics cannot, and neither can an outline that is a preset the
+/// reader did not name (`Other("custom")`, a custom outline built from
+/// guide names, which is drawn as its frame).
 pub fn can_write_as_new(shape: &Shape) -> bool {
     if shape.inherited {
         return false;
     }
-    match shape.role {
-        Role::Chart | Role::Graphic | Role::Table => false,
-        Role::Picture => shape.picture.is_some(),
-        Role::Title | Role::Body | Role::Footer | Role::Shape => {
-            !matches!(shape.geometry, Geometry::Other(_))
+    let outline = match &shape.geometry {
+        Geometry::Other(name) => {
+            name != "custom" && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
         }
+        _ => true,
+    };
+    match shape.role {
+        Role::Chart | Role::Graphic => false,
+        Role::Table => shape.table.is_some(),
+        Role::Picture => shape.picture.is_some() && outline,
+        Role::Title | Role::Body | Role::Footer | Role::Shape => outline,
     }
 }
 
 /// `shape` as a new shape of another presentation: no source, no
 /// placeholder (it is a text box or an autoshape with the look it had),
 /// text without the paragraph and run sources, so that the saver writes
-/// every look the text has and the new place does not inherit.
+/// every look the text has and the new place does not inherit. A table
+/// becomes a table made here (see [`table_as_new`]).
 pub fn as_new_shape(shape: &Shape) -> Shape {
     let mut out = shape.clone();
     out.source = None;
@@ -122,6 +131,42 @@ pub fn as_new_shape(shape: &Shape) -> Shape {
     }
     if let Some(body) = out.text.as_mut() {
         *body = plain_body(body);
+    }
+    if let Some(table) = out.table.as_mut() {
+        *table = table_as_new(table);
+    }
+    out
+}
+
+/// A table as one made here, for a presentation it was not copied from. A
+/// table in the built-in style PowerPoint starts with keeps the style (its
+/// look then follows the target's theme, as a paste in PowerPoint with the
+/// destination theme does); any other style may not exist there, so what it
+/// gave (fills, edges, the text look) is made explicit in the cells and the
+/// style left out. Either way no cell, row or column remembers the file it
+/// was read from.
+pub fn table_as_new(table: &Table) -> Table {
+    let mut out = table.clone();
+    out.source = None;
+    out.column_origin = vec![None; out.columns.len()];
+    let keeps_style = table.style_id.as_deref() == Some(DEFAULT_STYLE_ID) && table.style.is_some();
+    if !keeps_style {
+        out.style = None;
+        out.style_id = None;
+        out.flags = Default::default();
+    }
+    for row in &mut out.rows {
+        row.origin = None;
+        for cell in &mut row.cells {
+            cell.origin = None;
+            if !keeps_style {
+                cell.own_fill = Some(cell.fill.clone());
+                cell.own_borders = [true; 4];
+            }
+            if let Some(body) = cell.text.as_mut() {
+                *body = plain_body(body);
+            }
+        }
     }
     out
 }

@@ -130,6 +130,9 @@ struct LaidShape {
     label: Option<Paragraph>,
     /// A table's cells.
     cells: Vec<LaidCell>,
+    /// A table's column and row lines: x and y of each from the frame's
+    /// top-left, rows grown to fit their text.
+    grid: Option<(Vec<f64>, Vec<f64>)>,
     /// Drawn: it has text, a fill, an outline, a picture or a box.
     visible: bool,
 }
@@ -151,6 +154,8 @@ struct LaidPara {
 /// A table cell placed in its table's frame.
 #[derive(Clone)]
 struct LaidCell {
+    /// Its row and column.
+    at: (usize, usize),
     /// Physical pixels from the frame's top-left.
     rect: Rect,
     fill: Option<Fill>,
@@ -617,9 +622,12 @@ impl SlideView {
                 Some(body) => shapes::lay_out_shape_text(&mut self.shaper, shape, body, px_per_emu),
                 None => (Vec::new(), Vec::new()),
             };
-            let cells = match &shape.table {
-                Some(table) => lay_out_table(&mut self.shaper, table, px_per_emu),
-                None => Vec::new(),
+            let (cells, grid) = match &shape.table {
+                Some(table) => {
+                    let (cells, xs, ys) = lay_out_table(&mut self.shaper, table, px_per_emu);
+                    (cells, Some((xs, ys)))
+                }
+                None => (Vec::new(), None),
             };
             let label = match shape.role {
                 Role::Picture => Some(self.style.picture.clone()),
@@ -658,6 +666,7 @@ impl SlideView {
                 paras,
                 label,
                 cells,
+                grid,
                 visible,
             });
         }
@@ -1247,7 +1256,11 @@ type LaidBody = (Vec<(f64, f64, Paragraph)>, f64);
 
 /// A table's cells placed in its frame (physical pixels from the frame's
 /// top-left), rows grown to fit their text as PowerPoint does.
-fn lay_out_table(shaper: &mut Shaper, table: &Table, px_per_emu: f64) -> Vec<LaidCell> {
+fn lay_out_table(
+    shaper: &mut Shaper,
+    table: &Table,
+    px_per_emu: f64,
+) -> (Vec<LaidCell>, Vec<f64>, Vec<f64>) {
     let mut xs = vec![0.0];
     for width in &table.columns {
         xs.push(xs.last().copied().unwrap_or(0.0) + *width as f64 * px_per_emu);
@@ -1304,6 +1317,7 @@ fn lay_out_table(shaper: &mut Shaper, table: &Table, px_per_emu: f64) -> Vec<Lai
                 _ => Vec::new(),
             };
             out.push(LaidCell {
+                at: (r, c),
                 rect,
                 fill: cell.fill.clone(),
                 borders: cell.borders,
@@ -1311,7 +1325,7 @@ fn lay_out_table(shaper: &mut Shaper, table: &Table, px_per_emu: f64) -> Vec<Lai
             });
         }
     }
-    out
+    (out, xs, ys)
 }
 
 /// A rectangle through a transform, as a path for clipping.
@@ -1567,7 +1581,9 @@ mod tests {
                     cell([0xC0, 0x20, 0x20, 0xff], "表"),
                     cell([0x20, 0x20, 0xC0, 0xff], "表"),
                 ],
+                ..TableRow::default()
             }],
+            ..Table::default()
         });
         let slide = Slide {
             shapes: vec![card, photo, broken, table],

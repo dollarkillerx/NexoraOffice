@@ -163,13 +163,41 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
         if unmoved {
             shape.frame = target.frame;
         }
+        // A fill and an outline the shape did not set itself (they are the
+        // old layout's) are the new layout's now; what was read follows, so
+        // that the saver sees no change.
+        if let Some(old_shape) = old_match {
+            let (fill, line) = (shape.fill.clone(), shape.line);
+            let (same_fill, same_line) = shape.source.as_ref().map_or((false, false), |s| {
+                (s.look.fill == fill, s.look.line == line)
+            });
+            if same_fill && fill == old_shape.fill {
+                shape.fill = target.fill.clone();
+                if let Some(source) = shape.source.as_mut() {
+                    source.look.fill = target.fill.clone();
+                }
+            }
+            if same_line && line == old_shape.line {
+                shape.line = target.line;
+                if let Some(source) = shape.source.as_mut() {
+                    source.look.line = target.line;
+                }
+            }
+        }
         if inherits_look
             && let (Some(body), Some(new_body)) = (shape.text.as_mut(), target.text.as_ref())
         {
             let old_body = old_match.and_then(|o| o.text.as_ref());
+            let anchor_was = body.anchor;
             take_look(body, old_body, new_body);
             if let Some(source) = shape.source.as_mut() {
                 rebase(body, source);
+                // An anchor the text did not set itself follows the layout.
+                if let Some(read) = source.body.as_mut()
+                    && read.anchor == anchor_was
+                {
+                    read.anchor = body.anchor;
+                }
             }
         }
     }
@@ -273,6 +301,7 @@ fn rebase(body: &mut TextBody, source: &mut ShapeSource) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Anchor, BodyLook, Fill, Frame, Geometry, LookSource, Role};
 
     fn ph(kind: &str, idx: Option<u32>) -> Placeholder {
         Placeholder {
@@ -294,5 +323,72 @@ mod tests {
         let slide = [ph("pic", Some(3)), ph("ftr", Some(11)), ph("body", Some(1))];
         let new = [ph("body", Some(1))];
         assert_eq!(match_placeholders(&slide, &new), vec![None, None, Some(0)]);
+    }
+
+    fn placeholder(fill: Option<Fill>, anchor: Anchor) -> Shape {
+        let mut shape = Shape::new(Frame::new(0, 0, 100, 100), Geometry::Rect, Role::Title);
+        shape.placeholder = Some(ph("title", None));
+        shape.fill = fill;
+        let mut body = TextBody {
+            anchor,
+            ..TextBody::default()
+        };
+        body.ensure_paragraph();
+        shape.text = Some(body);
+        shape
+    }
+
+    fn layout_of(shape: Shape) -> Layout {
+        Layout {
+            name: "x".into(),
+            part: "x".into(),
+            slide: Slide {
+                shapes: vec![shape],
+                ..Default::default()
+            },
+        }
+    }
+
+    /// A fill and an anchor the placeholder of a slide takes from its layout
+    /// follow a new layout and, as what was read, so that the saver sees no
+    /// change; a fill the slide sets itself stays.
+    #[test]
+    fn a_placeholder_follows_the_new_layouts_fill_and_anchor_unless_it_set_its_own() {
+        let red = Some(Fill::Solid([255, 0, 0, 255]));
+        let blue = Some(Fill::Solid([0, 0, 255, 255]));
+        let old = layout_of(placeholder(red.clone(), Anchor::Top));
+        let new = layout_of(placeholder(blue.clone(), Anchor::Bottom));
+        let mut shape = placeholder(red.clone(), Anchor::Top);
+        shape.source = Some(ShapeSource {
+            look: LookSource {
+                fill: red.clone(),
+                ..Default::default()
+            },
+            body: shape.text.as_ref().map(BodyLook::of),
+            ..Default::default()
+        });
+        let mut slide = Slide {
+            shapes: vec![shape.clone()],
+            layout: Some(0),
+            ..Default::default()
+        };
+        assert!(set_layout(&mut slide, Some(&old), &new, 1));
+        let moved = &slide.shapes[0];
+        assert_eq!(moved.fill, blue);
+        assert_eq!(moved.text.as_ref().unwrap().anchor, Anchor::Bottom);
+        let source = moved.source.as_ref().unwrap();
+        assert_eq!(source.look.fill, blue, "what was read follows");
+        assert_eq!(source.body.unwrap().anchor, Anchor::Bottom);
+        // A fill of its own (not the old layout's) stays.
+        let mut own = shape;
+        own.fill = Some(Fill::Solid([1, 2, 3, 255]));
+        let mut slide = Slide {
+            shapes: vec![own.clone()],
+            layout: Some(0),
+            ..Default::default()
+        };
+        assert!(set_layout(&mut slide, Some(&old), &new, 1));
+        assert_eq!(slide.shapes[0].fill, own.fill);
+        assert_eq!(slide.shapes[0].source.as_ref().unwrap().look.fill, red);
     }
 }

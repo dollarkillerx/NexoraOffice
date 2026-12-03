@@ -5,8 +5,10 @@
 //! text (title and body placeholders, text boxes, autoshapes), and its
 //! notes. Text a slide only inherits from its layout or master is not
 //! searched. The texts of a slide come from [`slide_texts`], which gives
-//! each with an [`TextAddress`]; a new kind of text (table cells) is added
-//! there and in [`replace_at`], nowhere else.
+//! each with an [`TextAddress`]; a new kind of text is added there and in
+//! [`replace_at`], nowhere else. A table is one shape: its cells come in
+//! reading order (row by row, a merged cell once, at its first place) where
+//! the table stands in the drawing order.
 //!
 //! A match lies inside one paragraph (one line of the notes). A match in a
 //! shape is selected in it; the notes are edited in the shell's panel, so a
@@ -15,7 +17,7 @@
 use std::ops::Range;
 
 use aster_slides::edit::TextPos;
-use aster_slides::{Slide, TextBody};
+use aster_slides::{Shape, Slide, TextBody};
 
 use super::body;
 use super::{Selection, SlideView};
@@ -35,6 +37,12 @@ pub struct FindOptions {
 pub enum TextAddress {
     /// The text of the shape at this index of the slide's shapes.
     Shape(usize),
+    /// The text of a cell of the table at this index of the slide's shapes.
+    Cell {
+        shape: usize,
+        row: usize,
+        column: usize,
+    },
     /// The speaker notes.
     Notes,
 }
@@ -55,11 +63,28 @@ pub fn slide_texts(slide: &Slide) -> impl Iterator<Item = (TextAddress, SlideTex
         .iter()
         .enumerate()
         .filter(|(_, shape)| !shape.inherited)
-        .filter_map(|(i, shape)| {
-            shape
+        .flat_map(|(i, shape)| {
+            let own = shape
                 .text
                 .as_ref()
-                .map(|body| (TextAddress::Shape(i), SlideText::Body(body)))
+                .map(|body| (TextAddress::Shape(i), SlideText::Body(body)));
+            let cells = shape.table.iter().flat_map(move |table| {
+                table.rows.iter().enumerate().flat_map(move |(row, r)| {
+                    r.cells
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(column, cell)| {
+                            let body = cell.text.as_ref().filter(|_| !cell.merged)?;
+                            let address = TextAddress::Cell {
+                                shape: i,
+                                row,
+                                column,
+                            };
+                            Some((address, SlideText::Body(body)))
+                        })
+                })
+            });
+            own.into_iter().chain(cells)
         });
     let notes = slide
         .notes
@@ -71,9 +96,11 @@ pub fn slide_texts(slide: &Slide) -> impl Iterator<Item = (TextAddress, SlideTex
 /// Where a match is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MatchPlace {
-    /// In a shape's text, from `start` to `end`: selected there.
+    /// In a shape's text, or in the text of a cell of a table (`cell`: row
+    /// and column), from `start` to `end`: selected there.
     Shape {
         shape: usize,
+        cell: Option<(usize, usize)>,
         start: TextPos,
         end: TextPos,
     },
@@ -110,14 +137,22 @@ struct Hit {
 impl Hit {
     /// Where it starts, for ordering: slide, text (notes last), paragraph,
     /// offset.
-    fn key(&self) -> (usize, usize, usize, usize) {
-        (self.slide, rank(self.address), self.para, self.range.start)
+    fn key(&self) -> Key {
+        let (shape, cell) = rank(self.address);
+        (self.slide, shape, cell, self.para, self.range.start)
     }
 
     fn found(&self) -> Match {
         let place = match self.address {
             TextAddress::Shape(shape) => MatchPlace::Shape {
                 shape,
+                cell: None,
+                start: TextPos::new(self.para, self.range.start),
+                end: TextPos::new(self.para, self.range.end),
+            },
+            TextAddress::Cell { shape, row, column } => MatchPlace::Shape {
+                shape,
+                cell: Some((row, column)),
                 start: TextPos::new(self.para, self.range.start),
                 end: TextPos::new(self.para, self.range.end),
             },
@@ -133,10 +168,16 @@ impl Hit {
     }
 }
 
-fn rank(address: TextAddress) -> usize {
+/// The order of searching: slide, shape, cell, paragraph, offset.
+type Key = (usize, usize, usize, usize, usize);
+
+/// Where a text comes in the order: its shape, and its cell in it (0 for
+/// the shape's own text, then row by row).
+fn rank(address: TextAddress) -> (usize, usize) {
     match address {
-        TextAddress::Shape(i) => i,
-        TextAddress::Notes => usize::MAX,
+        TextAddress::Shape(i) => (i, 0),
+        TextAddress::Cell { shape, row, column } => (shape, row * 1000 + column + 1),
+        TextAddress::Notes => (usize::MAX, 0),
     }
 }
 
@@ -244,10 +285,35 @@ fn hits(slides: &[Slide], query: &str, options: FindOptions) -> Vec<Hit> {
 
 /// Replace the matches `hits` of one text of a slide with `with`; returns
 /// how many. `hits` are in order.
+/// The text of a shape, or of a cell of its table.
+fn text_of_mut(shape: &mut Shape, cell: Option<(usize, usize)>) -> Option<&mut TextBody> {
+    match cell {
+        None => shape.text.as_mut(),
+        Some((r, c)) => shape
+            .table
+            .as_mut()?
+            .rows
+            .get_mut(r)?
+            .cells
+            .get_mut(c)?
+            .text
+            .as_mut(),
+    }
+}
+
 fn replace_at(slide: &mut Slide, address: TextAddress, hits: &[&Hit], with: &str) -> usize {
     match address {
-        TextAddress::Shape(i) => {
-            let Some(body) = slide.shapes.get_mut(i).and_then(|s| s.text.as_mut()) else {
+        TextAddress::Shape(_) | TextAddress::Cell { .. } => {
+            let (shape, cell) = match address {
+                TextAddress::Cell { shape, row, column } => (shape, Some((row, column))),
+                TextAddress::Shape(shape) => (shape, None),
+                TextAddress::Notes => return 0,
+            };
+            let Some(body) = slide
+                .shapes
+                .get_mut(shape)
+                .and_then(|s| text_of_mut(s, cell))
+            else {
                 return 0;
             };
             let mut done = 0;
@@ -315,35 +381,57 @@ impl SlideView {
         }
         // The place the search goes on from.
         let current = self.current;
-        let (from, to) = match (&self.selection, &self.search.last) {
+        let (from, to): (Key, Key) = match (&self.selection, &self.search.last) {
             (
                 Selection::Text {
                     shape,
+                    cell,
                     anchor,
                     caret,
                 },
                 _,
-            ) => (
+            ) => {
+                let sub = cell.map_or(0, |(r, c)| r * 1000 + c + 1);
                 (
-                    current,
-                    *shape,
-                    anchor.min(caret).para,
-                    anchor.min(caret).offset,
-                ),
-                (
-                    current,
-                    *shape,
-                    anchor.max(caret).para,
-                    anchor.max(caret).offset,
-                ),
-            ),
+                    (
+                        current,
+                        *shape,
+                        sub,
+                        anchor.min(caret).para,
+                        anchor.min(caret).offset,
+                    ),
+                    (
+                        current,
+                        *shape,
+                        sub,
+                        anchor.max(caret).para,
+                        anchor.max(caret).offset,
+                    ),
+                )
+            }
             (Selection::Shape(shape), _) => {
-                let at = (current, *shape, 0, 0);
+                let at = (current, *shape, 0, 0, 0);
                 (at, at)
+            }
+            // A range of cells: from its first cell to after its last.
+            (
+                Selection::Cells {
+                    shape,
+                    anchor,
+                    head,
+                },
+                _,
+            ) => {
+                let first = (anchor.0.min(head.0), anchor.1.min(head.1));
+                let last = (anchor.0.max(head.0), anchor.1.max(head.1));
+                (
+                    (current, *shape, first.0 * 1000 + first.1 + 1, 0, 0),
+                    (current, *shape, last.0 * 1000 + last.1 + 2, 0, 0),
+                )
             }
             // Several shapes: the search goes on from the first of them.
             (Selection::Shapes(shapes), _) => {
-                let at = (current, shapes.first().copied().unwrap_or(0), 0, 0);
+                let at = (current, shapes.first().copied().unwrap_or(0), 0, 0, 0);
                 (at, at)
             }
             (
@@ -356,18 +444,24 @@ impl SlideView {
                 // The notes' lines count from their start here: any order
                 // inside the notes is by byte offset.
                 (
-                    (current, usize::MAX, 0, *start),
-                    (current, usize::MAX, 0, *end),
+                    (current, usize::MAX, 0, 0, *start),
+                    (current, usize::MAX, 0, 0, *end),
                 )
             }
             (Selection::None, _) => {
-                let at = (current, 0, 0, 0);
+                let at = (current, 0, 0, 0, 0);
                 (at, at)
             }
         };
         let notes_key = |hit: &Hit| match hit.address {
             // Compare notes matches by their place in the whole text.
-            TextAddress::Notes => (hit.slide, usize::MAX, 0, hit.line_start + hit.range.start),
+            TextAddress::Notes => (
+                hit.slide,
+                usize::MAX,
+                0,
+                0,
+                hit.line_start + hit.range.start,
+            ),
             _ => hit.key(),
         };
         let chosen = if forward {
@@ -384,9 +478,16 @@ impl SlideView {
         if found.slide != self.current {
             self.go_to(found.slide);
         }
-        if let MatchPlace::Shape { shape, start, end } = &found.place {
+        if let MatchPlace::Shape {
+            shape,
+            cell,
+            start,
+            end,
+        } = &found.place
+        {
             self.selection = Selection::Text {
                 shape: *shape,
+                cell: *cell,
                 anchor: *start,
                 caret: *end,
             };
@@ -417,19 +518,29 @@ impl SlideView {
         }
         let (query, options) = (&self.search.query, self.search.options);
         match &found.place {
-            MatchPlace::Shape { shape, start, end } => {
+            MatchPlace::Shape {
+                shape,
+                cell,
+                start,
+                end,
+            } => {
                 let Selection::Text {
                     shape: selected,
+                    cell: selected_cell,
                     anchor,
                     caret,
                 } = &self.selection
                 else {
                     return None;
                 };
-                if selected != shape || anchor.min(caret) != start || anchor.max(caret) != end {
+                if selected != shape
+                    || selected_cell != cell
+                    || anchor.min(caret) != start
+                    || anchor.max(caret) != end
+                {
                     return None;
                 }
-                let body = slide.shapes.get(*shape)?.text.as_ref()?;
+                let body = super::tables::text_of(slide.shapes.get(*shape)?, *cell)?;
                 let text = body.paragraphs.get(start.para)?.text();
                 matches_in(&text, query, options)
                     .contains(&(start.offset..end.offset))
@@ -460,8 +571,17 @@ impl SlideView {
             return false;
         };
         let done = match found.place {
-            MatchPlace::Shape { shape, start, end } => self.edit(None, |slide, selection, _| {
-                let Some(body) = slide.shapes.get_mut(shape).and_then(|s| s.text.as_mut()) else {
+            MatchPlace::Shape {
+                shape,
+                cell,
+                start,
+                end,
+            } => self.edit(None, |slide, selection, _| {
+                let Some(body) = slide
+                    .shapes
+                    .get_mut(shape)
+                    .and_then(|s| text_of_mut(s, cell))
+                else {
                     return false;
                 };
                 let Some(caret) = body.replace_text(start, end, with) else {
@@ -469,6 +589,7 @@ impl SlideView {
                 };
                 *selection = Selection::Text {
                     shape,
+                    cell,
                     anchor: caret,
                     caret,
                 };
@@ -517,10 +638,18 @@ impl SlideView {
                     .count();
             let group: Vec<&Hit> = all[at..end].iter().collect();
             count += replace_at(&mut slides[slide], address, &group, with);
-            if let TextAddress::Shape(i) = address {
-                let shape = &mut slides[slide].shapes[i];
-                body::shrink_to_fit(&mut self.shaper, shape);
-                body::grow_to_fit(&mut self.shaper, shape);
+            match address {
+                TextAddress::Shape(i) => {
+                    let shape = &mut slides[slide].shapes[i];
+                    body::shrink_to_fit(&mut self.shaper, shape);
+                    body::grow_to_fit(&mut self.shaper, shape);
+                }
+                TextAddress::Cell { shape, .. } => {
+                    // The rows are as high as the new text asks.
+                    let shape = &mut slides[slide].shapes[shape];
+                    super::tables::grow_to_rows(&mut self.shaper, shape);
+                }
+                TextAddress::Notes => {}
             }
             at = end;
         }

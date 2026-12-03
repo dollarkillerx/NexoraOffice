@@ -194,6 +194,18 @@ pub fn with_fonts(
     edit_children(props, &[], &new, &after)
 }
 
+/// A copy of a connector without the shapes it is glued to (`a:stCxn` and
+/// `a:endCxn`): the ids name shapes of the original's place.
+pub fn without_connections(element: &str) -> String {
+    let mut out = element.to_owned();
+    for name in ["stCxn", "endCxn"] {
+        while let Some(span) = find_all(&out, name).into_iter().next() {
+            out.replace_range(span.start..span.end, "");
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

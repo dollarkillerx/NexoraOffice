@@ -1028,6 +1028,17 @@ strings! {
     story_footer_even,
     story_in_section,
     story_same_as_previous,
+    pn_insert,
+    pn_insert_count,
+    pn_insert_section,
+    pn_format,
+    pn_title,
+    pn_number_format,
+    pn_other_format,
+    pn_continue,
+    pn_start_at,
+    pn_err_start,
+    pn_err_format,
 }
 
 impl Strings {
@@ -1836,6 +1847,17 @@ pub const ZH_HANS: Strings = Strings {
     story_footer_even: "偶数页页脚",
     story_in_section: "第 {n} 节",
     story_same_as_previous: "与上一节相同",
+    pn_insert: "插入页码",
+    pn_insert_count: "插入总页数",
+    pn_insert_section: "插入本节页数",
+    pn_format: "页码格式…",
+    pn_title: "页码格式",
+    pn_number_format: "数字格式",
+    pn_other_format: "（文档里的格式）",
+    pn_continue: "续前节",
+    pn_start_at: "起始页码",
+    pn_err_start: "“{field}”必须是 0 到 {max} 的整数",
+    pn_err_format: "无法使用这种页码格式",
 };
 
 pub const JA: Strings = Strings {
@@ -2588,6 +2610,17 @@ pub const JA: Strings = Strings {
     story_footer_even: "偶数ページのフッター",
     story_in_section: "セクション {n}",
     story_same_as_previous: "前のセクションと同じ",
+    pn_insert: "ページ番号を挿入",
+    pn_insert_count: "総ページ数を挿入",
+    pn_insert_section: "セクションのページ数を挿入",
+    pn_format: "ページ番号の書式…",
+    pn_title: "ページ番号の書式",
+    pn_number_format: "数字の書式",
+    pn_other_format: "（文書の書式）",
+    pn_continue: "前のセクションから続ける",
+    pn_start_at: "開始ページ番号",
+    pn_err_start: "「{field}」には 0 から {max} までの整数を入力してください",
+    pn_err_format: "このページ番号の書式は使えません",
 };
 
 pub const EN: Strings = Strings {
@@ -3340,6 +3373,17 @@ pub const EN: Strings = Strings {
     story_footer_even: "Even-Page Footer",
     story_in_section: "Section {n}",
     story_same_as_previous: "Same as Previous",
+    pn_insert: "Insert Page Number",
+    pn_insert_count: "Insert Number of Pages",
+    pn_insert_section: "Insert Pages in Section",
+    pn_format: "Page Number Format…",
+    pn_title: "Page Number Format",
+    pn_number_format: "Number format",
+    pn_other_format: "(format in the document)",
+    pn_continue: "Continue from previous section",
+    pn_start_at: "Start at",
+    pn_err_start: "“{field}” must be a whole number from 0 to {max}",
+    pn_err_format: "This page number format cannot be used",
 };
 
 pub const ZH_HANT: Strings = Strings {
@@ -4085,6 +4129,17 @@ pub const ZH_HANT: Strings = Strings {
     story_footer_even: "偶數頁頁尾",
     story_in_section: "第 {n} 節",
     story_same_as_previous: "與前一節相同",
+    pn_insert: "插入頁碼",
+    pn_insert_count: "插入總頁數",
+    pn_insert_section: "插入本節頁數",
+    pn_format: "頁碼格式…",
+    pn_title: "頁碼格式",
+    pn_number_format: "數字格式",
+    pn_other_format: "（文件裡的格式）",
+    pn_continue: "接續前一節",
+    pn_start_at: "起始頁碼",
+    pn_err_start: "「{field}」必須是 0 到 {max} 的整數",
+    pn_err_format: "無法使用這種頁碼格式",
 };
 
 pub const FR: Strings = Strings {
@@ -4830,6 +4885,17 @@ pub const FR: Strings = Strings {
     story_footer_even: "Pied de page de page paire",
     story_in_section: "Section {n}",
     story_same_as_previous: "Identique au précédent",
+    pn_insert: "Insérer le numéro de page",
+    pn_insert_count: "Insérer le nombre de pages",
+    pn_insert_section: "Insérer le nombre de pages de la section",
+    pn_format: "Format du numéro de page…",
+    pn_title: "Format du numéro de page",
+    pn_number_format: "Format des chiffres",
+    pn_other_format: "(format du document)",
+    pn_continue: "Continuer de la section précédente",
+    pn_start_at: "Commencer à",
+    pn_err_start: "« {field} » doit être un entier de 0 à {max}",
+    pn_err_format: "Ce format de numéro de page est inutilisable",
 };
 
 pub const DE: Strings = Strings {
@@ -5575,6 +5641,17 @@ pub const DE: Strings = Strings {
     story_footer_even: "Fußzeile gerader Seiten",
     story_in_section: "Abschnitt {n}",
     story_same_as_previous: "Wie vorherige",
+    pn_insert: "Seitenzahl einfügen",
+    pn_insert_count: "Seitenanzahl einfügen",
+    pn_insert_section: "Seitenanzahl des Abschnitts einfügen",
+    pn_format: "Seitenzahlformat …",
+    pn_title: "Seitenzahlformat",
+    pn_number_format: "Zahlenformat",
+    pn_other_format: "(Format im Dokument)",
+    pn_continue: "Vom vorherigen Abschnitt fortsetzen",
+    pn_start_at: "Beginnen bei",
+    pn_err_start: "„{field}“ muss eine ganze Zahl von 0 bis {max} sein",
+    pn_err_format: "Dieses Seitenzahlformat kann nicht verwendet werden",
 };
 
 pub const ES: Strings = Strings {
@@ -6320,6 +6397,17 @@ pub const ES: Strings = Strings {
     story_footer_even: "Pie de página de páginas pares",
     story_in_section: "Sección {n}",
     story_same_as_previous: "Igual que el anterior",
+    pn_insert: "Insertar número de página",
+    pn_insert_count: "Insertar número de páginas",
+    pn_insert_section: "Insertar páginas de la sección",
+    pn_format: "Formato del número de página…",
+    pn_title: "Formato del número de página",
+    pn_number_format: "Formato numérico",
+    pn_other_format: "(formato del documento)",
+    pn_continue: "Continuar desde la sección anterior",
+    pn_start_at: "Empezar en",
+    pn_err_start: "«{field}» debe ser un número entero de 0 a {max}",
+    pn_err_format: "No se puede usar este formato de número de página",
 };
 
 pub const KO: Strings = Strings {
@@ -7065,6 +7153,17 @@ pub const KO: Strings = Strings {
     story_footer_even: "짝수 페이지 바닥글",
     story_in_section: "{n}구역",
     story_same_as_previous: "이전과 동일",
+    pn_insert: "쪽 번호 삽입",
+    pn_insert_count: "전체 쪽 수 삽입",
+    pn_insert_section: "구역의 쪽 수 삽입",
+    pn_format: "쪽 번호 서식…",
+    pn_title: "쪽 번호 서식",
+    pn_number_format: "숫자 서식",
+    pn_other_format: "(문서의 서식)",
+    pn_continue: "이전 구역에서 계속",
+    pn_start_at: "시작 번호",
+    pn_err_start: "'{field}'은(는) 0에서 {max} 사이의 정수여야 합니다",
+    pn_err_format: "이 쪽 번호 서식은 사용할 수 없습니다",
 };
 
 #[cfg(test)]

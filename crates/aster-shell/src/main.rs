@@ -308,6 +308,8 @@ struct Shell {
     /// The page setup dialog is open for this Word document: what it was
     /// shown from, and which sections it applies to.
     doc_page: Option<writer_ui::PageDialogState>,
+    /// The page number format dialog is open for this Word document.
+    doc_numbering: Option<writer_marginal::NumberState>,
     /// The paragraph, font, borders and shading, and row height and column
     /// width dialogs are open for a Word document, with what they were
     /// opened with.
@@ -397,6 +399,7 @@ impl Shell {
             doc_table_for: None,
             doc_split_for: None,
             doc_page: None,
+            doc_numbering: None,
             doc_para: None,
             doc_font: None,
             doc_borders: None,
@@ -1813,6 +1816,17 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_valign_top(strings.valign_top.into());
     s.set_valign_center(strings.valign_center.into());
     s.set_valign_bottom(strings.valign_bottom.into());
+    s.set_pn_insert(strings.pn_insert.into());
+    s.set_pn_insert_count(strings.pn_insert_count.into());
+    s.set_pn_insert_section(strings.pn_insert_section.into());
+    s.set_pn_format(strings.pn_format.into());
+    s.set_pn_title(strings.pn_title.into());
+    s.set_pn_number_format(strings.pn_number_format.into());
+    s.set_pn_other_format(strings.pn_other_format.into());
+    s.set_pn_continue(strings.pn_continue.into());
+    s.set_pn_start_at(strings.pn_start_at.into());
+    s.set_pn_err_start(strings.pn_err_start.into());
+    s.set_pn_err_format(strings.pn_err_format.into());
     s.set_menu_header_footer(strings.menu_header_footer.into());
     s.set_hf_title_page(strings.hf_title_page.into());
     s.set_hf_odd_even(strings.hf_odd_even.into());
@@ -6950,6 +6964,18 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         ui.set_page_open(false);
         shell.doc_page = None;
         ui.invoke_focus_document();
+    }));
+    ui.on_pn_format_chosen(handler!(|ui, shell, index| {
+        writer_marginal::number_format_chosen(&ui, shell, index);
+    }));
+    ui.on_pn_mode_chosen(handler!(|ui, shell, index| {
+        writer_marginal::number_mode_chosen(&ui, shell, index);
+    }));
+    ui.on_pn_accept(handler!(|ui, shell| {
+        writer_marginal::accept_number(&ui, shell);
+    }));
+    ui.on_pn_cancel(handler!(|ui, shell| {
+        writer_marginal::cancel_number(&ui, shell);
     }));
     ui.on_encoding_accept(handler!(|ui, shell| {
         accept_encoding(&ui, shell);

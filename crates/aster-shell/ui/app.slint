@@ -24,6 +24,7 @@ import { ParagraphDialog } from "paragraph_dialog.slint";
 import { FontDialog } from "font_dialog.slint";
 import { BordersDialog, SizeDialog } from "cell_dialogs.slint";
 import { PageDialog } from "page_dialog.slint";
+import { PageNumberDialog } from "numbering_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
@@ -227,6 +228,21 @@ export component AppWindow inherits Window {
     callback page-size-edited();
     callback page-accept();
     callback page-cancel();
+    // The page number format dialog of a Word document: the section it is
+    // for (empty with one section), the formats offered and the one chosen,
+    // whether the numbering goes on from the section before (0) or starts at
+    // a number (1), that number, and what is wrong.
+    in property <bool> pn-open;
+    in property <string> pn-section;
+    in property <[string]> pn-formats;
+    in property <int> pn-format;
+    in property <int> pn-mode;
+    in-out property <string> pn-start;
+    in property <string> pn-problem;
+    callback pn-format-chosen(int);
+    callback pn-mode-chosen(int);
+    callback pn-accept();
+    callback pn-cancel();
     callback file-page-setup();
     // What the Word document in front allows, for its menus: where the
     // caret is (0 body, 1 header or footer, 2 note, 3 text box), whether the selected
@@ -287,6 +303,10 @@ export component AppWindow inherits Window {
     in property <bool> doc-can-hf-link;
     in property <bool> doc-can-remove-header;
     in property <bool> doc-can-remove-footer;
+    // A page number field can be put in at the caret (not in a note).
+    in property <bool> doc-can-page-field;
+    // The numbering of the caret's section can be set.
+    in property <bool> doc-can-page-numbering;
     // The Review menu: 0 show markup, 1 previous change, 2 next, 3 accept
     // this one, 4 reject it, 5 accept all, 6 reject all, 7 the comments panel,
     // 8 track changes, 9 a new comment, 10 the reviewer dialog, 11 answer the
@@ -432,7 +452,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.crop-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.crop-open;
     // Its source is on screen, so the Format menu can write into it.
     property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1699,11 +1719,51 @@ export component AppWindow inherits Window {
                 }
             }
 
-            MenuItem {
+            if root.viewer != 4: MenuItem {
                 title: Strings.menu-page-number;
                 enabled: root.doc-editing && root.doc-story != 2;
                 activated => {
                     root.format(43);
+                }
+            }
+
+            // Page number fields and how the pages of a section are numbered
+            // (codes 43, 115 to 117 of `format`).
+            if root.viewer == 4: Menu {
+                title: Strings.menu-page-number;
+
+                MenuItem {
+                    title: Strings.pn-insert;
+                    enabled: root.doc-editing && root.doc-story != 2 && root.doc-can-page-field;
+                    activated => {
+                        root.format(43);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.pn-insert-count;
+                    enabled: root.doc-editing && root.doc-story != 2 && root.doc-can-page-field;
+                    activated => {
+                        root.format(115);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.pn-insert-section;
+                    enabled: root.doc-editing && root.doc-story != 2 && root.doc-can-page-field;
+                    activated => {
+                        root.format(116);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.pn-format;
+                    enabled: root.doc-editing && root.doc-can-page-numbering;
+                    activated => {
+                        root.format(117);
+                    }
                 }
             }
 
@@ -3476,6 +3536,27 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.crop-cancel();
+        }
+    }
+
+    if root.pn-open: PageNumberDialog {
+        section: root.pn-section;
+        formats: root.pn-formats;
+        format: root.pn-format;
+        mode: root.pn-mode;
+        start <=> root.pn-start;
+        problem: root.pn-problem;
+        format-chosen(index) => {
+            root.pn-format-chosen(index);
+        }
+        mode-chosen(index) => {
+            root.pn-mode-chosen(index);
+        }
+        confirmed => {
+            root.pn-accept();
+        }
+        dismissed => {
+            root.pn-cancel();
         }
     }
 

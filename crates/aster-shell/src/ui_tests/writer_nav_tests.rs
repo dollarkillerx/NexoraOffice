@@ -126,3 +126,196 @@ fn a_header_of_a_later_section_says_which_section_and_whether_it_is_linked() {
     assert!(!ui.get_doc_can_hf_link() && !ui.get_mark_hf_link());
     assert_eq!(note(ui), format!("{} · 第 1 节", zh.story_header));
 }
+
+/// The page fields in the headers and footers of the document, in order.
+fn page_fields(app: &App) -> Vec<aster_writer::PageField> {
+    with_doc(app, |tab| {
+        tab.view
+            .document()
+            .marginals
+            .iter()
+            .flat_map(|story| aster_writer::paragraphs_of(&story.blocks))
+            .flat_map(|(_, p)| p.runs.iter().map(|r| r.kind.clone()).collect::<Vec<_>>())
+            .filter_map(|kind| match kind {
+                aster_writer::Inline::PageNumber(field) => Some(field),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn the_page_number_menu_inserts_the_three_fields_but_not_in_a_note() {
+    use aster_writer::PageField;
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    type_text(ui, "body");
+    assert!(ui.get_doc_can_page_field() && ui.get_doc_can_page_numbering());
+    ui.invoke_format(41);
+    ui.invoke_format(43);
+    ui.invoke_format(115);
+    ui.invoke_format(116);
+    assert_eq!(
+        page_fields(&app),
+        [
+            PageField::Page,
+            PageField::PageCount,
+            PageField::SectionPages
+        ]
+    );
+    // One undo step each.
+    ui.invoke_edit_undo();
+    assert_eq!(page_fields(&app).len(), 2);
+    // In a note nothing is inserted, and the format dialog is refused.
+    ui.invoke_format(42);
+    ui.invoke_format(14);
+    assert_eq!(ui.get_doc_story(), 2);
+    let before = with_doc(&app, |tab| tab.view.document().clone());
+    for code in [43, 115, 116, 117] {
+        ui.invoke_format(code);
+    }
+    assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), before);
+    assert!(!ui.get_pn_open() && !ui.get_doc_can_page_numbering());
+}
+
+fn numbering(app: &App) -> aster_surface::doc_view::PageNumbering {
+    with_doc(app, |tab| tab.view.page_numbering().unwrap())
+}
+
+#[test]
+fn the_page_number_format_dialog_sets_the_format_and_the_start_of_the_section() {
+    use aster_writer::NumberFormat;
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    type_text(ui, "body");
+    let zh = i18n::Language::ZhHans.strings();
+    ui.invoke_format(117);
+    assert!(ui.get_pn_open());
+    let formats: Vec<String> = ui
+        .get_pn_formats()
+        .iter()
+        .map(|format| format.to_string())
+        .collect();
+    assert_eq!(
+        formats,
+        ["1, 2, 3", "a, b, c", "A, B, C", "i, ii, iii", "I, II, III"]
+    );
+    // One section: no section is named; the section continues.
+    assert_eq!(ui.get_pn_section().as_str(), "");
+    assert_eq!((ui.get_pn_format(), ui.get_pn_mode()), (0, 0));
+    // Nothing changed: no step.
+    let before = revision(&app);
+    ui.invoke_pn_accept();
+    assert!(!ui.get_pn_open());
+    assert_eq!(revision(&app), before);
+    // Roman numerals, starting at 7.
+    ui.invoke_format(117);
+    ui.invoke_pn_format_chosen(4);
+    ui.invoke_pn_mode_chosen(1);
+    assert_eq!((ui.get_pn_format(), ui.get_pn_mode()), (4, 1));
+    ui.set_pn_start("7".into());
+    ui.invoke_pn_accept();
+    assert!(!ui.get_pn_open());
+    let now = numbering(&app);
+    assert_eq!((now.format, now.start), (NumberFormat::UpperRoman, Some(7)));
+    // The dialog shows it again, and going on after the section before
+    // takes the start away.
+    ui.invoke_format(117);
+    assert_eq!((ui.get_pn_format(), ui.get_pn_mode()), (4, 1));
+    assert_eq!(ui.get_pn_start().as_str(), "7");
+    ui.invoke_pn_mode_chosen(0);
+    ui.invoke_pn_accept();
+    assert_eq!(numbering(&app).start, None);
+    // A start that is no number, or too large, names the field and keeps
+    // the dialog open; cancel changes nothing.
+    for bad in ["x", "", "-1", "32768", "1.5"] {
+        ui.invoke_format(117);
+        ui.invoke_pn_mode_chosen(1);
+        ui.set_pn_start(bad.into());
+        ui.invoke_pn_accept();
+        assert!(ui.get_pn_open(), "{bad}");
+        assert!(ui.get_pn_problem().contains(zh.pn_start_at), "{bad}");
+        assert!(ui.get_pn_problem().contains("32767"), "{bad}");
+        ui.invoke_pn_cancel();
+        assert!(!ui.get_pn_open());
+    }
+    assert_eq!(numbering(&app).start, None);
+    ui.invoke_format(117);
+    ui.invoke_pn_mode_chosen(1);
+    ui.set_pn_start("0".into());
+    ui.invoke_pn_accept();
+    assert_eq!(numbering(&app).start, Some(0));
+    // Undo brings the earlier numbering back.
+    ui.invoke_edit_undo();
+    assert_eq!(numbering(&app).start, None);
+}
+
+/// The sample document with the last section's pages numbered `01, 02`
+/// (a format the dialog does not list), opened as a tab.
+fn open_sample_with_zero_padded_numbers(app: &App) {
+    let mut parts = docx_sample::parts();
+    for (name, data) in &mut parts {
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(std::mem::take(data)).unwrap();
+            let marker = r#"<w:cols w:space="425"/></w:sectPr></w:body>"#;
+            assert!(xml.contains(marker));
+            *data = xml
+                .replace(
+                    marker,
+                    r#"<w:pgNumType w:fmt="decimalZero"/><w:cols w:space="425"/></w:sectPr></w:body>"#,
+                )
+                .into_bytes();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("numbers.docx");
+    std::fs::write(&path, docx_sample::zip(&parts)).unwrap();
+    let loaded = office::load(&path).expect("the document loads");
+    let mut shell = app.shell.borrow_mut();
+    shell.open_office(path, loaded);
+    after_tab_change(&app.ui, &mut shell);
+}
+
+#[test]
+fn the_page_number_format_dialog_names_the_section_and_keeps_a_format_it_does_not_offer() {
+    use aster_writer::NumberFormat;
+    let app = app();
+    let ui = &app.ui;
+    open_sample_with_zero_padded_numbers(&app);
+    ui.invoke_focus_document();
+    move_caret(&app, Move::DocEnd);
+    let sections = options(&app).section_count;
+    assert!(sections > 1);
+    ui.invoke_format(117);
+    assert_eq!(
+        ui.get_pn_section().as_str(),
+        format!("第 {sections} 节").as_str()
+    );
+    // Shown as "the format in the document" and chosen.
+    assert_eq!(ui.get_pn_formats().row_count(), 6);
+    assert_eq!(ui.get_pn_format(), 5);
+    assert_eq!(
+        ui.get_pn_formats().row_data(5).unwrap().as_str(),
+        i18n::Language::ZhHans.strings().pn_other_format
+    );
+    // Only the start is changed: the format stays.
+    ui.invoke_pn_mode_chosen(1);
+    ui.set_pn_start("3".into());
+    ui.invoke_pn_accept();
+    let kept = numbering(&app);
+    assert_eq!(
+        (kept.format, kept.start),
+        (NumberFormat::DecimalZero, Some(3))
+    );
+    // Another format replaces it; the other sections are not touched.
+    ui.invoke_format(117);
+    ui.invoke_pn_format_chosen(2);
+    ui.invoke_pn_accept();
+    assert_eq!(numbering(&app).format, NumberFormat::UpperLetter);
+    let first = with_doc(&app, |tab| {
+        aster_writer::edit::page_numbering(tab.view.document(), 0).unwrap()
+    });
+    assert_eq!(first.format, NumberFormat::Decimal);
+}

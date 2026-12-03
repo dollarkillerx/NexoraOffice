@@ -1168,6 +1168,7 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
             return story_or_picture(ui, shell, code);
         }
         110..=114 => return writer_marginal::command(ui, shell, code),
+        115..=117 => return writer_marginal::page_item(ui, shell, code),
         65 => return writer_dialogs::open_paragraph(ui, shell),
         66 => return writer_dialogs::open_font(ui, shell),
         67 => return writer_dialogs::toggle_marks(ui, shell),

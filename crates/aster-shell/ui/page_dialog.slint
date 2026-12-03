@@ -27,6 +27,12 @@ export component PageDialog inherits Rectangle {
     in-out property <string> columns;
     in-out property <string> column-space;
     in-out property <int> separator;
+    // Mirror margins and a gutter at the top, 1 on: they are settings of the
+    // whole document, whichever of "this section" and "whole document"
+    // is chosen. With mirror margins the left and right margins are the
+    // inside and the outside.
+    in-out property <int> mirror;
+    in-out property <int> gutter-top;
     in property <string> problem;
     callback scope-chosen(int);
     callback paper-chosen(int);
@@ -159,7 +165,7 @@ export component PageDialog inherits Rectangle {
                     }
 
                     LabeledInput {
-                        label: Strings.page-margin-left + " (" + Strings.page-unit + ")";
+                        label: (root.mirror == 1 ? Strings.page-inside : Strings.page-margin-left) + " (" + Strings.page-unit + ")";
                         text <=> root.margin-left;
                         accepted => {
                             root.confirmed();
@@ -167,7 +173,7 @@ export component PageDialog inherits Rectangle {
                     }
 
                     LabeledInput {
-                        label: Strings.page-margin-right + " (" + Strings.page-unit + ")";
+                        label: (root.mirror == 1 ? Strings.page-outside : Strings.page-margin-right) + " (" + Strings.page-unit + ")";
                         text <=> root.margin-right;
                         accepted => {
                             root.confirmed();
@@ -226,6 +232,29 @@ export component PageDialog inherits Rectangle {
                         CheckLine {
                             label: Strings.page-separator;
                             state <=> root.separator;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: Strings.page-whole-group;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Tokens.space-md;
+                        CheckLine {
+                            label: Strings.page-mirror;
+                            state <=> root.mirror;
+                        }
+
+                        CheckLine {
+                            label: Strings.page-gutter-top;
+                            state <=> root.gutter-top;
                         }
                     }
                 }

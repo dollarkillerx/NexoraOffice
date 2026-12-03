@@ -221,6 +221,9 @@ export component AppWindow inherits Window {
     in-out property <string> page-columns;
     in-out property <string> page-space;
     in-out property <int> page-separator;
+    // Mirror margins and a gutter at the top: of the whole document, 1 on.
+    in-out property <int> page-mirror;
+    in-out property <int> page-gutter-top;
     in property <string> page-problem;
     callback page-scope-chosen(int);
     callback page-paper-chosen(int);
@@ -3578,6 +3581,8 @@ export component AppWindow inherits Window {
         columns <=> root.page-columns;
         column-space <=> root.page-space;
         separator <=> root.page-separator;
+        mirror <=> root.page-mirror;
+        gutter-top <=> root.page-gutter-top;
         problem: root.page-problem;
         scope-chosen(index) => {
             root.page-scope-chosen(index);

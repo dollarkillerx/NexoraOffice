@@ -1039,6 +1039,11 @@ strings! {
     pn_start_at,
     pn_err_start,
     pn_err_format,
+    page_mirror,
+    page_gutter_top,
+    page_whole_group,
+    page_inside,
+    page_outside,
 }
 
 impl Strings {
@@ -1858,6 +1863,11 @@ pub const ZH_HANS: Strings = Strings {
     pn_start_at: "起始页码",
     pn_err_start: "“{field}”必须是 0 到 {max} 的整数",
     pn_err_format: "无法使用这种页码格式",
+    page_mirror: "镜像页边距",
+    page_gutter_top: "装订线在上方",
+    page_whole_group: "整篇文档（与上面“本节”的选择无关）",
+    page_inside: "内侧",
+    page_outside: "外侧",
 };
 
 pub const JA: Strings = Strings {
@@ -2621,6 +2631,11 @@ pub const JA: Strings = Strings {
     pn_start_at: "開始ページ番号",
     pn_err_start: "「{field}」には 0 から {max} までの整数を入力してください",
     pn_err_format: "このページ番号の書式は使えません",
+    page_mirror: "左右余白を対称にする",
+    page_gutter_top: "とじしろを上にする",
+    page_whole_group: "文書全体（上の「このセクション」の選択に関係なし）",
+    page_inside: "内側",
+    page_outside: "外側",
 };
 
 pub const EN: Strings = Strings {
@@ -3384,6 +3399,11 @@ pub const EN: Strings = Strings {
     pn_start_at: "Start at",
     pn_err_start: "“{field}” must be a whole number from 0 to {max}",
     pn_err_format: "This page number format cannot be used",
+    page_mirror: "Mirror margins",
+    page_gutter_top: "Gutter at top",
+    page_whole_group: "Whole document (whatever “This section” says above)",
+    page_inside: "Inside",
+    page_outside: "Outside",
 };
 
 pub const ZH_HANT: Strings = Strings {
@@ -4140,6 +4160,11 @@ pub const ZH_HANT: Strings = Strings {
     pn_start_at: "起始頁碼",
     pn_err_start: "「{field}」必須是 0 到 {max} 的整數",
     pn_err_format: "無法使用這種頁碼格式",
+    page_mirror: "鏡像頁邊距",
+    page_gutter_top: "裝訂線在上方",
+    page_whole_group: "整份文件（與上方「本節」的選擇無關）",
+    page_inside: "內側",
+    page_outside: "外側",
 };
 
 pub const FR: Strings = Strings {
@@ -4896,6 +4921,11 @@ pub const FR: Strings = Strings {
     pn_start_at: "Commencer à",
     pn_err_start: "« {field} » doit être un entier de 0 à {max}",
     pn_err_format: "Ce format de numéro de page est inutilisable",
+    page_mirror: "Marges en miroir",
+    page_gutter_top: "Reliure en haut",
+    page_whole_group: "Tout le document (quel que soit le choix « Cette section » ci-dessus)",
+    page_inside: "Intérieur",
+    page_outside: "Extérieur",
 };
 
 pub const DE: Strings = Strings {
@@ -5652,6 +5682,11 @@ pub const DE: Strings = Strings {
     pn_start_at: "Beginnen bei",
     pn_err_start: "„{field}“ muss eine ganze Zahl von 0 bis {max} sein",
     pn_err_format: "Dieses Seitenzahlformat kann nicht verwendet werden",
+    page_mirror: "Gegenüberliegende Seiten",
+    page_gutter_top: "Bundsteg oben",
+    page_whole_group: "Gesamtes Dokument (unabhängig von „Dieser Abschnitt“ oben)",
+    page_inside: "Innen",
+    page_outside: "Außen",
 };
 
 pub const ES: Strings = Strings {
@@ -6408,6 +6443,11 @@ pub const ES: Strings = Strings {
     pn_start_at: "Empezar en",
     pn_err_start: "«{field}» debe ser un número entero de 0 a {max}",
     pn_err_format: "No se puede usar este formato de número de página",
+    page_mirror: "Márgenes simétricos",
+    page_gutter_top: "Margen de encuadernación arriba",
+    page_whole_group: "Todo el documento (sea cual sea «Esta sección» arriba)",
+    page_inside: "Interior",
+    page_outside: "Exterior",
 };
 
 pub const KO: Strings = Strings {
@@ -7164,6 +7204,11 @@ pub const KO: Strings = Strings {
     pn_start_at: "시작 번호",
     pn_err_start: "'{field}'은(는) 0에서 {max} 사이의 정수여야 합니다",
     pn_err_format: "이 쪽 번호 서식은 사용할 수 없습니다",
+    page_mirror: "대칭 여백",
+    page_gutter_top: "제본 여백을 위쪽에",
+    page_whole_group: "문서 전체('이 구역' 선택과 관계없음)",
+    page_inside: "안쪽",
+    page_outside: "바깥쪽",
 };
 
 #[cfg(test)]

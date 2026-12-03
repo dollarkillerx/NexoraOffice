@@ -319,3 +319,76 @@ fn the_page_number_format_dialog_names_the_section_and_keeps_a_format_it_does_no
     });
     assert_eq!(first.format, NumberFormat::Decimal);
 }
+
+#[test]
+fn the_page_setup_dialog_has_mirror_margins_and_a_gutter_at_the_top_for_the_whole_document() {
+    let app = app();
+    let ui = &app.ui;
+    open_sample_with_zero_padded_numbers(&app);
+    ui.invoke_focus_document();
+    move_caret(&app, Move::DocEnd);
+    let sections = options(&app).section_count;
+    assert!(sections > 1);
+    let strings = app.shell.borrow().language.strings();
+    let field = |label: &str| format!("{label} ({})", strings.page_unit);
+    let find = |label: &str| ElementHandle::find_by_accessible_label(ui, &field(label)).count();
+    // Off in the file: the margins are left and right.
+    ui.invoke_file_page_setup();
+    assert!(ui.get_page_open());
+    assert_eq!((ui.get_page_mirror(), ui.get_page_gutter_top()), (0, 0));
+    assert!(find(strings.page_margin_left) > 0);
+    assert_eq!(find(strings.page_inside), 0);
+    // Mirror margins on: the two fields are inside and outside, and an error
+    // names them so.
+    ui.set_page_mirror(1);
+    assert_eq!(find(strings.page_margin_left), 0);
+    assert!(find(strings.page_inside) > 0 && find(strings.page_outside) > 0);
+    ui.set_page_left("wide".into());
+    ui.invoke_page_accept();
+    assert!(ui.get_page_open());
+    assert!(ui.get_page_problem().contains(strings.page_inside));
+    assert!(!ui.get_page_problem().contains(strings.page_margin_left));
+    ui.invoke_page_cancel();
+    // Nothing was changed by that.
+    assert!(!with_doc(&app, |tab| tab.view.page_setup().unwrap().mirror));
+    // "This section" is chosen, yet the switches are the document's.
+    ui.invoke_file_page_setup();
+    assert_eq!(ui.get_page_scope(), 0);
+    ui.set_page_mirror(1);
+    ui.set_page_gutter_top(1);
+    let before = revision(&app);
+    ui.invoke_page_accept();
+    assert!(!ui.get_page_open());
+    assert!(revision(&app) > before);
+    with_doc(&app, |tab| {
+        assert!(tab.view.document().settings.mirror_margins);
+        assert!(tab.view.document().settings.gutter_at_top);
+        for section in 0..sections {
+            let setup = tab.view.page_setup_of(section).unwrap();
+            assert!(setup.mirror && setup.gutter_at_top, "section {section}");
+        }
+    });
+    // Re-read: the dialog shows them, from the first section too.
+    move_caret(&app, Move::DocStart);
+    ui.invoke_file_page_setup();
+    assert_eq!((ui.get_page_mirror(), ui.get_page_gutter_top()), (1, 1));
+    assert!(find(strings.page_inside) > 0);
+    // Untouched: no step. One of them off: the other stays.
+    let before = revision(&app);
+    ui.invoke_page_accept();
+    assert_eq!(revision(&app), before);
+    ui.invoke_file_page_setup();
+    ui.set_page_mirror(0);
+    ui.invoke_page_accept();
+    with_doc(&app, |tab| {
+        let setup = tab.view.page_setup().unwrap();
+        assert!(!setup.mirror && setup.gutter_at_top);
+    });
+    // Both undone, one at a time.
+    ui.invoke_edit_undo();
+    ui.invoke_edit_undo();
+    with_doc(&app, |tab| {
+        let setup = tab.view.page_setup().unwrap();
+        assert!(!setup.mirror && !setup.gutter_at_top);
+    });
+}

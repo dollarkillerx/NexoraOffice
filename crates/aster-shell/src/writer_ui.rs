@@ -1701,6 +1701,8 @@ fn page_form_of(ui: &AppWindow) -> PageForm {
         columns: ui.get_page_columns().to_string(),
         space: ui.get_page_space().to_string(),
         separator: ui.get_page_separator() == 1,
+        mirror: ui.get_page_mirror() == 1,
+        gutter_at_top: ui.get_page_gutter_top() == 1,
     }
 }
 
@@ -1717,6 +1719,8 @@ fn set_page_form(ui: &AppWindow, form: &PageForm) {
     ui.set_page_columns(form.columns.as_str().into());
     ui.set_page_space(form.space.as_str().into());
     ui.set_page_separator(i32::from(form.separator));
+    ui.set_page_mirror(i32::from(form.mirror));
+    ui.set_page_gutter_top(i32::from(form.gutter_at_top));
 }
 
 /// Open the page setup dialog on the setup of the section with the caret.
@@ -1822,7 +1826,8 @@ pub(crate) fn accept_page(ui: &AppWindow, shell: &mut Shell) {
     let setup = match page_form_of(ui).to_setup(&state.base) {
         Ok(setup) => setup,
         Err(error) => {
-            ui.set_page_problem(page_form::message(strings, error).into());
+            let mirror = ui.get_page_mirror() == 1;
+            ui.set_page_problem(page_form::message_mirrored(strings, error, mirror).into());
             return;
         }
     };

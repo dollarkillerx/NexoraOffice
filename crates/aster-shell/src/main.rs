@@ -1816,6 +1816,11 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_valign_top(strings.valign_top.into());
     s.set_valign_center(strings.valign_center.into());
     s.set_valign_bottom(strings.valign_bottom.into());
+    s.set_page_mirror(strings.page_mirror.into());
+    s.set_page_gutter_top(strings.page_gutter_top.into());
+    s.set_page_whole_group(strings.page_whole_group.into());
+    s.set_page_inside(strings.page_inside.into());
+    s.set_page_outside(strings.page_outside.into());
     s.set_pn_insert(strings.pn_insert.into());
     s.set_pn_insert_count(strings.pn_insert_count.into());
     s.set_pn_insert_section(strings.pn_insert_section.into());

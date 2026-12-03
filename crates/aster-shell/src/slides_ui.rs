@@ -23,7 +23,7 @@ use slint::ComponentHandle;
 use super::{
     AfterSave, AppWindow, Content, Shell, deliver, files, i18n, is_typed, present, refresh_chrome,
     refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar, refresh_viewer, show_dialog,
-    slides_shapes, writer_ui,
+    slides_shapes, slides_text, writer_ui,
 };
 
 /// After anything changed on the slides: tab marks, toolbar, notes,
@@ -46,6 +46,7 @@ pub(crate) fn after_change(ui: &AppWindow, shell: &mut Shell) {
 /// The window's Slides state: notes, what the menus act on.
 pub(crate) fn refresh(ui: &AppWindow, tab: &SlidesTab) {
     slides_shapes::sync(ui, tab);
+    slides_text::sync(ui, tab);
     let view = &tab.view;
     let notes = view
         .presentation()
@@ -106,6 +107,7 @@ pub(crate) fn fill_lists(items: &mut [toolbar::Item], tab: &SlidesTab, strings: 
                     .map(|layout| layout.name.clone())
                     .collect();
             }
+            Some(Command::FontFamily) => item.options = slides_text::fonts(&tab.view),
             Some(Command::InsertShape) => {
                 item.options = [
                     strings.shape_rect,
@@ -189,6 +191,7 @@ pub(crate) fn option(ui: &AppWindow, shell: &mut Shell, command: Command, index:
             Some(color) => tab.view.format(TextFormat::Color(color)),
             None => false,
         },
+        Command::FontFamily => slides_text::choose_font(shell, index),
         _ => false,
     };
     if changed {
@@ -237,7 +240,22 @@ pub(crate) fn format_menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
         0 => Command::Bold,
         1 => Command::Italic,
         2 => Command::Underline,
-        _ => Command::Strikethrough,
+        3 => Command::Strikethrough,
+        // Superscript and subscript are not toolbar commands.
+        _ => {
+            let Some(tab) = shell.active_slides() else {
+                return;
+            };
+            let format = if item == 4 {
+                TextFormat::Superscript
+            } else {
+                TextFormat::Subscript
+            };
+            if !tab.view.is_composing() && tab.view.format(format) {
+                after_change(ui, shell);
+            }
+            return;
+        }
     };
     if run(shell, command) {
         after_change(ui, shell);

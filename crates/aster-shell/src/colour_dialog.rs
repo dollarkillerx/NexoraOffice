@@ -15,11 +15,15 @@ use super::{AppWindow, Shell, slides_ui};
 
 /// What the colour being chosen is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// Every use so far is a presentation's; a use in another kind needs no rename.
+#[allow(clippy::enum_variant_names)]
 pub(crate) enum ColourFor {
     /// The fill of the selected shapes of a presentation.
     SlideFill,
     /// The outline colour of the selected shapes of a presentation.
     SlideOutline,
+    /// The colour of the selected text of a presentation.
+    SlideText,
 }
 
 /// A colour typed as `RRGGBB`, with or without a `#`: six hexadecimal
@@ -123,6 +127,7 @@ fn apply(shell: &mut Shell, purpose: ColourFor, color: [u8; 4]) -> bool {
     match purpose {
         ColourFor::SlideFill => super::slides_shapes::set_fill(shell, Some(color)),
         ColourFor::SlideOutline => super::slides_shapes::set_outline_color(shell, color),
+        ColourFor::SlideText => super::slides_text::set_colour(shell, color),
     }
 }
 

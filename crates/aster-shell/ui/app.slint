@@ -33,6 +33,7 @@ import { LevelsDialog } from "levels_dialog.slint";
 import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { ColourDialog } from "colour_dialog.slint";
+import { SpacingDialog } from "spacing_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
 import { RecoveryDialog } from "recovery.slint";
@@ -788,7 +789,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -952,6 +953,63 @@ export component AppWindow inherits Window {
     in property <int> slide-tail: -1;
     in property <int> slide-layout: -1;
     in property <bool> slide-hidden;
+    // The text side of a presentation: whether text formats apply (text
+    // is selected or a shape with text), whether the shapes take an anchor,
+    // the typefaces of the Font submenu (those the presentation uses first),
+    // whether a search can run, and what the Line Spacing Options dialog
+    // holds: the kind (0 multiple, 1 exactly, -1 they differ), the line
+    // value and the space before and after, as typed.
+    in property <bool> slide-can-text;
+    in property <bool> slide-can-anchor;
+    in property <bool> slide-can-find;
+    in property <[string]> slide-fonts;
+    // Which of the four line spacings (1.0, 1.15, 1.5, 2.0), which anchor
+    // (top, middle, bottom) and which typeface of the list the selected text
+    // has; -1 for none of them or when the text differs.
+    in property <int> slide-spacing: -1;
+    in property <int> slide-anchor: -1;
+    in property <int> slide-font: -1;
+    in-out property <bool> mark-spacing-0;
+    in-out property <bool> mark-spacing-1;
+    in-out property <bool> mark-spacing-2;
+    in-out property <bool> mark-spacing-3;
+    in-out property <bool> mark-anchor-0;
+    in-out property <bool> mark-anchor-1;
+    in-out property <bool> mark-anchor-2;
+    in-out property <bool> mark-sfont-0;
+    in-out property <bool> mark-sfont-1;
+    in-out property <bool> mark-sfont-2;
+    in-out property <bool> mark-sfont-3;
+    in-out property <bool> mark-sfont-4;
+    in-out property <bool> mark-sfont-5;
+    in-out property <bool> mark-sfont-6;
+    in-out property <bool> mark-sfont-7;
+    in-out property <bool> mark-sfont-8;
+    in-out property <bool> mark-sfont-9;
+    in-out property <bool> mark-sfont-10;
+    in-out property <bool> mark-sfont-11;
+    in-out property <bool> mark-sfont-12;
+    in-out property <bool> mark-sfont-13;
+    in-out property <bool> mark-sfont-14;
+    in-out property <bool> mark-sfont-15;
+    in-out property <bool> mark-sfont-16;
+    in-out property <bool> mark-sfont-17;
+    in-out property <bool> mark-sfont-18;
+    in-out property <bool> mark-sfont-19;
+    in property <bool> find-no-replace;
+    in property <bool> spc-open;
+    in-out property <int> spc-kind;
+    in-out property <string> spc-line;
+    in-out property <string> spc-before;
+    in-out property <string> spc-after;
+    in property <string> spc-problem;
+    callback spc-accept();
+    callback spc-cancel();
+    // A range of the notes the find bar wants selected (UTF-8 offsets; -1
+    // for none) and whether the notes take the keyboard with it.
+    in-out property <int> notes-select-start: -1;
+    in-out property <int> notes-select-end: -1;
+    in property <bool> notes-select-focus;
     property <bool> fill-on: root.viewer == 2 ? root.slide-can-fill : root.doc-editing && root.doc-shape-style;
     property <bool> line-on: root.viewer == 2 ? root.slide-can-line : root.doc-editing && root.doc-shape-style;
     // The colour dialog (More Colours...): what it is for is the Rust side's
@@ -1545,7 +1603,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-find;
                 shortcut: @keys(Control + F);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4;
+                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
                 activated => {
                     root.menu-find();
                 }
@@ -1554,7 +1612,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-find-next;
                 shortcut: @keys(Control + G);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4;
+                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
                 activated => {
                     root.find-next();
                 }
@@ -1563,7 +1621,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-find-previous;
                 shortcut: @keys(Control + Shift + G);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4;
+                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
                 activated => {
                     root.find-previous();
                 }
@@ -1572,7 +1630,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-find-selection;
                 shortcut: @keys(Control + E);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4;
+                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
                 activated => {
                     root.menu-find-selection();
                 }
@@ -1581,7 +1639,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-replace;
                 shortcut: @keys(Control + Alt + F);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 4;
+                enabled: root.editing || root.viewer == 1 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
                 activated => {
                     root.menu-replace();
                 }
@@ -1933,8 +1991,9 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Word documents only; no shortcuts (Cmd + = is the zoom).
-            if root.viewer == 4: MenuItem {
+            // Word documents and presentations; no shortcuts (Cmd + = is the
+            // zoom, and PowerPoint's own keys clash with it).
+            if root.viewer == 4 || root.viewer == 2: MenuItem {
                 title: Strings.font-superscript;
                 checkable: true;
                 checked <=> root.fmt-super;
@@ -1946,7 +2005,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.viewer == 4: MenuItem {
+            if root.viewer == 4 || root.viewer == 2: MenuItem {
                 title: Strings.font-subscript;
                 checkable: true;
                 checked <=> root.fmt-sub;
@@ -1956,6 +2015,364 @@ export component AppWindow inherits Window {
                     root.sheet-format(5);
                     root.menu-marks();
                 }
+            }
+
+            // The text of a presentation: typeface, colour, line spacing and
+            // where the text sits in its shape.
+            if root.viewer == 2: Menu {
+                title: Strings.menu-typeface;
+
+                if root.slide-fonts.length > 0: MenuItem {
+                    title: root.slide-fonts[0];
+                    checkable: true;
+                    checked <=> root.mark-sfont-0;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(350);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 1: MenuItem {
+                    title: root.slide-fonts[1];
+                    checkable: true;
+                    checked <=> root.mark-sfont-1;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(351);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 2: MenuItem {
+                    title: root.slide-fonts[2];
+                    checkable: true;
+                    checked <=> root.mark-sfont-2;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(352);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 3: MenuItem {
+                    title: root.slide-fonts[3];
+                    checkable: true;
+                    checked <=> root.mark-sfont-3;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(353);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 4: MenuItem {
+                    title: root.slide-fonts[4];
+                    checkable: true;
+                    checked <=> root.mark-sfont-4;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(354);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 5: MenuItem {
+                    title: root.slide-fonts[5];
+                    checkable: true;
+                    checked <=> root.mark-sfont-5;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(355);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 6: MenuItem {
+                    title: root.slide-fonts[6];
+                    checkable: true;
+                    checked <=> root.mark-sfont-6;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(356);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 7: MenuItem {
+                    title: root.slide-fonts[7];
+                    checkable: true;
+                    checked <=> root.mark-sfont-7;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(357);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 8: MenuItem {
+                    title: root.slide-fonts[8];
+                    checkable: true;
+                    checked <=> root.mark-sfont-8;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(358);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 9: MenuItem {
+                    title: root.slide-fonts[9];
+                    checkable: true;
+                    checked <=> root.mark-sfont-9;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(359);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 10: MenuItem {
+                    title: root.slide-fonts[10];
+                    checkable: true;
+                    checked <=> root.mark-sfont-10;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(360);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 11: MenuItem {
+                    title: root.slide-fonts[11];
+                    checkable: true;
+                    checked <=> root.mark-sfont-11;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(361);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 12: MenuItem {
+                    title: root.slide-fonts[12];
+                    checkable: true;
+                    checked <=> root.mark-sfont-12;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(362);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 13: MenuItem {
+                    title: root.slide-fonts[13];
+                    checkable: true;
+                    checked <=> root.mark-sfont-13;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(363);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 14: MenuItem {
+                    title: root.slide-fonts[14];
+                    checkable: true;
+                    checked <=> root.mark-sfont-14;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(364);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 15: MenuItem {
+                    title: root.slide-fonts[15];
+                    checkable: true;
+                    checked <=> root.mark-sfont-15;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(365);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 16: MenuItem {
+                    title: root.slide-fonts[16];
+                    checkable: true;
+                    checked <=> root.mark-sfont-16;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(366);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 17: MenuItem {
+                    title: root.slide-fonts[17];
+                    checkable: true;
+                    checked <=> root.mark-sfont-17;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(367);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 18: MenuItem {
+                    title: root.slide-fonts[18];
+                    checkable: true;
+                    checked <=> root.mark-sfont-18;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(368);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.slide-fonts.length > 19: MenuItem {
+                    title: root.slide-fonts[19];
+                    checkable: true;
+                    checked <=> root.mark-sfont-19;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(369);
+                        root.menu-marks();
+                    }
+                }
+
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.menu-text-colour;
+                enabled: root.slide-can-text;
+                activated => {
+                    root.format(370);
+                }
+            }
+
+            if root.viewer == 2: Menu {
+                title: Strings.menu-line-spacing;
+
+                MenuItem {
+                    title: "1.0";
+                    checkable: true;
+                    checked <=> root.mark-spacing-0;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(332);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "1.15";
+                    checkable: true;
+                    checked <=> root.mark-spacing-1;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(333);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "1.5";
+                    checkable: true;
+                    checked <=> root.mark-spacing-2;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(334);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: "2.0";
+                    checkable: true;
+                    checked <=> root.mark-spacing-3;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(335);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.menu-line-spacing-options;
+                    enabled: root.viewer == 2 && root.slide-can-text;
+                    activated => {
+                        root.format(336);
+                    }
+                }
+            }
+
+            if root.viewer == 2: Menu {
+                title: Strings.cell-valign;
+
+                MenuItem {
+                    title: Strings.valign-top;
+                    checkable: true;
+                    checked <=> root.mark-anchor-0;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-anchor;
+                    activated => {
+                        root.format(340);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.valign-center;
+                    checkable: true;
+                    checked <=> root.mark-anchor-1;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-anchor;
+                    activated => {
+                        root.format(341);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.valign-bottom;
+                    checkable: true;
+                    checked <=> root.mark-anchor-2;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && root.slide-can-anchor;
+                    activated => {
+                        root.format(342);
+                        root.menu-marks();
+                    }
+                }
+
             }
 
             MenuItem {
@@ -5282,11 +5699,11 @@ export component AppWindow inherits Window {
                         y: 0;
                         width: parent.width;
                         // Markdown documents, workbooks, PDF files and Word documents.
-                        visible: root.find-open && (root.active-kind == 3 || root.viewer == 1 || root.viewer == 3 || root.viewer == 4);
+                        visible: root.find-open && (root.active-kind == 3 || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || root.viewer == 2);
                         // A PDF is searched for text only: no replacing, no
                         // whole words or patterns.
                         simple: root.viewer == 3;
-                        no-regex: root.viewer == 4;
+                        no-regex: root.viewer == 4 || root.viewer == 2;
                         replace-visible: root.find-replace;
                         query <=> root.find-query;
                         replacement <=> root.find-replacement;
@@ -5299,6 +5716,7 @@ export component AppWindow inherits Window {
                         whole-cell: root.find-whole-cell;
                         in-workbook: root.find-workbook;
                         busy: root.find-busy;
+                        replace-off: root.find-no-replace;
                         query-edited(text) => {
                             root.find-query-edited(text);
                         }
@@ -5380,6 +5798,9 @@ export component AppWindow inherits Window {
                         text <=> root.slide-notes;
                         editable: root.can-save;
                         expanded: root.notes-expanded;
+                        select-start <=> root.notes-select-start;
+                        select-end <=> root.notes-select-end;
+                        select-focus: root.notes-select-focus;
                         toggled => {
                             root.notes-expanded = !root.notes-expanded;
                         }
@@ -6183,6 +6604,20 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.sz-cancel();
+        }
+    }
+
+    if root.spc-open: SpacingDialog {
+        kind <=> root.spc-kind;
+        line <=> root.spc-line;
+        before <=> root.spc-before;
+        after <=> root.spc-after;
+        problem: root.spc-problem;
+        confirmed => {
+            root.spc-accept();
+        }
+        dismissed => {
+            root.spc-cancel();
         }
     }
 

@@ -115,9 +115,12 @@ fn drop_if_unused(doc: &mut Document, index: Option<usize>) {
     let count = doc.sections().len();
     for n in 0..count {
         let needs = doc.sections().get(n).is_some_and(|(_, s)| {
-            [&s.headers, &s.footers]
-                .into_iter()
-                .any(|m| [m.default, m.first, m.even].iter().flatten().any(|&i| i > index))
+            [&s.headers, &s.footers].into_iter().any(|m| {
+                [m.default, m.first, m.even]
+                    .iter()
+                    .flatten()
+                    .any(|&i| i > index)
+            })
         });
         if !needs {
             continue;

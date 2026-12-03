@@ -1923,9 +1923,9 @@ mod comment_thread_tests;
 #[cfg(test)]
 mod dialog_tests;
 #[cfg(test)]
-mod page_tests;
-#[cfg(test)]
 mod marginal_tests;
+#[cfg(test)]
+mod page_tests;
 #[cfg(test)]
 mod record_format_tests;
 #[cfg(test)]

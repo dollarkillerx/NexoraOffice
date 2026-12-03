@@ -38,7 +38,9 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::package::{Package, rels_name};
-use crate::xml_edit::{attribute, children, edit_children, inner, qualified_name};
+use crate::xml_edit::{
+    attribute, children, edit_children, find_all, inner, qualified_name, set_attribute,
+};
 
 const DECL: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -144,7 +146,7 @@ pub(super) fn plan(
     let mut parts = Vec::new();
     let mut rids: HashMap<usize, String> = HashMap::new();
     for (i, story) in document.marginals.iter().enumerate() {
-        if story.part.is_some() || i < original.marginals.len() {
+        if story.part.is_some() {
             continue;
         }
         let Some(&kind) = kinds.get(&i) else {
@@ -166,44 +168,41 @@ pub(super) fn plan(
     for (i, rid) in &rids {
         saver.marginal_rids.insert(*i, rid.clone());
     }
-    // A reference goes into a section that shows a story its predecessor
-    // does not and whose own bytes name none for that place: the later
-    // sections that show the same story follow the one before. That is also
-    // what keeps a section's headers when the section before it, which
-    // named them, is gone.
+    // What a section's `sectPr` names is made to say what the model shows. A
+    // reference goes into a section that shows a story its predecessor does
+    // not and whose own bytes name none for that place: the later sections
+    // that show the same story follow the one before. That is also what keeps
+    // a section's headers when the section before it, which named them, is
+    // gone. A reference the model no longer has (a section linked to the one
+    // before, a header removed, a story that is gone) is taken out, and one
+    // that names another story than the section shows is made to name it. A
+    // reference that names a story the model still shows in the section is
+    // left as it is, and so is one that leads nowhere (the reader never saw
+    // it, the model says nothing about it).
     let (w, r) = (saver.w.clone(), saver.r.clone());
+    let by_rid: HashMap<String, usize> = saver
+        .marginal_rids
+        .iter()
+        .map(|(i, rid)| (rid.clone(), *i))
+        .collect();
     for (n, (_, section)) in sections.iter().enumerate() {
         let bytes = section
             .source
             .as_ref()
             .and_then(|range| saver.text.get(range.clone()))
             .filter(|b| is_element(b, "sectPr"));
-        let named = |element: &str, slot: MarginalSlot| {
-            bytes.is_some_and(|b| {
-                children(b).iter().any(|c| {
-                    // Any type but `first` and `even` is the default
-                    // one, as the reader takes it.
-                    c.name == element
-                        && match attribute(&b[c.start..c.end], &format!("{w}type")).as_deref() {
-                            Some("first") => slot == MarginalSlot::First,
-                            Some("even") => slot == MarginalSlot::Even,
-                            _ => slot == MarginalSlot::Default,
-                        }
-                })
-            })
-        };
         let mut xml = String::new();
+        let mut changes: Vec<RefChange> = Vec::new();
         for (kind, slots) in [
             (MarginalKind::Header, &section.headers),
             (MarginalKind::Footer, &section.footers),
         ] {
+            let element = match kind {
+                MarginalKind::Header => "headerReference",
+                MarginalKind::Footer => "footerReference",
+            };
             for slot in SLOTS {
-                let Some(index) = slots.get(slot) else {
-                    continue;
-                };
-                let Some(rid) = saver.marginal_rids.get(&index) else {
-                    continue;
-                };
+                let index = slots.get(slot);
                 let before = n.checked_sub(1).and_then(|p| {
                     let (_, earlier): &(usize, &std::sync::Arc<Section>) = &sections[p];
                     match kind {
@@ -211,25 +210,41 @@ pub(super) fn plan(
                         MarginalKind::Footer => earlier.footers.get(slot),
                     }
                 });
-                if before == Some(index) {
+                let own = index.filter(|i| before != Some(*i));
+                let wanted = own.and_then(|i| saver.marginal_rids.get(&i).cloned());
+                let named = bytes.and_then(|b| named_reference(b, &w, &r, element, slot));
+                let Some(old) = named else {
+                    if let Some(rid) = wanted {
+                        xml.push_str(&format!(
+                            "<{w}{element} {w}type=\"{}\" {r}id=\"{rid}\"/>",
+                            slot_name(slot)
+                        ));
+                    }
                     continue;
-                }
-                let element = match kind {
-                    MarginalKind::Header => "headerReference",
-                    MarginalKind::Footer => "footerReference",
                 };
-                if named(element, slot) {
+                let shown = by_rid.get(&old).copied();
+                if shown.is_some() && shown == index {
                     continue;
                 }
-                xml.push_str(&format!(
-                    "<{w}{element} {w}type=\"{}\" {r}id=\"{rid}\"/>",
-                    slot_name(slot)
-                ));
+                match wanted {
+                    Some(rid) => changes.push(RefChange::Set { element, slot, rid }),
+                    None if shown.is_some() || saver.dropped_rids.contains(&old) => {
+                        changes.push(RefChange::Remove { element, slot });
+                    }
+                    None => {}
+                }
             }
         }
+        let key = section_key(section);
         if !xml.is_empty() {
-            saver.new_refs.insert(section_key(section), xml);
+            saver.new_refs.insert(key, xml);
         }
+        if !changes.is_empty() {
+            saver.ref_changes.insert(key, changes);
+        }
+    }
+    for rid in saver.dropped_rids.clone() {
+        saver.rels.remove(&rid);
     }
     let note_part =
         |saver: &mut Saver<'_>, part: Option<&str>, any: bool, stem: &str, rel: &str| {
@@ -261,6 +276,74 @@ pub(super) fn plan(
     }
 }
 
+/// What the references of a `sectPr` that was read need besides new ones.
+pub(super) enum RefChange {
+    /// Take the reference of the slot out.
+    Remove {
+        element: &'static str,
+        slot: MarginalSlot,
+    },
+    /// Make the reference of the slot name another part.
+    Set {
+        element: &'static str,
+        slot: MarginalSlot,
+        rid: String,
+    },
+}
+
+/// The slot a reference element of the `sectPr` is for (any type but `first`
+/// and `even` is the default one, as the reader takes it).
+fn slot_of_reference(element: &str, w: &str) -> MarginalSlot {
+    match attribute(element, &format!("{w}type")).as_deref() {
+        Some("first") => MarginalSlot::First,
+        Some("even") => MarginalSlot::Even,
+        _ => MarginalSlot::Default,
+    }
+}
+
+/// The relationship id the `sectPr` `bytes` names for the slot, if it has a
+/// reference element for it.
+fn named_reference(
+    bytes: &str,
+    w: &str,
+    r: &str,
+    element: &str,
+    slot: MarginalSlot,
+) -> Option<String> {
+    children(bytes).iter().find_map(|c| {
+        let text = &bytes[c.start..c.end];
+        (c.name == element && slot_of_reference(text, w) == slot)
+            .then(|| attribute(text, &format!("{r}id")).unwrap_or_default())
+    })
+}
+
+/// The `sectPr` `xml` with the changes made to its header and footer
+/// references. Everything else stays as it is.
+pub(super) fn with_reference_changes(xml: &str, w: &str, r: &str, changes: &[RefChange]) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for c in children(xml) {
+        let wanted = changes.iter().find(|change| {
+            let (element, slot) = match change {
+                RefChange::Remove { element, slot } | RefChange::Set { element, slot, .. } => {
+                    (*element, *slot)
+                }
+            };
+            c.name == element && slot_of_reference(&xml[c.start..c.end], w) == slot
+        });
+        let Some(change) = wanted else {
+            continue;
+        };
+        out.push_str(&xml[at..c.start]);
+        at = c.end;
+        if let RefChange::Set { rid, .. } = change {
+            out.push_str(&set_attribute(&xml[c.start..c.end], &format!("{r}id"), rid));
+        }
+    }
+    out.push_str(&xml[at..]);
+    out
+}
+
 /// Put `refs` into the `sectPr` element `xml` as its first children.
 pub(super) fn with_references(xml: &str, refs: &str) -> String {
     let (open, _) = inner(xml);
@@ -278,6 +361,95 @@ pub(super) fn with_references(xml: &str, refs: &str) -> String {
         .max()
         .unwrap_or(open);
     format!("{}{refs}{}", &xml[..at], &xml[at..])
+}
+
+/// The original headers and footers whose parts the document no longer has,
+/// by the name of the part.
+pub(super) fn dropped_marginals<'a>(original: &'a Document, document: &Document) -> Vec<&'a str> {
+    original
+        .marginals
+        .iter()
+        .filter_map(|o| o.part.as_deref())
+        .filter(|part| {
+            !document
+                .marginals
+                .iter()
+                .any(|m| m.part.as_deref() == Some(*part))
+        })
+        .collect()
+}
+
+/// The parts a save leaves out: the parts of headers and footers that are
+/// gone, their relationships parts, and the pictures only they used (a
+/// picture another part still relates to stays). Names as the package has
+/// them.
+pub(super) fn removed_parts(
+    package: &mut Package,
+    original: &Document,
+    document: &Document,
+) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let mut pictures: HashSet<String> = HashSet::new();
+    for part in dropped_marginals(original, document) {
+        if !package.has(part) {
+            continue;
+        }
+        out.push(part.to_owned());
+        let rels = rels_name(part);
+        if package.has(&rels) {
+            out.push(rels);
+        }
+        for rel in package.relationships(part)? {
+            if rel.kind == "image"
+                && let Some(target) = rel.target
+            {
+                pictures.insert(target.to_ascii_lowercase());
+            }
+        }
+    }
+    if !pictures.is_empty() {
+        let gone: HashSet<String> = out.iter().map(|n| n.to_ascii_lowercase()).collect();
+        for name in package.part_names() {
+            let key = name.to_ascii_lowercase();
+            if gone.contains(&key) || key.ends_with(".rels") {
+                continue;
+            }
+            for rel in package.relationships(&name)? {
+                if let Some(target) = rel.target {
+                    pictures.remove(&target.to_ascii_lowercase());
+                }
+            }
+        }
+        let mut left: Vec<String> = package
+            .part_names()
+            .into_iter()
+            .filter(|n| pictures.contains(&n.to_ascii_lowercase()))
+            .collect();
+        left.sort();
+        out.extend(left);
+    }
+    Ok(out)
+}
+
+/// The text of `[Content_Types].xml` without the overrides of `parts`.
+pub(super) fn types_without(types: &str, parts: &[String]) -> String {
+    let named: HashSet<String> = parts
+        .iter()
+        .map(|p| format!("/{}", p.trim_start_matches('/')).to_ascii_lowercase())
+        .collect();
+    let mut out = String::new();
+    let mut at = 0;
+    for span in find_all(types, "Override") {
+        let xml = &types[span.start..span.end];
+        let hit = attribute(xml, "PartName")
+            .is_some_and(|name| named.contains(&name.to_ascii_lowercase()));
+        if hit {
+            out.push_str(&types[at..span.start]);
+            at = span.end;
+        }
+    }
+    out.push_str(&types[at..]);
+    out
 }
 
 /// What the whole save needs to hand on between parts.
@@ -315,11 +487,15 @@ pub(super) fn write(
         types_edit,
     };
     // Headers and footers that were read.
-    for (i, model) in document.marginals.iter().enumerate() {
-        let Some(orig) = original.marginals.get(i) else {
+    for model in &document.marginals {
+        let Some(part) = model.part.as_deref() else {
             continue;
         };
-        let Some(part) = orig.part.as_deref() else {
+        let Some(orig) = original
+            .marginals
+            .iter()
+            .find(|o| o.part.as_deref() == Some(part))
+        else {
             continue;
         };
         if same_blocks(&model.blocks, &orig.blocks) || !cx.package.has(part) {

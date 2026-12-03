@@ -115,7 +115,7 @@ const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006
 
 /// The children of `w:settings` that follow `w:trackRevisions` in the
 /// schema's sequence.
-const AFTER_TRACK: &[&str] = &[
+pub(super) const AFTER_TRACK: &[&str] = &[
     "doNotTrackMoves",
     "doNotTrackFormatting",
     "documentProtection",

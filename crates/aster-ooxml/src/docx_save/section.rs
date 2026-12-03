@@ -4,7 +4,7 @@
 //! what was read (page setup, columns, how it starts, a title page, the
 //! number its pages start at), only those children and attributes are
 //! written again, in the place the schema gives them: `type`, `pgSz`,
-//! `pgMar`, `pgNumType`, `cols`, `titlePg`. Everything else in the `sectPr`
+//! `pgMar`, `pgNumType` (its `start` and `fmt`), `cols`, `titlePg`. Everything else in the `sectPr`
 //! (references, page borders, line numbers, `docGrid`, notes properties,
 //! unknown elements, attributes the model has no field for) stays as it was.
 //! A section made here is written whole from the model.
@@ -176,14 +176,26 @@ pub(super) fn patch(w: &str, bytes: &str, then: &Section, now: &Section) -> Stri
             Some(e)
         });
     }
-    if then.page_number_start != now.page_number_start {
+    if then.page_number_start != now.page_number_start
+        || then.page_number_format != now.page_number_format
+    {
         xml = with_child(&xml, "pgNumType", &|old| {
-            let base = old.map_or_else(|| format!("<{w}pgNumType/>"), str::to_owned);
-            let start = format!("{w}start");
-            let e = match now.page_number_start {
-                Some(n) => set_attribute(&base, &start, &n.to_string()),
-                None => remove_attribute(&base, &start),
-            };
+            let mut e = old.map_or_else(|| format!("<{w}pgNumType/>"), str::to_owned);
+            if then.page_number_start != now.page_number_start {
+                let start = format!("{w}start");
+                e = match now.page_number_start {
+                    Some(n) => set_attribute(&e, &start, &n.to_string()),
+                    None => remove_attribute(&e, &start),
+                };
+            }
+            if then.page_number_format != now.page_number_format {
+                let fmt = format!("{w}fmt");
+                e = if now.page_number_format == NumberFormat::Decimal {
+                    remove_attribute(&e, &fmt)
+                } else {
+                    set_attribute(&e, &fmt, &format_name(&now.page_number_format))
+                };
+            }
             Some(if is_bare(&e) { String::new() } else { e })
         });
     }
@@ -362,6 +374,29 @@ mod tests {
         assert!(at("<w:cols") < at("<w:titlePg/>"));
         assert!(at("<w:titlePg/>") < at("<w:docGrid"));
         // Taking them off again.
+        let back = patch("w:", &out, &now, &then());
+        assert_eq!(back, BYTES);
+    }
+
+    #[test]
+    fn the_page_number_format_is_set_beside_the_start() {
+        let mut now = then();
+        now.page_number_format = NumberFormat::UpperRoman;
+        now.page_number_start = Some(3);
+        let out = patch("w:", BYTES, &then(), &now);
+        assert!(
+            out.contains("<w:pgNumType w:start=\"3\" w:fmt=\"upperRoman\"/>"),
+            "{out}"
+        );
+        // Only the format changes: the start the element had stays.
+        let mut later = now.clone();
+        later.page_number_format = NumberFormat::LowerLetter;
+        let out2 = patch("w:", &out, &now, &later);
+        assert!(
+            out2.contains("<w:pgNumType w:start=\"3\" w:fmt=\"lowerLetter\"/>"),
+            "{out2}"
+        );
+        // Back to what it was: the element goes.
         let back = patch("w:", &out, &now, &then());
         assert_eq!(back, BYTES);
     }

@@ -141,6 +141,7 @@ use crate::xml_edit::{
 mod blank;
 mod boxes;
 mod drawing;
+mod page_settings;
 mod props;
 mod review;
 mod section;
@@ -217,18 +218,27 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
     let mut saver = Saver::new(&text, &original, &original.body.blocks, document, rels_text);
     saver.media = Media::new(&main, taken);
     saver.next_docpr = saver.next_docpr.max(docpr_floor);
-    for (i, story) in original.marginals.iter().enumerate() {
-        let rel = story.part.as_deref().and_then(|part| {
-            relationships.iter().find(|r| {
-                r.target
-                    .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case(part))
-            })
-        });
-        if let Some(rel) = rel {
+    let rel_of = |part: &str| {
+        relationships.iter().find(|r| {
+            r.target
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case(part))
+        })
+    };
+    for (i, story) in document.marginals.iter().enumerate() {
+        if let Some(rel) = story.part.as_deref().and_then(rel_of) {
             saver.marginal_rids.insert(i, rel.id.clone());
         }
     }
+    for part in stories::dropped_marginals(&original, document) {
+        if let Some(rel) = rel_of(part) {
+            saver.dropped_rids.insert(rel.id.clone());
+        }
+    }
+    let removed: HashSet<String> = stories::removed_parts(&mut package, &original, document)?
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
     // Headers, footers and the footnotes part made since reading: their
     // parts and relationships come first, because the sections refer to
     // them.
@@ -285,6 +295,19 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
             types_edit: &mut types_edit,
         },
     )?;
+    // Different odd and even pages, mirror margins, the gutter at the top.
+    page_settings::write(
+        &mut package,
+        &relationships,
+        &original,
+        document,
+        &mut saver.rels,
+        review::Out {
+            replaced: &mut replaced,
+            added: &mut added,
+            types_edit: &mut types_edit,
+        },
+    )?;
     collect_media(&mut package, &saver.media, &mut added, &mut types_edit)?;
     if saver.rels.changed {
         let bytes = saver.rels.text.clone().into_bytes();
@@ -310,16 +333,22 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
         &mut added,
         &mut types_edit,
     )?;
-    if !types_edit.is_empty() {
+    if !types_edit.is_empty() || !removed.is_empty() {
         let types = package.read(TYPES)?;
+        let types = if removed.is_empty() {
+            types
+        } else {
+            let names: Vec<String> = removed.iter().cloned().collect();
+            stories::types_without(&String::from_utf8_lossy(&types), &names).into_bytes()
+        };
         let items = types_edit.concat();
         replaced.insert(TYPES.to_ascii_lowercase(), append_to_root(&types, &items));
     }
-    if replaced.is_empty() && added.is_empty() {
+    if replaced.is_empty() && added.is_empty() && removed.is_empty() {
         // Nothing changed: the file as it was.
         return Ok(source);
     }
-    package.rewrite_adding(&replaced, &std::collections::HashSet::new(), &added)
+    package.rewrite_adding(&replaced, &removed, &added)
 }
 
 /// What one part's saver hands the next: the names of the parts taken so
@@ -489,6 +518,17 @@ impl Rels {
         id
     }
 
+    /// Take the relationship with the id `id` out.
+    fn remove(&mut self, id: &str) {
+        let found = find_all(&self.text, "Relationship")
+            .into_iter()
+            .find(|span| attribute(&self.text[span.start..span.end], "Id").as_deref() == Some(id));
+        if let Some(span) = found {
+            self.text = format!("{}{}", &self.text[..span.start], &self.text[span.end..]);
+            self.changed = true;
+        }
+    }
+
     /// The id of the relationship to an external address, made if there is
     /// none.
     fn hyperlink(&mut self, target: &str) -> String {
@@ -565,6 +605,11 @@ struct Saver<'a> {
     /// The relationship id of each header or footer (an index into the
     /// document's), for those that have a part.
     marginal_rids: HashMap<usize, String>,
+    /// The relationship ids of headers and footers that are gone.
+    dropped_rids: HashSet<String>,
+    /// What the references of the sections that were read need besides
+    /// new ones, by section.
+    ref_changes: HashMap<usize, Vec<stories::RefChange>>,
     /// A table is being written from the model: its cells name their own
     /// lines.
     explicit_borders: bool,
@@ -740,6 +785,8 @@ impl<'a> Saver<'a> {
                 .filter_map(|(_, s)| s.source.as_ref().map(|r| (range_key(r), &**s)))
                 .collect(),
             marginal_rids: HashMap::new(),
+            dropped_rids: HashSet::new(),
+            ref_changes: HashMap::new(),
             explicit_borders: false,
         }
     }
@@ -858,8 +905,7 @@ impl<'a> Saver<'a> {
             // No `sectPr` in the body: one is written when the section has
             // changed or has references to make.
             None if last.source.is_none()
-                && (self.new_refs.contains_key(&section_key(last))
-                    || **last != *self.original.last_section) =>
+                && (self.has_reference_work(last) || **last != *self.original.last_section) =>
             {
                 out.push_str(&self.section_xml(last));
                 out.push_str(&text[region.end..]);
@@ -1002,6 +1048,9 @@ impl<'a> Saver<'a> {
                 Some(then) if **then != **section => section::patch(&self.w, bytes, then, section),
                 _ => bytes.to_owned(),
             };
+            if let Some(changes) = self.ref_changes.get(&section_key(section)) {
+                xml = stories::with_reference_changes(&xml, &self.w, &self.r, changes);
+            }
             if let Some(refs) = refs {
                 xml = stories::with_references(&xml, refs);
             }
@@ -1016,11 +1065,16 @@ impl<'a> Saver<'a> {
         match (now, then) {
             (None, None) => SectionEdit::Keep,
             (None, Some(_)) => SectionEdit::Remove,
-            (Some(a), Some(b)) if a == b && !self.new_refs.contains_key(&section_key(a)) => {
-                SectionEdit::Keep
-            }
+            (Some(a), Some(b)) if a == b && !self.has_reference_work(a) => SectionEdit::Keep,
             (Some(a), _) => SectionEdit::Set(self.section_xml(a)),
         }
+    }
+
+    /// The section gets header or footer references written into it, or
+    /// taken out of it.
+    fn has_reference_work(&self, section: &Arc<Section>) -> bool {
+        let key = section_key(section);
+        self.new_refs.contains_key(&key) || self.ref_changes.contains_key(&key)
     }
 
     /// The paragraph carries a section that gets header or footer
@@ -1028,7 +1082,7 @@ impl<'a> Saver<'a> {
     fn needs_references(&self, p: &Paragraph) -> bool {
         p.section
             .as_ref()
-            .is_some_and(|s| self.new_refs.contains_key(&section_key(s)))
+            .is_some_and(|s| self.has_reference_work(s))
     }
 
     /// A paragraph that was where it was and has changed: its start tag, its

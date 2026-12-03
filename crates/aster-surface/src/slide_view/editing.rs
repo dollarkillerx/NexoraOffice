@@ -12,10 +12,18 @@
 
 use std::sync::Arc;
 
+mod body;
+mod find;
+#[cfg(test)]
+mod text_tests;
+
+pub(crate) use find::SearchState;
+pub use find::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+
 use aster_slides::edit::{LINE_BREAK, TextPos};
 use aster_slides::{
-    Align as SlideAlign, Anchor, Fill, Frame, Geometry, List, Outline, Paragraph, Picture, Role,
-    Shape, Slide, TextBody,
+    Align as SlideAlign, Anchor, Fill, Frame, Geometry, LineSpacing, List, Outline, ParaSpace,
+    Paragraph, Picture, Role, Shape, Slide, TextBody,
 };
 use vello_cpu::kurbo::{Affine, Point, Rect, Shape as _, Stroke, Vec2};
 
@@ -98,6 +106,17 @@ pub enum TextFormat {
     Numbering,
     /// One outline level deeper or shallower.
     Indent(bool),
+    /// The spacing of the lines of the paragraphs: `Percent(1.5)` is one
+    /// and a half lines, `Points(24.0)` exactly 24 points.
+    LineSpacing(LineSpacing),
+    /// Space before and after the paragraphs, points.
+    SpaceBefore(f32),
+    SpaceAfter(f32),
+    /// A typeface for the Latin and East Asian text of the range.
+    Font(String),
+    /// Toggle raising the text (30 percent) or lowering it (25 percent).
+    Superscript,
+    Subscript,
 }
 
 /// How the text the toolbar acts on looks.
@@ -112,6 +131,15 @@ pub struct TextLook {
     pub align: SlideAlign,
     pub bullets: bool,
     pub numbered: bool,
+    /// Of the paragraphs of the range; `None` when they differ.
+    pub line_spacing: Option<LineSpacing>,
+    pub space_before: Option<ParaSpace>,
+    pub space_after: Option<ParaSpace>,
+    /// The typeface as drawn, theme fonts worked out; `None` when the text
+    /// has several.
+    pub font: Option<String>,
+    pub superscript: bool,
+    pub subscript: bool,
 }
 
 /// Font sizes the size buttons step through, as PowerPoint's.
@@ -437,6 +465,7 @@ impl SlideView {
         if let Some(shape) = self.selection.shape() {
             self.grow(index, shape);
         }
+        self.fit_changed(index, &before);
         let after = self.presentation.slides[index].clone();
         let typing = typing.map(|shape| (index, shape));
         let history = &mut self.history;
@@ -1599,6 +1628,22 @@ impl SlideView {
             body.run_at(at)?.clone()
         };
         let paragraph = body.paragraphs.get(start.para)?;
+        let same = |value: &dyn Fn(&Paragraph) -> String| {
+            let mut all = body
+                .paragraphs_in(start, end)
+                .filter_map(|i| body.paragraphs.get(i))
+                .map(value);
+            let first = all.next();
+            all.all(|v| Some(&v) == first.as_ref())
+        };
+        let spaced = |f: fn(&Paragraph) -> String| same(&f);
+        let mut faces = body.runs_in(start, end).into_iter().map(drawn_font);
+        let first_face = faces.next().flatten();
+        let font = if faces.all(|f| f == first_face) {
+            first_face
+        } else {
+            None
+        };
         Some(TextLook {
             bold: run.bold,
             italic: run.italic,
@@ -1609,6 +1654,15 @@ impl SlideView {
             align: paragraph.align,
             bullets: matches!(paragraph.list, Some(List::Char(_))),
             numbered: matches!(paragraph.list, Some(List::Number(..))),
+            line_spacing: spaced(|p| format!("{:?}", p.line_spacing))
+                .then_some(paragraph.line_spacing),
+            space_before: spaced(|p| format!("{:?}", p.space_before))
+                .then_some(paragraph.space_before),
+            space_after: spaced(|p| format!("{:?}", p.space_after))
+                .then_some(paragraph.space_after),
+            font,
+            superscript: run.baseline > 0.0,
+            subscript: run.baseline < 0.0,
         })
     }
 
@@ -1686,6 +1740,53 @@ impl SlideView {
                         }
                     }
                     body.renumber();
+                }
+                TextFormat::LineSpacing(spacing) => {
+                    let spacing = match *spacing {
+                        LineSpacing::Percent(p) if p.is_finite() => {
+                            LineSpacing::Percent(p.clamp(0.1, 9.99))
+                        }
+                        LineSpacing::Points(p) if p.is_finite() => {
+                            LineSpacing::Points(p.clamp(0.0, 1584.0))
+                        }
+                        _ => return false,
+                    };
+                    for i in body.paragraphs_in(start, end) {
+                        body.paragraphs[i].line_spacing = spacing;
+                    }
+                }
+                TextFormat::SpaceBefore(points) | TextFormat::SpaceAfter(points) => {
+                    if !points.is_finite() {
+                        return false;
+                    }
+                    let space = ParaSpace::Points(points.clamp(0.0, 1584.0));
+                    for i in body.paragraphs_in(start, end) {
+                        match format {
+                            TextFormat::SpaceBefore(_) => body.paragraphs[i].space_before = space,
+                            _ => body.paragraphs[i].space_after = space,
+                        }
+                    }
+                }
+                TextFormat::Font(name) => {
+                    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+                    let name = name.trim();
+                    if name.is_empty() || name.len() > 200 {
+                        return false;
+                    }
+                    body.format(start, end, |r| {
+                        r.font = Some(name.to_owned());
+                        r.east_asian_font = Some(name.to_owned());
+                    })
+                }
+                TextFormat::Superscript | TextFormat::Subscript => {
+                    let up = format == TextFormat::Superscript;
+                    let on = if up { look.superscript } else { look.subscript };
+                    let value = match (on, up) {
+                        (true, _) => 0.0,
+                        (false, true) => 30.0,
+                        (false, false) => -25.0,
+                    };
+                    body.format(start, end, |r| r.baseline = value)
                 }
                 TextFormat::Indent(deeper) => {
                     for i in body.paragraphs_in(start, end) {
@@ -2257,6 +2358,16 @@ fn shape_body(look: &aster_slides::SlideLook, with_paragraph: bool) -> TextBody 
 }
 
 /// The next size up or down the usual list.
+/// The typeface a run is drawn in: the East Asian one for East Asian text.
+fn drawn_font(run: &aster_slides::Run) -> Option<String> {
+    let east = run.text.chars().any(|c| c >= '\u{2E80}');
+    if east {
+        run.east_asian_font.clone().or_else(|| run.font.clone())
+    } else {
+        run.font.clone()
+    }
+}
+
 fn size_step(size: f32, up: bool) -> f32 {
     if up {
         SIZES.into_iter().find(|s| *s > size).unwrap_or(size + 12.0)

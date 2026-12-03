@@ -18,12 +18,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_slides::{
-    Align as SlideAlign, Anchor, EMU_PER_POINT, Fill, Geometry, Outline, Presentation, Role, Shape,
-    Slide, Table, TextBody,
+    Align as SlideAlign, Anchor, EMU_PER_POINT, Fill, Geometry, LineSpacing, Outline, Presentation,
+    Role, Shape, Slide, Table, TextBody,
 };
 
-use aster_text::{Align, Family, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle};
+use aster_text::{
+    Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle,
+};
 pub use editing::{CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
+pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 use vello_cpu::kurbo::{Affine, BezPath, Ellipse, Line, Rect, RoundedRect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill as FillRule};
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
@@ -187,6 +190,8 @@ pub struct SlideView {
     strip_focus: bool,
     /// Where the caret goes up and down from, physical pixels.
     goal_x: Option<f64>,
+    /// What the last find looked for.
+    search: editing::SearchState,
 }
 
 impl SlideView {
@@ -222,6 +227,7 @@ impl SlideView {
             presenting: false,
             strip_focus: false,
             goal_x: None,
+            search: editing::SearchState::default(),
         }
     }
 
@@ -1010,7 +1016,17 @@ fn family(run: &aster_slides::Run) -> Family {
     }
 }
 
+/// Superscript and subscript text is drawn at this share of its size.
+const SHIFTED_SIZE: f32 = 2.0 / 3.0;
+
 fn run_style(run: &aster_slides::Run, size: f32) -> TextStyle {
+    // Raised or lowered text is smaller, and moves by a share of the size
+    // it would have had.
+    let (size, rise) = if run.baseline == 0.0 {
+        (size, 0.0)
+    } else {
+        (size * SHIFTED_SIZE, size * run.baseline / 100.0)
+    };
     TextStyle {
         family: family(run),
         size: size.max(0.5),
@@ -1019,7 +1035,37 @@ fn run_style(run: &aster_slides::Run, size: f32) -> TextStyle {
         italic: run.italic,
         underline: run.underline,
         strike: run.strike,
-        rise: 0.0,
+        rise,
+    }
+}
+
+/// How the lines of a paragraph are spaced, for text `size` pixels high: the
+/// rule, the line height factor the rule `Legacy` takes, and the height of an
+/// empty line. Single spacing is what text has always been laid out with
+/// (1.2 times the size, never less than the font's ascent and descent);
+/// more is that times the share; less is a fixed height of that share of
+/// 1.2 times the size; exact spacing a fixed height. The body's reduction
+/// (see [`TextBody::line_reduction`]) comes off the share.
+fn line_rule(
+    spacing: LineSpacing,
+    reduction: f64,
+    one_point: f64,
+    size: f64,
+) -> (LineRule, f32, f64) {
+    match spacing {
+        LineSpacing::Percent(share) => {
+            let share = (f64::from(share) - reduction).max(0.05);
+            let height = size * f64::from(LINE_HEIGHT) * share;
+            if share >= 1.0 {
+                (LineRule::Legacy, LINE_HEIGHT * share as f32, height)
+            } else {
+                (LineRule::Exactly(height as f32), LINE_HEIGHT, height)
+            }
+        }
+        LineSpacing::Points(points) => {
+            let height = f64::from(points) * one_point * (1.0 - reduction);
+            (LineRule::Exactly(height as f32), LINE_HEIGHT, height)
+        }
     }
 }
 
@@ -1047,18 +1093,37 @@ fn lay_out_paragraphs(
 ) -> (Vec<(f64, f64, Paragraph)>, Vec<LaidPara>, f64) {
     let [left, top, right, _] = body.insets.map(|inset| inset as f64 * px_per_emu);
     let width = frame_width - left - right;
-    let points_to_px = EMU_PER_POINT * px_per_emu * f64::from(body.font_scale);
+    let one_point = EMU_PER_POINT * px_per_emu;
+    let points_to_px = one_point * f64::from(body.font_scale);
+    let reduction = f64::from(body.line_reduction);
     let mut out: Vec<(f64, f64, Paragraph)> = Vec::new();
     let mut paras: Vec<LaidPara> = Vec::new();
     let mut y = 0.0;
-    for paragraph in &body.paragraphs {
+    // The space the paragraph before asks for after it.
+    let mut after = 0.0;
+    for (n, paragraph) in body.paragraphs.iter().enumerate() {
         let margin = paragraph.margin as f64 * px_per_emu;
         let indent = paragraph.indent as f64 * px_per_emu;
         let text: String = paragraph.runs.iter().map(|run| run.text.as_str()).collect();
         let size = (f64::from(paragraph.size()) * points_to_px) as f32;
+        // Space before the first paragraph is not kept, as in PowerPoint.
+        let text_points = paragraph.size() * body.font_scale;
+        let spaced = |space: aster_slides::ParaSpace| {
+            f64::from(space.points(text_points)) * one_point * (1.0 - reduction)
+        };
+        if n > 0 {
+            y += after + spaced(paragraph.space_before);
+        }
+        after = spaced(paragraph.space_after);
+        let (rule, factor, empty_line) = line_rule(
+            paragraph.line_spacing,
+            reduction,
+            one_point,
+            f64::from(size),
+        );
         if text.is_empty() {
             // An empty line still takes its height.
-            let height = f64::from(size * LINE_HEIGHT);
+            let height = empty_line;
             let x = left + (margin + indent.min(0.0)).max(0.0).max(margin);
             paras.push(LaidPara {
                 x,
@@ -1117,21 +1182,27 @@ fn lay_out_paragraphs(
         let text_width = (width - margin).max(1.0);
         // Sizes in `Style` are logical; the layout here is already in
         // physical pixels, so scale is 1.
-        let laid = shaper.lay_out(&Spec {
-            text: &text,
-            base,
-            spans: &spans,
-            language,
-            width: body.wrap.then_some(text_width as f32),
-            scale: 1.0,
-            line_height: LINE_HEIGHT,
-            align: match paragraph.align {
-                SlideAlign::Left | SlideAlign::Justify => Align::Start,
-                SlideAlign::Center => Align::Center,
-                SlideAlign::Right => Align::End,
+        let laid = shaper.lay_out_with(
+            &Spec {
+                text: &text,
+                base,
+                spans: &spans,
+                language,
+                width: body.wrap.then_some(text_width as f32),
+                scale: 1.0,
+                line_height: factor,
+                align: match paragraph.align {
+                    SlideAlign::Left | SlideAlign::Justify => Align::Start,
+                    SlideAlign::Center => Align::Center,
+                    SlideAlign::Right => Align::End,
+                },
+                rules: Rules::for_language(language),
             },
-            rules: Rules::for_language(language),
-        });
+            &Extra {
+                line: rule,
+                ..Extra::default()
+            },
+        );
         let x = left + margin;
         let h = f64::from(laid.height());
         paras.push(LaidPara {

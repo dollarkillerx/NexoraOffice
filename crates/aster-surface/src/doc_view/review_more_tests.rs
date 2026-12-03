@@ -250,6 +250,20 @@ fn a_picture_inserted_while_tracking_is_a_tracked_insertion() {
     assert_eq!(plain(&view)[0], "one two three");
 }
 
+#[test]
+fn a_text_box_inserted_or_deleted_while_tracking_is_applied_unrecorded() {
+    let mut view = tracking();
+    view.set_selection(pos(0, 3), pos(0, 3));
+    assert!(view.can_insert_text_box());
+    assert!(view.insert_text_box());
+    // The box is made without a tracked change, and so is its removal.
+    assert!(!view.has_tracked_changes());
+    assert!(view.in_text_box().is_some());
+    assert!(view.undo());
+    assert!(view.document().text_box_sites().is_empty());
+    assert!(!view.has_tracked_changes());
+}
+
 // --- replies and resolved threads -------------------------------------------------
 
 #[test]

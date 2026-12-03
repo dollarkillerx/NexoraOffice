@@ -5,9 +5,10 @@
 //! a field as `w:fldChar` and `w:instrText` runs, the way Word writes them.
 //!
 //! Bookmark ids must not repeat in a part. The model hands out ids above
-//! every one it knows; a bookmark between blocks (or in a table row) is not
-//! in the model, so an id that a part has from such a marker could still
-//! collide. A marker made here whose id the part already uses gets a new
+//! every one it knows, including bookmarks between blocks and in table
+//! rows (kept in `Paragraph::lead`); only one at the very end of a part, with
+//! no paragraph after it, is not in the model, so an id from such a marker
+//! could still collide. A marker made here whose id the part already uses gets a new
 //! one (the same for both ends of the bookmark).
 
 use std::collections::{HashMap, HashSet};

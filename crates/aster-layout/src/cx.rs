@@ -243,7 +243,8 @@ impl Layouter {
 
     /// Put formatting marks in the display list (spaces, tabs, paragraph
     /// ends, breaks); off by default. They change nothing about where
-    /// text, lines or pages are.
+    /// text, lines or pages are, except that hidden text is shown and takes
+    /// room while they are on.
     pub fn set_marks(&mut self, on: bool) {
         self.marks = on;
     }

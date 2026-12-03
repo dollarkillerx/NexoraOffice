@@ -29,6 +29,7 @@ import { TocDialog } from "toc_dialog.slint";
 import { BookmarkDialog } from "bookmark_dialog.slint";
 import { StyleDialog } from "style_dialog.slint";
 import { TabsDialog } from "tabs_dialog.slint";
+import { LevelsDialog } from "levels_dialog.slint";
 import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
@@ -310,6 +311,40 @@ export component AppWindow inherits Window {
     // takes the formatting of the paragraph at the cursor (1 on), what is wrong
     // with the name, what is wrong otherwise, and what was done.
     in property <bool> sty-open;
+    in property <int> sty-kind;
+    in property <bool> sty-based-open;
+    in property <[string]> sty-based-rows;
+    in property <string> sty-linked;
+    in-out property <int> sty-strike;
+    in-out property <string> sty-highlight;
+    callback sty-kind-chosen(int);
+    callback sty-based-toggle();
+    callback sty-based-chosen(int);
+    // The Define List Levels dialog: open, the nine levels (with their
+    // samples) and the one marked, its number style as words and the list of
+    // styles to choose from, its fields (see `LevelsDialog`), what is wrong
+    // and what was done.
+    in property <bool> ll-open;
+    in property <[string]> ll-rows;
+    in property <int> ll-selected: -1;
+    in property <string> ll-format-name;
+    in property <bool> ll-format-open;
+    in property <[string]> ll-format-rows;
+    in-out property <string> ll-pattern;
+    in-out property <string> ll-start;
+    in-out property <int> ll-restart;
+    in-out property <int> ll-align;
+    in-out property <string> ll-position;
+    in-out property <string> ll-indent;
+    in-out property <int> ll-follow;
+    in property <string> ll-problem;
+    in property <string> ll-info;
+    callback ll-row-chosen(int);
+    callback ll-format-toggle();
+    callback ll-format-chosen(int);
+    callback ll-apply();
+    callback ll-ok();
+    callback ll-close();
     in property <[string]> sty-rows;
     in property <int> sty-selected: -1;
     in property <int> sty-mode;
@@ -446,6 +481,24 @@ export component AppWindow inherits Window {
     // The styles, tab stops and clear formatting commands can be used (an
     // input method is not composing).
     in property <bool> doc-can-styles;
+    // The character style, multilevel list and table style items: the styles
+    // to list in the submenus (at most 20 each; `doc-char-more` when there are
+    // more), the one in effect (-1 none; for tables -2 where the style is not
+    // listed), whether the commands can be used, and the table's look switches
+    // (bit 0 header row, 1 total row, 2 first column, 3 last column, 4 banded
+    // rows, 5 banded columns).
+    in property <bool> doc-can-char-style;
+    in property <[string]> doc-char-styles;
+    in property <bool> doc-char-more;
+    in property <int> doc-char-style: -1;
+    in property <bool> doc-can-ml;
+    in property <bool> doc-can-level-in;
+    in property <bool> doc-can-level-out;
+    in property <bool> doc-can-levels;
+    in property <bool> doc-can-table-style;
+    in property <[string]> doc-table-styles;
+    in property <int> doc-table-style: -2;
+    in property <int> doc-tl;
     // The Review menu: 0 show markup, 1 previous change, 2 next, 3 accept
     // this one, 4 reject it, 5 accept all, 6 reject all, 7 the comments panel,
     // 8 track changes, 9 a new comment, 10 the reviewer dialog, 11 answer the
@@ -568,6 +621,53 @@ export component AppWindow inherits Window {
     in-out property <bool> mark-list-11;
     in-out property <bool> mark-list-12;
     in-out property <bool> mark-list-13;
+    in-out property <bool> mark-cs-0;
+    in-out property <bool> mark-cs-1;
+    in-out property <bool> mark-cs-2;
+    in-out property <bool> mark-cs-3;
+    in-out property <bool> mark-cs-4;
+    in-out property <bool> mark-cs-5;
+    in-out property <bool> mark-cs-6;
+    in-out property <bool> mark-cs-7;
+    in-out property <bool> mark-cs-8;
+    in-out property <bool> mark-cs-9;
+    in-out property <bool> mark-cs-10;
+    in-out property <bool> mark-cs-11;
+    in-out property <bool> mark-cs-12;
+    in-out property <bool> mark-cs-13;
+    in-out property <bool> mark-cs-14;
+    in-out property <bool> mark-cs-15;
+    in-out property <bool> mark-cs-16;
+    in-out property <bool> mark-cs-17;
+    in-out property <bool> mark-cs-18;
+    in-out property <bool> mark-cs-19;
+    in-out property <bool> mark-ts-none;
+    in-out property <bool> mark-ts-0;
+    in-out property <bool> mark-ts-1;
+    in-out property <bool> mark-ts-2;
+    in-out property <bool> mark-ts-3;
+    in-out property <bool> mark-ts-4;
+    in-out property <bool> mark-ts-5;
+    in-out property <bool> mark-ts-6;
+    in-out property <bool> mark-ts-7;
+    in-out property <bool> mark-ts-8;
+    in-out property <bool> mark-ts-9;
+    in-out property <bool> mark-ts-10;
+    in-out property <bool> mark-ts-11;
+    in-out property <bool> mark-ts-12;
+    in-out property <bool> mark-ts-13;
+    in-out property <bool> mark-ts-14;
+    in-out property <bool> mark-ts-15;
+    in-out property <bool> mark-ts-16;
+    in-out property <bool> mark-ts-17;
+    in-out property <bool> mark-ts-18;
+    in-out property <bool> mark-ts-19;
+    in-out property <bool> mark-tl-0;
+    in-out property <bool> mark-tl-1;
+    in-out property <bool> mark-tl-2;
+    in-out property <bool> mark-tl-3;
+    in-out property <bool> mark-tl-4;
+    in-out property <bool> mark-tl-5;
     in-out property <bool> mark-comments;
     in-out property <bool> mark-wrap-0;
     in-out property <bool> mark-wrap-1;
@@ -686,7 +786,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.tstop-open || root.crop-open || root.pb-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -2248,6 +2348,269 @@ export component AppWindow inherits Window {
             }
 
             if root.viewer == 4: Menu {
+                title: Strings.menu-char-style;
+
+                MenuItem {
+                    title: Strings.style-none-choice;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(202);
+                    }
+                }
+
+                MenuSeparator { }
+
+                if root.doc-char-styles.length > 0: MenuItem {
+                    title: root.doc-char-styles[0];
+                    checkable: true;
+                    checked <=> root.mark-cs-0;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(203);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 1: MenuItem {
+                    title: root.doc-char-styles[1];
+                    checkable: true;
+                    checked <=> root.mark-cs-1;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(204);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 2: MenuItem {
+                    title: root.doc-char-styles[2];
+                    checkable: true;
+                    checked <=> root.mark-cs-2;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(205);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 3: MenuItem {
+                    title: root.doc-char-styles[3];
+                    checkable: true;
+                    checked <=> root.mark-cs-3;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(206);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 4: MenuItem {
+                    title: root.doc-char-styles[4];
+                    checkable: true;
+                    checked <=> root.mark-cs-4;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(207);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 5: MenuItem {
+                    title: root.doc-char-styles[5];
+                    checkable: true;
+                    checked <=> root.mark-cs-5;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(208);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 6: MenuItem {
+                    title: root.doc-char-styles[6];
+                    checkable: true;
+                    checked <=> root.mark-cs-6;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(209);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 7: MenuItem {
+                    title: root.doc-char-styles[7];
+                    checkable: true;
+                    checked <=> root.mark-cs-7;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(210);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 8: MenuItem {
+                    title: root.doc-char-styles[8];
+                    checkable: true;
+                    checked <=> root.mark-cs-8;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(211);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 9: MenuItem {
+                    title: root.doc-char-styles[9];
+                    checkable: true;
+                    checked <=> root.mark-cs-9;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(212);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 10: MenuItem {
+                    title: root.doc-char-styles[10];
+                    checkable: true;
+                    checked <=> root.mark-cs-10;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(213);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 11: MenuItem {
+                    title: root.doc-char-styles[11];
+                    checkable: true;
+                    checked <=> root.mark-cs-11;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(214);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 12: MenuItem {
+                    title: root.doc-char-styles[12];
+                    checkable: true;
+                    checked <=> root.mark-cs-12;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(215);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 13: MenuItem {
+                    title: root.doc-char-styles[13];
+                    checkable: true;
+                    checked <=> root.mark-cs-13;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(216);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 14: MenuItem {
+                    title: root.doc-char-styles[14];
+                    checkable: true;
+                    checked <=> root.mark-cs-14;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(217);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 15: MenuItem {
+                    title: root.doc-char-styles[15];
+                    checkable: true;
+                    checked <=> root.mark-cs-15;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(218);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 16: MenuItem {
+                    title: root.doc-char-styles[16];
+                    checkable: true;
+                    checked <=> root.mark-cs-16;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(219);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 17: MenuItem {
+                    title: root.doc-char-styles[17];
+                    checkable: true;
+                    checked <=> root.mark-cs-17;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(220);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 18: MenuItem {
+                    title: root.doc-char-styles[18];
+                    checkable: true;
+                    checked <=> root.mark-cs-18;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(221);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-styles.length > 19: MenuItem {
+                    title: root.doc-char-styles[19];
+                    checkable: true;
+                    checked <=> root.mark-cs-19;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-char-style;
+                    activated => {
+                        root.format(222);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.doc-char-more: MenuItem {
+                    title: Strings.char-style-more;
+                    enabled: root.doc-editing && root.doc-can-styles;
+                    activated => {
+                        root.format(223);
+                    }
+                }
+
+            }
+
+            if root.viewer == 4: Menu {
                 title: Strings.menu-bullets;
 
                 MenuItem {
@@ -2467,6 +2830,79 @@ export component AppWindow inherits Window {
                         root.format(129);
                     }
                 }
+            }
+
+            if root.viewer == 4: Menu {
+                title: Strings.menu-multilevel;
+
+                MenuItem {
+                    title: "1 / 1.1 / 1.1.1";
+                    enabled: root.doc-editing && root.doc-can-ml;
+                    activated => {
+                        root.format(224);
+                    }
+                }
+
+                MenuItem {
+                    title: "1) / a) / i)";
+                    enabled: root.doc-editing && root.doc-can-ml;
+                    activated => {
+                        root.format(225);
+                    }
+                }
+
+                MenuItem {
+                    title: "1. / a. / i.";
+                    enabled: root.doc-editing && root.doc-can-ml;
+                    activated => {
+                        root.format(226);
+                    }
+                }
+
+                MenuItem {
+                    title: "● / ○ / ■";
+                    enabled: root.doc-editing && root.doc-can-ml;
+                    activated => {
+                        root.format(227);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.ml-chapter;
+                    enabled: root.doc-editing && root.doc-can-ml;
+                    activated => {
+                        root.format(228);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.ml-demote;
+                    enabled: root.doc-editing && root.doc-can-level-in;
+                    activated => {
+                        root.format(229);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.ml-promote;
+                    enabled: root.doc-editing && root.doc-can-level-out;
+                    activated => {
+                        root.format(230);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.ml-define;
+                    enabled: root.doc-editing && root.doc-can-levels;
+                    activated => {
+                        root.format(231);
+                    }
+                }
+
             }
 
             if root.viewer == 4: MenuItem {
@@ -2789,6 +3225,337 @@ export component AppWindow inherits Window {
                             root.menu-marks();
                         }
                     }
+                }
+
+                if root.viewer == 4: Menu {
+                    title: Strings.menu-table-style;
+
+                    MenuItem {
+                        title: Strings.style-none-choice;
+                        checkable: true;
+                        checked <=> root.mark-ts-none;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(232);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 0: MenuItem {
+                        title: root.doc-table-styles[0];
+                        checkable: true;
+                        checked <=> root.mark-ts-0;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(233);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 1: MenuItem {
+                        title: root.doc-table-styles[1];
+                        checkable: true;
+                        checked <=> root.mark-ts-1;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(234);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 2: MenuItem {
+                        title: root.doc-table-styles[2];
+                        checkable: true;
+                        checked <=> root.mark-ts-2;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(235);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 3: MenuItem {
+                        title: root.doc-table-styles[3];
+                        checkable: true;
+                        checked <=> root.mark-ts-3;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(236);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 4: MenuItem {
+                        title: root.doc-table-styles[4];
+                        checkable: true;
+                        checked <=> root.mark-ts-4;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(237);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 5: MenuItem {
+                        title: root.doc-table-styles[5];
+                        checkable: true;
+                        checked <=> root.mark-ts-5;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(238);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 6: MenuItem {
+                        title: root.doc-table-styles[6];
+                        checkable: true;
+                        checked <=> root.mark-ts-6;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(239);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 7: MenuItem {
+                        title: root.doc-table-styles[7];
+                        checkable: true;
+                        checked <=> root.mark-ts-7;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(240);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 8: MenuItem {
+                        title: root.doc-table-styles[8];
+                        checkable: true;
+                        checked <=> root.mark-ts-8;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(241);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 9: MenuItem {
+                        title: root.doc-table-styles[9];
+                        checkable: true;
+                        checked <=> root.mark-ts-9;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(242);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 10: MenuItem {
+                        title: root.doc-table-styles[10];
+                        checkable: true;
+                        checked <=> root.mark-ts-10;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(243);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 11: MenuItem {
+                        title: root.doc-table-styles[11];
+                        checkable: true;
+                        checked <=> root.mark-ts-11;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(244);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 12: MenuItem {
+                        title: root.doc-table-styles[12];
+                        checkable: true;
+                        checked <=> root.mark-ts-12;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(245);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 13: MenuItem {
+                        title: root.doc-table-styles[13];
+                        checkable: true;
+                        checked <=> root.mark-ts-13;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(246);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 14: MenuItem {
+                        title: root.doc-table-styles[14];
+                        checkable: true;
+                        checked <=> root.mark-ts-14;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(247);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 15: MenuItem {
+                        title: root.doc-table-styles[15];
+                        checkable: true;
+                        checked <=> root.mark-ts-15;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(248);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 16: MenuItem {
+                        title: root.doc-table-styles[16];
+                        checkable: true;
+                        checked <=> root.mark-ts-16;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(249);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 17: MenuItem {
+                        title: root.doc-table-styles[17];
+                        checkable: true;
+                        checked <=> root.mark-ts-17;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(250);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 18: MenuItem {
+                        title: root.doc-table-styles[18];
+                        checkable: true;
+                        checked <=> root.mark-ts-18;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(251);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if root.doc-table-styles.length > 19: MenuItem {
+                        title: root.doc-table-styles[19];
+                        checkable: true;
+                        checked <=> root.mark-ts-19;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(252);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: Strings.tl-header;
+                        checkable: true;
+                        checked <=> root.mark-tl-0;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(253);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.tl-total;
+                        checkable: true;
+                        checked <=> root.mark-tl-1;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(254);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.tl-first-col;
+                        checkable: true;
+                        checked <=> root.mark-tl-2;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(255);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.tl-last-col;
+                        checkable: true;
+                        checked <=> root.mark-tl-3;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(256);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.tl-band-rows;
+                        checkable: true;
+                        checked <=> root.mark-tl-4;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(257);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.tl-band-cols;
+                        checkable: true;
+                        checked <=> root.mark-tl-5;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-table-style;
+                        activated => {
+                            root.format(258);
+                            root.menu-marks();
+                        }
+                    }
+
                 }
 
                 MenuItem {
@@ -4899,6 +5666,21 @@ export component AppWindow inherits Window {
         selected: root.sty-selected;
         mode: root.sty-mode;
         pick: root.sty-pick;
+        kind: root.sty-kind;
+        based-open: root.sty-based-open;
+        based-rows: root.sty-based-rows;
+        linked: root.sty-linked;
+        strike <=> root.sty-strike;
+        highlight <=> root.sty-highlight;
+        kind-chosen(kind) => {
+            root.sty-kind-chosen(kind);
+        }
+        based-toggle => {
+            root.sty-based-toggle();
+        }
+        based-chosen(index) => {
+            root.sty-based-chosen(index);
+        }
         style-name: root.sty-name;
         based-on: root.sty-based-on;
         next-name: root.sty-next-name;
@@ -4957,6 +5739,41 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.sty-close();
+        }
+    }
+
+    if root.ll-open: LevelsDialog {
+        rows: root.ll-rows;
+        selected: root.ll-selected;
+        format-name: root.ll-format-name;
+        format-open: root.ll-format-open;
+        format-rows: root.ll-format-rows;
+        pattern <=> root.ll-pattern;
+        start-value <=> root.ll-start;
+        restart <=> root.ll-restart;
+        align <=> root.ll-align;
+        number-position <=> root.ll-position;
+        text-indent <=> root.ll-indent;
+        follow <=> root.ll-follow;
+        problem: root.ll-problem;
+        info: root.ll-info;
+        row-chosen(index) => {
+            root.ll-row-chosen(index);
+        }
+        format-toggle => {
+            root.ll-format-toggle();
+        }
+        format-chosen(index) => {
+            root.ll-format-chosen(index);
+        }
+        apply => {
+            root.ll-apply();
+        }
+        ok => {
+            root.ll-ok();
+        }
+        dismissed => {
+            root.ll-close();
         }
     }
 

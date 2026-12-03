@@ -16,6 +16,7 @@ pub mod files;
 pub mod formula_hints;
 pub mod i18n;
 pub mod icons;
+pub mod list_forms;
 pub mod office;
 pub mod page_form;
 pub mod para_border_form;

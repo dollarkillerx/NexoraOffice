@@ -85,7 +85,7 @@ pub(crate) fn sync_marks(ui: &AppWindow) {
 /// (and while an input method composes); nothing changes then.
 pub(crate) fn command(ui: &AppWindow, shell: &mut Shell, code: i32) {
     match code {
-        123 => return open_styles(ui, shell),
+        123 => return open_styles(ui, shell, 0),
         124 => return open_tabs(ui, shell),
         129 => return ask_number(ui, shell),
         _ => {}
@@ -185,9 +185,15 @@ pub(crate) fn accept_number(ui: &AppWindow, shell: &mut Shell, id: TabId) {
 
 // --- The Styles dialog ---
 
+/// The two lists the Styles dialog switches between.
+const PARAGRAPH: i32 = 0;
+const CHARACTER: i32 = 1;
+
 /// What the Styles dialog was opened with, and what it shows.
 pub(crate) struct StylesState {
     tab: TabId,
+    /// The list shown: [`PARAGRAPH`] or [`CHARACTER`] styles.
+    kind: i32,
     /// The ids of the rows of the list.
     ids: Vec<String>,
     /// The row marked: the style being edited, or in the new style form the
@@ -197,6 +203,13 @@ pub(crate) struct StylesState {
     shown: StyleForm,
     /// The style of the next paragraph as the dialog has it now.
     next: Option<String>,
+    /// The style this one is based on as the dialog has it now (in the new
+    /// style form: the style the new one is based on).
+    based: Option<String>,
+    /// What it was when the style was loaded.
+    shown_based: Option<String>,
+    /// The styles behind the rows of the "based on" list; row 0 is none.
+    choices: Vec<Option<String>>,
     /// Making a new style.
     making: bool,
     /// A click on the list chooses the style of the next paragraph.
@@ -216,18 +229,29 @@ fn style_words(strings: &Strings, tab: &mut DocTab, id: Option<&str>) -> String 
     }
 }
 
-/// The rows of the list, and the ids behind them.
-fn style_rows(strings: &Strings, tab: &DocTab) -> (Vec<String>, Vec<String>) {
-    tab.view
-        .paragraph_styles()
+/// The rows of the list of `kind`, and the ids behind them.
+fn style_rows(strings: &Strings, tab: &DocTab, kind: i32) -> (Vec<String>, Vec<String>) {
+    let styles = if kind == CHARACTER {
+        tab.view.character_styles()
+    } else {
+        tab.view.paragraph_styles()
+    };
+    styles
         .into_iter()
         .map(|(id, name)| (id, shown_style_name(strings, name)))
         .unzip()
 }
 
-/// Open the Styles dialog on the style of the paragraph at the caret. Not
+/// The style being edited, or in the new style form the one marked.
+fn current_style(state: &StylesState) -> Option<String> {
+    state.ids.get(state.selected).cloned()
+}
+
+/// Open the Styles dialog on the style of the paragraph at the caret (the
+/// character styles when `kind` is [`CHARACTER`]: then on the style of the
+/// text at the caret, or the new style form when the document has none). Not
 /// while an input method composes.
-pub(crate) fn open_styles(ui: &AppWindow, shell: &mut Shell) {
+pub(crate) fn open_styles(ui: &AppWindow, shell: &mut Shell, kind: i32) {
     let strings = shell.language.strings();
     let Some(id) = shell.tabs.active_id() else {
         return;
@@ -238,39 +262,62 @@ pub(crate) fn open_styles(ui: &AppWindow, shell: &mut Shell) {
     if !tab.view.can_edit_styles() {
         return;
     }
-    let (ids, names) = style_rows(strings, tab);
-    if ids.is_empty() {
+    let kind = if kind == CHARACTER {
+        CHARACTER
+    } else {
+        PARAGRAPH
+    };
+    let (ids, names) = style_rows(strings, tab, kind);
+    if ids.is_empty() && kind == PARAGRAPH {
         return;
     }
-    let at_caret = tab
-        .view
-        .format_state()
-        .style
-        .map(|style| {
-            if style.is_empty() {
-                tab.view.default_style_id()
-            } else {
-                style
-            }
-        })
-        .and_then(|style| ids.iter().position(|id| *id == style))
-        .unwrap_or(0);
+    let at_caret = if kind == CHARACTER {
+        tab.view
+            .character_style()
+            .and_then(|style| ids.iter().position(|id| *id == style))
+            .unwrap_or(0)
+    } else {
+        tab.view
+            .format_state()
+            .style
+            .map(|style| {
+                if style.is_empty() {
+                    tab.view.default_style_id()
+                } else {
+                    style
+                }
+            })
+            .and_then(|style| ids.iter().position(|id| *id == style))
+            .unwrap_or(0)
+    };
+    let empty = ids.is_empty();
     ui.set_sty_rows(model(names.into_iter().map(SharedString::from).collect()));
+    ui.set_sty_kind(kind);
     ui.set_sty_mode(0);
     ui.set_sty_pick(false);
+    ui.set_sty_based_open(false);
     ui.set_sty_new_name(SharedString::new());
     ui.set_sty_from_caret(1);
     clear_messages(ui);
     shell.doc_styles = Some(StylesState {
         tab: id,
+        kind,
         ids,
         selected: at_caret,
         shown: StyleForm::default(),
         next: None,
+        based: None,
+        shown_based: None,
+        choices: Vec::new(),
         making: false,
         picking: false,
     });
-    load_style(ui, shell, at_caret);
+    if empty {
+        // No character style yet: the form for a new one.
+        style_new(ui, shell);
+    } else {
+        load_style(ui, shell, at_caret);
+    }
     ui.set_sty_open(true);
 }
 
@@ -280,36 +327,97 @@ fn clear_messages(ui: &AppWindow) {
     ui.set_sty_info(SharedString::new());
 }
 
+/// Rows for the "based on" list: none, then `ids` (names in the interface
+/// language).
+fn set_based_rows(
+    ui: &AppWindow,
+    shell: &mut Shell,
+    choices: Vec<(String, String)>,
+) -> Vec<Option<String>> {
+    let strings = shell.language.strings();
+    let mut rows = vec![SharedString::from(strings.style_none_choice)];
+    let mut ids = vec![None];
+    for (id, name) in choices {
+        rows.push(text(&shown_style_name(strings, name)));
+        ids.push(Some(id));
+    }
+    ui.set_sty_based_rows(model(rows));
+    ids
+}
+
 /// Show the style at row `index` in the fields. Edits not applied are lost.
 fn load_style(ui: &AppWindow, shell: &mut Shell, index: usize) {
     let strings = shell.language.strings();
     let Some(state) = shell.doc_styles.as_ref() else {
         return;
     };
-    let (id, style_id) = (state.tab, state.ids.get(index).cloned());
+    let (id, kind, style_id) = (state.tab, state.kind, state.ids.get(index).cloned());
     let Some(style_id) = style_id else {
         return;
     };
     let Some(tab) = shell.doc(id) else {
         return;
     };
-    let Some(style) = tab.view.style_format(&style_id) else {
-        ui.set_sty_problem(text(&style_forms::style_message(
-            strings,
-            StyleError::UnknownStyle,
-            "",
-        )));
-        return;
+    // The style as the view says it: its name, parent, the parents it may
+    // have, the fields, and for a character style the paragraph style it is
+    // linked to.
+    let (name, based_on, choices, form, linked) = if kind == CHARACTER {
+        let Some(style) = tab.view.character_style_format(&style_id) else {
+            ui.set_sty_problem(text(&style_forms::style_message(
+                strings,
+                StyleError::UnknownStyle,
+                "",
+            )));
+            return;
+        };
+        let linked = style
+            .linked
+            .as_ref()
+            .map(|(_, name)| {
+                i18n::fill(
+                    strings.style_linked,
+                    "name",
+                    &shown_style_name(strings, name.clone()),
+                )
+            })
+            .unwrap_or_default();
+        let form = StyleForm::of_char(&style);
+        (
+            style.name,
+            style.based_on,
+            style.based_on_choices,
+            form,
+            linked,
+        )
+    } else {
+        let Some(style) = tab.view.style_format(&style_id) else {
+            ui.set_sty_problem(text(&style_forms::style_message(
+                strings,
+                StyleError::UnknownStyle,
+                "",
+            )));
+            return;
+        };
+        let form = StyleForm::of(&style);
+        (
+            style.name,
+            style.based_on,
+            style.based_on_choices,
+            form,
+            String::new(),
+        )
     };
-    let form = StyleForm::of(&style);
-    let based_on = style_words(strings, tab, style.based_on.as_deref());
-    let next_name = match style.next.as_deref() {
+    let based_words = style_words(strings, tab, based_on.as_deref());
+    let next_name = match form.next.as_deref() {
         Some(next) => style_words(strings, tab, Some(next)),
         None => strings.style_same.to_owned(),
     };
+    let choice_ids = set_based_rows(ui, shell, choices);
     ui.set_sty_selected(index as i32);
-    ui.set_sty_name(text(&shown_style_name(strings, style.name)));
-    ui.set_sty_based_on(text(&based_on));
+    ui.set_sty_name(text(&shown_style_name(strings, name)));
+    ui.set_sty_based_on(text(&based_words));
+    ui.set_sty_based_open(false);
+    ui.set_sty_linked(text(&linked));
     ui.set_sty_next_name(text(&next_name));
     ui.set_sty_font(text(&form.font));
     ui.set_sty_east_font(text(&form.east_asian_font));
@@ -317,6 +425,8 @@ fn load_style(ui: &AppWindow, shell: &mut Shell, index: usize) {
     ui.set_sty_bold(form.bold);
     ui.set_sty_italic(form.italic);
     ui.set_sty_underline(form.underline);
+    ui.set_sty_strike(form.strike);
+    ui.set_sty_highlight(text(&form.highlight));
     ui.set_sty_color(text(&form.color));
     ui.set_sty_align(form.align);
     ui.set_sty_left(text(&form.para.left));
@@ -333,6 +443,9 @@ fn load_style(ui: &AppWindow, shell: &mut Shell, index: usize) {
         state.selected = index;
         state.next = form.next.clone();
         state.shown = form;
+        state.based = based_on.clone();
+        state.shown_based = based_on;
+        state.choices = choice_ids;
         state.picking = false;
     }
     ui.set_sty_pick(false);
@@ -347,6 +460,8 @@ fn style_form(ui: &AppWindow, state: &StylesState) -> StyleForm {
         bold: ui.get_sty_bold(),
         italic: ui.get_sty_italic(),
         underline: ui.get_sty_underline(),
+        strike: ui.get_sty_strike(),
+        highlight: ui.get_sty_highlight().to_string(),
         color: ui.get_sty_color().to_string(),
         align: ui.get_sty_align(),
         para: ParaForm {
@@ -380,13 +495,13 @@ fn after_style_edit(ui: &AppWindow, shell: &mut Shell) {
 /// The list made again from the document, `select` marked.
 fn reload_rows(ui: &AppWindow, shell: &mut Shell, select: Option<&str>) {
     let strings = shell.language.strings();
-    let Some(id) = shell.doc_styles.as_ref().map(|state| state.tab) else {
+    let Some((id, kind)) = shell.doc_styles.as_ref().map(|s| (s.tab, s.kind)) else {
         return;
     };
     let Some(tab) = shell.doc(id) else {
         return;
     };
-    let (ids, names) = style_rows(strings, tab);
+    let (ids, names) = style_rows(strings, tab, kind);
     ui.set_sty_rows(model(names.into_iter().map(SharedString::from).collect()));
     if let Some(state) = shell.doc_styles.as_mut() {
         let at = select
@@ -394,6 +509,55 @@ fn reload_rows(ui: &AppWindow, shell: &mut Shell, select: Option<&str>) {
             .unwrap_or_else(|| state.selected.min(ids.len().saturating_sub(1)));
         state.ids = ids;
         state.selected = at;
+    }
+}
+
+/// The tab above the list: paragraph styles (0) or character styles (1).
+/// Edits not applied are lost, and a new style form being filled is left.
+pub(crate) fn style_kind_chosen(ui: &AppWindow, shell: &mut Shell, kind: i32) {
+    let strings = shell.language.strings();
+    let Some(state) = shell.doc_styles.as_ref() else {
+        return;
+    };
+    let kind = if kind == CHARACTER {
+        CHARACTER
+    } else {
+        PARAGRAPH
+    };
+    if state.kind == kind {
+        return;
+    }
+    let id = state.tab;
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    let (ids, names) = style_rows(strings, tab, kind);
+    let at = if kind == CHARACTER {
+        tab.view
+            .character_style()
+            .and_then(|style| ids.iter().position(|id| *id == style))
+    } else {
+        None
+    }
+    .unwrap_or(0);
+    let empty = ids.is_empty();
+    ui.set_sty_rows(model(names.into_iter().map(SharedString::from).collect()));
+    ui.set_sty_kind(kind);
+    ui.set_sty_mode(0);
+    ui.set_sty_pick(false);
+    ui.set_sty_based_open(false);
+    clear_messages(ui);
+    if let Some(state) = shell.doc_styles.as_mut() {
+        state.kind = kind;
+        state.ids = ids;
+        state.selected = at;
+        state.making = false;
+        state.picking = false;
+    }
+    if empty {
+        style_new(ui, shell);
+    } else {
+        load_style(ui, shell, at);
     }
 }
 
@@ -409,19 +573,19 @@ pub(crate) fn style_row_chosen(ui: &AppWindow, shell: &mut Shell, index: i32) {
         return;
     };
     if state.making {
-        let name = {
-            let id = state.ids[index].clone();
-            let tab = state.tab;
-            shell
-                .doc(tab)
-                .map(|tab| style_words(strings, tab, Some(&id)))
-                .unwrap_or_default()
-        };
+        let chosen = state.ids[index].clone();
+        let tab = state.tab;
+        let name = shell
+            .doc(tab)
+            .map(|tab| style_words(strings, tab, Some(&chosen)))
+            .unwrap_or_default();
         if let Some(state) = shell.doc_styles.as_mut() {
             state.selected = index;
+            state.based = Some(chosen);
         }
         ui.set_sty_selected(index as i32);
         ui.set_sty_based_on(text(&name));
+        ui.set_sty_based_open(false);
         return;
     }
     if state.picking {
@@ -448,12 +612,47 @@ pub(crate) fn style_row_chosen(ui: &AppWindow, shell: &mut Shell, index: i32) {
     load_style(ui, shell, index);
 }
 
+/// The "based on" button: the list of the styles it may be based on opens,
+/// or closes again.
+pub(crate) fn style_based_toggle(ui: &AppWindow) {
+    ui.set_sty_based_open(!ui.get_sty_based_open());
+}
+
+/// A style of the "based on" list was chosen (row 0 is none). Nothing is sent
+/// until Apply (or, in the new style form, Create).
+pub(crate) fn style_based_chosen(ui: &AppWindow, shell: &mut Shell, index: i32) {
+    let strings = shell.language.strings();
+    let Some(state) = shell.doc_styles.as_ref() else {
+        return;
+    };
+    let Some(choice) = usize::try_from(index)
+        .ok()
+        .and_then(|i| state.choices.get(i))
+        .cloned()
+    else {
+        return;
+    };
+    let tab = state.tab;
+    let words = shell
+        .doc(tab)
+        .map(|tab| style_words(strings, tab, choice.as_deref()))
+        .unwrap_or_default();
+    if let Some(state) = shell.doc_styles.as_mut() {
+        state.based = choice;
+    }
+    ui.set_sty_based_on(text(&words));
+    ui.set_sty_based_open(false);
+}
+
 /// The button of the next paragraph's style: the next click on the list picks
 /// it.
 pub(crate) fn style_pick_next(ui: &AppWindow, shell: &mut Shell) {
     let Some(state) = shell.doc_styles.as_mut() else {
         return;
     };
+    if state.kind != PARAGRAPH {
+        return;
+    }
     state.picking = !state.picking;
     ui.set_sty_pick(state.picking);
 }
@@ -473,9 +672,10 @@ pub(crate) fn style_line_picked(ui: &AppWindow, shell: &mut Shell, old: i32, new
     )));
 }
 
-/// Apply: what was changed in the fields goes to the style; the paragraphs
-/// and styles that take their look from it follow. A field that is wrong
-/// keeps the dialog as it is and is named. One step of undo.
+/// Apply: what was changed in the fields goes to the style (and its parent,
+/// when another was chosen); the paragraphs, text and styles that take their
+/// look from it follow. A field that is wrong keeps the dialog as it is and
+/// is named. One step of undo.
 pub(crate) fn style_apply(ui: &AppWindow, shell: &mut Shell) {
     let strings = shell.language.strings();
     let Some(state) = shell.doc_styles.as_ref() else {
@@ -484,23 +684,40 @@ pub(crate) fn style_apply(ui: &AppWindow, shell: &mut Shell) {
     if state.making {
         return;
     }
-    let (id, style_id, selected) = (state.tab, state.ids[state.selected].clone(), state.selected);
-    let change = match style_form(ui, state).to_change(&state.shown) {
-        Ok(change) => change,
-        Err(problem) => {
-            ui.set_sty_info(SharedString::new());
-            ui.set_sty_problem(text(&dialog_forms::message(strings, problem)));
-            return;
-        }
-    };
-    let Some(tab) = shell.doc(id) else {
+    let Some(style_id) = current_style(state) else {
         return;
     };
-    match tab.view.modify_style(&style_id, &change) {
-        Err(error) => {
-            ui.set_sty_info(SharedString::new());
-            ui.set_sty_problem(text(&style_forms::style_message(strings, error, "")));
+    let (id, selected, kind) = (state.tab, state.selected, state.kind);
+    let parent = (state.based != state.shown_based).then(|| state.based.clone());
+    let form = style_form(ui, state);
+    let shown = state.shown.clone();
+    let problem = |ui: &AppWindow, words: String| {
+        ui.set_sty_info(SharedString::new());
+        ui.set_sty_problem(text(&words));
+    };
+    let result = if kind == CHARACTER {
+        let mut change = match form.to_char_change(&shown) {
+            Ok(change) => change,
+            Err(error) => return problem(ui, dialog_forms::message(strings, error)),
+        };
+        change.based_on = parent;
+        match shell.doc(id) {
+            Some(tab) => tab.view.modify_character_style(&style_id, &change),
+            None => return,
         }
+    } else {
+        let mut change = match form.to_change(&shown) {
+            Ok(change) => change,
+            Err(error) => return problem(ui, dialog_forms::message(strings, error)),
+        };
+        change.based_on = parent;
+        match shell.doc(id) {
+            Some(tab) => tab.view.modify_style(&style_id, &change),
+            None => return,
+        }
+    };
+    match result {
+        Err(error) => problem(ui, style_forms::style_message(strings, error, "")),
         Ok(changed) => {
             ui.set_sty_problem(SharedString::new());
             let name = ui.get_sty_name();
@@ -518,7 +735,7 @@ pub(crate) fn style_apply(ui: &AppWindow, shell: &mut Shell) {
 }
 
 /// Update to match selection: the style takes the formatting of the paragraph
-/// at the caret. One step of undo.
+/// (or, for a character style, the text) at the caret. One step of undo.
 pub(crate) fn style_update(ui: &AppWindow, shell: &mut Shell) {
     let strings = shell.language.strings();
     let Some(state) = shell.doc_styles.as_ref() else {
@@ -527,11 +744,19 @@ pub(crate) fn style_update(ui: &AppWindow, shell: &mut Shell) {
     if state.making {
         return;
     }
-    let (id, style_id, selected) = (state.tab, state.ids[state.selected].clone(), state.selected);
+    let Some(style_id) = current_style(state) else {
+        return;
+    };
+    let (id, selected, kind) = (state.tab, state.selected, state.kind);
     let Some(tab) = shell.doc(id) else {
         return;
     };
-    match tab.view.update_style_from_selection(&style_id) {
+    let result = if kind == CHARACTER {
+        tab.view.update_character_style_from_selection(&style_id)
+    } else {
+        tab.view.update_style_from_selection(&style_id)
+    };
+    match result {
         Err(error) => {
             ui.set_sty_info(SharedString::new());
             ui.set_sty_problem(text(&style_forms::style_message(strings, error, "")));
@@ -552,24 +777,35 @@ pub(crate) fn style_update(ui: &AppWindow, shell: &mut Shell) {
     }
 }
 
-/// New Style: the form for a name, with the style marked in the list as the
-/// one it is based on.
+/// New Style: the form for a name. A paragraph style starts based on the
+/// style marked in the list; a character style on none. The "based on"
+/// button lists the styles it may be based on.
 pub(crate) fn style_new(ui: &AppWindow, shell: &mut Shell) {
     let strings = shell.language.strings();
     let Some(state) = shell.doc_styles.as_ref() else {
         return;
     };
-    let (id, base) = (state.tab, state.ids[state.selected].clone());
-    let words = shell
-        .doc(id)
-        .map(|tab| style_words(strings, tab, Some(&base)))
-        .unwrap_or_default();
+    let (id, kind) = (state.tab, state.kind);
+    let base = if kind == PARAGRAPH {
+        current_style(state)
+    } else {
+        None
+    };
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    let words = style_words(strings, tab, base.as_deref());
+    let (ids, names) = style_rows(strings, tab, kind);
+    let choices = set_based_rows(ui, shell, ids.into_iter().zip(names).collect());
     if let Some(state) = shell.doc_styles.as_mut() {
         state.making = true;
         state.picking = false;
+        state.based = base;
+        state.choices = choices;
     }
     clear_messages(ui);
     ui.set_sty_pick(false);
+    ui.set_sty_based_open(false);
     ui.set_sty_based_on(text(&words));
     ui.set_sty_new_name(SharedString::new());
     ui.set_sty_from_caret(1);
@@ -583,15 +819,23 @@ pub(crate) fn style_back(ui: &AppWindow, shell: &mut Shell) {
     };
     state.making = false;
     let selected = state.selected;
+    let empty = state.ids.is_empty();
     clear_messages(ui);
+    ui.set_sty_based_open(false);
+    if empty {
+        // Nothing to go back to: the dialog closes.
+        style_close(ui, shell);
+        return;
+    }
     ui.set_sty_mode(0);
     load_style(ui, shell, selected);
 }
 
-/// Create: the new style, with the name typed, based on the marked style,
-/// with the formatting of the paragraph at the caret when the box is on (the
-/// paragraph then has the style). A name that is empty, too long or taken is
-/// said under the field. One step of undo.
+/// Create: the new style, with the name typed, based on the style chosen
+/// (or none), with the formatting of the paragraph (or text) at the caret
+/// when the box is on (the paragraph or text then has the style). A name
+/// that is empty, too long or taken is said under the field. One step of
+/// undo.
 pub(crate) fn style_create(ui: &AppWindow, shell: &mut Shell) {
     let strings = shell.language.strings();
     let Some(state) = shell.doc_styles.as_ref() else {
@@ -600,13 +844,19 @@ pub(crate) fn style_create(ui: &AppWindow, shell: &mut Shell) {
     if !state.making {
         return;
     }
-    let (id, base) = (state.tab, state.ids[state.selected].clone());
+    let (id, kind, base) = (state.tab, state.kind, state.based.clone());
     let name = ui.get_sty_new_name().trim().to_owned();
     let from_caret = ui.get_sty_from_caret() == 1;
     let Some(tab) = shell.doc(id) else {
         return;
     };
-    match tab.view.add_style(&name, Some(&base), from_caret) {
+    let result = if kind == CHARACTER {
+        tab.view
+            .add_character_style(&name, base.as_deref(), from_caret)
+    } else {
+        tab.view.add_style(&name, base.as_deref(), from_caret)
+    };
+    match result {
         Err(error) => {
             let words = text(&style_forms::style_message(strings, error, &name));
             clear_messages(ui);

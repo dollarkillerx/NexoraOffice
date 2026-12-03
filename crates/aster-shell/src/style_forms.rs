@@ -7,8 +7,8 @@
 //! that is wrong. Lengths are points.
 
 use aster_surface::doc_view::{
-    Align, MAX_STYLE_NAME, MAX_TAB_STOPS, ParagraphDialog, StyleChange, StyleDialog, StyleError,
-    StyleField, TabError, TabStopDialog,
+    Align, CharStyleChange, CharStyleDialog, MAX_STYLE_NAME, MAX_TAB_STOPS, ParagraphDialog,
+    StyleChange, StyleDialog, StyleError, StyleField, TabError, TabStopDialog,
 };
 use aster_writer::edit::MIN_TAB_GAP;
 use aster_writer::{TabAlign, TabLeader, TabStop};
@@ -42,6 +42,9 @@ pub struct StyleForm {
     pub bold: i32,
     pub italic: i32,
     pub underline: i32,
+    /// Strikethrough and highlight colour: a character style's only.
+    pub strike: i32,
+    pub highlight: String,
     pub color: String,
     pub align: i32,
     pub para: ParaForm,
@@ -71,6 +74,8 @@ impl StyleForm {
             bold: i32::from(style.bold),
             italic: i32::from(style.italic),
             underline: i32::from(style.underline),
+            strike: 0,
+            highlight: String::new(),
             color: style.color.map(dialog_forms::hex_text).unwrap_or_default(),
             align: ALIGNS
                 .iter()
@@ -79,6 +84,66 @@ impl StyleForm {
             para,
             next: style.next.clone(),
         }
+    }
+
+    /// The fields as the view reports a character style: only the text
+    /// fields are set.
+    pub fn of_char(style: &CharStyleDialog) -> Self {
+        Self {
+            font: style.font.clone().unwrap_or_default(),
+            east_asian_font: style.east_asian_font.clone().unwrap_or_default(),
+            size: points_text(style.size),
+            bold: i32::from(style.bold),
+            italic: i32::from(style.italic),
+            underline: i32::from(style.underline),
+            strike: i32::from(style.strike),
+            highlight: style
+                .highlight
+                .map(dialog_forms::hex_text)
+                .unwrap_or_default(),
+            color: style.color.map(dialog_forms::hex_text).unwrap_or_default(),
+            align: 0,
+            para: ParaForm::default(),
+            next: None,
+        }
+    }
+
+    /// What was changed since `shown` for a character style, as the change
+    /// the view takes (the same rules as [`StyleForm::to_change`]; an emptied
+    /// highlight means none).
+    pub fn to_char_change(&self, shown: &StyleForm) -> Result<CharStyleChange, Problem> {
+        let mut change = CharStyleChange::default();
+        let typeface = |now: &str, was: &str| {
+            (!same(now, was)).then(|| Some(now.trim().to_owned()).filter(|t| !t.is_empty()))
+        };
+        change.font = typeface(&self.font, &shown.font);
+        change.east_asian_font = typeface(&self.east_asian_font, &shown.east_asian_font);
+        if !self.size.trim().is_empty() && !same(&self.size, &shown.size) {
+            change.size = Some(points_in(
+                Label::StyleSize,
+                &self.size,
+                MIN_STYLE_SIZE,
+                MAX_STYLE_SIZE,
+            )?);
+        }
+        let flag = |now: i32, was: i32| (now != was).then_some(now == 1);
+        change.bold = flag(self.bold, shown.bold);
+        change.italic = flag(self.italic, shown.italic);
+        change.underline = flag(self.underline, shown.underline);
+        change.strike = flag(self.strike, shown.strike);
+        let colour = |now: &str, was: &str, label| -> Result<_, Problem> {
+            if same(now, was) {
+                return Ok(None);
+            }
+            Ok(Some(if now.trim().is_empty() {
+                None
+            } else {
+                Some(parse_hex(now).ok_or(Problem::Color(label))?)
+            }))
+        };
+        change.color = colour(&self.color, &shown.color, Label::StyleColor)?;
+        change.highlight = colour(&self.highlight, &shown.highlight, Label::Highlight)?;
+        Ok(change)
     }
 
     /// What was changed since `shown` (the form the dialog showed for the
@@ -144,16 +209,13 @@ pub fn style_message(strings: &Strings, error: StyleError, name: &str) -> String
             i18n::fill(strings.style_err_long, "max", &MAX_STYLE_NAME.to_string())
         }
         StyleError::NameTaken => i18n::fill(strings.style_err_taken, "name", name),
-        // Words for the parent errors and the character-style error are
-        // left to the dialogs of the next step; until then they read as the
-        // generic "no such style" line.
-        StyleError::UnknownStyle
-        | StyleError::NotParagraphStyle
-        | StyleError::UnknownBase
-        | StyleError::BasedOnWrongKind
-        | StyleError::BasedOnSelf
-        | StyleError::BasedOnCycle
-        | StyleError::NotCharacterStyle => strings.style_err_unknown.to_owned(),
+        StyleError::UnknownStyle | StyleError::NotParagraphStyle | StyleError::UnknownBase => {
+            strings.style_err_unknown.to_owned()
+        }
+        StyleError::BasedOnSelf => strings.style_err_based_self.to_owned(),
+        StyleError::BasedOnCycle => strings.style_err_based_cycle.to_owned(),
+        StyleError::BasedOnWrongKind => strings.style_err_based_kind.to_owned(),
+        StyleError::NotCharacterStyle => strings.style_err_not_char.to_owned(),
         StyleError::NoParagraph => strings.style_err_no_paragraph.to_owned(),
         StyleError::BadValue(field) => match field {
             StyleField::Size => range(Label::StyleSize, MIN_STYLE_SIZE, MAX_STYLE_SIZE, true),
@@ -352,6 +414,62 @@ mod tests {
     }
 
     #[test]
+    fn the_four_parent_refusals_have_their_own_words() {
+        let en = Language::En.strings();
+        let mut seen = std::collections::HashSet::new();
+        for error in [
+            StyleError::BasedOnSelf,
+            StyleError::BasedOnCycle,
+            StyleError::BasedOnWrongKind,
+            StyleError::NotCharacterStyle,
+        ] {
+            let text = style_message(en, error, "");
+            assert_ne!(text, en.style_err_unknown);
+            assert!(seen.insert(text));
+        }
+    }
+
+    #[test]
+    fn a_character_style_form_sends_only_what_was_edited() {
+        let shown = StyleForm::of_char(&CharStyleDialog {
+            id: "Emph".into(),
+            name: "Emphasis".into(),
+            based_on: None,
+            based_on_choices: Vec::new(),
+            linked: None,
+            font: None,
+            east_asian_font: None,
+            size: 11.0,
+            bold: false,
+            italic: true,
+            underline: false,
+            strike: false,
+            color: None,
+            highlight: None,
+        });
+        assert_eq!(
+            shown.to_char_change(&shown).unwrap(),
+            CharStyleChange::default()
+        );
+        let mut form = shown.clone();
+        form.bold = 1;
+        form.strike = 1;
+        form.highlight = "ffff00".into();
+        form.size = "13.5".into();
+        let change = form.to_char_change(&shown).unwrap();
+        assert_eq!(change.bold, Some(true));
+        assert_eq!(change.strike, Some(true));
+        assert_eq!(change.italic, None);
+        assert_eq!(change.size, Some(13.5));
+        assert_eq!(change.highlight, Some(Some([0xFF, 0xFF, 0x00, 0xFF])));
+        form.highlight = "zz".into();
+        assert_eq!(
+            form.to_char_change(&shown),
+            Err(Problem::Color(Label::Highlight))
+        );
+    }
+
+    #[test]
     fn a_style_is_shown_and_a_form_left_alone_changes_nothing() {
         let shown = StyleForm::of(&style());
         assert_eq!(shown.font, "Georgia");
@@ -431,6 +549,10 @@ mod tests {
                 StyleError::NoParagraph,
                 StyleError::BadValue(StyleField::Next),
                 StyleError::BadValue(StyleField::LeftIndent),
+                StyleError::BasedOnSelf,
+                StyleError::BasedOnCycle,
+                StyleError::BasedOnWrongKind,
+                StyleError::NotCharacterStyle,
             ] {
                 let text = style_message(strings, error, "x");
                 assert!(

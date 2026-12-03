@@ -83,6 +83,7 @@ mod agent;
 mod slides_ui;
 mod writer_borders;
 mod writer_dialogs;
+mod writer_lists;
 mod writer_marginal;
 mod writer_nav;
 mod writer_shapes;
@@ -322,6 +323,8 @@ struct Shell {
     doc_styles: Option<writer_styles::StylesState>,
     /// The Tabs dialog is open for this Word document.
     doc_tabs: Option<writer_styles::TabsState>,
+    /// The Define List Levels dialog is open for this Word document.
+    doc_levels: Option<writer_lists::LevelsState>,
     /// The paragraph, font, borders and shading, and row height and column
     /// width dialogs are open for a Word document, with what they were
     /// opened with.
@@ -418,6 +421,7 @@ impl Shell {
             doc_bookmarks: None,
             doc_styles: None,
             doc_tabs: None,
+            doc_levels: None,
             doc_para: None,
             doc_font: None,
             doc_borders: None,
@@ -1977,6 +1981,41 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_pbd_thick(strings.pbd_thick.into());
     s.set_pbd_distance(strings.pbd_distance.into());
     s.set_pbd_mixed_hint(strings.pbd_mixed_hint.into());
+    s.set_approval_word_highlight(strings.approval_word_highlight.into());
+    s.set_menu_char_style(strings.menu_char_style.into());
+    s.set_style_none_choice(strings.style_none_choice.into());
+    s.set_char_style_more(strings.char_style_more.into());
+    s.set_menu_multilevel(strings.menu_multilevel.into());
+    s.set_ml_chapter(strings.ml_chapter.into());
+    s.set_ml_demote(strings.ml_demote.into());
+    s.set_ml_promote(strings.ml_promote.into());
+    s.set_ml_define(strings.ml_define.into());
+    s.set_menu_table_style(strings.menu_table_style.into());
+    s.set_tl_header(strings.tl_header.into());
+    s.set_tl_total(strings.tl_total.into());
+    s.set_tl_first_col(strings.tl_first_col.into());
+    s.set_tl_last_col(strings.tl_last_col.into());
+    s.set_tl_band_rows(strings.tl_band_rows.into());
+    s.set_tl_band_cols(strings.tl_band_cols.into());
+    s.set_sd_tab_para(strings.sd_tab_para.into());
+    s.set_sd_tab_char(strings.sd_tab_char.into());
+    s.set_style_new_char_from(strings.style_new_char_from.into());
+    s.set_style_linked(strings.style_linked.into());
+    s.set_ll_title(strings.ll_title.into());
+    s.set_ll_levels_head(strings.ll_levels_head.into());
+    s.set_ll_format(strings.ll_format.into());
+    s.set_ll_text(strings.ll_text.into());
+    s.set_ll_text_hint(strings.ll_text_hint.into());
+    s.set_ll_start(strings.ll_start.into());
+    s.set_ll_restart(strings.ll_restart.into());
+    s.set_ll_align(strings.ll_align.into());
+    s.set_ll_position(strings.ll_position.into());
+    s.set_ll_indent(strings.ll_indent.into());
+    s.set_ll_follow(strings.ll_follow.into());
+    s.set_ll_follow_tab(strings.ll_follow_tab.into());
+    s.set_ll_follow_space(strings.ll_follow_space.into());
+    s.set_ll_follow_nothing(strings.ll_follow_nothing.into());
+    s.set_ll_scope(strings.ll_scope.into());
     s.set_menu_shape(strings.menu_shape.into());
     s.set_shape_triangle(strings.shape_triangle.into());
     s.set_shape_right_arrow(strings.shape_right_arrow.into());
@@ -7182,6 +7221,33 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_sty_row_chosen(handler!(|ui, shell, index| {
         writer_styles::style_row_chosen(&ui, shell, index);
+    }));
+    ui.on_sty_kind_chosen(handler!(|ui, shell, kind| {
+        writer_styles::style_kind_chosen(&ui, shell, kind);
+    }));
+    ui.on_sty_based_toggle(handler!(|ui, _shell| {
+        writer_styles::style_based_toggle(&ui);
+    }));
+    ui.on_sty_based_chosen(handler!(|ui, shell, index| {
+        writer_styles::style_based_chosen(&ui, shell, index);
+    }));
+    ui.on_ll_row_chosen(handler!(|ui, shell, index| {
+        writer_lists::level_row_chosen(&ui, shell, index);
+    }));
+    ui.on_ll_format_toggle(handler!(|ui, _shell| {
+        writer_lists::level_format_toggle(&ui);
+    }));
+    ui.on_ll_format_chosen(handler!(|ui, shell, index| {
+        writer_lists::level_format_chosen(&ui, shell, index);
+    }));
+    ui.on_ll_apply(handler!(|ui, shell| {
+        writer_lists::level_apply(&ui, shell);
+    }));
+    ui.on_ll_ok(handler!(|ui, shell| {
+        writer_lists::level_ok(&ui, shell);
+    }));
+    ui.on_ll_close(handler!(|ui, shell| {
+        writer_lists::level_close(&ui, shell);
     }));
     ui.on_sty_line_picked(handler!(|ui, shell, old, new| {
         writer_styles::style_line_picked(&ui, shell, old, new);
@@ -13743,6 +13809,7 @@ mod ui_tests {
     mod toolbar_tests;
     mod writer_border_tests;
     mod writer_dialog_tests;
+    mod writer_list_tests;
     mod writer_nav_tests;
     mod writer_object_tests;
     mod writer_shape_tests;

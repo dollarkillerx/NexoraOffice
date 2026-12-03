@@ -417,14 +417,14 @@ impl Table {
         let flags = self.flags;
         let style = self.style.clone();
         let base = self.base_levels.clone();
-        for r in 0..rows {
-            for c in 0..self.rows[r].cells.len().min(cols) {
-                let span = self.rows[r].cells[c].span;
+        for (r, row) in self.rows.iter_mut().enumerate() {
+            let count = row.cells.len().min(cols);
+            for (c, cell) in row.cells.iter_mut().enumerate().take(count) {
+                let span = cell.span;
                 let look = style
                     .as_ref()
                     .map(|style| style.resolve(flags, (r, c), (rows, cols), span))
                     .unwrap_or_default();
-                let cell = &mut self.rows[r].cells[c];
                 cell.fill = match &cell.own_fill {
                     Some(own) => own.clone(),
                     None => look.fill.clone(),
@@ -872,6 +872,16 @@ fn restyle_text(body: &mut TextBody, base: &Levels, look: &CellStyle) {
         }
     }
     body.levels = Some(Arc::new(levels));
+}
+
+/// Give a table shape the size its columns and rows add up to, keeping its
+/// top left corner.
+pub fn fit_frame(shape: &mut Shape) {
+    if let Some(table) = &shape.table {
+        let (width, height) = table.size();
+        shape.frame.width = width;
+        shape.frame.height = height;
+    }
 }
 
 #[cfg(test)]

@@ -14,7 +14,17 @@
 //! - `add L`: add a slide on layout L at the end;
 //! - `copy S`: copy slide S to the end;
 //! - `delete S`: delete slide S;
-//! - `notes S TEXT`: give slide S these notes.
+//! - `notes S TEXT`: give slide S these notes;
+//! - `cell S N ROW COL TEXT`: add TEXT at the end of a cell of table N (rows
+//!   and columns count from 1);
+//! - `row S N AT` and `col S N AT`: insert a row or column before row or
+//!   column AT (one past the last adds at the end), looking like its
+//!   neighbour;
+//! - `delrow S N AT` and `delcol S N AT`: delete a row or column;
+//! - `merge S N R1 C1 R2 C2`: merge the cells of a range;
+//! - `cellfill S N ROW COL RRGGBB|none`: fill a cell (`none`: no fill);
+//! - `table S ROWS COLS`: add a table in PowerPoint's default style in the
+//!   middle of slide S.
 //!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
@@ -48,7 +58,7 @@ fn number(text: Option<&String>) -> usize {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS] ..."
     );
     std::process::exit(2);
 }
@@ -159,6 +169,93 @@ fn main() {
                 let s = number(rest.next());
                 let text = rest.next().unwrap_or_else(|| usage()).replace("\\n", "\n");
                 presentation.slides[s].notes = Some(text);
+            }
+            "cell" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let (r, c) = (number(rest.next()), number(rest.next()));
+                let text = rest.next().unwrap_or_else(|| usage()).replace("\\n", "\n");
+                let i = own(&mut presentation, s, n);
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                let cell = &mut table.rows[r].cells[c];
+                let body = cell.text.get_or_insert_with(Default::default);
+                body.ensure_paragraph();
+                let end = body.end();
+                body.insert(end, &text);
+            }
+            "row" | "col" | "delrow" | "delcol" => {
+                let (s, n, at) = (number(rest.next()), number(rest.next()), number(rest.next()));
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                let table = shape.table.as_mut().expect("not a table");
+                let ok = match command.as_str() {
+                    "row" => table.insert_row(at, at.min(table.rows.len() - 1)),
+                    "col" => table.insert_column(at, at.min(table.columns.len() - 1)),
+                    "delrow" => table.delete_rows(at, at),
+                    _ => table.delete_columns(at, at),
+                };
+                assert!(ok, "the table refused");
+                aster_slides::table::fit_frame(shape);
+            }
+            "merge" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let first = (number(rest.next()), number(rest.next()));
+                let last = (number(rest.next()), number(rest.next()));
+                let i = own(&mut presentation, s, n);
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                assert!(table.merge(aster_slides::CellRange::new(first, last)));
+            }
+            "cellfill" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let at = (number(rest.next()), number(rest.next()));
+                let color = rest.next().unwrap_or_else(|| usage());
+                let fill = if color == "none" {
+                    Some(None)
+                } else {
+                    let v = u32::from_str_radix(color, 16).unwrap_or_else(|_| usage());
+                    Some(Some(Fill::Solid([
+                        (v >> 16) as u8,
+                        (v >> 8) as u8,
+                        v as u8,
+                        0xFF,
+                    ])))
+                };
+                let i = own(&mut presentation, s, n);
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_fill(aster_slides::CellRange::new(at, at), fill);
+            }
+            "table" => {
+                let s = number(rest.next());
+                let rows = number(rest.next()) + 1;
+                let columns = number(rest.next()) + 1;
+                let size = presentation.size;
+                let slide = &mut presentation.slides[s];
+                let look = &slide.look;
+                let style = aster_slides::TableStyle::medium_style_2(
+                    look.accent,
+                    [0xFF; 4],
+                    [0, 0, 0, 0xFF],
+                );
+                let width = size.0 * 4 / 5;
+                let table = aster_slides::Table::new_table(
+                    rows,
+                    columns,
+                    (width, rows as i64 * aster_slides::table::NEW_ROW_HEIGHT),
+                    style,
+                    look,
+                )
+                .expect("a table of that size");
+                slide
+                    .shapes
+                    .push(aster_slides::table::new_table_shape(table, size));
             }
             _ => usage(),
         }

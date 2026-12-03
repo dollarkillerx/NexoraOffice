@@ -31,8 +31,8 @@ use std::sync::Arc;
 use aster_writer::{Border, Drawing, DrawingContent, Inline, TextBox};
 
 use super::{
-    A_NS, MC_NS, Saver, WP_NS, WPS_NS, children, escape_attribute, find_all, hex, inner, prefix_for,
-    root_tag,
+    A_NS, MC_NS, Saver, WP_NS, WPS_NS, children, escape_attribute, find_all, hex, inner,
+    prefix_for, root_tag,
 };
 use crate::xml_edit::Span;
 

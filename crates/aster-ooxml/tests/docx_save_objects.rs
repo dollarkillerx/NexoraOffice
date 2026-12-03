@@ -122,9 +122,18 @@ fn a_box_that_is_moved_and_resized_changes_only_its_numbers() {
     let (_, xml) = saved(&source, &doc);
     let before = main_xml(&source);
     let expected = before
-        .replace("<wp:posOffset>1200000</wp:posOffset>", "<wp:posOffset>1300000</wp:posOffset>")
-        .replace("<wp:posOffset>50000</wp:posOffset>", "<wp:posOffset>30000</wp:posOffset>")
-        .replace("cx=\"2400000\" cy=\"900000\"", "cx=\"3000000\" cy=\"1000000\"")
+        .replace(
+            "<wp:posOffset>1200000</wp:posOffset>",
+            "<wp:posOffset>1300000</wp:posOffset>",
+        )
+        .replace(
+            "<wp:posOffset>50000</wp:posOffset>",
+            "<wp:posOffset>30000</wp:posOffset>",
+        )
+        .replace(
+            "cx=\"2400000\" cy=\"900000\"",
+            "cx=\"3000000\" cy=\"1000000\"",
+        )
         .replace("width:189pt;height:70.9pt", "width:236.22pt;height:78.74pt");
     assert_eq!(xml, expected);
 }
@@ -164,21 +173,32 @@ fn a_box_that_fits_gets_the_height_its_text_needs_in_both_copies() {
     assert_eq!(xml.matches("Inside and more").count(), 2);
     assert!(xml.contains("height:97.21pt"), "{xml}");
     assert!(xml.contains("<a:spAutoFit/>"));
-    assert_eq!(drawing_at(&read(&bytes), &box_at()).unwrap().size, (2_400_000, 1_234_567));
+    assert_eq!(
+        drawing_at(&read(&bytes), &box_at()).unwrap().size,
+        (2_400_000, 1_234_567)
+    );
 }
 
 #[test]
 fn a_box_can_come_into_the_line_and_go_out_again() {
     let source = box_file("<a:noAutofit/>");
     let mut doc = read(&source);
-    assert!(set_picture_layout(&mut doc, &box_at(), PictureLayout::Inline));
+    assert!(set_picture_layout(
+        &mut doc,
+        &box_at(),
+        PictureLayout::Inline
+    ));
     let (bytes, xml) = saved(&source, &doc);
     assert!(xml.contains("<wp:inline ") && !xml.contains("<wp:anchor"));
     assert!(xml.contains("Text Box 3") && xml.contains("<wps:wsp>"));
     assert!(xml.contains("Inside"));
     let mut doc = read(&bytes);
     assert_eq!(doc.text_box_sites().len(), 1);
-    assert!(set_picture_layout(&mut doc, &box_at(), PictureLayout::TopAndBottom));
+    assert!(set_picture_layout(
+        &mut doc,
+        &box_at(),
+        PictureLayout::TopAndBottom
+    ));
     let (_, xml) = saved(&bytes, &doc);
     assert!(xml.contains("<wp:anchor ") && xml.contains("<wp:wrapTopAndBottom/>"));
 }
@@ -223,7 +243,11 @@ fn crop_of(doc: &Document) -> [f64; 4] {
 fn a_crop_is_put_in_after_the_blip_and_the_extent_follows() {
     let source = picture_file("");
     let mut doc = read(&source);
-    assert!(set_picture_crop(&mut doc, &box_at(), [0.25, 0.0, 0.25, 0.1]));
+    assert!(set_picture_crop(
+        &mut doc,
+        &box_at(),
+        [0.25, 0.0, 0.25, 0.1]
+    ));
     let (bytes, xml) = saved(&source, &doc);
     let before = main_xml(&source);
     let expected = before
@@ -277,7 +301,8 @@ fn bare_file(paragraphs: &str) -> Vec<u8> {
     let xml = String::from_utf8(all["word/document.xml"].clone()).unwrap();
     let start = xml.find("<w:document ").unwrap();
     let end = xml[start..].find('>').unwrap() + start;
-    let root = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+    let root =
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
     let stripped = format!("{}{root}{}", &xml[..start], &xml[end..]);
     all.insert("word/document.xml".to_owned(), stripped.into_bytes());
     let list: Vec<(String, Vec<u8>)> = all.into_iter().collect();
@@ -286,7 +311,11 @@ fn bare_file(paragraphs: &str) -> Vec<u8> {
 
 #[test]
 fn a_new_text_box_declares_its_namespaces_on_itself_and_reads_back() {
-    let source = bare_file(&format!("{}{}", paragraph("first line"), paragraph("second")));
+    let source = bare_file(&format!(
+        "{}{}",
+        paragraph("first line"),
+        paragraph("second")
+    ));
     let mut doc = read(&source);
     let at = Pos::new(Path::body(0), 5);
     let story = insert_text_box(&mut doc, &at).expect("a box");
@@ -320,7 +349,10 @@ fn a_new_text_box_declares_its_namespaces_on_itself_and_reads_back() {
     assert_eq!(d.size, (1_800_000, 900_000));
     assert!(!d.vml);
     let float = d.float.unwrap();
-    assert_eq!((float.wrap, float.wrap_text), (Wrap::Square, WrapText::BothSides));
+    assert_eq!(
+        (float.wrap, float.wrap_text),
+        (Wrap::Square, WrapText::BothSides)
+    );
     let DrawingContent::TextBox(text_box) = &d.content else {
         panic!("a box");
     };
@@ -374,7 +406,10 @@ fn a_new_text_box_where_the_root_has_the_namespaces_declares_nothing() {
     insert_text_box(&mut doc, &Pos::new(Path::body(0), 4)).unwrap();
     let (_, xml) = saved(&source, &doc);
     assert!(xml.contains("<mc:AlternateContent><mc:Choice"), "{xml}");
-    assert_eq!(xml.matches("xmlns:").count(), main_xml(&source).matches("xmlns:").count());
+    assert_eq!(
+        xml.matches("xmlns:").count(),
+        main_xml(&source).matches("xmlns:").count()
+    );
 }
 
 #[test]

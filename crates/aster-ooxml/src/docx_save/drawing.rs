@@ -14,9 +14,7 @@
 //! `a:noAutofit`. The size of a drawing that has a VML copy (`mc:Fallback`)
 //! is written in the copy's `style` as well.
 
-use aster_writer::{
-    Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapText,
-};
+use aster_writer::{Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapText};
 
 use crate::xml_edit::{
     Span, attribute, children, find_all, inner, prefix_of, qualified_name, remove_attribute,
@@ -192,8 +190,7 @@ fn patch_vml_size(content: &str, then: (i64, i64), size: (i64, i64)) -> String {
         out.push_str(&region[at..start]);
         let name = qualified_name(tag);
         let local = name.rsplit(':').next().unwrap_or(name);
-        let vml = name.contains(':')
-            && matches!(local, "shape" | "rect" | "roundrect" | "oval");
+        let vml = name.contains(':') && matches!(local, "shape" | "rect" | "roundrect" | "oval");
         match attribute(tag, "style").filter(|style| vml && has_size(style)) {
             Some(style) => {
                 let mut style = style;

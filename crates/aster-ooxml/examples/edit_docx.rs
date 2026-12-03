@@ -47,6 +47,18 @@
 //! line says what was done: `boxes <story> copies=<n or ?> of <boxes in the
 //! story>`, or `boxes none` for a file without a text box.
 //!
+//! With `--objects` the first text box of the body is moved and made larger,
+//! the first floating object with a square or tight wrap gets the other side
+//! for the text, the first DrawingML picture is cropped, and a new text box
+//! with a word in it is put at the start of the first paragraph (outside
+//! tables); the file is saved, read back, and checked: the values read back
+//! (each edit is skipped, and said so, where the file has nothing it applies
+//! to or it was read from VML), the body's text is as it was but for the new
+//! box's anchor, no part but the main part differs from the file that was
+//! opened, and saving the result again changes nothing. The last line says
+//! what was done: `objects box=<moved|none|vml> side=<set|none> crop=<set|none>
+//! new=<made|refused>`.
+//!
 //! With `--new` a header is made (or the first section's default one is
 //! used, if it has one) and typed into, and a footnote is made at the end
 //! of the body and typed into; the file is checked as above, with the parts
@@ -56,10 +68,11 @@ use aster_ooxml::docx_save::{blank, save};
 use aster_writer::edit::{
     BorderLook, BorderPreset, BorderScope, ListKind, Orientation, PageScope, PictureLayout,
     apply_run_patch, delete_rows, ensure_marginal, insert_columns, insert_endnote, insert_footnote,
-    insert_picture, insert_rows, insert_section_break, insert_table, insert_text, merge_cells,
-    move_column_border, move_floating_drawing, page_setup, resize_drawing, same_content,
-    set_cell_borders, set_cell_shading, set_link, set_list, set_page_break_before, set_page_setup,
-    set_picture_layout, set_row_height, set_space_before, split_cell, split_paragraph,
+    insert_picture, insert_rows, insert_section_break, insert_table, insert_text, insert_text_box,
+    merge_cells, move_column_border, move_floating_drawing, page_setup, resize_drawing,
+    same_content, set_cell_borders, set_cell_shading, set_link, set_list, set_page_break_before,
+    set_page_setup, set_picture_layout, set_row_height, set_space_before, split_cell,
+    split_paragraph,
 };
 use aster_writer::{
     Block, Document, Inline, Link, MarginalKind, MarginalSlot, Path, Pos, RowHeight, RunPatch,
@@ -235,6 +248,182 @@ fn boxes(source: Vec<u8>, output: &str) {
             StoryId::TextBox(_) => "box",
         },
         per_box.map_or("?".to_owned(), |c| c.to_string()),
+    );
+}
+
+/// The word `--objects` puts in the new box.
+const NEW_BOX_WORD: &str = "Boxed";
+
+/// Every drawing of the body's own paragraphs (not those in boxes), in
+/// reading order, with the position before its object.
+fn body_drawings(document: &Document) -> Vec<(Pos, aster_writer::Drawing)> {
+    let mut out = Vec::new();
+    for (path, p) in document.paragraphs() {
+        if path.story != StoryId::Body {
+            continue;
+        }
+        let mut start = 0;
+        for run in &p.runs {
+            if let Inline::Drawing(d) = &run.kind {
+                out.push((Pos::new(path.clone(), start), (**d).clone()));
+            }
+            start += run.text.len();
+        }
+    }
+    out
+}
+
+/// Move, resize, choose a wrap side, crop and add a text box; save and check.
+fn objects(source: Vec<u8>, output: &str) {
+    use aster_writer::edit::{drawing_at, set_picture_crop, set_wrap_side, wrap_side};
+    use aster_writer::{DrawingContent, WrapText};
+    let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");
+    let original = document.clone();
+    let fail = |what: &str| -> ! {
+        eprintln!("objects check failed: {what}");
+        std::process::exit(1);
+    };
+    let before = body_drawings(&document);
+    // (index among the drawings, what to expect after reading back)
+    let mut moved = None;
+    let mut sided = None;
+    let mut cropped = None;
+    let mut box_state = "none";
+    if let Some(k) = before
+        .iter()
+        .position(|(_, d)| matches!(d.content, DrawingContent::TextBox(_)))
+    {
+        let (at, d) = &before[k];
+        if d.vml {
+            box_state = "vml";
+        } else {
+            let size = (d.size.0 + d.size.0 / 10, d.size.1 + d.size.1 / 10);
+            if d.float.is_some() {
+                move_floating_drawing(&mut document, at, (91_440, 45_720), (0, 0));
+            }
+            resize_drawing(&mut document, at, size);
+            let now = drawing_at(&document, at).expect("the drawing");
+            moved = Some((k, now.size, now.float));
+            box_state = "moved";
+        }
+    }
+    if let Some(k) = before.iter().position(|(_, d)| {
+        !d.vml
+            && d.float.as_ref().is_some_and(|f| {
+                matches!(
+                    f.wrap,
+                    aster_writer::Wrap::Square | aster_writer::Wrap::Tight
+                )
+            })
+            && wrap_side(d).is_some()
+    }) {
+        let (at, d) = &before[k];
+        let other = if wrap_side(d) == Some(WrapText::Left) {
+            WrapText::Right
+        } else {
+            WrapText::Left
+        };
+        if set_wrap_side(&mut document, at, other) {
+            sided = Some((k, other));
+        }
+    }
+    if let Some(k) = before
+        .iter()
+        .position(|(_, d)| !d.vml && matches!(d.content, DrawingContent::Picture(_)))
+    {
+        let (at, _) = &before[k];
+        let crop = [0.1, 0.05, 0.1, 0.05];
+        if set_picture_crop(&mut document, at, crop) {
+            cropped = Some((k, crop, drawing_at(&document, at).expect("drawing").size));
+        }
+    }
+    // The new box last: it renumbers boxes and shifts offsets in its paragraph.
+    let first = document.paragraphs().into_iter().find_map(|(path, _)| {
+        let at = Pos::new(path, 0);
+        aster_writer::edit::can_insert_text_box(&document, &at).then_some(at)
+    });
+    let mut made = false;
+    if let Some(at) = first
+        && let Some(story) = insert_text_box(&mut document, &at)
+        && let Some(start) = document.story_start(story)
+    {
+        insert_text(&mut document, &start, NEW_BOX_WORD, None);
+        made = true;
+    }
+    let saved = save(source.clone(), &document).expect("the document saves");
+    let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
+    let after = body_drawings(&back);
+    let shift = usize::from(made);
+    if after.len() != before.len() + shift {
+        fail("the number of drawings changed");
+    }
+    if let Some((k, size, float)) = &moved {
+        let d = &after[k + shift].1;
+        if d.size != *size || d.float != *float {
+            fail("the moved box reads back differently");
+        }
+    }
+    if let Some((k, side)) = &sided
+        && wrap_side(&after[k + shift].1) != Some(*side)
+    {
+        fail("the wrap side reads back differently");
+    }
+    if let Some((k, crop, size)) = &cropped {
+        let d = &after[k + shift].1;
+        let DrawingContent::Picture(pic) = &d.content else {
+            fail("the picture is not one any more");
+        };
+        let ok = pic.crop.iter().zip(crop).all(|(a, b)| (a - b).abs() < 1e-4);
+        if !ok || d.size != *size {
+            fail("the crop reads back differently");
+        }
+    }
+    if made {
+        let new = &after[0].1;
+        let DrawingContent::TextBox(t) = &new.content else {
+            fail("the new box is not a text box");
+        };
+        let text: String = t
+            .blocks
+            .iter()
+            .filter_map(|b| b.as_paragraph())
+            .map(|p| p.text())
+            .collect();
+        if text != NEW_BOX_WORD || new.float.is_none() {
+            fail("the new box reads back differently");
+        }
+    }
+    let strip = |d: &Document| d.plain_text().replace('\u{fffc}', "");
+    if strip(&back).replace(NEW_BOX_WORD, "") != strip(&original) {
+        fail("the body's text changed");
+    }
+    let mut was = aster_ooxml::Package::open(source.clone()).expect("a package");
+    let mut now = aster_ooxml::Package::open(saved.clone()).expect("a package");
+    let main = was
+        .expect(aster_ooxml::Kind::Docx)
+        .unwrap_or_else(|_| fail("not a Word document"));
+    let mut names = was.part_names();
+    names.extend(now.part_names());
+    names.sort();
+    names.dedup();
+    let differing: Vec<String> = names
+        .into_iter()
+        .filter(|name| was.read(name).ok() != now.read(name).ok())
+        .collect();
+    if !differing.is_empty() && differing != [main.clone()] {
+        fail(&format!(
+            "parts that differ: {differing:?}, expected {main}"
+        ));
+    }
+    if save(saved.clone(), &back).expect("saves again") != saved {
+        fail("a second save changed bytes");
+    }
+    std::fs::write(output, saved).expect("the output file is written");
+    println!(
+        "objects box={box_state} side={} crop={} new={}",
+        if sided.is_some() { "set" } else { "none" },
+        if cropped.is_some() { "set" } else { "none" },
+        if made { "made" } else { "refused" },
     );
 }
 
@@ -792,7 +981,9 @@ fn in_table(
 fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(input), Some(output)) = (args.next(), args.next()) else {
-        eprintln!("usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes]");
+        eprintln!(
+            "usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes | --objects]"
+        );
         std::process::exit(2);
     };
     let mode = args.next();
@@ -806,6 +997,7 @@ fn main() {
         Some("--new") => return creations(source, &output),
         Some("--page") => return page(source, &output),
         Some("--boxes") => return boxes(source, &output),
+        Some("--objects") => return objects(source, &output),
         _ => {}
     }
     let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");

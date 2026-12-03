@@ -35,6 +35,14 @@
 //! a paragraph (bookmarks, comment ranges, field codes, deleted text of
 //! tracked changes) are zero-width [`Inline::Marker`] runs.
 //!
+//! Simplifications in styles and lists: a style's parent can be any style of
+//! its own kind (no cycles); a style with a list of its own keeps the
+//! indents it had when the parent changes, and a list level without an
+//! `ilvl` in the style is read by Word from the parent, which the model does
+//! not follow. Linked styles are only those that name each other. A level
+//! edit changes the whole definition, so every list made from it follows;
+//! `w:lvlOverride` levels are not edited. Table styles cannot be changed yet.
+//!
 //! Nothing here reads files; `aster-ooxml` turns DOCX packages into this
 //! model. Nothing here knows about layout or the GUI toolkit either.
 

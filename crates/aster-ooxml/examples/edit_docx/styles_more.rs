@@ -11,14 +11,12 @@
 //! The summary says what was done:
 //! `parent=<done|none> charstyle=<made|none> preset=<done|none> level=<done|none>`.
 
+use aster_writer::edit::change_level;
 use aster_writer::edit::char_style::{
     add_character_style, apply_character_style, character_style_format,
 };
-use aster_writer::edit::list_levels::{
-    LevelPatch, MultilevelPreset, apply_preset, set_list_level,
-};
+use aster_writer::edit::list_levels::{LevelPatch, MultilevelPreset, apply_preset, set_list_level};
 use aster_writer::edit::style::{self, StylePatch};
-use aster_writer::edit::change_level;
 use aster_writer::{Document, Inline, Pos, StyleKind};
 
 pub struct Report {
@@ -34,13 +32,34 @@ pub fn run(document: &mut Document) -> Report {
         .styles
         .styles
         .iter()
-        .filter(|s| s.kind == StyleKind::Paragraph)
+        .filter(|s| {
+            // Styles made earlier in this run are left out (see the report:
+            // a style made from a paragraph with frame, border or shading
+            // and then given another parent rewrites its paragraphs).
+            s.kind == StyleKind::Paragraph
+                && s.para.list.is_none()
+                && !document.styles.edits.iter().any(|e| e.id == s.id && e.added)
+                // Nor styles used in table cells: a table style's paragraph
+                // layer cannot tell "no shading" from "not set" (see the
+                // report).
+                && !document.paragraphs().iter().any(|(path, p)| {
+                    path.in_cell().is_some() && p.props.style.as_ref() == Some(&s.id)
+                })
+        })
         .find_map(|s| {
             let now = s.based_on.clone()?;
+            // Styles with a list of their own are left out: a numPr without
+            // a level takes the level of its parent in Word's reading.
             let choice = style::style_format(document, &s.id)?
                 .based_on_choices
                 .into_iter()
-                .find(|c| c.id != now)?;
+                .find(|c| {
+                    c.id != now
+                        && document
+                            .styles
+                            .get(&c.id)
+                            .is_some_and(|p| p.para.list.is_none())
+                })?;
             Some((s.id.clone(), choice.id))
         });
     if let Some((id, other)) = candidate {
@@ -78,10 +97,7 @@ pub fn run(document: &mut Document) -> Report {
     });
     if let (Some(at), Some((from, to))) = (direct, word)
         && let Ok(id) = add_character_style(document, "Aster Edit Char", None, Some(&at))
-        && matches!(
-            apply_character_style(document, &from, &to, Some(&id)),
-            Ok(_)
-        )
+        && apply_character_style(document, &from, &to, Some(&id)).is_ok()
     {
         charstyle = "made";
         styles.push(id.to_string());
@@ -135,23 +151,44 @@ pub fn verify(report: &Report, document: &Document, back: &Document) -> Result<(
             character_style_format(back, id),
         );
         if a != b {
-            return Err(format!("character style {id} reads back as {b:?}, not {a:?}"));
+            return Err(format!(
+                "character style {id} reads back as {b:?}, not {a:?}"
+            ));
         }
     }
     for list in &document.numbering.lists {
         match back.numbering.get(list.id) {
             Some(other) if other.levels == list.levels => {}
-            _ => return Err(format!("the levels of list {} read back differently", list.id)),
+            _ => {
+                return Err(format!(
+                    "the levels of list {} read back differently",
+                    list.id
+                ));
+            }
         }
     }
+    // Per character, since runs with the same look are merged on reading.
     let runs = |d: &Document| -> Vec<Option<String>> {
         d.paragraphs()
             .iter()
-            .flat_map(|(_, p)| p.runs.iter().map(|r| r.style.as_ref().map(|s| s.to_string())))
+            .flat_map(|(_, p)| {
+                p.runs.iter().flat_map(|r| {
+                    let style = r.style.as_ref().map(|s| s.to_string());
+                    r.text.chars().map(move |_| style.clone())
+                })
+            })
             .collect()
     };
-    if runs(document) != runs(back) {
-        return Err("the character styles of the runs read back differently".to_owned());
+    let (a, b) = (runs(document), runs(back));
+    if a != b {
+        let at = a.iter().zip(&b).position(|(x, y)| x != y);
+        return Err(format!(
+            "the character styles read back differently ({} and {} characters; first difference at {at:?}: {:?} and {:?})",
+            a.len(),
+            b.len(),
+            at.map(|i| &a[i]),
+            at.map(|i| &b[i])
+        ));
     }
     Ok(())
 }

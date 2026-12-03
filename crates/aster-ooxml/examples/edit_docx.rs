@@ -85,6 +85,8 @@
 //! of the body and typed into; the file is checked as above, with the parts
 //! a new header, footer or footnote needs allowed to differ besides.
 
+#[path = "edit_docx/styles_more.rs"]
+mod styles_more;
 #[path = "edit_docx/toc.rs"]
 mod toc;
 
@@ -1407,12 +1409,16 @@ fn styles(source: Vec<u8>, output: &str) {
         cleared = "done";
     }
 
+    let more = styles_more::run(&mut document);
     let saved = save(source.clone(), &document).expect("the document saves");
     // Written first, so that a file that fails a check can be looked at.
     std::fs::write(output, &saved).expect("the output file is written");
     let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
     if back.plain_text() != document.plain_text() {
         fail("the text changed");
+    }
+    if let Err(what) = styles_more::verify(&more, &document, &back) {
+        fail(&what);
     }
     for id in [&modified_id, &added_id].into_iter().flatten() {
         let (a, b) = (
@@ -1455,7 +1461,10 @@ fn styles(source: Vec<u8>, output: &str) {
             fail(&format!("the part {name} differs"));
         }
     }
-    println!("styles modify={modified} add={added} tabs={tabs} list={listed} clear={cleared}");
+    println!(
+        "styles modify={modified} add={added} tabs={tabs} list={listed} clear={cleared} {}",
+        more.summary
+    );
 }
 
 /// The main part of the document (by its name).

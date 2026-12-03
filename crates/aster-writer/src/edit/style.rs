@@ -322,6 +322,7 @@ fn rederive(sheet: &mut StyleSheet, root: usize) {
                 _ => (sheet.default_para.clone(), sheet.default_run.clone()),
             }
         };
+        let (left_set, first_set) = chain_sets_indents(sheet, at);
         let style = &mut sheet.styles[at];
         let mut para = parent_para;
         let mut run = parent_run;
@@ -331,7 +332,19 @@ fn rederive(sheet: &mut StyleSheet, root: usize) {
             } else {
                 para.list
             };
-            ParaFields::copy(style.own_para, &style.para, &mut para);
+            // The indents of a style with a list come from the list's level
+            // (the reader folds them in), so a new parent leaves them be; a list the
+            // style gets from its parent brings the parent's.
+            let mut keep = style.own_para;
+            if list.is_some() && style.own_para.contains(ParaFields::NUM) {
+                if !left_set {
+                    keep.insert(ParaFields::LEFT);
+                }
+                if !first_set {
+                    keep.insert(ParaFields::FIRST);
+                }
+            }
+            ParaFields::copy(keep, &style.para, &mut para);
             para.list = list;
             para.style = style.para.style.clone();
             style.para = para;
@@ -339,6 +352,20 @@ fn rederive(sheet: &mut StyleSheet, root: usize) {
         RunFields::copy(style.own_run, &style.run, &mut run);
         style.run = run;
     }
+}
+
+/// Whether the style at `at` or one of its parents sets the left indent and
+/// the first-line indent itself; where none does, a list's level gives them.
+fn chain_sets_indents(sheet: &StyleSheet, at: usize) -> (bool, bool) {
+    let (mut left, mut first) = (false, false);
+    let mut style = Some(&sheet.styles[at]);
+    for _ in 0..sheet.styles.len() {
+        let Some(s) = style else { break };
+        left |= s.own_para.contains(ParaFields::LEFT);
+        first |= s.own_para.contains(ParaFields::FIRST);
+        style = s.based_on.as_deref().and_then(|id| sheet.get(id));
+    }
+    (left, first)
 }
 
 /// What the paragraph style `id` comes to; `None` if there is no such

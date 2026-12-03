@@ -43,7 +43,9 @@ use crate::xml_edit::{
     free_rel_number, inner, is_bare, prefix_of, remove_attribute, rename, set_attribute, text_of,
 };
 
+mod app;
 pub mod blank;
+mod edits;
 mod notes;
 mod text;
 
@@ -194,6 +196,19 @@ impl Rels {
         for span in find_all(&self.text, "Relationship").into_iter().rev() {
             if self.text[span.start..span.end].contains(&suffix) {
                 self.text.replace_range(span.start..span.end, "");
+                self.changed = true;
+            }
+        }
+    }
+
+    /// Point the relationships whose type ends in `/{kind}` at `target`.
+    fn retarget(&mut self, kind: &str, target: &str) {
+        let suffix = format!("/{kind}\"");
+        for span in find_all(&self.text, "Relationship").into_iter().rev() {
+            let element = &self.text[span.start..span.end];
+            if element.contains(&suffix) {
+                let new = set_attribute(element, "Target", target);
+                self.text.replace_range(span.start..span.end, &new);
                 self.changed = true;
             }
         }
@@ -373,6 +388,8 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
     // came from the file as itself, and its part.
     let mut order: Vec<(u32, bool)> = Vec::new();
     let mut written_parts: Vec<String> = Vec::new();
+    // What happened to each slide, for the document properties.
+    let mut facts: Vec<app::Fact> = Vec::new();
     for slide in &presentation.slides {
         match slide.source.as_deref() {
             Some(source) if !source.copy => {
@@ -394,11 +411,26 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                 };
-                if let Some(written) = write_slide(&original.1, slide, false, &mut context)? {
+                let mut written = write_slide(&original.1, slide, false, &mut context)?;
+                if let Some(shown) =
+                    edits::with_show(written.as_deref().unwrap_or(&original.1), slide.hidden)
+                {
+                    written = Some(shown);
+                }
+                if let Some(written) = written {
                     let mut bytes = original.0;
                     bytes.extend_from_slice(written.as_bytes());
                     parts.put(&part, bytes);
                 }
+                let current = layout_of(&mut parts.package, &part);
+                sync_layout(&mut rels, &part, current.as_deref(), slide, presentation);
+                facts.push(app::Fact {
+                    old: entries
+                        .iter()
+                        .position(|e| e.1.as_deref() == Some(part.as_str())),
+                    hidden_changed: edits::is_hidden(&original.1) != slide.hidden,
+                    notes_flipped: slide.notes.is_some() != source.notes.is_some(),
+                });
                 if slide.notes != source.notes {
                     write_notes(
                         &mut parts,
@@ -450,6 +482,8 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                             String::new()
                         };
                         rels.remove_kind("notesSlide");
+                        let current = layout_of(&mut parts.package, &source.part);
+                        sync_layout(&mut rels, &part, current.as_deref(), slide, presentation);
                         text
                     }
                     None => {
@@ -480,6 +514,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 };
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
+                let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
                 let mut bytes = XML_DECLARATION.as_bytes().to_vec();
                 bytes.extend_from_slice(strip_declaration(&written).as_bytes());
                 parts.put(&part, bytes);
@@ -505,6 +540,11 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 order.push((next_number, false));
                 written_parts.push(part.clone());
                 next_number += 1;
+                facts.push(app::Fact {
+                    old: None,
+                    hidden_changed: slide.hidden,
+                    notes_flipped: slide.notes.is_some(),
+                });
             }
         }
     }
@@ -583,6 +623,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
         parts.put(&main, pres_bytes);
     }
     pres_rels.store(&mut parts);
+    app::update(&mut parts, presentation, &facts, entries.len())?;
     if types.changed {
         let bytes = [types.bom.as_slice(), types.text.as_bytes()].concat();
         parts.put(TYPES, bytes);
@@ -808,6 +849,33 @@ fn new_entry(pres: &str, number: u32, rel: &str) -> String {
 
 /// Declare the relationships prefix on new elements only when the root does
 /// not.
+/// The layout part a slide part is related to, as the file has it.
+fn layout_of(package: &mut Package, part: &str) -> Option<String> {
+    package
+        .relationships(part)
+        .ok()?
+        .into_iter()
+        .find(|rel| rel.kind == "slideLayout")
+        .and_then(|rel| rel.target)
+}
+
+/// Relate a slide to the layout the model puts it on, when that is not the
+/// one the file has (`current`).
+fn sync_layout(
+    rels: &mut Rels,
+    part: &str,
+    current: Option<&str>,
+    slide: &Slide,
+    presentation: &Presentation,
+) {
+    let Some(layout) = slide.layout.and_then(|l| presentation.layouts.get(l)) else {
+        return;
+    };
+    if current.is_some_and(|c| c != layout.part) {
+        rels.retarget("slideLayout", &relative(part, &layout.part));
+    }
+}
+
 fn rel_namespace(xml: &str) -> String {
     if xml.contains("xmlns:r=") {
         String::new()
@@ -944,6 +1012,16 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
         || text::body_changed(shape, source)
 }
 
+/// A shape read from the file needs writing: it changed, or its placeholder
+/// is another one than the element says.
+fn file_changed(xml: &str, tree: &Tree, index: usize, shape: &Shape, source: &ShapeSource) -> bool {
+    shape_changed(shape, source)
+        || shape.placeholder.is_some() && {
+            let file = &tree.shapes[index];
+            edits::placeholder_differs(&xml[file.start..file.end], shape)
+        }
+}
+
 fn text_changed(shape: &Shape, source: &ShapeSource) -> bool {
     let paragraphs: &[Paragraph] = shape.text.as_ref().map_or(&[], |b| &b.paragraphs);
     if paragraphs.len() != source.paragraphs.len() {
@@ -1021,7 +1099,7 @@ fn write_slide(
         && items.len() == represented.len()
         && items.iter().zip(&represented).all(|(item, &index)| {
             matches!(item, Item::File(i, shape) if *i == index
-                && !shape_changed(shape, shape.source.as_ref().expect("from the file")))
+                && !file_changed(xml, &tree, *i, shape, shape.source.as_ref().expect("from the file")))
         });
     if unchanged {
         return Ok(None);
@@ -1034,7 +1112,7 @@ fn write_slide(
     for item in &items {
         if let Item::File(index, shape) = item {
             let source = shape.source.as_ref().expect("from the file");
-            if shape_changed(shape, source) {
+            if file_changed(xml, &tree, *index, shape, source) {
                 let file = &tree.shapes[*index];
                 let element = &xml[file.start..file.end];
                 patched.insert(
@@ -1166,11 +1244,27 @@ fn patch_shape(
     {
         let tag = set_attribute(&out[span.start..span.end], "id", &id.to_string());
         out.replace_range(span.start..span.end, &tag);
+        // The copy is a shape of its own: its creation id is too.
+        out = edits::with_new_creation_id(&out, id, context.part);
     }
     // A copy is written at the top of the tree, in slide coordinates.
     let group = if new_id.is_some() { None } else { source.group };
-    if shape.frame != source.frame || (new_id.is_some() && source.group.is_some()) {
+    // A placeholder that has no frame of its own and now stands where its
+    // layout puts it keeps inheriting it.
+    let inherits_frame = new_id.is_none()
+        && !edits::has_transform(&out)
+        && shape
+            .placeholder
+            .as_ref()
+            .and_then(|ph| edits::layout_frame(context, ph))
+            == Some(shape.frame);
+    if (shape.frame != source.frame && !inherits_frame)
+        || (new_id.is_some() && source.group.is_some())
+    {
         out = with_frame(&out, &shape.frame, group, a);
+    }
+    if shape.placeholder.is_some() {
+        out = edits::with_placeholder(&out, shape);
     }
     let has_body = children(&out).iter().any(|s| s.name == "txBody");
     if (text_changed(shape, source) || (!has_body && text::body_changed(shape, source)))
@@ -1578,6 +1672,18 @@ fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {
         ),
     };
     let props = run_props(&base, run, source.map(|s| &s.original), look, a);
+    // Text of another presentation keeps its typefaces.
+    let props = if source.is_none() {
+        edits::with_fonts(
+            &props,
+            run.font.as_deref(),
+            run.east_asian_font.as_deref(),
+            (look.font.as_deref(), look.east_asian_font.as_deref()),
+            a,
+        )
+    } else {
+        props
+    };
     let props = if is_bare(&props) {
         String::new()
     } else {

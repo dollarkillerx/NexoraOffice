@@ -25,7 +25,7 @@ use aster_slides::{
 use aster_text::{
     Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle,
 };
-pub use editing::{CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
+pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 use vello_cpu::kurbo::{Affine, BezPath, Ellipse, Line, Rect, RoundedRect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill as FillRule};
@@ -192,6 +192,8 @@ pub struct SlideView {
     goal_x: Option<f64>,
     /// What the last find looked for.
     search: editing::SearchState,
+    /// Which view this is and how far its clip was pasted.
+    pasting: editing::clipboard::Pasting,
 }
 
 impl SlideView {
@@ -228,6 +230,7 @@ impl SlideView {
             strip_focus: false,
             goal_x: None,
             search: editing::SearchState::default(),
+            pasting: Default::default(),
         }
     }
 

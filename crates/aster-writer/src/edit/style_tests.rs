@@ -60,6 +60,33 @@ fn what_a_run_sets_itself_stays_when_its_style_changes() {
 }
 
 #[test]
+fn a_list_item_with_a_list_of_its_own_keeps_the_indents_of_that_list() {
+    let mut doc = heading_doc();
+    // The style has a list of its own; the first paragraph has another, and
+    // by chance the same indent as the style.
+    {
+        let sheet = Arc::make_mut(&mut doc.styles);
+        let at = sheet
+            .styles
+            .iter()
+            .position(|s| &*s.id == "Heading1")
+            .unwrap();
+        sheet.styles[at].para.list = Some(ListRef { list: 1, level: 0 });
+        sheet.styles[at].own_para = sheet.styles[at].own_para.union(crate::ParaFields::NUM);
+    }
+    let mut para = doc.body.blocks[0].as_paragraph().unwrap().clone();
+    para.props.list = Some(ListRef { list: 2, level: 0 });
+    doc.body.blocks[0] = Block::paragraph(para);
+    let patch = StylePatch {
+        left_indent: Some(500),
+        ..StylePatch::default()
+    };
+    assert_eq!(style::modify_style(&mut doc, "Heading1", &patch), Ok(true));
+    assert_eq!(p(&doc, 0).props.indent_left, 0);
+    assert_eq!(p(&doc, 0).props.list, Some(ListRef { list: 2, level: 0 }));
+}
+
+#[test]
 fn refused_changes_leave_the_document_alone() {
     let mut doc = heading_doc();
     let before = doc.styles.clone();

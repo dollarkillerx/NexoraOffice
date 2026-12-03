@@ -41,7 +41,12 @@
 //! `ilvl` in the style is read by Word from the parent, which the model does
 //! not follow. Linked styles are only those that name each other. A level
 //! edit changes the whole definition, so every list made from it follows;
-//! `w:lvlOverride` levels are not edited. Table styles cannot be changed yet.
+//! `w:lvlOverride` levels are not edited. Indents a style gives in characters
+//! are final twips in the model (the size at read time), so a size change
+//! does not move them. Table styles are definitions the reader keeps behind
+//! [`TableStyles`]: a table can be given one and its six look switches can be
+//! set (cells follow, except the sides a cell sets itself, see [`CellOwn`]),
+//! but the definitions cannot be edited or made.
 //!
 //! Nothing here reads files; `aster-ooxml` turns DOCX packages into this
 //! model. Nothing here knows about layout or the GUI toolkit either.

@@ -41,12 +41,8 @@ fn agreement(document: &Document) -> (usize, usize) {
             for (row, srow) in t.rows.iter().zip(&styled) {
                 for (cell, s) in row.cells.iter().zip(srow) {
                     out.1 += 1;
-                    let side = |i: usize| {
-                        cell.own.borders[i] || cell.borders[i] == s.borders[i]
-                    };
-                    let margin = |i: usize| {
-                        cell.own.margins[i] || cell.margins[i] == s.margins[i]
-                    };
+                    let side = |i: usize| cell.own.borders[i] || cell.borders[i] == s.borders[i];
+                    let margin = |i: usize| cell.own.margins[i] || cell.margins[i] == s.margins[i];
                     if (0..4).all(|i| side(i) && margin(i))
                         && (cell.own.shading || cell.shading == s.shading)
                         && cell.layer == s.layer

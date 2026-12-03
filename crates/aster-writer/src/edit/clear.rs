@@ -89,7 +89,11 @@ fn range_differs(p: &Paragraph, a: usize, b: usize, plain: &RunLook) -> bool {
     let mut start = 0;
     for run in &p.runs {
         let end = start + run.text.len();
-        if !run.text.is_empty() && start < b && end > a && (run.look != *plain || run.style.is_some()) {
+        if !run.text.is_empty()
+            && start < b
+            && end > a
+            && (run.look != *plain || run.style.is_some())
+        {
             return true;
         }
         start = end;

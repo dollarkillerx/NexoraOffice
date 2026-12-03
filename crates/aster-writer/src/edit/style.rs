@@ -949,7 +949,9 @@ fn restyle_looks(
 ) {
     let pchg = ParaFields::differing(po, pn);
     let rchg = RunFields::differing(ro, rn);
-    let list_wins = |props: &ParaProps| props.list.is_some() && po.list.is_none();
+    // A paragraph with a list the style does not give keeps the indents of
+    // that list, whatever the style says.
+    let list_wins = |props: &ParaProps| props.list.is_some() && props.list != po.list;
     let follow_para = |direct: ParaFields, props: &ParaProps| {
         let mut f = pchg.without(direct);
         if list_wins(props) {

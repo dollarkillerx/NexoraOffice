@@ -186,7 +186,11 @@ fn main() {
                 body.insert(end, &text);
             }
             "row" | "col" | "delrow" | "delcol" => {
-                let (s, n, at) = (number(rest.next()), number(rest.next()), number(rest.next()));
+                let (s, n, at) = (
+                    number(rest.next()),
+                    number(rest.next()),
+                    number(rest.next()),
+                );
                 let i = own(&mut presentation, s, n);
                 let shape = &mut presentation.slides[s].shapes[i];
                 let table = shape.table.as_mut().expect("not a table");

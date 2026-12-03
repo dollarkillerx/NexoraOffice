@@ -688,12 +688,7 @@ impl SlideView {
     }
 
     /// The body as shown: with the composition at the caret, underlined.
-    fn shown_body(
-        &self,
-        shape: usize,
-        cell: Option<(usize, usize)>,
-        body: &TextBody,
-    ) -> TextBody {
+    fn shown_body(&self, shape: usize, cell: Option<(usize, usize)>, body: &TextBody) -> TextBody {
         let mut shown = body.clone();
         shown.ensure_paragraph();
         if let (
@@ -1231,23 +1226,26 @@ impl SlideView {
         };
         let text = text.to_owned();
         self.goal_x = None;
-        self.edit(Some(tables::typing_key(shape, cell)), move |slide, selection, _| {
-            let Selection::Text { anchor, caret, .. } = selection.clone() else {
-                return false;
-            };
-            let Some(body) = tables::text_of_mut(slide, shape, cell) else {
-                return false;
-            };
-            let at = body.delete(anchor, caret);
-            let at = body.insert(at, &text);
-            *selection = Selection::Text {
-                shape,
-                cell,
-                anchor: at,
-                caret: at,
-            };
-            true
-        })
+        self.edit(
+            Some(tables::typing_key(shape, cell)),
+            move |slide, selection, _| {
+                let Selection::Text { anchor, caret, .. } = selection.clone() else {
+                    return false;
+                };
+                let Some(body) = tables::text_of_mut(slide, shape, cell) else {
+                    return false;
+                };
+                let at = body.delete(anchor, caret);
+                let at = body.insert(at, &text);
+                *selection = Selection::Text {
+                    shape,
+                    cell,
+                    anchor: at,
+                    caret: at,
+                };
+                true
+            },
+        )
     }
 
     /// With a shape selected, typing replaces its text: select all of it.
@@ -1310,19 +1308,22 @@ impl SlideView {
                     } = self.selection.clone()
                         && anchor != caret
                     {
-                        self.edit(Some(tables::typing_key(shape, cell)), |slide, selection, _| {
-                            let Some(body) = tables::text_of_mut(slide, shape, cell) else {
-                                return false;
-                            };
-                            let at = body.delete(anchor, caret);
-                            *selection = Selection::Text {
-                                shape,
-                                cell,
-                                anchor: at,
-                                caret: at,
-                            };
-                            true
-                        });
+                        self.edit(
+                            Some(tables::typing_key(shape, cell)),
+                            |slide, selection, _| {
+                                let Some(body) = tables::text_of_mut(slide, shape, cell) else {
+                                    return false;
+                                };
+                                let at = body.delete(anchor, caret);
+                                *selection = Selection::Text {
+                                    shape,
+                                    cell,
+                                    anchor: at,
+                                    caret: at,
+                                };
+                                true
+                            },
+                        );
                     }
                 }
                 if !self.is_editing_text() {
@@ -1518,7 +1519,14 @@ impl SlideView {
             Selection::Text { cell, .. } => cell,
             _ => None,
         };
-        tables::text_of(self.presentation.slides.get(self.current)?.shapes.get(shape)?, cell)
+        tables::text_of(
+            self.presentation
+                .slides
+                .get(self.current)?
+                .shapes
+                .get(shape)?,
+            cell,
+        )
     }
 
     /// Move the caret; with `extend` the selection grows. `word` moves by
@@ -2305,7 +2313,10 @@ impl SlideView {
         self.draw_cell_selection(page);
         // Selected text and the caret.
         if let Selection::Text {
-            cell, anchor, caret, ..
+            cell,
+            anchor,
+            caret,
+            ..
         } = self.selection.clone()
             && let Some(laid) = self.text_layout(shape_index, cell)
         {

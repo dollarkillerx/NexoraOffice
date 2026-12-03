@@ -77,7 +77,9 @@ pub(super) fn text_of_mut(
 pub(super) fn typing_key(shape: usize, cell: Option<Cell>) -> usize {
     match cell {
         None => shape,
-        Some((r, c)) => shape ^ (r + 1).wrapping_mul(0x9E37_79B1) ^ (c + 1).wrapping_mul(0x85EB_CA6B),
+        Some((r, c)) => {
+            shape ^ (r + 1).wrapping_mul(0x9E37_79B1) ^ (c + 1).wrapping_mul(0x85EB_CA6B)
+        }
     }
 }
 
@@ -117,7 +119,12 @@ enum Zone {
 
 /// The zone of `rel` (from the frame's top-left) in a table laid out as
 /// `grid` (column and row lines); `None` away from the table.
-fn zone_of(table: &Table, grid: &(Vec<f64>, Vec<f64>), rel: (f64, f64), reach: f64) -> Option<Zone> {
+fn zone_of(
+    table: &Table,
+    grid: &(Vec<f64>, Vec<f64>),
+    rel: (f64, f64),
+    reach: f64,
+) -> Option<Zone> {
     let (xs, ys) = grid;
     let (width, height) = (*xs.last()?, *ys.last()?);
     if rel.0 < -reach || rel.0 > width + reach || rel.1 < -reach || rel.1 > height + reach {
@@ -199,7 +206,11 @@ fn body_look(body: &TextBody) -> Option<TextLook> {
 
 impl SlideView {
     fn slide_shape(&self, shape: usize) -> Option<&Shape> {
-        self.presentation.slides.get(self.current)?.shapes.get(shape)
+        self.presentation
+            .slides
+            .get(self.current)?
+            .shapes
+            .get(shape)
     }
 
     pub(super) fn is_table(&self, shape: usize) -> bool {
@@ -230,7 +241,11 @@ impl SlideView {
     fn cached_layout(&self, shape: usize) -> Option<&LaidShape> {
         let page = self.page_rect();
         let key = (self.current, page.width().round() as u32);
-        self.laid.get(&key)?.shapes.iter().find(|s| s.index == shape)
+        self.laid
+            .get(&key)?
+            .shapes
+            .iter()
+            .find(|s| s.index == shape)
     }
 
     /// Where a point is in the table under it: the shape and the zone.
@@ -320,7 +335,10 @@ impl SlideView {
                     2 => body.word_at(at),
                     n if n >= 3 => (
                         TextPos::new(at.para, 0),
-                        TextPos::new(at.para, body.paragraphs.get(at.para).map_or(0, Paragraph::len)),
+                        TextPos::new(
+                            at.para,
+                            body.paragraphs.get(at.para).map_or(0, Paragraph::len),
+                        ),
                     ),
                     _ => (at, at),
                 };
@@ -656,9 +674,17 @@ impl SlideView {
 
     pub(super) fn begin_typing_in_cells(&mut self) -> bool {
         let (shape, cell) = match self.selection {
-            Selection::Cells { shape, anchor, head } => {
+            Selection::Cells {
+                shape,
+                anchor,
+                head,
+            } => {
                 let first = (anchor.0.min(head.0), anchor.1.min(head.1));
-                (shape, self.table_of(shape).map_or(first, |t| t.merge_origin(first)))
+                (
+                    shape,
+                    self.table_of(shape)
+                        .map_or(first, |t| t.merge_origin(first)),
+                )
             }
             Selection::Shape(shape) => (shape, (0, 0)),
             _ => return false,
@@ -698,7 +724,10 @@ impl SlideView {
             return None;
         };
         let table = self.table_of(shape)?;
-        let last = (table.rows.len().checked_sub(1)?, table.columns.len().checked_sub(1)?);
+        let last = (
+            table.rows.len().checked_sub(1)?,
+            table.columns.len().checked_sub(1)?,
+        );
         Some((shape, CellRange::new((0, 0), last)))
     }
 
@@ -763,7 +792,12 @@ impl SlideView {
         let cells = origins(table, range);
         let looks: Vec<Option<TextLook>> = cells
             .iter()
-            .map(|at| table.cell(*at).and_then(|c| c.text.as_ref()).and_then(body_look))
+            .map(|at| {
+                table
+                    .cell(*at)
+                    .and_then(|c| c.text.as_ref())
+                    .and_then(body_look)
+            })
             .collect();
         let toggled = |look: &TextLook| match format {
             TextFormat::Bold => Some(look.bold),
@@ -863,8 +897,7 @@ impl SlideView {
             self.ctx.set_stroke(Stroke::new(s.max(1.0)));
             self.ctx.stroke_rect(&rect);
         }
-        self.ctx
-            .set_transform(vello_cpu::kurbo::Affine::IDENTITY);
+        self.ctx.set_transform(vello_cpu::kurbo::Affine::IDENTITY);
     }
 
     /// The frame is as high as the rows are drawn when the text made them
@@ -909,8 +942,7 @@ impl SlideView {
             let width = w * 4 / 5;
             // As high as the rows ask, at most four fifths of the slide.
             let height = (rows as i64 * NEW_ROW_HEIGHT).min(h * 4 / 5);
-            let Some(table) = Table::new_table(rows, columns, (width, height), style, &look)
-            else {
+            let Some(table) = Table::new_table(rows, columns, (width, height), style, &look) else {
                 return false;
             };
             slide.shapes.push(new_table_shape(table, (w, h)));
@@ -977,8 +1009,7 @@ impl SlideView {
     /// of the last.
     pub fn insert_table_column(&mut self, right: bool) -> bool {
         self.commit_preedit();
-        let Some((shape, range)) = self.target().filter(|_| self.can_insert_table_column())
-        else {
+        let Some((shape, range)) = self.target().filter(|_| self.can_insert_table_column()) else {
             return false;
         };
         let reference = if right { range.last.1 } else { range.first.1 };
@@ -1063,9 +1094,15 @@ impl SlideView {
             aster_slides::table::fit_frame(found);
             let table = found.table.as_ref().expect("a table");
             let cell = if rows {
-                (first.min(table.rows.len() - 1), keep.min(table.columns.len() - 1))
+                (
+                    first.min(table.rows.len() - 1),
+                    keep.min(table.columns.len() - 1),
+                )
             } else {
-                (keep.min(table.rows.len() - 1), first.min(table.columns.len() - 1))
+                (
+                    keep.min(table.rows.len() - 1),
+                    first.min(table.columns.len() - 1),
+                )
             };
             *selection = Selection::Text {
                 shape,
@@ -1192,15 +1229,13 @@ impl SlideView {
     }
 
     pub fn can_distribute_rows(&self) -> bool {
-        self.target_all().is_some_and(|(shape, _)| {
-            self.table_of(shape).is_some_and(|t| t.rows.len() > 1)
-        })
+        self.target_all()
+            .is_some_and(|(shape, _)| self.table_of(shape).is_some_and(|t| t.rows.len() > 1))
     }
 
     pub fn can_distribute_columns(&self) -> bool {
-        self.target_all().is_some_and(|(shape, _)| {
-            self.table_of(shape).is_some_and(|t| t.columns.len() > 1)
-        })
+        self.target_all()
+            .is_some_and(|(shape, _)| self.table_of(shape).is_some_and(|t| t.columns.len() > 1))
     }
 
     /// Make the rows selected equally high (a single row: all rows).
@@ -1230,7 +1265,11 @@ impl SlideView {
             } else {
                 (range.first.1, range.last.1, table.columns.len())
             };
-            let (first, last) = if first == last { (0, count - 1) } else { (first, last) };
+            let (first, last) = if first == last {
+                (0, count - 1)
+            } else {
+                (first, last)
+            };
             let done = if rows {
                 table.distribute_rows(first, last)
             } else {
@@ -1243,3 +1282,6 @@ impl SlideView {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

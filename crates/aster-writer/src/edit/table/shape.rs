@@ -63,7 +63,7 @@ pub(super) struct Rect {
 }
 
 /// The cell of `row` that starts at grid column `column`.
-fn cell_starting(row: &Row, column: usize) -> Option<(usize, &Cell)> {
+pub(super) fn cell_starting(row: &Row, column: usize) -> Option<(usize, &Cell)> {
     let mut at = row.grid_before as usize;
     for (i, cell) in row.cells.iter().enumerate() {
         if at == column {
@@ -80,7 +80,7 @@ fn cell_starting(row: &Row, column: usize) -> Option<(usize, &Cell)> {
 /// The first and last row of the vertical merge the cell starting at grid
 /// column `column` of row `r` is in (`r` twice for a cell that is not
 /// merged).
-fn merge_rows(table: &Table, r: usize, column: usize) -> (usize, usize) {
+pub(super) fn merge_rows(table: &Table, r: usize, column: usize) -> (usize, usize) {
     let merge_at = |r: usize| {
         table
             .rows

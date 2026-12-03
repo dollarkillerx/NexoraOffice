@@ -17,12 +17,14 @@
 //! between its cells only, `None` takes every line away. The cells beside the
 //! block share its outer lines: for `All`, `Outside` and `None` the side of
 //! each neighbour that touches the block is set too, so that the line looks
-//! the same from both sides.
+//! the same from both sides. A neighbour that is a continuing cell of a
+//! vertical merge also gets the line in its first cell, which is the one the
+//! layout draws the merged cell's lines from.
 //!
 //! **Questions.** [`cell_look`] says what the cells have, for the check marks
 //! of a menu: `None` for a value that is not the same in every cell.
 
-use super::shape::{CellRange, cell_range, grow_rect};
+use super::shape::{CellRange, cell_range, cell_starting, grow_rect, merge_rows};
 use super::*;
 use crate::{CellAlign, Rgba};
 
@@ -303,6 +305,25 @@ pub fn set_cell_borders(
             touching(&table.rows[b.rows.1 + 1], 1, &mut plan, b.rows.1 + 1);
         }
     }
+    // The layout draws the lines of a vertically merged cell from its first
+    // cell (Word reads the bottom of the last row, so a file may say more per
+    // row): where a line of a continuing cell is set, the first cell's is set
+    // too.
+    let starts: Vec<(usize, usize, usize)> = plan
+        .iter()
+        .filter_map(|(r, i, side)| {
+            let column = spans(&table.rows[*r]).get(*i)?.1;
+            if table.rows[*r].cells[*i].merge != VMerge::Continue {
+                return None;
+            }
+            let (top, _) = merge_rows(table, *r, column);
+            let (start, _) = cell_starting(&table.rows[top], column)?;
+            Some((top, start, *side))
+        })
+        .collect();
+    plan.extend(starts);
+    plan.sort_unstable();
+    plan.dedup();
     let differs = |table: &Table, (r, i, side): &(usize, usize, usize)| {
         table.rows[*r].cells[*i].borders[*side] != value
     };

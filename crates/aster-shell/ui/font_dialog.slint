@@ -1,0 +1,168 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { LabeledInput } from "link_dialog.slint";
+import { CheckLine } from "dialog_parts.slint";
+
+// The Font dialog of a Word document: six character properties as check
+// boxes (0 off, 1 on, 2 the text differs) and the spacing between characters
+// and the position above the baseline in points. A field that is empty stands
+// for "the text differs" and changes nothing. Superscript and subscript
+// exclude each other. Return accepts, Escape cancels.
+export component FontDialog inherits Rectangle {
+    in-out property <int> superscript;
+    in-out property <int> subscript;
+    in-out property <int> small-caps;
+    in-out property <int> all-caps;
+    in-out property <int> double-strike;
+    in-out property <int> hidden;
+    in-out property <string> spacing;
+    in-out property <string> raise;
+    in property <string> problem;
+    callback confirmed();
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            spacing-input.focus-input();
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 480px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: Strings.font-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    CheckLine {
+                        label: Strings.font-superscript;
+                        state <=> root.superscript;
+                        edited => {
+                            if (root.superscript == 1) {
+                                root.subscript = 0;
+                            }
+                        }
+                    }
+
+                    CheckLine {
+                        label: Strings.font-subscript;
+                        state <=> root.subscript;
+                        edited => {
+                            if (root.subscript == 1) {
+                                root.superscript = 0;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    CheckLine {
+                        label: Strings.font-small-caps;
+                        state <=> root.small-caps;
+                    }
+
+                    CheckLine {
+                        label: Strings.font-all-caps;
+                        state <=> root.all-caps;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    CheckLine {
+                        label: Strings.font-double-strike;
+                        state <=> root.double-strike;
+                    }
+
+                    CheckLine {
+                        label: Strings.font-hidden;
+                        state <=> root.hidden;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    spacing-input := LabeledInput {
+                        label: Strings.font-spacing + " (pt)";
+                        text <=> root.spacing;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.font-raise + " (pt)";
+                        text <=> root.raise;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+                }
+
+                Text {
+                    text: Strings.spacing-mixed-hint;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                    wrap: word-wrap;
+                }
+
+                if root.problem != "": Text {
+                    text: root.problem;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.confirmed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

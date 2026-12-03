@@ -21,6 +21,9 @@ export component PageDialog inherits Rectangle {
     in-out property <string> margin-bottom;
     in-out property <string> margin-left;
     in-out property <string> margin-right;
+    in-out property <string> margin-header;
+    in-out property <string> margin-footer;
+    in-out property <string> margin-gutter;
     in-out property <string> columns;
     in-out property <string> column-space;
     in-out property <int> separator;
@@ -166,6 +169,33 @@ export component PageDialog inherits Rectangle {
                     LabeledInput {
                         label: Strings.page-margin-right + " (" + Strings.page-unit + ")";
                         text <=> root.margin-right;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    LabeledInput {
+                        label: Strings.page-margin-header + " (" + Strings.page-unit + ")";
+                        text <=> root.margin-header;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.page-margin-footer + " (" + Strings.page-unit + ")";
+                        text <=> root.margin-footer;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.page-margin-gutter + " (" + Strings.page-unit + ")";
+                        text <=> root.margin-gutter;
                         accepted => {
                             root.confirmed();
                         }

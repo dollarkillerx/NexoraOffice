@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 use aster_surface::Action;
 use aster_surface::doc_pdf::{DocPdfInfo, export_document_with};
 use aster_surface::doc_view::{
-    Align, DocCommand, DocQuery, DocStyle, DocView, FormatState, LineSpacing, LinkInfo, Move, Tri,
-    Unit, Zoom,
+    Align, CountScope, DocCommand, DocQuery, DocStyle, DocView, FormatState, LineSpacing, LinkInfo,
+    MarkLabels, Move, Tri, Unit, Zoom,
 };
 use aster_writer::edit::Selection;
-use aster_writer::{Break, Document, MarginalKind, OBJECT, StoryId};
+use aster_writer::{Break, Document, MarginalKind, StoryId};
 
 use crate::i18n::{self, Strings};
 use crate::review::{self, Reviewer};
@@ -337,7 +337,7 @@ impl DocTab {
         tokens: &theme::Tokens,
     ) -> Self {
         view.set_style(doc_style(tokens));
-        let stats = count(view.document());
+        let stats = count(&view);
         let disk = path
             .as_deref()
             .map(|path| aster_storage::Fingerprint::of(path, &source));
@@ -405,7 +405,7 @@ impl DocTab {
             self.stats_due = false;
             return false;
         }
-        self.stats = count(self.view.document());
+        self.stats = count(&self.view);
         self.stats_revision = self.view.revision();
         self.stats_due = false;
         true
@@ -851,10 +851,24 @@ impl DocTab {
     }
 }
 
-/// Words and characters of the body: objects (pictures, note references)
-/// are not counted.
-pub fn count(document: &Document) -> TextStats {
-    TextStats::of(&document.plain_text().replace(OBJECT, ""))
+/// Words and characters of the body, the notes and the text boxes (not of
+/// headers and footers): objects (pictures, note references) are not counted.
+pub fn count(view: &DocView) -> TextStats {
+    TextStats::of(&view.counted_text(CountScope::All))
+}
+
+/// The words on the dotted lines of breaks that formatting marks show, in
+/// the interface language.
+pub fn mark_labels(strings: &Strings) -> MarkLabels {
+    MarkLabels {
+        page_break: strings.mark_page_break.to_owned(),
+        column_break: strings.mark_column_break.to_owned(),
+        section_next_page: strings.mark_section_next_page.to_owned(),
+        section_continuous: strings.mark_section_continuous.to_owned(),
+        section_even_page: strings.mark_section_even_page.to_owned(),
+        section_odd_page: strings.mark_section_odd_page.to_owned(),
+        section_next_column: strings.mark_section_next_column.to_owned(),
+    }
 }
 
 /// The name of a style as the interface shows it: a built-in style in the

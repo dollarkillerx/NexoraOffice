@@ -79,6 +79,7 @@ mod docx_sample;
 
 mod agent;
 mod slides_ui;
+mod writer_dialogs;
 mod writer_ui;
 
 #[cfg(target_os = "macos")]
@@ -304,9 +305,17 @@ struct Shell {
     /// The page setup dialog is open for this Word document: what it was
     /// shown from, and which sections it applies to.
     doc_page: Option<writer_ui::PageDialogState>,
-    /// The paragraph spacing dialog is open for this Word document, with
-    /// the texts it was opened with.
-    doc_spacing: Option<writer_ui::SpacingDialogState>,
+    /// The paragraph, font, borders and shading, and row height and column
+    /// width dialogs are open for a Word document, with what they were
+    /// opened with.
+    doc_para: Option<writer_dialogs::ParaState>,
+    doc_font: Option<writer_dialogs::FontState>,
+    doc_borders: Option<writer_dialogs::BordersState>,
+    doc_sizes: Option<writer_dialogs::SizesState>,
+    /// Formatting marks are shown in every Word document: an application
+    /// setting for the session, applied to the open documents and to those
+    /// opened later.
+    show_marks: bool,
     /// Who tracked changes and comments are recorded for in every Word
     /// document: an application setting.
     reviewer: review::Reviewer,
@@ -381,7 +390,11 @@ impl Shell {
             doc_table_for: None,
             doc_split_for: None,
             doc_page: None,
-            doc_spacing: None,
+            doc_para: None,
+            doc_font: None,
+            doc_borders: None,
+            doc_sizes: None,
+            show_marks: false,
             reviewer: review::Reviewer::default(),
             workspace_loaded: false,
             filter: None,
@@ -452,6 +465,17 @@ impl Shell {
                 Some(&mut **tab)
             }
             _ => None,
+        }
+    }
+
+    /// Give every Word document the application's marks setting and the
+    /// words for its breaks in the interface language.
+    fn apply_marks(&mut self) {
+        let strings = self.language.strings();
+        for content in self.contents.values_mut() {
+            if let Content::Doc(tab) = content {
+                writer_dialogs::apply_marks_to(tab, self.show_marks, strings);
+            }
         }
     }
 
@@ -526,7 +550,12 @@ impl Shell {
         match kind {
             DocKind::Writer => {
                 // Our own template: it always reads.
-                if let Some(tab) = DocTab::blank(&self.tokens) {
+                if let Some(mut tab) = DocTab::blank(&self.tokens) {
+                    writer_dialogs::apply_marks_to(
+                        &mut tab,
+                        self.show_marks,
+                        self.language.strings(),
+                    );
                     self.contents.insert(id, Content::Doc(Box::new(tab)));
                 }
             }
@@ -661,7 +690,8 @@ impl Shell {
             }
             office::Loaded::Document(view, source) => {
                 let id = self.tabs.open(DocKind::Writer, title);
-                let tab = DocTab::new(*view, source, Some(path), &self.tokens);
+                let mut tab = DocTab::new(*view, source, Some(path), &self.tokens);
+                writer_dialogs::apply_marks_to(&mut tab, self.show_marks, self.language.strings());
                 self.contents.insert(id, Content::Doc(Box::new(tab)));
                 return id;
             }
@@ -1666,12 +1696,68 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_section_even(strings.section_even.into());
     s.set_section_odd(strings.section_odd.into());
     s.set_menu_section_remove(strings.menu_section_remove.into());
-    s.set_menu_paragraph_spacing(strings.menu_paragraph_spacing.into());
-    s.set_spacing_title(strings.spacing_title.into());
+    s.set_menu_paragraph(strings.menu_paragraph.into());
+    s.set_para_title(strings.para_title.into());
     s.set_spacing_before(strings.spacing_before.into());
     s.set_spacing_after(strings.spacing_after.into());
     s.set_spacing_page_break(strings.spacing_page_break.into());
     s.set_spacing_mixed_hint(strings.spacing_mixed_hint.into());
+    s.set_menu_show_marks(strings.menu_show_marks.into());
+    s.set_menu_font(strings.menu_font.into());
+    s.set_table_align_menu(strings.table_align_menu.into());
+    s.set_tbl_left(strings.tbl_left.into());
+    s.set_tbl_center(strings.tbl_center.into());
+    s.set_tbl_right(strings.tbl_right.into());
+    s.set_table_distribute_columns(strings.table_distribute_columns.into());
+    s.set_table_distribute_rows(strings.table_distribute_rows.into());
+    s.set_table_borders_shading(strings.table_borders_shading.into());
+    s.set_table_size(strings.table_size.into());
+    s.set_cell_apply_to(strings.cell_apply_to.into());
+    s.set_cell_scope_cells(strings.cell_scope_cells.into());
+    s.set_cell_scope_table(strings.cell_scope_table.into());
+    s.set_bs_title(strings.bs_title.into());
+    s.set_bs_borders(strings.bs_borders.into());
+    s.set_bs_width(strings.bs_width.into());
+    s.set_bs_color(strings.bs_color.into());
+    s.set_bs_shading(strings.bs_shading.into());
+    s.set_bs_shading_color(strings.bs_shading_color.into());
+    s.set_sz_title(strings.sz_title.into());
+    s.set_sz_column(strings.sz_column.into());
+    s.set_sz_row(strings.sz_row.into());
+    s.set_sz_auto(strings.sz_auto.into());
+    s.set_sz_at_least(strings.sz_at_least.into());
+    s.set_sz_exactly(strings.sz_exactly.into());
+    s.set_sz_height(strings.sz_height.into());
+    s.set_para_left(strings.para_left.into());
+    s.set_para_right(strings.para_right.into());
+    s.set_para_special(strings.para_special.into());
+    s.set_para_special_none(strings.para_special_none.into());
+    s.set_para_first_line(strings.para_first_line.into());
+    s.set_para_hanging(strings.para_hanging.into());
+    s.set_para_by(strings.para_by.into());
+    s.set_para_line(strings.para_line.into());
+    s.set_para_line_single(strings.para_line_single.into());
+    s.set_para_line_15(strings.para_line_15.into());
+    s.set_para_line_double(strings.para_line_double.into());
+    s.set_para_line_at_least(strings.para_line_at_least.into());
+    s.set_para_line_exactly(strings.para_line_exactly.into());
+    s.set_para_line_multiple(strings.para_line_multiple.into());
+    s.set_para_line_value(strings.para_line_value.into());
+    s.set_para_keep_next(strings.para_keep_next.into());
+    s.set_para_keep_lines(strings.para_keep_lines.into());
+    s.set_para_widow(strings.para_widow.into());
+    s.set_font_title(strings.font_title.into());
+    s.set_font_superscript(strings.font_superscript.into());
+    s.set_font_subscript(strings.font_subscript.into());
+    s.set_font_small_caps(strings.font_small_caps.into());
+    s.set_font_all_caps(strings.font_all_caps.into());
+    s.set_font_double_strike(strings.font_double_strike.into());
+    s.set_font_hidden(strings.font_hidden.into());
+    s.set_font_spacing(strings.font_spacing.into());
+    s.set_font_raise(strings.font_raise.into());
+    s.set_page_margin_header(strings.page_margin_header.into());
+    s.set_page_margin_footer(strings.page_margin_footer.into());
+    s.set_page_margin_gutter(strings.page_margin_gutter.into());
     s.set_cell_shading(strings.cell_shading.into());
     s.set_shade_none(strings.shade_none.into());
     s.set_shade_light_gray(strings.shade_light_gray.into());
@@ -6407,6 +6493,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         if let Some(language) = usize::try_from(index).ok().and_then(Language::from_index) {
             // Titles and text of documents that are already open stay as they are.
             shell.language = language;
+            shell.apply_marks();
             let mode = shell.tokens.mode;
             shell.set_theme(mode);
             apply_language(&ui, language);
@@ -6588,13 +6675,38 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         ui.set_reviewer_open(false);
         ui.invoke_focus_document();
     }));
-    ui.on_spacing_accept(handler!(|ui, shell| {
-        writer_ui::accept_spacing(&ui, shell);
+    ui.on_para_accept(handler!(|ui, shell| {
+        writer_dialogs::accept_paragraph(&ui, shell);
     }));
-    ui.on_spacing_cancel(handler!(|ui, shell| {
-        ui.set_spacing_open(false);
-        shell.doc_spacing = None;
-        ui.invoke_focus_document();
+    ui.on_para_cancel(handler!(|ui, shell| {
+        writer_dialogs::cancel_paragraph(&ui, shell);
+    }));
+    ui.on_font_accept(handler!(|ui, shell| {
+        writer_dialogs::accept_font(&ui, shell);
+    }));
+    ui.on_font_cancel(handler!(|ui, shell| {
+        writer_dialogs::cancel_font(&ui, shell);
+    }));
+    ui.on_bs_accept(handler!(|ui, shell| {
+        writer_dialogs::accept_borders(&ui, shell);
+    }));
+    ui.on_bs_cancel(handler!(|ui, shell| {
+        writer_dialogs::cancel_borders(&ui, shell);
+    }));
+    ui.on_bs_scope_chosen(handler!(|ui, shell, index| {
+        writer_dialogs::borders_scope_chosen(&ui, shell, index);
+    }));
+    ui.on_bs_swatch(handler!(|ui, shell, target, index| {
+        writer_dialogs::borders_swatch(&ui, shell, target, index);
+    }));
+    ui.on_sz_accept(handler!(|ui, shell| {
+        writer_dialogs::accept_sizes(&ui, shell);
+    }));
+    ui.on_sz_cancel(handler!(|ui, shell| {
+        writer_dialogs::cancel_sizes(&ui, shell);
+    }));
+    ui.on_sz_scope_chosen(handler!(|ui, shell, index| {
+        writer_dialogs::sizes_scope_chosen(&ui, shell, index);
     }));
     ui.on_file_page_setup(handler!(|ui, shell| {
         writer_ui::open_page_dialog(&ui, shell);
@@ -12615,7 +12727,7 @@ mod ui_tests {
     }
 
     #[test]
-    fn the_paragraph_spacing_dialog_starts_mixed_values_empty_and_applies_only_what_is_set() {
+    fn the_paragraph_dialog_starts_mixed_values_empty_and_applies_only_what_is_set() {
         let app = app();
         let ui = &app.ui;
         new_writer(&app);
@@ -12631,25 +12743,25 @@ mod ui_tests {
         writer_ui::after_move(ui, &mut app.shell.borrow_mut());
         // The caret paragraph alone: its own values.
         ui.invoke_format(65);
-        assert!(ui.get_spacing_open());
-        assert_eq!(ui.get_spacing_before().as_str(), "12");
-        assert!(ui.get_spacing_break_allowed());
-        ui.invoke_spacing_cancel();
-        assert!(!ui.get_spacing_open());
+        assert!(ui.get_para_open());
+        assert_eq!(ui.get_para_before().as_str(), "12");
+        assert!(ui.get_para_break_allowed());
+        ui.invoke_para_cancel();
+        assert!(!ui.get_para_open());
         // Both paragraphs: the space before differs (empty), the rest does
         // not.
         ui.invoke_edit_select_all();
         ui.invoke_format(65);
-        assert_eq!(ui.get_spacing_before().as_str(), "");
-        let after = ui.get_spacing_after().to_string();
+        assert_eq!(ui.get_para_before().as_str(), "");
+        let after = ui.get_para_after().to_string();
         assert!(!after.is_empty());
-        assert_eq!(ui.get_spacing_break(), 0);
+        assert_eq!(ui.get_para_break(), 0);
         // Accept as it is: nothing changes, not even an undo step.
         let before_doc = with_doc(&app, |tab| tab.view.document().clone());
         let steps = |app: &App| with_doc(app, |tab| tab.view.revision());
         let revision = steps(&app);
-        ui.invoke_spacing_accept();
-        assert!(!ui.get_spacing_open());
+        ui.invoke_para_accept();
+        assert!(!ui.get_para_open());
         assert_eq!(
             with_doc(&app, |tab| tab.view.document().clone()),
             before_doc
@@ -12657,18 +12769,18 @@ mod ui_tests {
         assert_eq!(steps(&app), revision);
         // A bad number keeps the dialog open and names the field.
         ui.invoke_format(65);
-        ui.set_spacing_after("abc".into());
-        ui.invoke_spacing_accept();
-        assert!(ui.get_spacing_open());
-        assert!(!ui.get_spacing_problem().is_empty());
-        ui.set_spacing_after("5000".into());
-        ui.invoke_spacing_accept();
-        assert!(ui.get_spacing_open());
+        ui.set_para_after("abc".into());
+        ui.invoke_para_accept();
+        assert!(ui.get_para_open());
+        assert!(!ui.get_para_problem().is_empty());
+        ui.set_para_after("5000".into());
+        ui.invoke_para_accept();
+        assert!(ui.get_para_open());
         // Set both, with a comma for the decimals; one step of undo.
-        ui.set_spacing_before("3".into());
-        ui.set_spacing_after("10,5".into());
-        ui.invoke_spacing_accept();
-        assert!(!ui.get_spacing_open());
+        ui.set_para_before("3".into());
+        ui.set_para_after("10,5".into());
+        ui.invoke_para_accept();
+        assert!(!ui.get_para_open());
         let spacing = with_doc(&app, |tab| tab.view.paragraph_spacing());
         assert_eq!(spacing.before, Some(3.0));
         assert_eq!(spacing.after, Some(10.5));
@@ -12678,9 +12790,9 @@ mod ui_tests {
         assert_ne!(spacing.after, Some(10.5));
         // The page break before: the box starts off, set it on.
         ui.invoke_format(65);
-        assert_eq!(ui.get_spacing_break(), 0);
-        ui.set_spacing_break(1);
-        ui.invoke_spacing_accept();
+        assert_eq!(ui.get_para_break(), 0);
+        ui.set_para_break(1);
+        ui.invoke_para_accept();
         assert_eq!(
             with_doc(&app, |tab| tab.view.paragraph_spacing().page_break_before),
             Some(true)
@@ -12694,9 +12806,9 @@ mod ui_tests {
         });
         writer_ui::after_move(ui, &mut app.shell.borrow_mut());
         ui.invoke_format(65);
-        assert_eq!(ui.get_spacing_break(), 2);
+        assert_eq!(ui.get_para_break(), 2);
         // Left as a dash it changes nothing.
-        ui.invoke_spacing_accept();
+        ui.invoke_para_accept();
         assert_eq!(
             with_doc(&app, |tab| tab.view.paragraph_spacing().page_break_before),
             None
@@ -12704,9 +12816,9 @@ mod ui_tests {
         // In a header there is no page break to set.
         ui.invoke_format(40);
         ui.invoke_format(65);
-        assert!(ui.get_spacing_open());
-        assert!(!ui.get_spacing_break_allowed());
-        ui.invoke_spacing_cancel();
+        assert!(ui.get_para_open());
+        assert!(!ui.get_para_break_allowed());
+        ui.invoke_para_cancel();
     }
 
     #[test]
@@ -12940,8 +13052,23 @@ mod ui_tests {
                 s.section_even,
                 s.section_odd,
                 s.menu_section_remove,
-                s.menu_paragraph_spacing,
-                s.spacing_title,
+                s.menu_paragraph,
+                s.para_title,
+                s.menu_show_marks,
+                s.menu_font,
+                s.table_align_menu,
+                s.tbl_left,
+                s.table_distribute_columns,
+                s.table_borders_shading,
+                s.table_size,
+                s.bs_title,
+                s.sz_title,
+                s.font_title,
+                s.page_margin_header,
+                s.page_margin_footer,
+                s.page_margin_gutter,
+                s.mark_page_break,
+                s.mark_section_next_column,
                 s.spacing_before,
                 s.spacing_after,
                 s.spacing_page_break,
@@ -12966,12 +13093,10 @@ mod ui_tests {
             ] {
                 assert!(!text.is_empty(), "{}", language.tag());
             }
-            let said = i18n::fill(
-                &i18n::fill(s.spacing_error, "field", s.spacing_before),
-                "max",
-                "1584",
-            );
+            let said = i18n::fill(s.form_err_color, "field", s.bs_color);
             assert!(!said.contains('{'), "{said}");
         }
     }
+
+    mod writer_dialog_tests;
 }

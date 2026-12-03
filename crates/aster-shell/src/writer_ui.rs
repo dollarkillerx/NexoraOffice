@@ -30,7 +30,7 @@ use slint::{ComponentHandle, SharedString, TimerMode};
 use super::{
     AfterSave, AppWindow, CommentItem, Content, OutlineItem, Prompt, Shell, deliver, files, host,
     i18n, model, present, refresh_chrome, refresh_sidebar, refresh_status, refresh_tabs,
-    refresh_toolbar, show_dialog, show_prompt,
+    refresh_toolbar, show_dialog, show_prompt, writer_dialogs,
 };
 
 /// How deep outline rows are indented at most, as levels.
@@ -75,6 +75,24 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     ui.set_mark_valign_0(valign == 0);
     ui.set_mark_valign_1(valign == 1);
     ui.set_mark_valign_2(valign == 2);
+    let shade = ui.get_doc_shade();
+    ui.set_mark_shade_0(shade == 0);
+    ui.set_mark_shade_1(shade == 1);
+    ui.set_mark_shade_2(shade == 2);
+    ui.set_mark_shade_3(shade == 3);
+    ui.set_mark_shade_4(shade == 4);
+    ui.set_mark_shade_5(shade == 5);
+    ui.set_mark_shade_6(shade == 6);
+    let borders = ui.get_doc_borders();
+    ui.set_mark_border_0(borders & 1 != 0);
+    ui.set_mark_border_1(borders & 2 != 0);
+    ui.set_mark_border_2(borders & 4 != 0);
+    ui.set_mark_border_3(borders & 8 != 0);
+    let talign = ui.get_doc_talign();
+    ui.set_mark_talign_0(talign == 0);
+    ui.set_mark_talign_1(talign == 1);
+    ui.set_mark_talign_2(talign == 2);
+    ui.set_mark_fmarks(ui.get_doc_marks());
     let wrap = ui.get_doc_wrap();
     ui.set_mark_wrap_0(wrap == 0);
     ui.set_mark_wrap_1(wrap == 1);
@@ -136,6 +154,10 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         ui.set_doc_can_endnote(false);
         ui.set_doc_can_cells(false);
         ui.set_doc_valign(-1);
+        ui.set_doc_shade(-1);
+        ui.set_doc_borders(0);
+        ui.set_doc_talign(-1);
+        ui.set_doc_marks(false);
         sync_menu_marks(ui, false);
         return;
     };
@@ -187,6 +209,40 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         -1
     };
     ui.set_doc_valign(valign);
+    // The check marks of the cell and table items: the shading (of the
+    // menu's fills), the borders in place and how the table sits.
+    let look = if cells { view.cell_look() } else { None };
+    ui.set_doc_shade(look.as_ref().map_or(-1, |look| {
+        match look.shading {
+            Some(None) => 0,
+            Some(Some(fill)) => SHADES
+                .iter()
+                .position(|shade| *shade == fill)
+                .map_or(-1, |i| i as i32 + 1),
+            None => -1,
+        }
+    }));
+    ui.set_doc_borders(look.as_ref().map_or(0, |look| {
+        let b = look.borders;
+        i32::from(b.all)
+            | i32::from(b.none) << 1
+            | i32::from(b.outside) << 2
+            | i32::from(b.inside) << 3
+    }));
+    ui.set_doc_talign(
+        if cells {
+            view.table_align().map(|align| match align {
+                Align::Left => 0,
+                Align::Center => 1,
+                Align::Right => 2,
+                _ => -1,
+            })
+        } else {
+            None
+        }
+        .unwrap_or(-1),
+    );
+    ui.set_doc_marks(view.show_marks());
     sync_menu_marks(ui, false);
     let moved = tab.shown_place != place || tab.shown_tracking != tracking;
     tab.shown_place = place;
@@ -348,9 +404,10 @@ pub(crate) fn key(
             after_move(ui, shell);
             return true;
         }
-        // Out of a header or footer, back to the body; a selection there is
-        // left behind with it.
-        if tab.view.in_marginal() && tab.view.leave_marginal() {
+        // Out of a header, a footer or a footnote or endnote, back to the
+        // body (just after the note's reference); a selection there is left
+        // behind with it.
+        if (tab.view.in_marginal() || tab.view.in_note().is_some()) && tab.view.leave_marginal() {
             after_move(ui, shell);
             return true;
         }
@@ -980,9 +1037,12 @@ pub(crate) fn find(ui: &AppWindow, shell: &mut Shell, action: FindAction) -> boo
 /// number, 44 to 46 merging, splitting and unmerging cells, 50 to 55 the
 /// picture's wrap (in the order of [`WRAPS`]), 60 to 63 a section break (in
 /// the order of [`SECTIONS`]), 64 taking the section break out, 65 the
-/// paragraph spacing dialog, 70 to 76 the cells' shading (none, then
+/// paragraph dialog, 66 the font dialog, 67 formatting marks on or off, 70 to 76 the cells' shading (none, then
 /// [`SHADES`]), 80 to 83 their borders (all, none, outside, inside), 90 to
-/// 92 their vertical alignment (top, centre, bottom).
+/// 92 their vertical alignment (top, centre, bottom), 100 to 102 the table's
+/// alignment (left, centre, right), 103 and 104 even columns and rows, 105
+/// the borders and shading dialog, 106 the row height and column width
+/// dialog.
 pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
     let edit = match code {
         8 => return open_link_dialog(ui, shell),
@@ -991,7 +1051,12 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
         14..=16 | 40..=43 | 50..=55 | 60..=64 => {
             return story_or_picture(ui, shell, code);
         }
-        65 => return open_spacing_dialog(ui, shell),
+        65 => return writer_dialogs::open_paragraph(ui, shell),
+        66 => return writer_dialogs::open_font(ui, shell),
+        67 => return writer_dialogs::toggle_marks(ui, shell),
+        100..=104 => return writer_dialogs::table_command(ui, shell, code),
+        105 => return writer_dialogs::open_borders(ui, shell),
+        106 => return writer_dialogs::open_sizes(ui, shell),
         70..=76 | 80..=83 | 90..=92 => return cell_look(ui, shell, code),
         45 => return open_split_dialog(ui, shell),
         44 => TableEdit::MergeCells,
@@ -1321,7 +1386,7 @@ pub(crate) fn accept_reviewer(ui: &AppWindow, shell: &mut Shell) {
     ui.invoke_focus_document();
 }
 
-// --- Cell looks and paragraph spacing ---
+// --- Cell looks ---
 
 /// The cells' shading, borders and vertical alignment (Format codes 70 to
 /// 76, 80 to 83 and 90 to 92). Borders are for the selected cells (or the
@@ -1353,132 +1418,13 @@ fn cell_look(ui: &AppWindow, shell: &mut Shell, code: i32) {
     ui.invoke_focus_document();
 }
 
-/// What the paragraph spacing dialog was opened with.
-pub(crate) struct SpacingDialogState {
-    tab: TabId,
-    before: String,
-    after: String,
-    /// 0 off, 1 on, 2 the paragraphs differ.
-    page_break: i32,
-    /// The selection is in the body (a page break means nothing elsewhere).
-    body: bool,
-}
-
-/// Open the paragraph spacing dialog on the selected paragraphs: a value the
-/// paragraphs do not share starts empty (the box for the page break, as a
-/// dash), and only what the user sets is applied.
-pub(crate) fn open_spacing_dialog(ui: &AppWindow, shell: &mut Shell) {
-    let Some(id) = shell.tabs.active_id() else {
-        return;
-    };
-    let Some(tab) = shell.doc(id) else {
-        return;
-    };
-    if tab.view.is_composing() {
-        return;
-    }
-    let spacing = tab.view.paragraph_spacing();
-    let text = |points: Option<f32>| points.map(page_form::points_text).unwrap_or_default();
-    let state = SpacingDialogState {
-        tab: id,
-        before: text(spacing.before),
-        after: text(spacing.after),
-        page_break: match spacing.page_break_before {
-            Some(true) => 1,
-            Some(false) => 0,
-            None => 2,
-        },
-        body: tab.view.active_story().is_body(),
-    };
-    ui.set_spacing_before(state.before.as_str().into());
-    ui.set_spacing_after(state.after.as_str().into());
-    ui.set_spacing_break(state.page_break);
-    ui.set_spacing_break_allowed(state.body);
-    ui.set_spacing_problem(SharedString::new());
-    shell.doc_spacing = Some(state);
-    ui.set_spacing_open(true);
-}
-
-/// OK in the paragraph spacing dialog. A field that was changed must be a
-/// number from 0 to the most the model takes (otherwise the dialog stays
-/// open and says which); a field left as it was, or emptied, changes
-/// nothing. The changes together are one step of undo.
-pub(crate) fn accept_spacing(ui: &AppWindow, shell: &mut Shell) {
-    let strings = shell.language.strings();
-    let Some(state) = shell.doc_spacing.as_ref() else {
-        return;
-    };
-    let (id, body, was_break) = (state.tab, state.body, state.page_break);
-    let max = (aster_writer::edit::MAX_SPACING / 20) as f32;
-    let mut values = [None, None];
-    for (slot, (field, now, was)) in [
-        (
-            strings.spacing_before,
-            ui.get_spacing_before(),
-            &state.before,
-        ),
-        (strings.spacing_after, ui.get_spacing_after(), &state.after),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let now = now.trim();
-        if now.is_empty() || now == was.as_str() {
-            continue;
-        }
-        match page_form::parse_points(now).filter(|p| (0.0..=max).contains(p)) {
-            Some(points) => values[slot] = Some(points),
-            None => {
-                let text = i18n::fill(
-                    &i18n::fill(strings.spacing_error, "field", field),
-                    "max",
-                    &page_form::points_text(max),
-                );
-                ui.set_spacing_problem(text.into());
-                return;
-            }
-        }
-    }
-    let page_break = match ui.get_spacing_break() {
-        now if body && now != was_break && now != 2 => Some(now == 1),
-        _ => None,
-    };
-    ui.set_spacing_open(false);
-    shell.doc_spacing = None;
-    let [before, after] = values.map(|v| v.map(|p| (p * 20.0).round() as aster_writer::Twips));
-    let changed = shell
-        .doc(id)
-        .and_then(|tab| {
-            tab.edit_document(|doc, selection| {
-                let (from, to) = selection.ordered();
-                if let Some(space) = before {
-                    aster_writer::edit::set_space_before(doc, &from, &to, space);
-                }
-                if let Some(space) = after {
-                    aster_writer::edit::set_space_after(doc, &from, &to, space);
-                }
-                if let Some(on) = page_break {
-                    aster_writer::edit::set_page_break_before(doc, &from, &to, on);
-                }
-                Some(selection.clone())
-            })
-            .ok()
-        })
-        .unwrap_or(false);
-    if changed {
-        after_edit(ui, shell);
-    }
-    ui.invoke_focus_document();
-}
-
 // --- Page setup ---
 
 /// What the page setup dialog was opened with.
 pub(crate) struct PageDialogState {
     tab: TabId,
     /// The setup of the caret's section, as the dialog first showed it:
-    /// what a field the user did not touch keeps, and the distances of the
-    /// header, the footer and the gutter, which the dialog does not show.
+    /// what a field the user did not touch keeps.
     base: PageSetup,
     /// The caret's section.
     section: usize,
@@ -1495,6 +1441,9 @@ fn page_form_of(ui: &AppWindow) -> PageForm {
         bottom: ui.get_page_bottom().to_string(),
         left: ui.get_page_left().to_string(),
         right: ui.get_page_right().to_string(),
+        header: ui.get_page_header().to_string(),
+        footer: ui.get_page_footer().to_string(),
+        gutter: ui.get_page_gutter().to_string(),
         columns: ui.get_page_columns().to_string(),
         space: ui.get_page_space().to_string(),
         separator: ui.get_page_separator() == 1,
@@ -1508,6 +1457,9 @@ fn set_page_form(ui: &AppWindow, form: &PageForm) {
     ui.set_page_bottom(form.bottom.as_str().into());
     ui.set_page_left(form.left.as_str().into());
     ui.set_page_right(form.right.as_str().into());
+    ui.set_page_header(form.header.as_str().into());
+    ui.set_page_footer(form.footer.as_str().into());
+    ui.set_page_gutter(form.gutter.as_str().into());
     ui.set_page_columns(form.columns.as_str().into());
     ui.set_page_space(form.space.as_str().into());
     ui.set_page_separator(i32::from(form.separator));

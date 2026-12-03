@@ -9,6 +9,7 @@
 pub mod assistant;
 pub mod cli;
 pub mod content;
+pub mod dialog_forms;
 pub mod doc_tools;
 pub mod files;
 pub mod formula_hints;

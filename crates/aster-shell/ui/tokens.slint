@@ -382,6 +382,24 @@ export global Strings {
     in property <string> sz-at-least;
     in property <string> sz-exactly;
     in property <string> sz-height;
+    in property <string> format-text-box;
+    in property <string> wrap-side-menu;
+    in property <string> wrap-both;
+    in property <string> wrap-left;
+    in property <string> wrap-right;
+    in property <string> wrap-largest;
+    in property <string> menu-crop-picture;
+    in property <string> crop-title;
+    in property <string> crop-left;
+    in property <string> crop-top;
+    in property <string> crop-right;
+    in property <string> crop-bottom;
+    in property <string> crop-hint;
+    in property <string> comment-reply;
+    in property <string> comment-resolve;
+    in property <string> comment-reopen;
+    in property <string> comment-resolved-tag;
+    in property <string> review-reply;
     in property <string> para-left;
     in property <string> para-right;
     in property <string> para-special;
@@ -597,6 +615,12 @@ export struct CommentItem {
     // What the user may do with it (the view says).
     can-edit: bool,
     can-delete: bool,
+    // The comment answers another one (drawn indented, under it).
+    reply: bool,
+    // Its thread is marked resolved (drawn muted).
+    resolved: bool,
+    // It can be answered.
+    can-reply: bool,
 }
 
 // A value in an autofilter's list, with whether it shows.

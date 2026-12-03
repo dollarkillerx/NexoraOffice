@@ -73,6 +73,8 @@ pub struct DocTab {
     pub comment_current: Option<i64>,
     /// Whether the status bar was last told that changes are tracked.
     pub shown_tracking: bool,
+    /// Whether the status bar was last told that a text box is selected.
+    pub shown_box: bool,
 }
 
 /// One row of the comments panel.
@@ -87,6 +89,12 @@ pub struct ShownComment {
     /// The comment may be edited, and deleted, by the user (the view says).
     pub can_edit: bool,
     pub can_delete: bool,
+    /// The id of the first comment of the thread, for a reply.
+    pub parent: Option<i64>,
+    /// The thread is resolved.
+    pub resolved: bool,
+    /// The comment can be answered.
+    pub can_reply: bool,
 }
 
 /// What a save of a document writes.
@@ -365,6 +373,7 @@ impl DocTab {
             comments_shown: Vec::new(),
             comment_current: None,
             shown_tracking: false,
+            shown_box: false,
         }
     }
 
@@ -687,14 +696,15 @@ impl DocTab {
         self.view.press(x, y, clicks, shift)
     }
 
-    /// The pointer moved with the button down.
-    pub fn pointer_drag(&mut self, x: f64, y: f64) -> bool {
+    /// The pointer moved with the button down; `shift` is held (a corner of
+    /// a text box then keeps its proportions).
+    pub fn pointer_drag(&mut self, x: f64, y: f64, shift: bool) -> bool {
         if let Some(press) = &mut self.press
             && ((x - press.x).abs() > CLICK_SLOP || (y - press.y).abs() > CLICK_SLOP)
         {
             press.dragged = true;
         }
-        self.view.drag(x, y)
+        self.view.drag_with_shift(x, y, shift)
     }
 
     /// The button went up. If it was a click on a link with Command (or
@@ -1250,9 +1260,9 @@ mod tests {
         let mut tab = tab(dir.path());
         tab.zoom(None);
         tab.pointer_down(300.0, 200.0, 1, false);
-        tab.pointer_drag(302.0, 201.0);
+        tab.pointer_drag(302.0, 201.0, false);
         assert!(!tab.press.as_ref().expect("pressed").dragged);
-        tab.pointer_drag(340.0, 201.0);
+        tab.pointer_drag(340.0, 201.0, false);
         assert!(tab.press.as_ref().expect("pressed").dragged);
         assert_eq!(tab.pointer_up(), None);
         assert!(tab.press.is_none());
@@ -1365,7 +1375,7 @@ mod tests {
         assert_eq!(tab.pointer_up().as_deref(), Some("https://example.com/"));
         // Not when the pointer was dragged, on a double click, or off it.
         tab.pointer_down_with(x, y, 1, false, true);
-        tab.pointer_drag(x + 30.0, y);
+        tab.pointer_drag(x + 30.0, y, false);
         assert_eq!(tab.pointer_up(), None);
         tab.pointer_down_with(x, y, 2, false, true);
         assert_eq!(tab.pointer_up(), None);

@@ -616,7 +616,19 @@ impl Layout {
                 continue;
             }
             let b = &frag.bounds;
-            let dy = (b.y0 - y).max(y - b.y1).max(0.0);
+            let mut dy = (b.y0 - y).max(y - b.y1).max(0.0);
+            // The paragraphs of a table cell all have the cell's rectangle
+            // as their bounds: among them the point is nearest to the one
+            // whose lines are nearest (ordinary text only).
+            if matches!(frag.turn, Turn::None)
+                && let lines = frag.shaped.paragraph.lines()
+                && frag.lines.start < frag.lines.end
+                && frag.lines.end <= lines.len()
+            {
+                let (first, last) = (&lines[frag.lines.start], &lines[frag.lines.end - 1]);
+                let (top, bottom) = (frag.y + first.top, frag.y + last.top + last.height);
+                dy = dy.max((top - y).max(y - bottom).max(0.0));
+            }
             let dx = (b.x0 - x).max(x - b.x1).max(0.0);
             let better = match best {
                 None => true,

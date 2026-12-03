@@ -122,7 +122,10 @@ fn a_second_change_by_the_same_reviewer_keeps_the_first_before() {
     let id = first.change.as_ref().unwrap().id;
     assert!(p.runs[0].look.bold && p.runs[0].look.italic);
     assert!(p.runs[1].look.italic && !p.runs[1].look.bold);
-    assert_ne!(p.runs[1].was.as_ref().unwrap().change.as_ref().unwrap().id, 0);
+    assert_ne!(
+        p.runs[1].was.as_ref().unwrap().change.as_ref().unwrap().id,
+        0
+    );
     assert_eq!(first.change.as_ref().unwrap().id, id);
     reject_all(&mut d);
     assert!(same_content(&d, &original));
@@ -210,7 +213,15 @@ fn paragraph_formatting_is_recorded_and_rejected() {
         set_align(d, &at(0, 0), &at(0, 0), crate::Align::Right);
     });
     assert_eq!(
-        body(&d, 0).changes.was.as_ref().unwrap().props.as_ref().unwrap().align,
+        body(&d, 0)
+            .changes
+            .was
+            .as_ref()
+            .unwrap()
+            .props
+            .as_ref()
+            .unwrap()
+            .align,
         crate::Align::Left
     );
     let mut accepted = d.clone();
@@ -230,7 +241,18 @@ fn a_list_and_a_style_are_paragraph_changes() {
         set_list(d, &at(0, 0), &at(1, 0), Some(ListKind::Bullet));
     });
     assert!(body(&d, 0).props.list.is_some());
-    assert!(body(&d, 0).changes.was.as_ref().unwrap().props.as_ref().unwrap().list.is_none());
+    assert!(
+        body(&d, 0)
+            .changes
+            .was
+            .as_ref()
+            .unwrap()
+            .props
+            .as_ref()
+            .unwrap()
+            .list
+            .is_none()
+    );
     let mut accepted = d.clone();
     accept_all(&mut accepted);
     assert!(body(&accepted, 0).props.list.is_some() && body(&accepted, 0).changes.is_none());

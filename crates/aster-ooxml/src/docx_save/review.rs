@@ -107,7 +107,8 @@ const COMMENTS_CT: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
 const EXTENDED_CT: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml";
-const EXTENDED_REL: &str = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
+const EXTENDED_REL: &str =
+    "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
 const W14_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 const W15_NS: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
 const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -646,8 +647,8 @@ fn write_entries(
         {
             seen.insert(&e.para);
             let item = &text[span.start..span.end];
-            let was_done = attribute(item, "done")
-                .is_some_and(|d| matches!(d.trim(), "1" | "true" | "on"));
+            let was_done =
+                attribute(item, "done").is_some_and(|d| matches!(d.trim(), "1" | "true" | "on"));
             if attribute(item, "paraIdParent") == e.parent && was_done == e.done {
                 continue;
             }
@@ -655,7 +656,11 @@ fn write_entries(
             if let Some(parent) = &e.parent {
                 edited = set_attribute(&edited, &format!("{prefix}paraIdParent"), parent);
             }
-            edited = set_attribute(&edited, &format!("{prefix}done"), if e.done { "1" } else { "0" });
+            edited = set_attribute(
+                &edited,
+                &format!("{prefix}done"),
+                if e.done { "1" } else { "0" },
+            );
             new_text.replace_range(span.start..span.end, &edited);
         }
     }

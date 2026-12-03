@@ -96,7 +96,11 @@ fn formatting_while_tracking_is_recorded_and_accept_and_reject_work() {
     assert!(view.command(DocCommand::Align(aster_writer::Align::Center)));
     let changes = view.changes();
     assert_eq!(changes.len(), 2, "{changes:?}");
-    assert!(changes.iter().all(|c| c.author.as_deref() == Some("Rae Reviewer")));
+    assert!(
+        changes
+            .iter()
+            .all(|c| c.author.as_deref() == Some("Rae Reviewer"))
+    );
     assert!(view.has_tracked_changes());
     // Rejecting everything gives the original formatting back, one undo
     // brings the changes back, accepting keeps the new look.
@@ -108,6 +112,35 @@ fn formatting_while_tracking_is_recorded_and_accept_and_reject_work() {
     assert!(!view.has_tracked_changes());
     let run = &view.document().paragraph(&Path::body(0)).unwrap().runs[0];
     assert!(run.look.bold);
+}
+
+#[test]
+fn the_font_and_paragraph_dialogs_are_recorded_while_tracking() {
+    use crate::doc_view::dialog_format::{CharacterPatch, ParagraphDialog};
+    let mut view = tracking();
+    let original = view.document().clone();
+    view.set_selection(pos(0, 0), pos(0, 3));
+    let patch = CharacterPatch {
+        double_strike: Some(true),
+        small_caps: Some(true),
+        spacing: Some(1.0),
+        ..CharacterPatch::default()
+    };
+    assert_eq!(view.set_character_format(patch), Ok(true));
+    view.set_selection(pos(1, 0), pos(1, 0));
+    let dialog = ParagraphDialog {
+        left_indent: Some(18.0),
+        space_after: Some(6.0),
+        ..ParagraphDialog::default()
+    };
+    assert_eq!(view.set_paragraph_format(dialog), Ok(true));
+    assert_eq!(view.changes().len(), 2, "{:?}", view.changes());
+    assert!(view.reject_all_changes());
+    assert!(aster_writer::edit::same_content(view.document(), &original));
+    assert!(view.undo());
+    assert!(view.accept_all_changes());
+    let p = view.document().paragraph(&Path::body(1)).unwrap();
+    assert!(p.props.indent_left > 0);
 }
 
 #[test]
@@ -199,7 +232,10 @@ fn a_picture_inserted_while_tracking_is_a_tracked_insertion() {
     view.set_selection(pos(0, 3), pos(0, 3));
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     png.extend([0u8; 20]);
-    assert_eq!(view.insert_picture(Arc::from(png), (20, 10), None), Ok(true));
+    assert_eq!(
+        view.insert_picture(Arc::from(png), (20, 10), None),
+        Ok(true)
+    );
     let run = view
         .document()
         .paragraph(&Path::body(0))
@@ -263,10 +299,11 @@ fn replies_follow_their_comment_and_resolving_works_on_the_thread() {
 fn edits_for_the_assistant_are_recorded_for_the_reviewer_it_names() {
     use aster_writer::Reviewer;
     let who = Reviewer::new("Assistant", Some("2024-08-01T00:00:00Z"));
-    let delete = |doc: &mut Document, selection: &aster_writer::edit::Selection, who: Option<&Reviewer>| {
-        aster_writer::edit::record::delete(doc, who, &pos(0, 0), &pos(0, 4));
-        Some(selection.clone())
-    };
+    let delete =
+        |doc: &mut Document, selection: &aster_writer::edit::Selection, who: Option<&Reviewer>| {
+            aster_writer::edit::record::delete(doc, who, &pos(0, 0), &pos(0, 4));
+            Some(selection.clone())
+        };
     // Tracking on: a tracked deletion by the assistant (not the view's
     // reviewer), one step of undo.
     let mut view = tracking();

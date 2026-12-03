@@ -127,13 +127,21 @@ fn recorded_character_and_paragraph_formatting_is_written_and_read_back() {
     assert_eq!(accept_all(&mut accepted), 2);
     assert!(same_content(&accepted, &plain));
     let resaved = save(saved.clone(), &accepted).unwrap();
-    assert!(!main_xml(&resaved).contains("Change"), "{}", main_xml(&resaved));
+    assert!(
+        !main_xml(&resaved).contains("Change"),
+        "{}",
+        main_xml(&resaved)
+    );
     assert!(same_content(&read(&resaved), &plain));
     let mut rejected = back.clone();
     assert_eq!(reject_all(&mut rejected), 2);
     assert!(same_content(&rejected, &original));
     let resaved = save(saved.clone(), &rejected).unwrap();
-    assert!(!main_xml(&resaved).contains("Change"), "{}", main_xml(&resaved));
+    assert!(
+        !main_xml(&resaved).contains("Change"),
+        "{}",
+        main_xml(&resaved)
+    );
     assert!(same_content(&read(&resaved), &original));
     // Saving what was read gives the same bytes again.
     assert_eq!(main_xml(&save(saved.clone(), &back).unwrap()), xml);
@@ -162,10 +170,16 @@ fn a_second_change_by_the_same_reviewer_keeps_the_first_record() {
     format_runs(&mut doc, &bob(), &at(0, 0), &at(0, 3), &bold());
     let _ = doc;
     let mut doc = back;
-    format_runs(&mut doc, &bob(), &at(0, 0), &at(0, 3), &RunPatch {
-        size: Some(20.0),
-        ..RunPatch::default()
-    });
+    format_runs(
+        &mut doc,
+        &bob(),
+        &at(0, 0),
+        &at(0, 3),
+        &RunPatch {
+            size: Some(20.0),
+            ..RunPatch::default()
+        },
+    );
     let (saved, _) = round_trip(&saved, &doc);
     let xml = main_xml(&saved);
     assert_eq!(xml.matches("<w:rPrChange").count(), 1, "{xml}");

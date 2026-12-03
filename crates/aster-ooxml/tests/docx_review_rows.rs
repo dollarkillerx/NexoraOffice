@@ -109,7 +109,11 @@ fn a_tracked_row_is_written_and_read_back() {
     reject_all(&mut rejected);
     assert!(same_content(&rejected, &original));
     let (resaved, _) = round_trip(&saved, &rejected);
-    assert!(!main_xml(&resaved).contains("<w:ins "), "{}", main_xml(&resaved));
+    assert!(
+        !main_xml(&resaved).contains("<w:ins "),
+        "{}",
+        main_xml(&resaved)
+    );
     assert!(!main_xml(&resaved).contains("<w:del "));
     // Saving the file as read changes nothing.
     assert_eq!(main_xml(&save(saved.clone(), &back).unwrap()), xml);
@@ -118,7 +122,9 @@ fn a_tracked_row_is_written_and_read_back() {
 #[test]
 fn rows_marked_in_a_file_are_kept_and_resolved() {
     let tracked = |name: &str| {
-        format!("<w:tr><w:trPr><w:{name} w:id=\"9\" w:author=\"Zed\" w:date=\"2024-01-01T00:00:00Z\"/></w:trPr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr>")
+        format!(
+            "<w:tr><w:trPr><w:{name} w:id=\"9\" w:author=\"Zed\" w:date=\"2024-01-01T00:00:00Z\"/></w:trPr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr>"
+        )
     };
     let body = format!(
         "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>{}{}{}</w:tbl><w:p/>",
@@ -173,10 +179,7 @@ fn a_picture_deleted_while_tracking_is_written_inside_the_deletion() {
     record::delete(&mut doc, Some(&ann()), &from, &to);
     let (saved, back) = round_trip(&bytes, &doc);
     let xml = main_xml(&saved);
-    assert!(
-        xml.contains("<w:del w:id=\"1\" w:author=\"Ann\""),
-        "{xml}"
-    );
+    assert!(xml.contains("<w:del w:id=\"1\" w:author=\"Ann\""), "{xml}");
     let del = &xml[xml.find("<w:del ").unwrap()..];
     assert!(
         del[..del.find("</w:del>").unwrap()].contains("<w:drawing>"),

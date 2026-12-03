@@ -31,9 +31,23 @@ fn flags(d: &Document) -> Vec<(bool, bool)> {
 fn an_inserted_row_is_marked_with_its_paragraph_marks_and_resolved() {
     let original = doc3();
     let mut d = original.clone();
-    let caret = record::insert_rows(&mut d, Some(&ann()), &cpos(1, 0, 0, 0), &cpos(1, 0, 0, 0), false);
+    let caret = record::insert_rows(
+        &mut d,
+        Some(&ann()),
+        &cpos(1, 0, 0, 0),
+        &cpos(1, 0, 0, 0),
+        false,
+    );
     assert_eq!(caret.path, Path::body(1).cell_block(1, 0, 0));
-    assert_eq!(flags(&d), [(false, false), (true, false), (false, false), (false, false)]);
+    assert_eq!(
+        flags(&d),
+        [
+            (false, false),
+            (true, false),
+            (false, false),
+            (false, false)
+        ]
+    );
     let row = &table_at(&d, 1).rows[1];
     let by = row.inserted.as_ref().unwrap();
     assert_eq!(&*by.author, "Ann");
@@ -57,7 +71,12 @@ fn an_inserted_row_is_marked_with_its_paragraph_marks_and_resolved() {
     let mut accepted = d.clone();
     assert!(accept_all(&mut accepted) >= 1);
     assert!(same_content(&accepted, &plain));
-    assert!(table_at(&accepted, 1).rows.iter().all(|r| r.inserted.is_none()));
+    assert!(
+        table_at(&accepted, 1)
+            .rows
+            .iter()
+            .all(|r| r.inserted.is_none())
+    );
     // Rejecting removes the row.
     assert!(reject_all(&mut d) >= 1);
     assert!(same_content(&d, &original));
@@ -74,18 +93,19 @@ fn a_deleted_row_stays_with_its_text_marked_deleted() {
     // the markers.
     let p = d.paragraph(&Path::body(1).cell_block(1, 0, 0)).unwrap();
     assert_eq!(p.text(), "");
-    assert!(
-        p.runs
-            .iter()
-            .any(|r| matches!(&r.annotation, Some(Annotation::Deleted(x)) if x.runs[0].text == "r1c0"))
-    );
+    assert!(p.runs.iter().any(
+        |r| matches!(&r.annotation, Some(Annotation::Deleted(x)) if x.runs[0].text == "r1c0")
+    ));
     assert!(p.changes.deleted_mark.is_some());
 
     let mut plain = original.clone();
     delete_rows(&mut plain, &cpos(1, 1, 0, 0), &cpos(1, 1, 1, 0));
     let mut accepted = d.clone();
     assert!(accept_all(&mut accepted) >= 1);
-    assert_eq!(cell_texts(table_at(&accepted, 1)), cell_texts(table_at(&plain, 1)));
+    assert_eq!(
+        cell_texts(table_at(&accepted, 1)),
+        cell_texts(table_at(&plain, 1))
+    );
     assert!(same_content(&accepted, &plain));
 
     assert!(reject_all(&mut d) >= 1);
@@ -117,11 +137,23 @@ fn a_row_the_reviewer_inserted_is_removed_when_deleted() {
     let original = doc3();
     let mut d = original.clone();
     let who = ann();
-    record::insert_rows(&mut d, Some(&who), &cpos(1, 0, 0, 0), &cpos(1, 0, 0, 0), false);
+    record::insert_rows(
+        &mut d,
+        Some(&who),
+        &cpos(1, 0, 0, 0),
+        &cpos(1, 0, 0, 0),
+        false,
+    );
     record::delete_rows(&mut d, Some(&who), &cpos(1, 1, 0, 0), &cpos(1, 1, 0, 0));
     assert!(same_content(&d, &original));
     // Somebody else's inserted row is marked deleted.
-    record::insert_rows(&mut d, Some(&ann()), &cpos(1, 0, 0, 0), &cpos(1, 0, 0, 0), false);
+    record::insert_rows(
+        &mut d,
+        Some(&ann()),
+        &cpos(1, 0, 0, 0),
+        &cpos(1, 0, 0, 0),
+        false,
+    );
     record::delete_rows(&mut d, Some(&bob()), &cpos(1, 1, 0, 0), &cpos(1, 1, 0, 0));
     assert_eq!(table_at(&d, 1).rows.len(), 4);
     assert_eq!(flags(&d)[1], (true, true));
@@ -178,8 +210,15 @@ fn pictures(d: &Document) -> usize {
 fn an_inserted_picture_is_a_tracked_insertion() {
     let original = doc_of(&["abcd"]);
     let mut d = original.clone();
-    let end = record::insert_picture(&mut d, Some(&ann()), &pos(0, 2), png(), (1_000_000, 500_000), None)
-        .unwrap();
+    let end = record::insert_picture(
+        &mut d,
+        Some(&ann()),
+        &pos(0, 2),
+        png(),
+        (1_000_000, 500_000),
+        None,
+    )
+    .unwrap();
     assert_eq!(end.offset, 2 + crate::OBJECT.len());
     let run = d
         .paragraph(&Path::body(0))
@@ -193,7 +232,13 @@ fn an_inserted_picture_is_a_tracked_insertion() {
     let mut accepted = d.clone();
     accept_all(&mut accepted);
     assert_eq!(pictures(&accepted), 1);
-    assert!(accepted.paragraph(&Path::body(0)).unwrap().changes.is_none());
+    assert!(
+        accepted
+            .paragraph(&Path::body(0))
+            .unwrap()
+            .changes
+            .is_none()
+    );
     reject_all(&mut d);
     assert!(same_content(&d, &original));
 }
@@ -209,7 +254,11 @@ fn blocks_deleted_while_tracking_stay_until_accepted() {
     assert!(d.has_changes());
     let mut accepted = d.clone();
     accept_all(&mut accepted);
-    let texts: Vec<String> = accepted.paragraphs().iter().map(|(_, p)| p.text()).collect();
+    let texts: Vec<String> = accepted
+        .paragraphs()
+        .iter()
+        .map(|(_, p)| p.text())
+        .collect();
     assert_eq!(texts, ["p0", "p3"]);
     reject_all(&mut d);
     assert!(same_content(&d, &original));
@@ -240,7 +289,12 @@ fn a_deleted_picture_stays_as_a_tracked_deletion() {
     let mut base = doc_of(&["abcd"]);
     insert_picture(&mut base, &pos(0, 2), png(), (1_000_000, 500_000), None).unwrap();
     let mut d = base.clone();
-    record::delete(&mut d, Some(&ann()), &pos(0, 1), &pos(0, 2 + crate::OBJECT.len() + 1));
+    record::delete(
+        &mut d,
+        Some(&ann()),
+        &pos(0, 1),
+        &pos(0, 2 + crate::OBJECT.len() + 1),
+    );
     let p = d.paragraph(&Path::body(0)).unwrap();
     assert_eq!(p.text(), "ad");
     let held = p

@@ -151,7 +151,8 @@ pub fn delete_comment(doc: &mut Document, id: i64) -> bool {
         found |= delete_one(doc, id);
     }
     // A thread whose first comment is gone has no replies left to describe.
-    doc.threads.retain(|t| doc.comments.iter().any(|c| c.id == t.id));
+    doc.threads
+        .retain(|t| doc.comments.iter().any(|c| c.id == t.id));
     found
 }
 
@@ -252,7 +253,10 @@ pub fn reply_comment(
             inserts.push((start, vec![Annotation::CommentStart(new)]));
             inserts.push((
                 tail,
-                vec![Annotation::CommentEnd(new), Annotation::CommentReference(new)],
+                vec![
+                    Annotation::CommentEnd(new),
+                    Annotation::CommentReference(new),
+                ],
             ));
         }
         (None, Some(spot)) | (Some(spot), None) => {

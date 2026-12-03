@@ -58,7 +58,15 @@ fn first(d: &mut Document) -> i64 {
 fn a_reply_follows_its_first_comment_in_the_same_range() {
     let mut d = doc();
     let root = first(&mut d);
-    let reply = reply_comment(&mut d, root, "Eve", "E", Some("2024-05-02T10:00:00Z"), "a\nb").unwrap();
+    let reply = reply_comment(
+        &mut d,
+        root,
+        "Eve",
+        "E",
+        Some("2024-05-02T10:00:00Z"),
+        "a\nb",
+    )
+    .unwrap();
     assert_ne!(reply, root);
     assert_eq!(d.comment(reply).unwrap().paragraphs, ["a", "b"]);
     assert_eq!(d.comment_parent(reply), Some(root));
@@ -77,11 +85,19 @@ fn a_reply_follows_its_first_comment_in_the_same_range() {
         ]
     );
     // The text did not change and the anchors cover the same range.
-    assert!(d.paragraph(&Path::body(0)).unwrap().text().starts_with("one two three"));
+    assert!(
+        d.paragraph(&Path::body(0))
+            .unwrap()
+            .text()
+            .starts_with("one two three")
+    );
     let anchors = d.comment_anchors();
     let a = anchors.iter().find(|x| x.id == root).unwrap();
     let b = anchors.iter().find(|x| x.id == reply).unwrap();
-    assert_eq!((a.start.clone(), a.end.clone()), (b.start.clone(), b.end.clone()));
+    assert_eq!(
+        (a.start.clone(), a.end.clone()),
+        (b.start.clone(), b.end.clone())
+    );
 }
 
 #[test]
@@ -104,7 +120,10 @@ fn resolving_works_on_the_whole_thread_and_back() {
     let r1 = reply_comment(&mut d, root, "Eve", "E", None, "one").unwrap();
     assert!(set_comment_resolved(&mut d, r1, true));
     assert!(d.comment_resolved(root) && d.comment_resolved(r1));
-    assert!(!set_comment_resolved(&mut d, root, true), "already resolved");
+    assert!(
+        !set_comment_resolved(&mut d, root, true),
+        "already resolved"
+    );
     // A reply added to a resolved thread is resolved too.
     let r2 = reply_comment(&mut d, root, "Fay", "F", None, "two").unwrap();
     assert!(d.comment_resolved(r2));
@@ -135,7 +154,11 @@ fn deleting_the_first_comment_deletes_its_replies_but_a_reply_goes_alone() {
     assert!(d.comments.is_empty());
     assert!(d.threads.is_empty());
     assert!(marks(&d, &Path::body(0)).is_empty());
-    assert_eq!(d.paragraph(&Path::body(0)).unwrap().runs.len(), 2, "text runs merged back");
+    assert_eq!(
+        d.paragraph(&Path::body(0)).unwrap().runs.len(),
+        2,
+        "text runs merged back"
+    );
 }
 
 #[test]
@@ -156,7 +179,10 @@ fn comments_can_be_made_in_notes_but_not_in_headers() {
         ]
     );
     let reply = reply_comment(&mut d, id, "Eve", "E", None, "yes").unwrap();
-    assert!(marks(&d, &Path::in_story(StoryId::Footnote(1), 0)).contains(&Annotation::CommentStart(reply)));
+    assert!(
+        marks(&d, &Path::in_story(StoryId::Footnote(1), 0))
+            .contains(&Annotation::CommentStart(reply))
+    );
     assert!(set_comment_text(&mut d, reply, "yes, really"));
     assert!(delete_comment(&mut d, id));
     assert!(marks(&d, &Path::in_story(StoryId::Footnote(1), 0)).is_empty());

@@ -198,7 +198,10 @@ impl DocView {
         // A reply follows the first comment of its thread.
         let has = |id: i64, list: &[CommentInfo]| list.iter().any(|c| c.id == id);
         let mut ordered: Vec<CommentInfo> = Vec::with_capacity(out.len());
-        for c in out.iter().filter(|c| c.parent.is_none_or(|p| !has(p, &out))) {
+        for c in out
+            .iter()
+            .filter(|c| c.parent.is_none_or(|p| !has(p, &out)))
+        {
             ordered.push(c.clone());
             ordered.extend(out.iter().filter(|r| r.parent == Some(c.id)).cloned());
         }

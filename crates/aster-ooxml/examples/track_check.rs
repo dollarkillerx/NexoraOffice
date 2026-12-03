@@ -478,7 +478,16 @@ fn reply_and_resolve(doc: &mut Document) -> bool {
     let Some(first) = doc.comments.first().map(|c| c.id) else {
         return false;
     };
-    if reply_comment(doc, first, "Check Replier", "CR", Some(REPLY_DATE), "reply & more").is_none() {
+    if reply_comment(
+        doc,
+        first,
+        "Check Replier",
+        "CR",
+        Some(REPLY_DATE),
+        "reply & more",
+    )
+    .is_none()
+    {
         return false;
     }
     set_comment_resolved(doc, first, true);
@@ -518,7 +527,9 @@ fn apply_more(doc: &mut Document, who: Option<&Reviewer>, rows: bool) -> Vec<&'s
         let cell = |r: usize| Pos::new(Path::body(t).cell_block(r, 0, 0), 0);
         if doc.paragraph(&cell(0).path).is_some() {
             record::insert_rows(doc, who, &cell(0), &cell(0), false);
-            let last = doc.body.blocks[t].as_table().map_or(0, |x| x.rows.len() - 1);
+            let last = doc.body.blocks[t]
+                .as_table()
+                .map_or(0, |x| x.rows.len() - 1);
             // A row with a note reference is left: deleting rows without
             // tracking leaves the note behind (not about tracking).
             let has_note = doc.body.blocks[t].as_table().is_some_and(|x| {

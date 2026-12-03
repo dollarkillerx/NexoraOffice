@@ -84,9 +84,7 @@ fn a_reply_makes_the_extension_part_with_its_relationship_and_type() {
         comments_xml.contains("xmlns:w14=") && comments_xml.contains("Ignorable"),
         "{comments_xml}"
     );
-    assert!(
-        part(&saved, "[Content_Types].xml").contains("wordprocessingml.commentsExtended+xml")
-    );
+    assert!(part(&saved, "[Content_Types].xml").contains("wordprocessingml.commentsExtended+xml"));
     assert!(
         part(&saved, "word/_rels/document.xml.rels")
             .contains("2011/relationships/commentsExtended")
@@ -169,7 +167,7 @@ fn comments_in_a_footnote_are_written_and_read_back() {
     )
     .unwrap();
     let reply = reply_comment(&mut doc, id, "Eve", "E", None, "re").unwrap();
-    let (saved, back) = round_trip(&Vec::from(bytes.clone()), &doc);
+    let (saved, back) = round_trip(&bytes, &doc);
     assert_eq!(back.comment_parent(reply), Some(id));
     let notes = part(&saved, "word/footnotes.xml");
     assert!(notes.contains("commentRangeStart"), "{notes}");

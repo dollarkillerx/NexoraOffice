@@ -142,7 +142,10 @@ pub fn delete_rows(doc: &mut Document, who: Option<&Reviewer>, from: &Pos, to: &
         let (paths, state) = match doc.block(&sel.table).and_then(Block::as_table) {
             Some(t) if r < t.rows.len() => {
                 let row = &t.rows[r];
-                (row_paragraphs(&sel.table, row, r), (row.inserted.clone(), row.deleted.is_some()))
+                (
+                    row_paragraphs(&sel.table, row, r),
+                    (row.inserted.clone(), row.deleted.is_some()),
+                )
             }
             _ => continue,
         };

@@ -302,7 +302,10 @@ fn a_changed_comment_is_written_again_and_a_deleted_one_is_cut_out() {
     let comments = part(&saved, "word/comments.xml");
     assert!(!comments.contains("w:id=\"7\"") && !comments.contains("w:id=\"8\""));
     let ext_now = part(&saved, "word/commentsExtended.xml");
-    assert!(!ext_now.contains("0A0A0A0A") && !ext_now.contains("0B0B0B0B"), "{ext_now}");
+    assert!(
+        !ext_now.contains("0A0A0A0A") && !ext_now.contains("0B0B0B0B"),
+        "{ext_now}"
+    );
     let ids_now = part(&saved, "word/commentsIds.xml");
     assert!(!ids_now.contains("11111111") && !ids_now.contains("22222222"));
 
@@ -312,7 +315,10 @@ fn a_changed_comment_is_written_again_and_a_deleted_one_is_cut_out() {
     let (saved, back) = round_trip(&bytes, &doc);
     assert_eq!(back.comments.len(), 1);
     let ext_now = part(&saved, "word/commentsExtended.xml");
-    assert!(ext_now.contains("0A0A0A0A") && !ext_now.contains("0B0B0B0B"), "{ext_now}");
+    assert!(
+        ext_now.contains("0A0A0A0A") && !ext_now.contains("0B0B0B0B"),
+        "{ext_now}"
+    );
     let ids_now = part(&saved, "word/commentsIds.xml");
     assert!(ids_now.contains("11111111") && !ids_now.contains("22222222"));
 }

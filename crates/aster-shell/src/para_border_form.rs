@@ -12,9 +12,11 @@
 //! turned on: what is changed is applied to every side that is on, and a
 //! side that is turned on now takes all the fields.
 
+#[cfg(test)]
+use aster_surface::doc_view::ParaSide;
 use aster_surface::doc_view::{
     BORDER_MAX_DISTANCE, BORDER_MAX_WIDTH, BORDER_MIN_WIDTH, ParaBorderError, ParaBorderPatch,
-    ParaBorderState, ParaLine, ParaLineStyle, ParaShadingState, ParaSide, ParaSideState,
+    ParaBorderState, ParaLine, ParaLineStyle, ParaShadingState, ParaSideState,
 };
 
 use crate::dialog_forms::{Label, Problem, hex_text, parse_hex, same};
@@ -216,8 +218,10 @@ impl ParaBorderForm {
     }
 }
 
-/// The name of a side in the interface language.
-pub fn side_name(strings: &Strings, side: ParaSide) -> &'static str {
+/// The name of a side in the interface language (the tests check that no
+/// message uses one).
+#[cfg(test)]
+fn side_name(strings: &Strings, side: ParaSide) -> &'static str {
     match side {
         ParaSide::Left => strings.pbd_left,
         ParaSide::Top => strings.pbd_top,
@@ -227,22 +231,15 @@ pub fn side_name(strings: &Strings, side: ParaSide) -> &'static str {
     }
 }
 
-/// What the view refused, in the interface language: the side and the range
-/// that holds. Ends with a full stop.
+/// What the view refused, in the interface language: the field and the range
+/// that holds. Ends with a full stop. The width and the distance are one field
+/// each for all the sides that are on, so the message names no side.
 pub fn error_message(strings: &Strings, error: ParaBorderError) -> String {
-    let (template, side, min, max) = match error {
-        ParaBorderError::Width(side) => (
-            strings.pbd_err_width,
-            side,
-            BORDER_MIN_WIDTH,
-            BORDER_MAX_WIDTH,
-        ),
-        ParaBorderError::Distance(side) => {
-            (strings.pbd_err_distance, side, 0.0, BORDER_MAX_DISTANCE)
-        }
+    let (template, min, max) = match error {
+        ParaBorderError::Width(_) => (strings.pbd_err_width, BORDER_MIN_WIDTH, BORDER_MAX_WIDTH),
+        ParaBorderError::Distance(_) => (strings.pbd_err_distance, 0.0, BORDER_MAX_DISTANCE),
     };
-    let text = i18n::fill(template, "side", side_name(strings, side));
-    let text = i18n::fill(&text, "min", &points_text(min));
+    let text = i18n::fill(template, "min", &points_text(min));
     i18n::fill(&text, "max", &points_text(max))
 }
 
@@ -411,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn every_error_names_its_side_and_range_in_every_language() {
+    fn every_error_names_its_range_and_no_side_in_every_language() {
         for language in Language::ALL {
             let strings = language.strings();
             for side in ParaSide::ALL {
@@ -420,10 +417,12 @@ mod tests {
                     ParaBorderError::Distance(side),
                 ] {
                     let text = error_message(strings, error);
-                    assert!(
-                        text.contains(side_name(strings, side)),
-                        "{language:?} {text}"
-                    );
+                    for other in ParaSide::ALL {
+                        assert!(
+                            !text.contains(side_name(strings, other)),
+                            "{language:?} {text} names a side"
+                        );
+                    }
                     assert!(!text.contains('{'), "{language:?} {text}");
                     assert!(text.contains("31") || text.contains("0.25"), "{text}");
                     assert!(

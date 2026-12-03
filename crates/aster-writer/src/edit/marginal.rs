@@ -271,7 +271,9 @@ pub fn can_unlink(doc: &Document, section: usize, kind: MarginalKind, slot: Marg
     !crate::paragraphs_of(&story.blocks).iter().any(|(_, p)| {
         p.runs.iter().any(|run| match &run.kind {
             Inline::Drawing(d) => match &d.content {
-                DrawingContent::Other(_) => true,
+                // Shapes, groups and charts are written from the bytes of
+                // the part they were read from, like other graphics.
+                DrawingContent::Other(_) | DrawingContent::Graphic(_) => true,
                 // Saved from the bytes: a format that is not known is lost.
                 DrawingContent::Picture(picture) => {
                     super::picture::image_format(&picture.image).is_none()

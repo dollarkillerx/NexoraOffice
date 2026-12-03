@@ -32,8 +32,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use aster_slides::{
-    Align, Frame, Geometry, LevelLook, Levels, List, Paragraph, Presentation, Role, Run, Shape,
-    ShapeSource, Slide, TextBody,
+    Align, Frame, Geometry, LevelLook, Levels, List, Outline, Paragraph, Presentation, Role, Run,
+    Shape, ShapeSource, Slide, TextBody,
 };
 
 use crate::error::{Error, Result};
@@ -44,6 +44,7 @@ use crate::xml_edit::{
 };
 
 pub mod blank;
+mod look;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -936,7 +937,10 @@ fn collect_shapes(xml: &str, span: &Span, unit: usize, out: &mut Vec<FileShape>)
 
 /// Whether a shape read from the file differs from how it was read.
 fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
-    source.copy || shape.frame != source.frame || text_changed(shape, source)
+    source.copy
+        || shape.frame != source.frame
+        || text_changed(shape, source)
+        || look::look_changed(shape, source)
 }
 
 fn text_changed(shape: &Shape, source: &ShapeSource) -> bool {
@@ -1173,6 +1177,9 @@ fn patch_shape(
         let baseline = body.level_looks();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
         out = with_paragraphs(&out, &paragraphs, a, body);
+    }
+    if look::look_changed(shape, source) {
+        out = look::patch_look(&out, shape, source, group, a);
     }
     Ok(out)
 }
@@ -1645,10 +1652,16 @@ fn language_for(text: &str, ea: Option<&str>) -> String {
 
 // --- New shapes ---
 
-fn frame_xml(frame: &Frame, a: &str) -> String {
+/// A new shape's transform: its frame, and its turn and flips if it has any.
+fn frame_xml(shape: &Shape, a: &str) -> String {
+    let frame = &shape.frame;
     format!(
-        "<{a}xfrm><{a}off x=\"{}\" y=\"{}\"/><{a}ext cx=\"{}\" cy=\"{}\"/></{a}xfrm>",
-        frame.x, frame.y, frame.width, frame.height
+        "<{a}xfrm{}><{a}off x=\"{}\" y=\"{}\"/><{a}ext cx=\"{}\" cy=\"{}\"/></{a}xfrm>",
+        look::turn_attributes(shape),
+        frame.x,
+        frame.y,
+        frame.width,
+        frame.height
     )
 }
 
@@ -1668,20 +1681,28 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             .add(&context.kinds.of("image"), &relative(context.part, &media));
         return Ok(format!(
             "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/><{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr><{p}nvPr/></{p}nvPicPr><{p}blipFill><{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/><{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom></{p}spPr></{p}pic>",
-            frame_xml(&shape.frame, a)
+            frame_xml(shape, a)
         ));
     }
     if shape.geometry == Geometry::Line {
+        // The default look (one point in the accent colour) is the theme's.
+        let ln = if shape.line == Some(Outline::new(look.accent, 12_700)) {
+            format!(
+                "<{a}ln w=\"12700\"><{a}solidFill><{a}schemeClr val=\"accent1\"/></{a}solidFill></{a}ln>"
+            )
+        } else {
+            look::line_xml(shape.line.as_ref(), a)
+        };
         return Ok(format!(
-            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"Straight Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}<{a}prstGeom prst=\"line\"><{a}avLst/></{a}prstGeom><{a}ln w=\"12700\"><{a}solidFill><{a}schemeClr val=\"accent1\"/></{a}solidFill></{a}ln></{p}spPr></{p}cxnSp>",
-            frame_xml(&shape.frame, a)
+            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"Straight Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}<{a}prstGeom prst=\"line\"><{a}avLst/></{a}prstGeom>{ln}</{p}spPr></{p}cxnSp>",
+            frame_xml(shape, a)
         ));
     }
     let empty = TextBody::default();
     let body = shape.text.as_ref().unwrap_or(&empty);
     if let Some(placeholder) = &shape.placeholder {
         // A placeholder of a new slide: where the layout puts it unless moved.
-        let layout_frame = context
+        let layout_shape = context
             .slide
             .layout
             .and_then(|l| context.presentation.layouts.get(l))
@@ -1691,12 +1712,25 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
                     .shapes
                     .iter()
                     .find(|s| s.placeholder.as_ref() == Some(placeholder))
-                    .map(|s| s.frame)
             });
-        let sp_pr = if layout_frame == Some(shape.frame) {
+        // Only what differs from the layout's shape is written.
+        let mut own = String::new();
+        let turned = look::turn_attributes(shape);
+        if layout_shape.map(|s| s.frame) != Some(shape.frame) || !turned.is_empty() {
+            own.push_str(&frame_xml(shape, a));
+        }
+        if let Some(layout_shape) = layout_shape {
+            if shape.fill != layout_shape.fill {
+                own.push_str(&look::fill_element(shape.fill.as_ref(), a));
+            }
+            if shape.line != layout_shape.line {
+                own.push_str(&look::line_xml(shape.line.as_ref(), a));
+            }
+        }
+        let sp_pr = if own.is_empty() {
             format!("<{p}spPr/>")
         } else {
-            format!("<{p}spPr>{}</{p}spPr>", frame_xml(&shape.frame, a))
+            format!("<{p}spPr>{own}</{p}spPr>")
         };
         let kind = if placeholder.kind == "obj" {
             String::new()
@@ -1719,7 +1753,10 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"{name} {name_number}\"/><{p}cNvSpPr><{a}spLocks noGrp=\"1\"/></{p}cNvSpPr><{p}nvPr><{p}ph{kind}{idx}/></{p}nvPr></{p}nvSpPr>{sp_pr}<{p}txBody><{a}bodyPr/><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>"
         ));
     }
-    let text_box = shape.fill.is_none() && shape.line.is_none();
+    // A text box has no style: made by the toolbar it fits its text, or it
+    // is a rectangle with neither fill nor outline.
+    let text_box = shape.geometry == Geometry::Rect
+        && (body.grow || shape.fill.is_none() && shape.line.is_none());
     if text_box {
         let baseline = look.text.clone();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
@@ -1728,16 +1765,38 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         } else {
             String::new()
         };
+        let plain = look::new_look(shape, look.accent, look.accent_line, true, a);
         return Ok(format!(
-            "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"TextBox {name_number}\"/><{p}cNvSpPr txBox=\"1\"/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom><{a}noFill/></{p}spPr><{p}txBody><{a}bodyPr wrap=\"square\" rtlCol=\"0\">{fit}</{a}bodyPr><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
-            frame_xml(&shape.frame, a)
+            "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"TextBox {name_number}\"/><{p}cNvSpPr txBox=\"1\"/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom>{plain}</{p}spPr><{p}txBody><{a}bodyPr wrap=\"square\" rtlCol=\"0\">{fit}</{a}bodyPr><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
+            frame_xml(shape, a)
         ));
     }
     let (preset, name) = match &shape.geometry {
-        Geometry::RoundRect => ("roundRect", "Rounded Rectangle"),
-        Geometry::Ellipse => ("ellipse", "Oval"),
-        _ => ("rect", "Rectangle"),
+        Geometry::RoundRect => ("roundRect", "Rounded Rectangle".to_owned()),
+        Geometry::Ellipse => ("ellipse", "Oval".to_owned()),
+        // A preset by its name (a name that is not a plain word is not
+        // written: a rectangle is).
+        Geometry::Other(preset)
+            if !preset.is_empty() && preset.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            (preset.as_str(), preset_title(preset))
+        }
+        _ => ("rect", "Rectangle".to_owned()),
     };
+    let adjust: String = shape
+        .adjust
+        .iter()
+        .filter(|(name, value)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()) && value.is_finite()
+        })
+        .map(|(name, value)| format!("<{a}gd name=\"{name}\" fmla=\"val {}\"/>", *value as i64))
+        .collect();
+    let guides = if adjust.is_empty() {
+        format!("<{a}avLst/>")
+    } else {
+        format!("<{a}avLst>{adjust}</{a}avLst>")
+    };
+    let own_look = look::new_look(shape, look.accent, look.accent_line, false, a);
     // What a shape's text inherits: the text styles in the shape style's
     // colour, left aligned.
     let mut baseline = (*look.text).clone();
@@ -1753,9 +1812,26 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         paragraphs_xml(body, &baseline, a, context)?
     };
     Ok(format!(
-        "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"{name} {name_number}\"/><{p}cNvSpPr/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"{preset}\"><{a}avLst/></{a}prstGeom></{p}spPr><{p}style><{a}lnRef idx=\"2\"><{a}schemeClr val=\"accent1\"><{a}shade val=\"15000\"/></{a}schemeClr></{a}lnRef><{a}fillRef idx=\"1\"><{a}schemeClr val=\"accent1\"/></{a}fillRef><{a}effectRef idx=\"0\"><{a}schemeClr val=\"accent1\"/></{a}effectRef><{a}fontRef idx=\"minor\"><{a}schemeClr val=\"lt1\"/></{a}fontRef></{p}style><{p}txBody><{a}bodyPr rtlCol=\"0\" anchor=\"ctr\"/><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
-        frame_xml(&shape.frame, a)
+        "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"{name} {name_number}\"/><{p}cNvSpPr/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"{preset}\">{guides}</{a}prstGeom>{own_look}</{p}spPr><{p}style><{a}lnRef idx=\"2\"><{a}schemeClr val=\"accent1\"><{a}shade val=\"15000\"/></{a}schemeClr></{a}lnRef><{a}fillRef idx=\"1\"><{a}schemeClr val=\"accent1\"/></{a}fillRef><{a}effectRef idx=\"0\"><{a}schemeClr val=\"accent1\"/></{a}effectRef><{a}fontRef idx=\"minor\"><{a}schemeClr val=\"lt1\"/></{a}fontRef></{p}style><{p}txBody><{a}bodyPr rtlCol=\"0\" anchor=\"ctr\"/><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
+        frame_xml(shape, a)
     ))
+}
+
+/// The name PowerPoint shows for a new shape of a preset: its words, as
+/// `rightArrow` is "Right Arrow".
+fn preset_title(preset: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in preset.chars().enumerate() {
+        if i == 0 {
+            out.extend(c.to_uppercase());
+        } else {
+            if c.is_ascii_uppercase() {
+                out.push(' ');
+            }
+            out.push(c);
+        }
+    }
+    out
 }
 
 // --- Notes ---

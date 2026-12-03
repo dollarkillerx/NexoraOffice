@@ -176,9 +176,16 @@ pub struct Layouter {
     pub(crate) shaper: Shaper,
     pub(crate) families: Families,
     cache: HashMap<Key, Entry2>,
-    generation: u64,
+    pub(crate) generation: u64,
     shaped_count: usize,
     markup: bool,
+    /// Paragraphs whose text boxes that fit their text were given the
+    /// height it needs, by the address of the paragraph as it is in the
+    /// document (see `textbox.rs`).
+    pub(crate) fits: HashMap<usize, crate::textbox::Fitted>,
+    /// The heights, in points, text boxes that fit their text were drawn
+    /// with in the layout being made.
+    pub(crate) fitted: Vec<(StoryId, f32)>,
 }
 
 impl Default for Layouter {
@@ -206,6 +213,8 @@ impl Layouter {
             generation: 0,
             shaped_count: 0,
             markup: true,
+            fits: HashMap::new(),
+            fitted: Vec::new(),
         }
     }
 
@@ -233,12 +242,14 @@ impl Layouter {
 
     pub(crate) fn begin(&mut self) {
         self.generation += 1;
+        self.fitted.clear();
     }
 
     /// Drop what the layout just finished did not use.
     pub(crate) fn finish(&mut self) {
         let generation = self.generation;
         self.cache.retain(|_, entry| entry.generation == generation);
+        self.fits.retain(|_, entry| entry.generation == generation);
     }
 }
 
@@ -358,6 +369,14 @@ impl Cx<'_> {
         obstacles: &[Obstacle],
         limit: f32,
     ) -> Arc<Shaped> {
+        // Text boxes that fit their text are as tall as it needs.
+        let fitted;
+        let para = if crate::textbox::has_fitting_box(para) {
+            fitted = self.fitted_paragraph(para);
+            &fitted
+        } else {
+            para
+        };
         let env = Env {
             markup: self.markup.as_ref(),
             obstacles,

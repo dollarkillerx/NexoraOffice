@@ -438,6 +438,7 @@ impl Layouter {
         let mut layout = flow.finish();
         layout.markup = shown;
         layout.authors = authors;
+        layout.fitted = std::mem::take(&mut self.fitted);
         self.finish();
         layout
     }

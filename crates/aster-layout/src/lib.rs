@@ -37,6 +37,8 @@ pub use query::{Caret, GridRow, Layout, LinkRect, OutlineEntry, PageInfo, TableB
 #[cfg(test)]
 mod border_tests;
 #[cfg(test)]
+mod fit_tests;
+#[cfg(test)]
 mod grid_tests;
 #[cfg(test)]
 mod markup_tests;

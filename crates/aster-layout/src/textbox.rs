@@ -11,18 +11,95 @@
 //! but not recorded.
 //!
 //! The box keeps its size: text that does not fit is cut off by the frame,
-//! as before. Fragments carry the frame as their `clip` and the queries use
+//! as before. A box that fits its text ([`TextBox::autofit`]) is as tall as
+//! its text needs, with its width as it is: the paragraph that anchors it is
+//! given the box with that height before it is shaped ([`has_fitting_box`],
+//! [`Cx::fitted_paragraph`]; the result is kept with the layouter), so that
+//! the line height of an inline box, the wrap around a floating one and
+//! the frame all agree. The height each such box has is in
+//! [`crate::Layout::fitted`], for whoever writes it back to the model. Fragments carry the frame as their `clip` and the queries use
 //! it: a place beyond the bottom of the box has its caret drawn as a thin
 //! bar on the bottom edge, selection rectangles are cut to the frame, and a
 //! click can only land on a paragraph that shows at least a line.
 
-use aster_writer::{Path, StoryId, TextBox};
+use std::sync::Arc;
+
+use aster_writer::{DrawingContent, Inline, Paragraph, Path, StoryId, TextBox};
 
 use crate::cx::{Cx, EmitCtx, Layer, Layers, Out, Paths, border_color};
 use crate::display::{FrameItem, Item, Rect};
 use crate::shape::emu_pt;
 
+/// The most a box is made tall: about 220 metres, as the reader takes sizes.
+const MAX_EMU: i64 = 200_000_000;
+
+/// A paragraph with the heights its fitting text boxes need.
+pub(crate) struct Fitted {
+    /// Keeps the paragraph alive so that its address stays its identity.
+    _keep: Arc<Paragraph>,
+    pub(crate) paragraph: Arc<Paragraph>,
+    pub(crate) generation: u64,
+}
+
+/// Whether `para` anchors a text box that fits its text.
+pub(crate) fn has_fitting_box(para: &Paragraph) -> bool {
+    para.runs.iter().any(|run| {
+        matches!(&run.kind, Inline::Drawing(d)
+            if matches!(&d.content, DrawingContent::TextBox(t) if t.autofit))
+    })
+}
+
 impl Cx<'_> {
+    /// How tall a box `width` EMU wide that fits its text is, EMU: its text
+    /// laid out in the width less the insets, and the insets above and
+    /// below.
+    fn fitting_height(&mut self, width: i64, text_box: &TextBox) -> i64 {
+        let [l, t, r, b] = text_box.insets.map(emu_pt);
+        let inner = (emu_pt(width).max(0.0) - l - r).max(0.0);
+        let stack = self.layout_stack(&text_box.blocks, &Paths::None, inner, 1);
+        let points = f64::from(stack.height + t + b);
+        ((points * 12_700.0).round() as i64).clamp(1, MAX_EMU)
+    }
+
+    /// `para` with every text box in it that fits its text given the height
+    /// the text needs. The same `Arc` is given back for the same paragraph
+    /// of the document for as long as the layouter is used on it, so that
+    /// what is shaped is found again.
+    pub(crate) fn fitted_paragraph(&mut self, para: &Arc<Paragraph>) -> Arc<Paragraph> {
+        let key = Arc::as_ptr(para) as usize;
+        let generation = self.lay.generation;
+        if let Some(entry) = self.lay.fits.get_mut(&key) {
+            entry.generation = generation;
+            return entry.paragraph.clone();
+        }
+        let mut fitted = (**para).clone();
+        for run in &mut fitted.runs {
+            let Inline::Drawing(drawing) = &mut run.kind else {
+                continue;
+            };
+            let DrawingContent::TextBox(text_box) = &drawing.content else {
+                continue;
+            };
+            if !text_box.autofit {
+                continue;
+            }
+            let height = self.fitting_height(drawing.size.0, text_box);
+            if height != drawing.size.1 {
+                Arc::make_mut(drawing).size.1 = height;
+            }
+        }
+        let paragraph = Arc::new(fitted);
+        self.lay.fits.insert(
+            key,
+            Fitted {
+                _keep: para.clone(),
+                paragraph: paragraph.clone(),
+                generation,
+            },
+        );
+        paragraph
+    }
+
     /// The story of the text box anchored at byte `offset` of the paragraph
     /// at `path`, if it has one.
     pub(crate) fn text_box_story(&mut self, path: &Path, offset: usize) -> Option<StoryId> {
@@ -69,6 +146,11 @@ impl Cx<'_> {
         let story = source
             .and_then(|(path, offset)| self.text_box_story(path, offset))
             .filter(|_| ec.depth == 0);
+        if text_box.autofit
+            && let Some(id) = story
+        {
+            self.lay.fitted.push((id, rect.height()));
+        }
         let record = story.is_some() && ec.record;
         let paths = match story {
             Some(id) => Paths::Story(id),

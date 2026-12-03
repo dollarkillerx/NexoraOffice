@@ -94,8 +94,8 @@ fn the_marks_are_where_the_things_they_mark_are() {
     // one, the two with breaks, the one after the table (none: it is the
     // one with the section), and the last.
     assert_eq!(count(&marks, MarkKind::Paragraph), 1 + 2 + 1 + 1);
-    // The cells' ends.
-    assert_eq!(count(&marks, MarkKind::CellEnd), 2);
+    // The cells' ends, and the end of the row.
+    assert_eq!(count(&marks, MarkKind::CellEnd), 3);
     let page = marks
         .iter()
         .find(|m| m.kind == MarkKind::PageBreak)

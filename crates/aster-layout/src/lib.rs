@@ -26,6 +26,7 @@ pub mod fonts;
 mod graphic;
 mod marks;
 mod outline;
+mod page_border;
 mod query;
 mod shape;
 mod table;
@@ -47,6 +48,8 @@ mod fit_tests;
 mod graphic_tests;
 #[cfg(test)]
 mod grid_tests;
+#[cfg(test)]
+mod hidden_tests;
 #[cfg(test)]
 mod markup_tests;
 #[cfg(test)]

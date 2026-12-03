@@ -1004,7 +1004,10 @@ impl Flow<'_, '_> {
             };
             let shaped = self.cx.shaped(p, Cx::text_width(p, width));
             let lines = shaped.lines();
-            let space = prev.as_deref().map_or(space_before(p), |q| gap(q, p));
+            let show = self.cx.lay.marks;
+            let space = prev
+                .as_deref()
+                .map_or(space_before(p, show), |q| gap(q, p, show));
             let all = shaped.paragraph.height();
             let unit = if p.props.keep_lines || lines.len() <= 4 {
                 all
@@ -1177,7 +1180,8 @@ impl Flow<'_, '_> {
             .map(|l| l.height)
             .fold(f32::INFINITY, f32::min)
             .clamp(1.0, 48.0);
-        let (pad_top, pad_bottom) = pads(para);
+        let show_hidden = self.cx.lay.marks;
+        let (pad_top, pad_bottom) = pads(para, show_hidden);
         let next_para = next.and_then(Block::as_paragraph);
         let has_box = props.borders.iter().any(Option::is_some) || props.shading.is_some();
         let same = |a: &Paragraph, b: &Paragraph| {
@@ -1210,8 +1214,8 @@ impl Flow<'_, '_> {
                         && same(p, para)
                 });
             let base_space = match &self.prev {
-                Some(prev) => gap(prev, para),
-                None => space_before(para),
+                Some(prev) => gap(prev, para, show_hidden),
+                None => space_before(para, show_hidden),
             };
             let space = if line > 0 || (self.col_empty && self.overflowed && self.prev.is_none()) {
                 0.0
@@ -1467,7 +1471,7 @@ impl Flow<'_, '_> {
                 join_prev: joined,
                 join_next: next_joined,
                 gap_prev: base_space,
-                gap_next: next_para.map_or(0.0, |n| gap(para, n)),
+                gap_next: next_para.map_or(0.0, |n| gap(para, n, show_hidden)),
             });
             let entry = ParaEntry {
                 para: para.clone(),
@@ -1977,6 +1981,16 @@ impl Flow<'_, '_> {
                         }
                     }
                 }
+            }
+            if let Some(borders) = &sec.page_borders {
+                crate::page_border::emit(
+                    borders,
+                    state.width,
+                    state.height,
+                    state.margin,
+                    state.page_in_section == 0,
+                    &mut layers.behind,
+                );
             }
             let _ = (
                 state.header_height,

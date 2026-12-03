@@ -8,7 +8,7 @@
 use aster_writer::{Align, Border, CellAlign, Path, RowHeight, Table, VMerge};
 
 use crate::cx::{Cx, EmitCtx, Entry, Layer, Out, Paths, Stack, border_color, rule_style};
-use crate::display::{Item, Rect, Rgba, RuleStyle};
+use crate::display::{Item, MarkItem, MarkKind, Rect, Rgba, RuleStyle};
 use crate::query::{GridRow, TableGrid};
 use crate::shape::pt;
 
@@ -468,6 +468,9 @@ impl Cx<'_> {
             // through a deleted row.
             let mut edges: Option<(f32, f32)> = None;
             let mut bar = row.bar;
+            // Where the end-of-row mark goes (with formatting marks): the
+            // baseline and size of the first line of the row's first cell.
+            let mut row_mark: Option<(f32, f32)> = None;
             while c < ncols {
                 let Some(ci) = table.owner[slice.row][c] else {
                     c += 1;
@@ -528,6 +531,18 @@ impl Cx<'_> {
                 };
                 let content_y = y_top - c0g + shift;
                 let offset = if s0.is_finite() { s0 } else { 0.0 };
+                if self.lay.marks
+                    && row_mark.is_none()
+                    && c0g <= 0.01
+                    && cell.row0 == slice.row
+                    && let Some(Entry::Para(p)) = cell.stack.entries.first()
+                    && let Some(line) = p.shaped.paragraph.lines().first()
+                {
+                    row_mark = Some((
+                        content_y + p.top + line.baseline,
+                        (line.height / 1.2).clamp(6.0, 24.0),
+                    ));
+                }
                 let clip = row.exact || slice.c0 > 0.01 || slice.c1 < row.height - 0.01;
                 if clip {
                     out.layers.body.push(Item::PushClip(rect));
@@ -557,6 +572,16 @@ impl Cx<'_> {
                 if clip {
                     out.layers.body.push(Item::PopClip);
                 }
+            }
+            if let Some((baseline, size)) = row_mark {
+                out.layers.body.push(Item::Mark(MarkItem {
+                    kind: MarkKind::CellEnd,
+                    x: ox + table.cols[ncols] + 1.0,
+                    baseline,
+                    width: size * 0.6,
+                    size,
+                    label: None,
+                }));
             }
             if let Some(color) = bar
                 && ec.depth == 0

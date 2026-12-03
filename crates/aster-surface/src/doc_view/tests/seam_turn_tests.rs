@@ -465,7 +465,7 @@ fn a_pointer_finds_the_place_above_a_bordered_paragraph() {
 
 fn click_and_expect(view: &mut DocView, target: &Pos, bordered_below: bool) {
     {
-        let caret = view.layout().caret(&target).unwrap();
+        let caret = view.layout().caret(target).unwrap();
         let rect = view.page_rect(caret.page);
         let ppp = view.pixels_per_point();
         let (x, y) = (

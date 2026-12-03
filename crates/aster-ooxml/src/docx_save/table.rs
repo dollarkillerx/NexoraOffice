@@ -728,14 +728,13 @@ impl<'a> Saver<'a> {
                         out.push((seen, text.to_owned()));
                     }
                 }
-                "tc" => {
-                    if orow.cells.iter().any(|c| {
-                        c.source
-                            .as_ref()
-                            .is_some_and(|s| s.start == from && s.end == to)
-                    }) {
-                        seen += 1;
-                    }
+                "tc" if orow.cells.iter().any(|c| {
+                    c.source
+                        .as_ref()
+                        .is_some_and(|s| s.start == from && s.end == to)
+                }) =>
+                {
+                    seen += 1;
                 }
                 _ => {}
             }

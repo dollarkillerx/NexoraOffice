@@ -275,6 +275,7 @@ pub fn insert_columns(
         return from.clone();
     };
     let grid = old.columns.len();
+    let old_columns = old.columns.clone();
     let at = if left { sel.columns.0 } else { sel.columns.1 }.min(grid);
     let caret = super::insert_columns(doc, from, to, left);
     let Some(now) = doc.block(&sel.table).and_then(Block::as_table) else {
@@ -289,6 +290,15 @@ pub fn insert_columns(
         return caret;
     };
     let table = Arc::make_mut(table);
+    // The grid as it was, for rejecting (what the view's width fit does to
+    // the grid afterwards is not a change of its own).
+    if table.track.grid_was.as_ref().is_none_or(|w| w.rejected) {
+        table.track.grid_was = Some(Arc::new(crate::GridWas {
+            change: tracker.change(),
+            columns: old_columns,
+            rejected: false,
+        }));
+    }
     let mut added: Vec<(usize, [Option<crate::Border>; 4])> = Vec::new();
     let mut flat = 0;
     for row in &mut table.rows {

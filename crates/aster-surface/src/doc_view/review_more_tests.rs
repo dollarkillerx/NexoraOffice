@@ -404,3 +404,102 @@ fn columns_shading_and_boxes_while_tracking_are_recorded_and_undone_by_reject() 
     assert!(kinds(&view).is_empty());
     assert!(aster_writer::edit::same_content(view.document(), &original));
 }
+
+#[test]
+fn a_text_box_deleted_while_tracking_goes_untracked_and_undo_brings_it_back() {
+    // A box that was there before tracking began: the deletion is applied
+    // at once (the model cannot carry a deleted box), not recorded, and
+    // it is one step of undo.
+    let mut view = simple();
+    view.set_selection(pos(0, 3), pos(0, 3));
+    assert!(view.insert_text_box());
+    assert!(view.select_text_box());
+    assert!(view.set_tracking(true));
+    assert_eq!(view.document().text_box_sites().len(), 1);
+    assert!(view.delete_forward(Unit::Cluster));
+    assert!(view.document().text_box_sites().is_empty());
+    assert_eq!(plain(&view)[0], "one two three");
+    assert!(!view.has_tracked_changes());
+    assert!(view.undo());
+    assert_eq!(view.document().text_box_sites().len(), 1);
+    assert!(view.redo());
+    assert!(view.document().text_box_sites().is_empty());
+}
+
+#[test]
+fn a_text_box_the_reviewer_inserted_and_deletes_again_leaves_no_trace() {
+    let mut view = tracking();
+    view.set_selection(pos(0, 3), pos(0, 3));
+    assert!(view.insert_text_box());
+    assert!(view.has_tracked_changes());
+    assert!(view.select_text_box());
+    assert!(view.backspace(Unit::Cluster));
+    assert!(view.document().text_box_sites().is_empty());
+    assert!(!view.has_tracked_changes());
+    assert_eq!(plain(&view)[0], "one two three");
+    assert!(view.undo());
+    assert_eq!(view.document().text_box_sites().len(), 1);
+    assert!(view.has_tracked_changes());
+    // Rejecting what is left takes the box away as before.
+    assert!(view.reject_all_changes());
+    assert!(view.document().text_box_sites().is_empty());
+}
+
+/// A table as wide as the text area (5200 twips): a column put in makes it
+/// too wide, and the view scales it to fit.
+fn full_width_view() -> DocView {
+    let mut view = table_view();
+    let mut document = view.document().clone();
+    if let Some(Block::Table(table)) = document.body.blocks.get_mut(1) {
+        Arc::make_mut(table).columns = vec![2600, 2600];
+    }
+    view = view_of(document);
+    view
+}
+
+fn grid(view: &DocView) -> Vec<i32> {
+    view.document().body.blocks[1]
+        .as_table()
+        .unwrap()
+        .columns
+        .iter()
+        .map(|w| *w as i32)
+        .collect()
+}
+
+#[test]
+fn a_tracked_column_with_the_width_fit_rejects_to_the_start_and_accepts_like_the_untracked_one() {
+    let at = cell_pos(0, 0);
+    // The same edit with tracking off.
+    let mut plain_view = full_width_view();
+    plain_view.set_tracking(false);
+    plain_view.set_selection(at.clone(), at.clone());
+    assert!(plain_view.insert_columns(false));
+    let fitted = grid(&plain_view);
+    assert_eq!(fitted.len(), 3);
+    assert_ne!(fitted, [2600, 2600, 2600], "the table was scaled to fit");
+    assert_eq!(fitted.iter().sum::<i32>(), 5200);
+
+    let mut view = full_width_view();
+    assert!(view.is_tracking());
+    let original = view.document().clone();
+    view.set_selection(at.clone(), at.clone());
+    assert!(view.insert_columns(false));
+    assert_eq!(grid(&view), fitted);
+    // Reject all: the starting table, widths included.
+    assert!(view.reject_all_changes());
+    assert_eq!(grid(&view), [2600, 2600]);
+    assert!(aster_writer::edit::same_content(view.document(), &original));
+    // Undo, then accept all: what the untracked edit gives.
+    assert!(view.undo());
+    assert!(view.accept_all_changes());
+    assert_eq!(grid(&view), fitted);
+    let table = |v: &DocView| v.document().body.blocks[1].as_table().cloned().unwrap();
+    let (tracked, direct) = (table(&view), table(&plain_view));
+    assert_eq!(tracked.columns, direct.columns);
+    assert_eq!(tracked.rows.len(), direct.rows.len());
+    for (a, b) in tracked.rows.iter().zip(&direct.rows) {
+        assert_eq!(a.cells.len(), b.cells.len());
+        assert!(a.cells.iter().all(|c| c.track.inserted.is_none()));
+    }
+}

@@ -33,13 +33,15 @@ mod shapes;
 mod styles;
 mod symbol;
 mod table;
+mod table_styles;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_writer::track::Thread;
 use aster_writer::{
-    Comment, Document, Marginals, Note, Notes, PageField, RunLook, Section, Settings, Story, Twips,
+    Comment, Document, Marginals, Note, Notes, PageField, RunLook, Section, Settings, Story,
+    TableStyleSet, Twips,
 };
 
 use self::dom::{Node, flatten};
@@ -292,6 +294,7 @@ pub fn read_package(package: &mut Package) -> Result<Document> {
     settings.east_asian_language = styles.defaults_run.lang_ea.clone();
 
     let sheet = styles.sheet(&|id, level| lists.lookup(id, level));
+    let table_styles = styles.table_resolver();
     let mut reader = Reader {
         package,
         env,
@@ -356,6 +359,7 @@ pub fn read_package(package: &mut Package) -> Result<Document> {
         footnotes,
         endnotes,
         styles: Arc::new(sheet),
+        table_styles: TableStyleSet(Some(Arc::new(table_styles))),
         numbering: Arc::new(reader.lists.numbering),
         settings,
         comments,

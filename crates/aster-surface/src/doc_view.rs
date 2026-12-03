@@ -74,6 +74,9 @@ mod style_list;
 #[cfg(test)]
 mod style_list_tests;
 mod table_look;
+mod table_style;
+#[cfg(test)]
+mod table_style_tests;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -131,6 +134,7 @@ pub use search::{DocQuery, MAX_MATCHES, Match};
 pub use stories::CountScope;
 pub use style_list::{StyleChange, StyleDialog, TabStopDialog};
 pub use table_look::{CellSizes, ParagraphSpacing, RowRule};
+pub use table_style::{TableLook, TableLookChange, TableStyleDialog, TableStyleError};
 pub use text::text_between;
 
 /// Around and between pages, logical pixels.

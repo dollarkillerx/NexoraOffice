@@ -912,6 +912,31 @@ fn restyle_paragraph(p: &mut Paragraph, old: &StyleSheet, new: &StyleSheet) {
     let style = p.props.style.clone();
     let (po, ro) = old.paragraph_look(style.as_deref());
     let (pn, rn) = new.paragraph_look(style.as_deref());
+    restyle_looks(p, (po, ro), (pn, rn), old, new);
+}
+
+/// The paragraphs of a cell whose table style gave it another layer: the
+/// paragraph follows the change as it would follow a change of its style,
+/// where it sets nothing itself.
+pub(crate) fn refit_layer(
+    p: &mut Paragraph,
+    styles: &StyleSheet,
+    was: Option<&crate::CellLayer>,
+    now: Option<&crate::CellLayer>,
+) {
+    let style = p.props.style.clone();
+    let (po, ro) = super::style_base(styles, was, style.as_deref());
+    let (pn, rn) = super::style_base(styles, now, style.as_deref());
+    restyle_looks(p, (&po, &ro), (&pn, &rn), styles, styles);
+}
+
+fn restyle_looks(
+    p: &mut Paragraph,
+    (po, ro): (&ParaProps, &RunLook),
+    (pn, rn): (&ParaProps, &RunLook),
+    old: &StyleSheet,
+    new: &StyleSheet,
+) {
     let pchg = ParaFields::differing(po, pn);
     let rchg = RunFields::differing(ro, rn);
     let list_wins = |props: &ParaProps| props.list.is_some() && po.list.is_none();

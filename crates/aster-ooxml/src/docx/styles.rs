@@ -62,7 +62,7 @@ pub enum Cond {
 }
 
 impl Cond {
-    const ALL: [Cond; 12] = [
+    pub(super) const ALL: [Cond; 12] = [
         Cond::Band1Vert,
         Cond::Band2Vert,
         Cond::Band1Horz,

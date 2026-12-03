@@ -14,6 +14,7 @@
 //! columns it skips, its height, whether it splits or repeats) is written
 //! again, and only where it differs from what was read.
 
+use super::props::put;
 use super::*;
 use crate::xml_edit::edit_children;
 
@@ -56,6 +57,12 @@ impl<'a> Saver<'a> {
         }
         if same_structure(model, ot) {
             let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
+            if self.style_edits.contains(&range_key(range)) {
+                match self.style_replacement(model, range) {
+                    Some(found) => replacements.push(found),
+                    None => return self.table_from_model(model),
+                }
+            }
             for (row, orow) in model.rows.iter().zip(&ot.rows) {
                 match self.cell_replacements(row, orow) {
                     Some(found) => replacements.extend(found),
@@ -65,6 +72,44 @@ impl<'a> Saver<'a> {
             return self.apply(range, replacements);
         }
         self.table_rewritten(model, ot, range)
+    }
+
+    /// The table's `tblPr` with its style and look switches as the model has
+    /// them.
+    fn patch_style_look(&self, pr: &str, model: &Table) -> String {
+        let w = &self.w;
+        let style = match &model.props.style {
+            Some(id) => format!("<{w}tblStyle {w}val=\"{}\"/>", escape_attribute(id)),
+            None => String::new(),
+        };
+        let pr = put(pr, TBL_PR_ORDER, "tblStyle", &style);
+        put(
+            &pr,
+            TBL_PR_ORDER,
+            "tblLook",
+            &look_element(w, model.props.look),
+        )
+    }
+
+    /// The table's start tag children with the style and look switches of
+    /// the model: the part of the original bytes to replace and what to put
+    /// there. `None` if the bytes do not fit.
+    fn style_replacement(
+        &self,
+        model: &Table,
+        range: &Range<usize>,
+    ) -> Option<(Range<usize>, String)> {
+        let element = self.slice(range)?;
+        let kids = children(element);
+        if let Some(pr) = kids.iter().find(|c| c.name == "tblPr") {
+            let text = self.patch_style_look(&element[pr.start..pr.end], model);
+            return Some((range.start + pr.start..range.start + pr.end, text));
+        }
+        let (open, _) = inner(element);
+        let w = &self.w;
+        let empty = format!("<{w}tblPr></{w}tblPr>");
+        let text = self.patch_style_look(&empty, model);
+        Some((range.start + open..range.start + open, text))
     }
 
     /// The original bytes of `range` with the replacements put in.
@@ -126,12 +171,15 @@ impl<'a> Saver<'a> {
         match kids.iter().find(|c| c.name == "tblPr") {
             Some(pr) if pr.end <= grid.start => {
                 out.push_str(&element[..pr.start]);
-                let patched = self.patch_table_pr(
+                let mut patched = self.patch_table_pr(
                     &element[pr.start..pr.end],
                     (ot.columns.iter().sum(), model.columns.iter().sum()),
                     (ot.props.indent, model.props.indent),
                     (ot.props.align, model.props.align),
                 );
+                if self.style_edits.contains(&range_key(range)) {
+                    patched = self.patch_style_look(&patched, model);
+                }
                 out.push_str(&self.patch_table_records(patched, model, ot));
                 out.push_str(&element[pr.end..grid.start]);
             }
@@ -408,10 +456,7 @@ impl<'a> Saver<'a> {
         out.push_str(&format!(
             "<{w}tblCellMar><{w}top {w}w=\"{top}\" {w}type=\"dxa\"/><{w}left {w}w=\"{left}\" {w}type=\"dxa\"/><{w}bottom {w}w=\"{bottom}\" {w}type=\"dxa\"/><{w}right {w}w=\"{right}\" {w}type=\"dxa\"/></{w}tblCellMar>"
         ));
-        // What Word asks of a table style by default.
-        out.push_str(&format!(
-            "<{w}tblLook {w}val=\"04A0\" {w}firstRow=\"1\" {w}lastRow=\"0\" {w}firstColumn=\"1\" {w}lastColumn=\"0\" {w}noHBand=\"0\" {w}noVBand=\"1\"/>"
-        ));
+        out.push_str(&look_element(&w, table.props.look));
         out.push_str(&self.table_record(table));
         out.push_str(&format!("</{w}tblPr>"));
         let grid = self.grid_xml(&table.columns);
@@ -859,4 +904,42 @@ pub(super) fn put_tc(pr: &str, name: &str, element: &str) -> String {
     let mut after: Vec<&str> = TCPR_ORDER[at + 1..].to_vec();
     after.push("tcPrChange");
     edit_children(pr, &[name], element, &after)
+}
+
+/// The children of `w:tblPr` in the order the schema gives them.
+const TBL_PR_ORDER: &[&str] = &[
+    "tblStyle",
+    "tblpPr",
+    "tblOverlap",
+    "bidiVisual",
+    "tblStyleRowBandSize",
+    "tblStyleColBandSize",
+    "tblW",
+    "jc",
+    "tblCellSpacing",
+    "tblInd",
+    "tblBorders",
+    "shd",
+    "tblLayout",
+    "tblCellMar",
+    "tblLook",
+    "tblCaption",
+    "tblDescription",
+    "tblPrChange",
+];
+
+/// `w:tblLook` for the switches, as Word writes it: the hexadecimal value
+/// and every switch.
+fn look_element(w: &str, look: aster_writer::TableLook) -> String {
+    let flag = |on: bool| if on { "1" } else { "0" };
+    format!(
+        "<{w}tblLook {w}val=\"{:04X}\" {w}firstRow=\"{}\" {w}lastRow=\"{}\" {w}firstColumn=\"{}\" {w}lastColumn=\"{}\" {w}noHBand=\"{}\" {w}noVBand=\"{}\"/>",
+        look.bits(),
+        flag(look.first_row),
+        flag(look.last_row),
+        flag(look.first_col),
+        flag(look.last_col),
+        flag(look.no_h_band),
+        flag(look.no_v_band)
+    )
 }

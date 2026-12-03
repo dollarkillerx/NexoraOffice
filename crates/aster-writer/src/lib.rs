@@ -50,12 +50,14 @@ pub mod edit;
 pub mod fields;
 pub mod graphic;
 pub mod numbering;
+pub mod table_style;
 pub mod textbox;
 pub mod track;
 pub mod track_table;
 
 pub use fields::{ParaFields, RunFields, StyleEdit};
 pub use graphic::Graphic;
+pub use table_style::{TableLook, TableOwn, TableStyleSet, TableStyles};
 pub use textbox::{TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
 pub use track_table::{
@@ -99,6 +101,9 @@ pub struct Document {
     pub footnotes: Notes,
     pub endnotes: Notes,
     pub styles: Arc<StyleSheet>,
+    /// The table styles, behind what the reader knows of them; empty for a
+    /// document made here (see [`table_style`]).
+    pub table_styles: TableStyleSet,
     pub numbering: Arc<Numbering>,
     pub settings: Settings,
     /// The comments of `word/comments.xml`; the text each is about is marked
@@ -1630,6 +1635,11 @@ pub struct TableProps {
     /// Column widths are as given; otherwise Word may widen columns to fit
     /// their content.
     pub fixed_layout: bool,
+    /// Which parts of the table style the table asks for.
+    pub look: TableLook,
+    /// What the table sets itself over its style: its lines and the margins
+    /// of its cells.
+    pub own: TableOwn,
 }
 
 impl Default for TableProps {
@@ -1641,6 +1651,8 @@ impl Default for TableProps {
             // Word's defaults: 0.08 inch left and right.
             cell_margins: [115, 0, 115, 0],
             fixed_layout: false,
+            look: TableLook::default(),
+            own: TableOwn::default(),
         }
     }
 }
@@ -1981,6 +1993,11 @@ impl StyleSheet {
     /// first.
     pub fn paragraph_styles(&self) -> Vec<&Style> {
         self.styles_of(StyleKind::Paragraph)
+    }
+
+    /// The table styles to offer: not hidden, best first.
+    pub fn table_styles(&self) -> Vec<&Style> {
+        self.styles_of(StyleKind::Table)
     }
 
     /// The character styles to offer: not hidden, best first.

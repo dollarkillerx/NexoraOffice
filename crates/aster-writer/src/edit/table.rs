@@ -40,6 +40,11 @@ pub use look::{
     border_state, cell_look, cell_look_in, set_cell_align, set_cell_borders, set_cell_shading,
     set_shading,
 };
+mod style_look;
+pub use style_look::{
+    LookPatch, TableStyleError, TableStyleState, follow_table_styles, set_table_look,
+    set_table_style, table_style_of, table_styles,
+};
 mod whole;
 pub use whole::{
     block_rows, column_widths, distribute_columns, distribute_rows, row_heights, set_columns_width,

@@ -1823,6 +1823,8 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_valign_top(strings.valign_top.into());
     s.set_valign_center(strings.valign_center.into());
     s.set_valign_bottom(strings.valign_bottom.into());
+    s.set_link_follow_bookmark(strings.link_follow_bookmark.into());
+    s.set_link_bookmarks(strings.link_bookmarks.into());
     s.set_menu_bookmarks(strings.menu_bookmarks.into());
     s.set_bm_title(strings.bm_title.into());
     s.set_bm_name(strings.bm_name.into());
@@ -3147,6 +3149,7 @@ fn open_link_dialog(ui: &AppWindow, shell: &mut Shell, image: bool) {
     let version = editor.text_version();
     shell.link_edit = Some((id, range, version, image));
     ui.set_link_image(image);
+    ui.set_link_bookmarks(model(Vec::new()));
     ui.set_link_label(label.into());
     ui.set_link_address(address.into());
     ui.set_link_open(true);
@@ -6875,6 +6878,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     agent::Assistant::start(&ui, &mut shell.borrow_mut());
+    ui.on_link_bookmark_chosen(handler!(|ui, shell, index| {
+        writer_nav::link_bookmark_chosen(&ui, shell, index);
+    }));
     ui.on_link_accept(handler!(|ui, shell| {
         if writer_ui::accept_link(&ui, shell) {
             return;

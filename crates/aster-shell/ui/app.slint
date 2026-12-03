@@ -113,6 +113,10 @@ export component AppWindow inherits Window {
     in property <bool> link-image;
     in-out property <string> link-label;
     in-out property <string> link-address;
+    // The bookmarks of a Word document, for the link dialog to pick from
+    // (empty for Markdown and images); one was picked.
+    in property <[string]> link-bookmarks;
+    callback link-bookmark-chosen(int);
     callback link-accept();
     callback link-cancel();
     // The insert table dialog of a Word document: open, and the rows and
@@ -3490,6 +3494,10 @@ export component AppWindow inherits Window {
         image: root.link-image;
         label <=> root.link-label;
         address <=> root.link-address;
+        bookmarks: root.link-bookmarks;
+        bookmark-chosen(index) => {
+            root.link-bookmark-chosen(index);
+        }
         confirmed => {
             root.link-accept();
         }

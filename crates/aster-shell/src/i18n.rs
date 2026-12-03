@@ -1075,6 +1075,8 @@ strings! {
     bm_err_long,
     bm_err_range,
     notice_bookmark_missing,
+    link_follow_bookmark,
+    link_bookmarks,
 }
 
 impl Strings {
@@ -1930,6 +1932,8 @@ pub const ZH_HANS: Strings = Strings {
     bm_err_long: "书签名最长 {max} 个字符",
     bm_err_range: "这里不能添加书签",
     notice_bookmark_missing: "书签“{name}”不存在",
+    link_follow_bookmark: "{key}+点击跳到书签 {name}",
+    link_bookmarks: "文档中的书签",
 };
 
 pub const JA: Strings = Strings {
@@ -2729,6 +2733,8 @@ pub const JA: Strings = Strings {
     bm_err_long: "ブックマーク名は {max} 文字までです",
     bm_err_range: "ここにはブックマークを追加できません",
     notice_bookmark_missing: "ブックマーク「{name}」はありません",
+    link_follow_bookmark: "{key} を押しながらクリックでブックマーク {name} へ移動",
+    link_bookmarks: "文書内のブックマーク",
 };
 
 pub const EN: Strings = Strings {
@@ -3528,6 +3534,8 @@ pub const EN: Strings = Strings {
     bm_err_long: "A bookmark name is at most {max} characters",
     bm_err_range: "A bookmark cannot be added here",
     notice_bookmark_missing: "Bookmark “{name}” does not exist",
+    link_follow_bookmark: "{key}+click to go to bookmark {name}",
+    link_bookmarks: "Bookmarks in this document",
 };
 
 pub const ZH_HANT: Strings = Strings {
@@ -4320,6 +4328,8 @@ pub const ZH_HANT: Strings = Strings {
     bm_err_long: "書籤名稱最長 {max} 個字元",
     bm_err_range: "這裡不能新增書籤",
     notice_bookmark_missing: "書籤「{name}」不存在",
+    link_follow_bookmark: "{key}+點按以跳到書籤 {name}",
+    link_bookmarks: "文件中的書籤",
 };
 
 pub const FR: Strings = Strings {
@@ -5112,6 +5122,8 @@ pub const FR: Strings = Strings {
     bm_err_long: "Un nom de signet fait au plus {max} caractères",
     bm_err_range: "Impossible d'ajouter un signet ici",
     notice_bookmark_missing: "Le signet « {name} » n'existe pas",
+    link_follow_bookmark: "{key}+clic pour aller au signet {name}",
+    link_bookmarks: "Signets de ce document",
 };
 
 pub const DE: Strings = Strings {
@@ -5904,6 +5916,8 @@ pub const DE: Strings = Strings {
     bm_err_long: "Der Name einer Textmarke darf höchstens {max} Zeichen lang sein",
     bm_err_range: "Hier kann keine Textmarke eingefügt werden",
     notice_bookmark_missing: "Die Textmarke „{name}“ gibt es nicht",
+    link_follow_bookmark: "{key}+Klick springt zur Textmarke {name}",
+    link_bookmarks: "Textmarken in diesem Dokument",
 };
 
 pub const ES: Strings = Strings {
@@ -6696,6 +6710,8 @@ pub const ES: Strings = Strings {
     bm_err_long: "El nombre de un marcador tiene como máximo {max} caracteres",
     bm_err_range: "No se puede agregar un marcador aquí",
     notice_bookmark_missing: "El marcador «{name}» no existe",
+    link_follow_bookmark: "{key}+clic para ir al marcador {name}",
+    link_bookmarks: "Marcadores de este documento",
 };
 
 pub const KO: Strings = Strings {
@@ -7488,6 +7504,8 @@ pub const KO: Strings = Strings {
     bm_err_long: "책갈피 이름은 {max}자까지입니다",
     bm_err_range: "여기에는 책갈피를 추가할 수 없습니다",
     notice_bookmark_missing: "책갈피 '{name}'이(가) 없습니다",
+    link_follow_bookmark: "{key}+클릭하여 책갈피 {name}(으)로 이동",
+    link_bookmarks: "문서의 책갈피",
 };
 
 #[cfg(test)]

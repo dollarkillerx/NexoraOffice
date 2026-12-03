@@ -377,3 +377,22 @@ pub(crate) fn close_bookmarks(ui: &AppWindow, shell: &mut Shell) {
     shell.doc_bookmarks = None;
     ui.invoke_focus_document();
 }
+
+// --- Links inside the document ---
+
+/// A bookmark was picked in the link dialog: the address becomes `#name`.
+pub(crate) fn link_bookmark_chosen(ui: &AppWindow, shell: &mut Shell, index: i32) {
+    let Some(id) = shell.doc_link_for else {
+        return;
+    };
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    let name = usize::try_from(index)
+        .ok()
+        .and_then(|i| tab.view.bookmarks(false).into_iter().nth(i))
+        .map(|bookmark| bookmark.name);
+    if let Some(name) = name {
+        ui.set_link_address(format!("#{name}").into());
+    }
+}

@@ -790,3 +790,127 @@ fn every_bookmark_error_has_words_in_every_language() {
         }
     }
 }
+
+/// A click on the document with the command key held.
+fn command_click(app: &App, at: (f64, f64)) {
+    let ui = &app.ui;
+    let control = slint::SharedString::from(slint::platform::Key::Control);
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+            text: control.clone(),
+        });
+    click_document(app, at);
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: control });
+}
+
+fn key_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    }
+}
+
+#[test]
+fn the_link_dialog_of_a_word_document_picks_a_bookmark() {
+    let app = app();
+    let ui = &app.ui;
+    open_document(&app);
+    ui.invoke_focus_document();
+    let two = paragraph_path(&app, "第二级标题 Heading two");
+    let (from, to) = (
+        aster_writer::Pos::new(two.clone(), 0),
+        aster_writer::Pos::new(two, 3),
+    );
+    with_doc(&app, |tab| tab.view.set_selection(from.clone(), to.clone()));
+    writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+    ui.invoke_format(8);
+    assert!(ui.get_link_open());
+    let names: Vec<String> = ui
+        .get_link_bookmarks()
+        .iter()
+        .map(|n| n.to_string())
+        .collect();
+    assert_eq!(names, ["intro"]);
+    ui.invoke_link_bookmark_chosen(0);
+    assert_eq!(ui.get_link_address().as_str(), "#intro");
+    ui.invoke_link_accept();
+    let target = with_doc(&app, |tab| tab.link_info().target);
+    assert_eq!(target.as_deref(), Some("#intro"));
+    // A Markdown tab's dialog has no bookmarks.
+    ui.invoke_new_document(DocKind::Markdown.index() as i32);
+    ui.invoke_format(8);
+    assert!(ui.get_link_open());
+    assert_eq!(ui.get_link_bookmarks().row_count(), 0);
+    ui.invoke_link_cancel();
+}
+
+#[test]
+fn a_command_click_on_a_link_to_a_bookmark_goes_there_and_the_status_bar_says_how() {
+    let app = app();
+    let ui = &app.ui;
+    open_document(&app);
+    ui.invoke_focus_document();
+    let zh = i18n::Language::ZhHans.strings();
+    // A table of contents: its entries are links to hidden bookmarks.
+    ui.invoke_format(118);
+    let entry = find_point(&app, |view, x, y| {
+        view.link_at(x, y).is_some_and(|t| t.starts_with("#_Toc"))
+    });
+    let target = with_doc(&app, |tab| tab.view.link_at(entry.0, entry.1).unwrap());
+    let pane = ElementHandle::find_by_element_id(ui, "AppWindow::editor-pane")
+        .next()
+        .unwrap();
+    let origin = pane.absolute_position();
+    let scale = f64::from(ui.window().scale_factor());
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(
+            origin.x + (entry.0 / scale) as f32,
+            origin.y + (entry.1 / scale) as f32,
+        ),
+    });
+    let name = target.trim_start_matches('#');
+    assert_eq!(
+        ui.get_status_notice().as_str(),
+        i18n::fill(
+            &i18n::fill(zh.link_follow_bookmark, "key", key_name()),
+            "name",
+            name
+        )
+    );
+    command_click(&app, entry);
+    let caret_in_heading = with_doc(&app, |tab| {
+        let bookmark = tab.view.document().bookmark(name).unwrap();
+        tab.view
+            .selection()
+            .map(|(a, _)| a.clone())
+            .or(tab.view.caret().cloned())
+            == Some(bookmark.start.clone())
+            || tab.view.caret() == Some(&bookmark.start)
+    });
+    assert!(caret_in_heading);
+    assert!(!with_doc(&app, |tab| tab.view.toc_at_caret()));
+    // A link to a bookmark that is not there: nothing moves, the bar says so.
+    let heading = paragraph_path(&app, "第一章 Introduction");
+    with_doc(&app, |tab| {
+        tab.view.set_selection(
+            aster_writer::Pos::new(heading.clone(), 0),
+            aster_writer::Pos::new(heading.clone(), 2),
+        );
+    });
+    ui.invoke_format(8);
+    ui.set_link_address("#gone".into());
+    ui.invoke_link_accept();
+    with_doc(&app, |tab| {
+        tab.view.go_to(&aster_writer::Pos::new(heading.clone(), 5));
+    });
+    let gone = find_point(&app, |view, x, y| {
+        view.link_at(x, y).as_deref() == Some("#gone")
+    });
+    command_click(&app, gone);
+    assert_eq!(
+        ui.get_status_notice().as_str(),
+        i18n::fill(zh.notice_bookmark_missing, "name", "gone")
+    );
+}

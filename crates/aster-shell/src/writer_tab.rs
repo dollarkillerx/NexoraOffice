@@ -43,6 +43,8 @@ pub struct DocTab {
     pub press: Option<Press>,
     /// The last link clicked was not opened: only web and e-mail links are.
     pub link_refused: bool,
+    /// What the last click on a link inside the document said.
+    pub notice: Option<DocNotice>,
     /// The heading of the outline the sidebar marks as the one the caret is
     /// under, as it was last shown.
     pub outline_shown: Option<usize>,
@@ -78,6 +80,13 @@ pub struct DocTab {
     /// The header or footer the status bar was last told the caret is in,
     /// with the section and the number of sections.
     pub shown_marginal: Option<(MarginalPlace, usize, usize)>,
+}
+
+/// A line for the status bar that a click on a link left behind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocNotice {
+    /// A link to a bookmark (its name) the document does not have.
+    BookmarkMissing(String),
 }
 
 /// One row of the comments panel.
@@ -362,6 +371,7 @@ impl DocTab {
             find: DocFind::default(),
             press: None,
             link_refused: false,
+            notice: None,
             outline_shown: None,
             outline_rows: Vec::new(),
             saving: false,
@@ -685,6 +695,7 @@ impl DocTab {
         primary: bool,
     ) -> bool {
         self.link_refused = false;
+        self.notice = None;
         let link = if primary && !shift && clicks == 1 && !self.view.is_composing() {
             self.view.link_at(x, y)
         } else {

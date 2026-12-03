@@ -16,8 +16,8 @@ use aster_shell::recovery::{Candidate, RecordInfo};
 use aster_shell::review::Reviewer;
 use aster_shell::tabs::TabId;
 use aster_shell::writer_tab::{
-    BORDER_WIDTH, DocPdf, DocSave, DocTab, PictureProblem, Place, SHADES, ShownComment, TableEdit,
-    Written, find_position, read_picture,
+    BORDER_WIDTH, DocNotice, DocPdf, DocSave, DocTab, PictureProblem, Place, SHADES, ShownComment,
+    TableEdit, Written, find_position, read_picture,
 };
 use aster_storage::Contents;
 use aster_surface::doc_view::{
@@ -658,9 +658,18 @@ pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {
     let Some(url) = link else {
         return;
     };
-    // A link to a place in the document (`#name`) has no place to go to
-    // yet: bookmarks are kept in the file, not shown.
-    if url.starts_with('#') {
+    // A link to a place in the document (`#name`) goes to its bookmark; when
+    // the document has none of that name, the status bar says so.
+    if let Some(name) = url.strip_prefix('#') {
+        let Some(tab) = shell.active_doc() else {
+            return;
+        };
+        if tab.view.follow_internal_link(&url) {
+            after_move(ui, shell);
+        } else {
+            tab.notice = Some(DocNotice::BookmarkMissing(name.to_owned()));
+            refresh_status(ui, shell);
+        }
         return;
     }
     // The same links as in the Markdown preview: web pages and e-mail only.
@@ -908,6 +917,8 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
     ui.set_status_note(note.join(" · ").into());
     ui.set_status_notice(if tab.link_refused {
         strings.notice_link_refused.into()
+    } else if let Some(DocNotice::BookmarkMissing(name)) = &tab.notice {
+        i18n::fill(strings.notice_bookmark_missing, "name", name).into()
     } else if writer_marginal::unlink_refused(tab) {
         strings.notice_unlink_refused.into()
     } else if let Some(address) = &tab.hover_link {
@@ -916,11 +927,18 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
         } else {
             "Ctrl"
         };
-        i18n::fill(
-            &i18n::fill(strings.link_follow, "key", key),
-            "address",
-            address,
-        )
+        match address.strip_prefix('#') {
+            Some(name) => i18n::fill(
+                &i18n::fill(strings.link_follow_bookmark, "key", key),
+                "name",
+                name,
+            ),
+            None => i18n::fill(
+                &i18n::fill(strings.link_follow, "key", key),
+                "address",
+                address,
+            ),
+        }
         .into()
     } else {
         SharedString::new()
@@ -1881,7 +1899,14 @@ pub(crate) fn open_link_dialog(ui: &AppWindow, shell: &mut Shell) {
         return;
     }
     let info = tab.link_info();
+    let names: Vec<SharedString> = tab
+        .view
+        .bookmarks(false)
+        .into_iter()
+        .map(|bookmark| bookmark.name.into())
+        .collect();
     shell.doc_link_for = Some(id);
+    ui.set_link_bookmarks(model(names));
     ui.set_link_image(false);
     ui.set_link_label(info.text.into());
     ui.set_link_address(info.target.unwrap_or_default().into());

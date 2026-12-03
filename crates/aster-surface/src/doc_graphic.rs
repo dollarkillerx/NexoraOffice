@@ -55,13 +55,16 @@ pub(crate) fn bez_path(shape: &ShapeItem, ox: f64, oy: f64, scale: f64) -> BezPa
 }
 
 /// Charts drawn for pages, with the fonts and words they are drawn with.
+/// A chart kept alive with the pixels drawn from it.
+type Cached = (Arc<Chart>, Arc<Pixmap>);
+
 #[derive(Default)]
 pub(crate) struct ChartCache {
     shaper: Option<Shaper>,
     resources: Resources,
     words: ChartWords,
     /// By the chart (its address, which the entry keeps alive) and size.
-    pixels: HashMap<(usize, u16, u16), (Arc<Chart>, Arc<Pixmap>)>,
+    pixels: HashMap<(usize, u16, u16), Cached>,
     bytes: usize,
 }
 

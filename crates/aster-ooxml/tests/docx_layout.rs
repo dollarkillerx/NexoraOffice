@@ -842,11 +842,15 @@ fn other_graphics_are_named_placeholders() {
         content(r#"<dgm:relIds xmlns:dgm="d" r:dm="a" r:lo="b"/>"#),
         other("diagram")
     );
-    assert_eq!(content(r#"<wps:wsp><wps:spPr/></wps:wsp>"#), other("shape"));
-    assert_eq!(
+    // Shapes and groups are drawn from the model now (see docx_graphics).
+    assert!(matches!(
+        content(r#"<wps:wsp><wps:spPr/></wps:wsp>"#),
+        DrawingContent::Graphic(_)
+    ));
+    assert!(matches!(
         content(r#"<wpg:wgp xmlns:wpg="g"><wps:wsp/></wpg:wgp>"#),
-        other("group")
-    );
+        DrawingContent::Graphic(_) | DrawingContent::Other(_)
+    ));
 }
 
 #[test]

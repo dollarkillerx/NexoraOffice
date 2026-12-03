@@ -1,0 +1,290 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { LabeledInput } from "link_dialog.slint";
+import { Chips, CheckLine, MessageLine } from "dialog_parts.slint";
+import { ChoiceList } from "choice_list.slint";
+
+// The Define List Levels dialog of a Word document: the nine levels of the
+// list at the caret in a list (each with the sample it shows), and for the
+// chosen one its number style (a button that opens `format-rows`), the text
+// pattern (`%1` is level 1's number), the start value, whether it starts
+// again after a higher level, the number's alignment, its position and the
+// text indent (texts in points), and what follows the number (0 tab, 1 space,
+// 2 nothing). A field left as it was is not sent. The Rust side reads the
+// fields and says what is wrong in `problem` without closing the dialog, and
+// what was done in `info`. Escape closes.
+export component LevelsDialog inherits Rectangle {
+    in property <[string]> rows;
+    in property <int> selected: -1;
+    in property <string> format-name;
+    in property <bool> format-open;
+    in property <[string]> format-rows;
+    in-out property <string> pattern;
+    in-out property <string> start-value;
+    in-out property <int> restart;
+    // 0 left, 1 centre, 2 right.
+    in-out property <int> align;
+    in-out property <string> number-position;
+    in-out property <string> text-indent;
+    in-out property <int> follow;
+    in property <string> problem;
+    in property <string> info;
+    callback row-chosen(int);
+    callback format-toggle();
+    callback format-chosen(int);
+    callback apply();
+    callback ok();
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            self.focus();
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 780px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: Strings.ll-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    VerticalLayout {
+                        width: 220px;
+                        spacing: 4px;
+                        Text {
+                            text: Strings.ll-levels-head;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                        }
+
+                        Rectangle {
+                            height: 9 * (Tokens.control-height + 2px);
+                            border-radius: Tokens.radius-md;
+                            border-width: 1px;
+                            border-color: Tokens.hairline;
+                            clip: true;
+                            for row[index] in root.rows: Rectangle {
+                                y: index * (Tokens.control-height + 2px);
+                                height: Tokens.control-height + 2px;
+                                width: parent.width;
+                                background: index == root.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
+                                accessible-role: button;
+                                accessible-label: row;
+                                accessible-action-default => {
+                                    root.row-chosen(index);
+                                }
+                                Text {
+                                    x: Tokens.space-sm;
+                                    width: parent.width - 2 * Tokens.space-sm;
+                                    text: row;
+                                    font-size: Tokens.font-md;
+                                    color: Tokens.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                touch := TouchArea {
+                                    clicked => {
+                                        root.row-chosen(index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 9 * (Tokens.control-height + 2px) + 20px;
+                        clip: true;
+                        ScrollView {
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: Tokens.space-md;
+                                padding-right: Tokens.space-md;
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    TextButton {
+                                        text: Strings.ll-format + ": " + root.format-name;
+                                        clicked => {
+                                            root.format-toggle();
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                if root.format-open: ChoiceList {
+                                    items: root.format-rows;
+                                    chosen(index) => {
+                                        root.format-chosen(index);
+                                    }
+                                }
+
+                                LabeledInput {
+                                    label: Strings.ll-text;
+                                    text <=> root.pattern;
+                                    accepted => {
+                                        root.apply();
+                                    }
+                                }
+
+                                Text {
+                                    text: Strings.ll-text-hint;
+                                    font-size: Tokens.font-sm;
+                                    color: Tokens.text-secondary;
+                                    wrap: word-wrap;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    LabeledInput {
+                                        width: 160px;
+                                        horizontal-stretch: 0;
+                                        label: Strings.ll-start;
+                                        text <=> root.start-value;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+
+                                    CheckLine {
+                                        label: Strings.ll-restart;
+                                        state <=> root.restart;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: Strings.ll-align;
+                                        font-size: Tokens.font-sm;
+                                        color: Tokens.text-secondary;
+                                    }
+
+                                    Chips {
+                                        items: [Strings.align-left, Strings.align-center, Strings.align-right];
+                                        selected: root.align;
+                                        chosen(index) => {
+                                            root.align = index;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    LabeledInput {
+                                        label: Strings.ll-position + " (pt)";
+                                        text <=> root.number-position;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+
+                                    LabeledInput {
+                                        label: Strings.ll-indent + " (pt)";
+                                        text <=> root.text-indent;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: Strings.ll-follow;
+                                        font-size: Tokens.font-sm;
+                                        color: Tokens.text-secondary;
+                                    }
+
+                                    Chips {
+                                        items: [Strings.ll-follow-tab, Strings.ll-follow-space, Strings.ll-follow-nothing];
+                                        selected: root.follow;
+                                        chosen(index) => {
+                                            root.follow = index;
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: Strings.ll-scope;
+                                    font-size: Tokens.font-sm;
+                                    color: Tokens.text-secondary;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MessageLine {
+                    text: root.problem != "" ? root.problem : root.info;
+                    color: root.problem != "" ? Tokens.text : Tokens.text-secondary;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-sm;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.style-apply;
+                        clicked => {
+                            root.apply();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.ok();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

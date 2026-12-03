@@ -95,6 +95,9 @@ pub enum DocNotice {
     BookmarkMissing(String),
     /// Next or Previous Change found no change in the document.
     NoChanges,
+    /// What a menu command was refused for, in the interface language; it
+    /// goes away at the next move or edit.
+    Refused(String),
 }
 
 /// One row of the comments panel.

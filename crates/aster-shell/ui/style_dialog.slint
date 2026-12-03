@@ -3,6 +3,7 @@ import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
 import { LabeledInput } from "link_dialog.slint";
 import { Chips, CheckLine, MessageLine } from "dialog_parts.slint";
+import { ChoiceList } from "choice_list.slint";
 
 // The Styles dialog of a Word document: the paragraph styles in a list, and
 // for the one chosen its fields. `mode` is 0 for editing the chosen style
@@ -11,12 +12,20 @@ import { Chips, CheckLine, MessageLine } from "dialog_parts.slint";
 // list chooses the style of the next paragraph instead. The lengths are texts
 // in points; a field left as it was is not sent. The Rust side reads the
 // fields and says what is wrong in `problem` (or under the name field) without
-// closing the dialog, and what was done in `info`. Escape closes.
+// closing the dialog, and what was done in `info`. Escape closes. `kind` is 0
+// for the paragraph styles and 1 for the character styles (which have only
+// the text fields, a "based on" choice and, for a style linked to a
+// paragraph style, a note); the "based on" button opens `based-rows` (row 0
+// is "none") and `based-chosen` says which was clicked.
 export component StyleDialog inherits Rectangle {
     in property <[string]> rows;
     in property <int> selected: -1;
     in property <int> mode;
+    in property <int> kind;
     in property <bool> pick;
+    in property <bool> based-open;
+    in property <[string]> based-rows;
+    in property <string> linked;
     // The chosen style, what it is based on, and the style after it, as words.
     in property <string> style-name;
     in property <string> based-on;
@@ -27,6 +36,8 @@ export component StyleDialog inherits Rectangle {
     in-out property <int> bold;
     in-out property <int> italic;
     in-out property <int> underline;
+    in-out property <int> strike;
+    in-out property <string> highlight;
     in-out property <string> text-color;
     // 0 left, 1 centre, 2 right, 3 justified, -1 another one.
     in-out property <int> align;
@@ -48,6 +59,9 @@ export component StyleDialog inherits Rectangle {
     in property <string> problem;
     in property <string> info;
     callback row-chosen(int);
+    callback kind-chosen(int);
+    callback based-toggle();
+    callback based-chosen(int);
     callback line-picked(int, int);
     callback pick-next();
     callback apply();
@@ -107,6 +121,14 @@ export component StyleDialog inherits Rectangle {
                     VerticalLayout {
                         width: 220px;
                         spacing: 4px;
+                        Chips {
+                            items: [Strings.sd-tab-para, Strings.sd-tab-char];
+                            selected: root.kind;
+                            chosen(index) => {
+                                root.kind-chosen(index);
+                            }
+                        }
+
                         Text {
                             text: Strings.style-list-head;
                             font-size: Tokens.font-sm;
@@ -114,7 +136,7 @@ export component StyleDialog inherits Rectangle {
                         }
 
                         Rectangle {
-                            height: 11 * (Tokens.control-height + 2px);
+                            height: 10 * (Tokens.control-height + 2px);
                             border-radius: Tokens.radius-md;
                             border-width: 1px;
                             border-color: root.pick ? Tokens.accent : Tokens.hairline;
@@ -173,11 +195,18 @@ export component StyleDialog inherits Rectangle {
                                 text: root.name-problem;
                             }
 
-                            Text {
+                            TextButton {
                                 text: Strings.style-based-on + ": " + root.based-on;
-                                font-size: Tokens.font-md;
-                                color: Tokens.text;
-                                wrap: word-wrap;
+                                clicked => {
+                                    root.based-toggle();
+                                }
+                            }
+
+                            if root.based-open: ChoiceList {
+                                items: root.based-rows;
+                                chosen(index) => {
+                                    root.based-chosen(index);
+                                }
                             }
 
                             Text {
@@ -188,7 +217,7 @@ export component StyleDialog inherits Rectangle {
                             }
 
                             CheckLine {
-                                label: Strings.style-from-caret;
+                                label: root.kind == 1 ? Strings.style-new-char-from : Strings.style-from-caret;
                                 state <=> root.from-caret;
                             }
                         }
@@ -208,16 +237,18 @@ export component StyleDialog inherits Rectangle {
 
                                 HorizontalLayout {
                                     spacing: Tokens.space-md;
-                                    Text {
+                                    TextButton {
                                         text: Strings.style-based-on + ": " + root.based-on;
-                                        font-size: Tokens.font-sm;
-                                        color: Tokens.text-secondary;
-                                        vertical-alignment: center;
-                                        horizontal-stretch: 1;
-                                        overflow: elide;
+                                        clicked => {
+                                            root.based-toggle();
+                                        }
                                     }
 
-                                    TextButton {
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                    }
+
+                                    if root.kind == 0: TextButton {
                                         text: Strings.style-next + ": " + root.next-name;
                                         clicked => {
                                             root.pick-next();
@@ -225,7 +256,21 @@ export component StyleDialog inherits Rectangle {
                                     }
                                 }
 
-                                if root.pick: Text {
+                                if root.based-open: ChoiceList {
+                                    items: root.based-rows;
+                                    chosen(index) => {
+                                        root.based-chosen(index);
+                                    }
+                                }
+
+                                if root.kind == 1 && root.linked != "": Text {
+                                    text: root.linked;
+                                    font-size: Tokens.font-sm;
+                                    color: Tokens.text-secondary;
+                                    wrap: word-wrap;
+                                }
+
+                                if root.pick && root.kind == 0: Text {
                                     text: Strings.style-pick-hint;
                                     font-size: Tokens.font-sm;
                                     color: Tokens.accent;
@@ -290,6 +335,24 @@ export component StyleDialog inherits Rectangle {
                                     }
                                 }
 
+                                if root.kind == 1: HorizontalLayout {
+                                    spacing: Tokens.space-md;
+                                    CheckLine {
+                                        label: Strings.format-strike;
+                                        state <=> root.strike;
+                                    }
+
+                                    LabeledInput {
+                                        label: Strings.approval-word-highlight;
+                                        text <=> root.highlight;
+                                        accepted => {
+                                            root.apply();
+                                        }
+                                    }
+                                }
+
+                                if root.kind == 0: VerticalLayout {
+                                spacing: Tokens.space-md;
                                 VerticalLayout {
                                     spacing: 4px;
                                     Text {
@@ -423,6 +486,7 @@ export component StyleDialog inherits Rectangle {
                                         label: Strings.spacing-page-break;
                                         state <=> root.page-break;
                                     }
+                                }
                                 }
                             }
                         }

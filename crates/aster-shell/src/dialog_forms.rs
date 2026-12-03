@@ -54,6 +54,12 @@ pub enum Label {
     StyleColor,
     TabPosition,
     TabDefault,
+    /// The character style's highlight colour.
+    Highlight,
+    /// The list level dialog's start value, number position and text indent.
+    LevelStart,
+    LevelPosition,
+    LevelIndent,
 }
 
 impl Label {
@@ -76,6 +82,10 @@ impl Label {
             Label::StyleColor => strings.approval_word_color,
             Label::TabPosition => strings.tabs_position,
             Label::TabDefault => strings.tabs_default,
+            Label::Highlight => strings.approval_word_highlight,
+            Label::LevelStart => strings.ll_start,
+            Label::LevelPosition => strings.ll_position,
+            Label::LevelIndent => strings.ll_indent,
         }
     }
 }

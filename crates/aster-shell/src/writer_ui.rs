@@ -33,8 +33,8 @@ use slint::{ComponentHandle, SharedString, TimerMode};
 use super::{
     AfterSave, AppWindow, CommentItem, Content, OutlineItem, Prompt, Shell, deliver, files, host,
     i18n, model, present, refresh_chrome, refresh_sidebar, refresh_status, refresh_tabs,
-    refresh_toolbar, show_dialog, show_prompt, writer_borders, writer_dialogs, writer_marginal,
-    writer_nav, writer_shapes, writer_styles,
+    refresh_toolbar, show_dialog, show_prompt, writer_borders, writer_dialogs, writer_lists,
+    writer_marginal, writer_nav, writer_shapes, writer_styles,
 };
 
 /// How deep outline rows are indented at most, as levels.
@@ -54,9 +54,11 @@ pub(crate) fn after_move(ui: &AppWindow, shell: &mut Shell) {
 /// The status bar's "no tracked changes" (what Next Change said when there
 /// were none) goes away at the next move or edit.
 fn forget_no_changes(ui: &AppWindow, shell: &mut Shell) {
-    let stale = shell
-        .active_doc()
-        .is_some_and(|tab| tab.notice.take_if(|n| *n == DocNotice::NoChanges).is_some());
+    let stale = shell.active_doc().is_some_and(|tab| {
+        tab.notice
+            .take_if(|n| matches!(n, DocNotice::NoChanges | DocNotice::Refused(_)))
+            .is_some()
+    });
     if stale {
         refresh_status(ui, shell);
     }
@@ -112,6 +114,7 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     ui.set_mark_fmarks(ui.get_doc_marks());
     writer_marginal::sync_marks(ui);
     writer_styles::sync_marks(ui);
+    writer_lists::sync_marks(ui);
     writer_shapes::sync_marks(ui);
     let wrap = ui.get_doc_wrap();
     ui.set_mark_wrap_0(wrap == 0);
@@ -258,6 +261,7 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         writer_marginal::clear(ui);
         writer_nav::clear(ui);
         writer_styles::clear(ui);
+        writer_lists::clear(ui);
         writer_borders::clear(ui);
         writer_shapes::clear(ui);
         sync_menu_marks(ui, false);
@@ -374,6 +378,7 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
     writer_marginal::sync(ui, tab);
     writer_nav::sync(ui, tab);
     writer_styles::sync(ui, tab);
+    writer_lists::sync(ui, strings, tab);
     writer_borders::sync(ui, tab);
     writer_shapes::sync(ui, tab);
     sync_menu_marks(ui, false);
@@ -1004,6 +1009,8 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
         i18n::fill(strings.link_missing, "name", name).into()
     } else if let Some(DocNotice::NoChanges) = &tab.notice {
         strings.status_no_changes.into()
+    } else if let Some(DocNotice::Refused(words)) = &tab.notice {
+        words.as_str().into()
     } else if writer_marginal::unlink_refused(tab) {
         strings.notice_unlink_refused.into()
     } else if let Some(address) = &tab.hover_link {
@@ -1306,6 +1313,7 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
         118..=121 => return writer_nav::toc_command(ui, shell, code),
         122 => return writer_nav::open_bookmarks(ui, shell),
         123..=143 => return writer_styles::command(ui, shell, code),
+        202..=258 => return writer_lists::command(ui, shell, code),
         144 => return writer_borders::open(ui, shell),
         145..=201 => return writer_shapes::command(ui, shell, code),
         65 => return writer_dialogs::open_paragraph(ui, shell),

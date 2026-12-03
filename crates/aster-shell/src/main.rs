@@ -7684,6 +7684,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 if shell.run(command) {
                     refresh_toolbar(&ui, shell);
                     after_edit(&ui, shell, true);
+                    writer_ui::count_now(&ui, shell);
                 }
             })),
         );

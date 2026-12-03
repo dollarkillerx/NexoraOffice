@@ -866,6 +866,44 @@ fn the_borders_and_shading_dialog_shows_the_cells_and_applies_in_one_step() {
 }
 
 #[test]
+fn the_counts_follow_undo_and_redo_at_once() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    let strings = app.shell.borrow().language.strings();
+    let counts = |ui: &AppWindow| ui.get_status_chars().to_string();
+    let words = |n: &str| i18n::fill(strings.word_count, "count", n);
+    type_text(ui, "one two");
+    with_doc(&app, |tab| assert!(tab.recount()));
+    refresh_status(ui, &mut app.shell.borrow_mut());
+    assert!(counts(ui).starts_with(&words("2")), "{}", counts(ui));
+    // A step the count has not seen yet: the words of the paragraph key.
+    key(ui, Key::Return);
+    type_text(ui, "three four five");
+    with_doc(&app, |tab| assert!(tab.recount()));
+    refresh_status(ui, &mut app.shell.borrow_mut());
+    assert!(counts(ui).starts_with(&words("5")), "{}", counts(ui));
+    // Undo and redo show the numbers of the text they leave, without waiting
+    // for a pause or a click.
+    ui.invoke_edit_undo();
+    ui.invoke_edit_undo();
+    let after_undo = with_doc(&app, |tab| {
+        tab.view
+            .counted_text(aster_surface::doc_view::CountScope::Body)
+    });
+    let expected = after_undo.split_whitespace().count().to_string();
+    assert!(
+        counts(ui).starts_with(&words(&expected)),
+        "{} {expected}",
+        counts(ui)
+    );
+    assert_ne!(expected, "5");
+    ui.invoke_edit_redo();
+    ui.invoke_edit_redo();
+    assert!(counts(ui).starts_with(&words("5")), "{}", counts(ui));
+}
+
+#[test]
 fn the_word_count_includes_notes_and_esc_leaves_a_note() {
     let app = app();
     let ui = &app.ui;

@@ -524,6 +524,15 @@ pub(crate) fn after_edit(ui: &AppWindow, shell: &mut Shell) {
     present(ui, shell);
 }
 
+/// Undo and redo are single steps, not typing: the words are counted at once
+/// instead of after the pause, so that the status bar never shows the numbers
+/// of the text before the step.
+pub(crate) fn count_now(ui: &AppWindow, shell: &mut Shell) {
+    if shell.active_doc().is_some_and(|tab| tab.recount()) {
+        refresh_status(ui, shell);
+    }
+}
+
 /// Count the words again once typing has paused.
 fn schedule_count(ui: &AppWindow, shell: &mut Shell) {
     let Some(tab) = shell.active_doc() else {

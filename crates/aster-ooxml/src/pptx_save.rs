@@ -44,6 +44,7 @@ use crate::xml_edit::{
 };
 
 pub mod blank;
+mod table;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -507,6 +508,15 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
         }
     }
 
+    table::ensure_styles(
+        presentation,
+        &mut parts,
+        &mut types,
+        &mut pres_rels,
+        &kinds,
+        &main,
+    );
+
     // Slides deleted: their parts, notes, relationships and entries.
     let mut deleted_parts: HashSet<String> = HashSet::new();
     let mut deleted_ids: HashSet<String> = HashSet::new();
@@ -936,7 +946,10 @@ fn collect_shapes(xml: &str, span: &Span, unit: usize, out: &mut Vec<FileShape>)
 
 /// Whether a shape read from the file differs from how it was read.
 fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
-    source.copy || shape.frame != source.frame || text_changed(shape, source)
+    source.copy
+        || shape.frame != source.frame
+        || text_changed(shape, source)
+        || shape.table.as_ref().is_some_and(table::changed)
 }
 
 fn text_changed(shape: &Shape, source: &ShapeSource) -> bool {
@@ -1173,6 +1186,11 @@ fn patch_shape(
         let baseline = body.level_looks();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
         out = with_paragraphs(&out, &paragraphs, a, body);
+    }
+    if let Some(table) = &shape.table
+        && table::changed(table)
+    {
+        out = table::patch(&out, table, a, context)?;
     }
     Ok(out)
 }
@@ -1657,6 +1675,9 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
     let p = "p:";
     let look = context.slide.look.clone();
     let name_number = id.saturating_sub(1);
+    if let Some(table) = &shape.table {
+        return table::new_frame(shape, table, id, a, context);
+    }
     if shape.role == Role::Picture
         && let Some(picture) = &shape.picture
     {

@@ -1468,14 +1468,6 @@ struct TablePart {
 
 type TableStyle = HashMap<String, TablePart>;
 
-/// The cells a table style part covers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Region {
-    Table,
-    Row,
-    Column,
-}
-
 /// The table styles of `tableStyles.xml` by their ids.
 fn read_table_styles(bytes: &[u8], part: &str) -> Result<HashMap<String, TableStyle>> {
     let mut reader = XmlReader::new(bytes, part);
@@ -2212,113 +2204,114 @@ fn resolve_body(
     Some(out)
 }
 
+/// A table style with final colours, for the model.
+fn model_style(style: &TableStyle, colors: &Colors<'_>) -> aster_slides::TableStyle {
+    use aster_slides::StylePart;
+    let parts = [
+        ("wholeTbl", StylePart::Whole),
+        ("band1H", StylePart::Band1H),
+        ("band2H", StylePart::Band2H),
+        ("band1V", StylePart::Band1V),
+        ("band2V", StylePart::Band2V),
+        ("firstCol", StylePart::FirstCol),
+        ("lastCol", StylePart::LastCol),
+        ("lastRow", StylePart::LastRow),
+        ("firstRow", StylePart::FirstRow),
+    ];
+    aster_slides::TableStyle {
+        parts: parts
+            .iter()
+            .filter_map(|(name, which)| {
+                let part = style.get(*name)?;
+                Some((
+                    *which,
+                    aster_slides::PartLook {
+                        fill: part.fill.as_ref().map(|spec| colors.fill(spec, None, None)),
+                        borders: std::array::from_fn(|slot| {
+                            part.borders[slot]
+                                .as_ref()
+                                .map(|spec| colors.line(Some(spec), None))
+                        }),
+                        bold: part.bold,
+                        italic: part.italic,
+                        color: part.color.as_ref().map(|c| colors.color(c)),
+                    },
+                ))
+            })
+            .collect(),
+    }
+}
+
 /// Apply a table's style and its cells' own formatting.
 fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> Table {
     let style = raw
         .style_id
         .as_ref()
-        .and_then(|id| context.table_styles.get(id));
+        .and_then(|id| context.table_styles.get(id))
+        .map(|style| Arc::new(model_style(style, colors)));
     let rows = raw.rows.len();
     let cols = raw.columns.len();
+    let flags = aster_slides::TableFlags {
+        first_row: raw.first_row,
+        last_row: raw.last_row,
+        first_col: raw.first_col,
+        last_col: raw.last_col,
+        band_row: raw.band_row,
+        band_col: raw.band_col,
+    };
+    let master_other = context.master.map(|m| &m.other);
+    // What cell text inherits without the style's text look: the base the
+    // look by position is put on when rows and columns move.
+    let base_levels = text_levels(
+        &[],
+        &TextDefaults {
+            style: master_other,
+            defaults: context.defaults,
+            color: None,
+            table: None,
+        },
+        colors,
+        context.language,
+    );
     let mut out = Table {
         columns: raw.columns.clone(),
         rows: Vec::with_capacity(rows),
+        flags,
+        style: style.clone(),
+        style_id: raw.style_id.clone(),
+        base_levels: Some(Arc::new(base_levels)),
+        column_origin: (0..cols as u32).map(Some).collect(),
+        source: None,
     };
-    let master_other = context.master.map(|m| &m.other);
     for (r, (height, cells)) in raw.rows.iter().enumerate() {
         let mut row = TableRow {
             height: *height,
             cells: Vec::with_capacity(cols),
+            origin: Some(r as u32),
         };
         for c in 0..cols {
             let Some(cell) = cells.get(c) else {
                 row.cells.push(TableCell::default());
                 continue;
             };
-            // The style's parts that apply to this cell, later ones winning,
-            // with the shape of the area each covers: the table, a row or
-            // a column.
-            let mut parts: Vec<(&TablePart, Region)> = Vec::new();
-            if let Some(style) = style {
-                let mut add = |name: &str, region: Region| {
-                    if let Some(part) = style.get(name) {
-                        parts.push((part, region));
-                    }
-                };
-                add("wholeTbl", Region::Table);
-                let body_row = r >= usize::from(raw.first_row) && !(raw.last_row && r + 1 == rows);
-                if raw.band_row && body_row {
-                    let band = r - usize::from(raw.first_row);
-                    add(if band % 2 == 0 { "band1H" } else { "band2H" }, Region::Row);
-                }
-                let body_col = c >= usize::from(raw.first_col) && !(raw.last_col && c + 1 == cols);
-                if raw.band_col && body_col {
-                    let band = c - usize::from(raw.first_col);
-                    add(
-                        if band % 2 == 0 { "band1V" } else { "band2V" },
-                        Region::Column,
-                    );
-                }
-                if raw.first_col && c == 0 {
-                    add("firstCol", Region::Column);
-                }
-                if raw.last_col && c + 1 == cols {
-                    add("lastCol", Region::Column);
-                }
-                if raw.last_row && r + 1 == rows {
-                    add("lastRow", Region::Row);
-                }
-                if raw.first_row && r == 0 {
-                    add("firstRow", Region::Row);
-                }
-            }
-            let fill = match &cell.fill {
-                Some(spec) => colors.fill(spec, None, None),
-                None => parts
-                    .iter()
-                    .rev()
-                    .find_map(|(p, _)| p.fill.as_ref())
-                    .and_then(|spec| colors.fill(spec, None, None)),
+            let look = style
+                .as_ref()
+                .map(|style| style.resolve(flags, (r, c), (rows, cols), cell.span))
+                .unwrap_or_default();
+            let own_fill = cell.fill.as_ref().map(|spec| colors.fill(spec, None, None));
+            let fill = match &own_fill {
+                Some(own) => own.clone(),
+                None => look.fill.clone(),
             };
-            // Edges: the cell's own, else the style's: a part's outer line
-            // where the cell's edge is on the edge of the part's area, its
-            // inside line elsewhere.
-            let edges = [
-                c == 0,
-                r == 0,
-                c + cell.span.0 as usize >= cols,
-                r + cell.span.1 as usize >= rows,
-            ];
-            let styled: [Option<&LineSpec>; 4] = std::array::from_fn(|side| {
-                parts.iter().rev().find_map(|(part, region)| {
-                    let horizontal = side % 2 == 1;
-                    let outer = match region {
-                        Region::Table => edges[side],
-                        Region::Row => horizontal || edges[side],
-                        Region::Column => !horizontal || edges[side],
-                    };
-                    let slot = match (outer, horizontal) {
-                        (true, _) => side,
-                        (false, true) => 4,
-                        (false, false) => 5,
-                    };
-                    part.borders[slot].as_ref()
-                })
-            });
-            let mut borders = [None; 4];
+            let mut borders = look.borders;
+            let mut own_borders = [false; 4];
             for side in 0..4 {
-                let spec = cell.borders[side].as_ref().or(styled[side]);
-                borders[side] = spec.and_then(|spec| colors.line(Some(spec), None));
+                if let Some(spec) = cell.borders[side].as_ref() {
+                    borders[side] = colors.line(Some(spec), None);
+                    own_borders[side] = true;
+                }
             }
-            let text_style = (
-                parts.iter().rev().find_map(|(p, _)| p.bold),
-                parts.iter().rev().find_map(|(p, _)| p.italic),
-                parts
-                    .iter()
-                    .rev()
-                    .find_map(|(p, _)| p.color.as_ref())
-                    .map(|c| colors.color(c)),
-            );
+            let text_style = (look.bold, look.italic, look.color);
             let text = cell.body.as_ref().and_then(|body| {
                 let mut body = body.clone();
                 // Table cells' own default margins: 0.1 inch left and right,
@@ -2342,7 +2335,7 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
                     },
                     colors,
                     context.language,
-                    false,
+                    true,
                 )
             });
             row.cells.push(TableCell {
@@ -2351,9 +2344,15 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
                 borders,
                 span: cell.span,
                 merged: cell.merged,
+                own_fill,
+                own_borders,
+                origin: Some((r as u32, c as u32)),
             });
         }
         out.rows.push(row);
     }
+    out.source = Some(Arc::new(aster_slides::TableSource {
+        original: out.clone(),
+    }));
     out
 }

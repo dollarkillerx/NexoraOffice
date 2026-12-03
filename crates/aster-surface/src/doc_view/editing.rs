@@ -593,13 +593,23 @@ impl DocView {
             ) else {
                 continue;
             };
-            let same_line = a.page == page && b.page == page && (a.top - b.top).abs() < 1.0;
-            if !same_line
-                || px < a.x.min(b.x)
-                || px > a.x.max(b.x)
-                || py < a.top
-                || py > a.top + a.height
-            {
+            let outside = if a.is_flat() || b.is_flat() {
+                // Text that runs down or up the page: a character is a span
+                // of the column between two bars.
+                !(a.page == page && b.page == page && (a.x - b.x).abs() < 1.0)
+                    || px < a.x.min(b.x)
+                    || px > (a.x + a.width).max(b.x + b.width)
+                    || py < a.top.min(b.top)
+                    || py > a.top.max(b.top)
+            } else {
+                let same_line = a.page == page && b.page == page && (a.top - b.top).abs() < 1.0;
+                !same_line
+                    || px < a.x.min(b.x)
+                    || px > a.x.max(b.x)
+                    || py < a.top
+                    || py > a.top + a.height
+            };
+            if outside {
                 continue;
             }
             let mut offset = 0;

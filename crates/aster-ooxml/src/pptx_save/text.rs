@@ -263,3 +263,54 @@ pub(super) fn with_body_props(
         &element[tx.end..]
     )
 }
+
+/// The `a:bodyPr` of a shape written new: wrap, insets that are not
+/// PowerPoint's defaults, the anchor (`anchor_always` writes it also at the
+/// top), and "resize shape to fit text" or "shrink text on overflow".
+pub(super) fn new_body_pr(body: &TextBody, anchor_always: bool, square: bool, a: &str) -> String {
+    let mut attributes = String::new();
+    if !body.wrap {
+        attributes.push_str(" wrap=\"none\"");
+    } else if square {
+        attributes.push_str(" wrap=\"square\"");
+    }
+    let defaults = TextBody::default().insets;
+    for (name, (value, default)) in ["lIns", "tIns", "rIns", "bIns"]
+        .iter()
+        .zip(body.insets.iter().zip(defaults))
+    {
+        if *value != default {
+            attributes.push_str(&format!(" {name}=\"{value}\""));
+        }
+    }
+    attributes.push_str(" rtlCol=\"0\"");
+    match body.anchor {
+        Anchor::Top if anchor_always => attributes.push_str(" anchor=\"t\""),
+        Anchor::Top => {}
+        Anchor::Middle => attributes.push_str(" anchor=\"ctr\""),
+        Anchor::Bottom => attributes.push_str(" anchor=\"b\""),
+    }
+    let fit = if body.grow {
+        format!("<{a}spAutoFit/>")
+    } else if body.shrink {
+        let mut fit = format!("<{a}normAutofit");
+        if body.font_scale < 1.0 {
+            fit.push_str(&format!(" fontScale=\"{}\"", thousandths(body.font_scale)));
+        }
+        if body.line_reduction > 0.0 {
+            fit.push_str(&format!(
+                " lnSpcReduction=\"{}\"",
+                thousandths(body.line_reduction)
+            ));
+        }
+        fit.push_str("/>");
+        fit
+    } else {
+        String::new()
+    };
+    if fit.is_empty() {
+        format!("<{a}bodyPr{attributes}/>")
+    } else {
+        format!("<{a}bodyPr{attributes}>{fit}</{a}bodyPr>")
+    }
+}

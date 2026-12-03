@@ -82,6 +82,7 @@ fn spacing_commands_change_the_paragraphs_and_the_look_reports_them() {
     // Only the second paragraph: the look of the whole shape is mixed.
     view.selection = Selection::Text {
         shape: 0,
+        cell: None,
         anchor: TextPos::new(1, 0),
         caret: TextPos::new(1, 3),
     };
@@ -103,7 +104,7 @@ fn lines_and_paragraphs_are_laid_out_with_their_spacing() {
         &[None],
     );
     let gap = |view: &mut SlideView| {
-        let laid = view.text_layout(0).unwrap();
+        let laid = view.text_layout(0, None).unwrap();
         laid.paras[1].y - laid.paras[0].y
     };
     let single = gap(&mut view);
@@ -118,7 +119,7 @@ fn lines_and_paragraphs_are_laid_out_with_their_spacing() {
     assert!(spaced > single + 5.0, "{single} {spaced}");
     // The first paragraph takes no space before.
     let (_, per) = view.page();
-    let top = view.text_layout(0).unwrap().paras[0].y;
+    let top = view.text_layout(0, None).unwrap().paras[0].y;
     assert!((top - 45_720.0 * per).abs() < 0.01, "{top}");
 }
 
@@ -131,6 +132,7 @@ fn fonts_and_raised_text_are_formatted_and_toggled() {
     assert!(!view.format(TextFormat::Font("  ".into())));
     view.selection = Selection::Text {
         shape: 0,
+        cell: None,
         anchor: TextPos::new(0, 1),
         caret: TextPos::new(0, 2),
     };
@@ -180,7 +182,7 @@ fn the_anchor_is_set_for_the_selected_shape_with_undo() {
     assert!(view.set_anchor(Anchor::Bottom));
     assert!(!view.set_anchor(Anchor::Bottom));
     assert_eq!(view.anchor(), Some(Anchor::Bottom));
-    let low = view.text_layout(0).unwrap().paras[0].y;
+    let low = view.text_layout(0, None).unwrap().paras[0].y;
     assert!(low > 100.0, "{low}");
     view.undo();
     assert_eq!(view.anchor(), Some(Anchor::Top));
@@ -193,6 +195,7 @@ fn shrinking_text_is_worked_out_again_when_the_text_changes() {
     let mut view = view(vec![vec![small]], &[None]);
     view.selection = Selection::Text {
         shape: 0,
+        cell: None,
         anchor: TextPos::new(0, 5),
         caret: TextPos::new(0, 5),
     };
@@ -210,6 +213,7 @@ fn shrinking_text_is_worked_out_again_when_the_text_changes() {
     // Deleting it all lets the text grow back.
     view.selection = Selection::Text {
         shape: 0,
+        cell: None,
         anchor: TextPos::new(0, 5),
         caret: TextPos::new(0, 100),
     };

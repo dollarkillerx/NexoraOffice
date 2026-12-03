@@ -29,6 +29,9 @@
 pub mod clip;
 pub mod edit;
 pub mod layout;
+pub mod table;
+
+pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 
 use std::sync::Arc;
 
@@ -659,6 +662,18 @@ pub struct Table {
     /// EMU.
     pub columns: Vec<i64>,
     pub rows: Vec<TableRow>,
+    /// Which parts of the style the table switches on.
+    pub flags: TableFlags,
+    /// The style with final colours; `None` for a table without one.
+    pub style: Option<Arc<TableStyle>>,
+    /// The style's id as the file names it.
+    pub style_id: Option<String>,
+    /// What cell text inherits at each level without the style's text look.
+    pub base_levels: Option<Arc<Levels>>,
+    /// For each column the column of the file it is; `None` for one added.
+    pub column_origin: Vec<Option<u32>>,
+    /// The table as read; `None` for a table made here.
+    pub source: Option<Arc<TableSource>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -666,6 +681,8 @@ pub struct TableRow {
     /// EMU; the least height, rows grow to fit their text.
     pub height: i64,
     pub cells: Vec<TableCell>,
+    /// The row of the file it is; `None` for one added.
+    pub origin: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -678,6 +695,13 @@ pub struct TableCell {
     pub span: (u32, u32),
     /// Covered by a cell to its left or above that spans over it.
     pub merged: bool,
+    /// What the cell sets itself: `None` takes the table style's fill,
+    /// `Some(None)` is no fill, `Some(Some(_))` a fill. `fill` is what shows.
+    pub own_fill: Option<Option<Fill>>,
+    /// Which of its edges the cell sets itself (left, top, right, bottom).
+    pub own_borders: [bool; 4],
+    /// The row and column of the file it is; `None` for a cell added.
+    pub origin: Option<(u32, u32)>,
 }
 
 impl Default for TableCell {
@@ -688,6 +712,9 @@ impl Default for TableCell {
             borders: [None; 4],
             span: (1, 1),
             merged: false,
+            own_fill: None,
+            own_borders: [false; 4],
+            origin: None,
         }
     }
 }

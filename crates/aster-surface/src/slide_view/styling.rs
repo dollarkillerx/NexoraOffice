@@ -82,6 +82,16 @@ pub(super) fn normalise(degrees: f64) -> f64 {
     if rounded >= 360.0 { 0.0 } else { rounded }
 }
 
+/// What two shapes' fills make together.
+fn merge_fill(before: Option<FillState>, this: FillState) -> FillState {
+    match before {
+        None => this,
+        Some(before) if before == this && before != FillState::Other => before,
+        Some(FillState::Other) if this == FillState::Other => FillState::Other,
+        Some(_) => FillState::Mixed,
+    }
+}
+
 impl SlideView {
     /// The selected shapes that `takes` says yes to.
     fn styled(&self, takes: fn(&Shape) -> bool) -> Vec<usize> {
@@ -106,7 +116,7 @@ impl SlideView {
 
     /// Whether [`SlideView::set_shape_fill`] has a shape to act on.
     pub fn can_set_fill(&self) -> bool {
-        !self.styled(takes_fill).is_empty()
+        !self.styled(takes_fill).is_empty() || !self.cell_ranges().is_empty()
     }
 
     /// What the selected shapes that take a fill are filled with; `None`
@@ -120,12 +130,19 @@ impl SlideView {
                 Some(Fill::Solid(color)) => FillState::Solid(*color),
                 Some(_) => FillState::Other,
             };
-            state = Some(match state {
-                None => this,
-                Some(before) if before == this && before != FillState::Other => before,
-                Some(FillState::Other) if this == FillState::Other => FillState::Other,
-                Some(_) => FillState::Mixed,
-            });
+            state = Some(merge_fill(state, this));
+        }
+        // The cells of a table, or of its selected range.
+        for (index, range) in self.cell_ranges() {
+            let table = self.shape_at_index(index)?.table.as_ref()?;
+            for at in super::editing::tables_origins(table, range) {
+                let this = match table.cell(at).map(|c| &c.fill) {
+                    Some(Some(Fill::Solid(color))) => FillState::Solid(*color),
+                    Some(Some(_)) => FillState::Other,
+                    _ => FillState::None,
+                };
+                state = Some(merge_fill(state, this));
+            }
         }
         state
     }
@@ -136,12 +153,18 @@ impl SlideView {
     pub fn set_shape_fill(&mut self, fill: Option<Rgba>) -> bool {
         self.commit_preedit();
         let targets = self.styled(takes_fill);
-        if targets.is_empty() {
+        let ranges = self.cell_ranges();
+        if targets.is_empty() && ranges.is_empty() {
             return false;
         }
         let wanted = fill.map(Fill::Solid);
         self.edit(None, move |slide, _, _| {
             let mut changed = false;
+            for (index, range) in &ranges {
+                if let Some(table) = slide.shapes.get_mut(*index).and_then(|s| s.table.as_mut()) {
+                    changed |= table.set_fill(*range, Some(wanted.clone()));
+                }
+            }
             for &index in &targets {
                 if let Some(shape) = slide.shapes.get_mut(index)
                     && takes_fill(shape)

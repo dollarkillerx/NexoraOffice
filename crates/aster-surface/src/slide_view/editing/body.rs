@@ -39,7 +39,12 @@ impl SlideView {
         self.selection
             .shapes()
             .into_iter()
-            .filter(|&i| slide.shapes.get(i).is_some_and(Shape::takes_text))
+            .filter(|&i| {
+                slide
+                    .shapes
+                    .get(i)
+                    .is_some_and(|s| s.takes_text() || (s.table.is_some() && !s.inherited))
+            })
             .collect()
     }
 
@@ -53,22 +58,32 @@ impl SlideView {
     /// there is no such shape or they differ.
     pub fn anchor(&self) -> Option<Anchor> {
         let slide = self.presentation.slides.get(self.current)?;
-        let mut anchors = self.text_shapes().into_iter().map(|i| {
-            slide.shapes[i]
-                .text
-                .as_ref()
-                .map_or(Anchor::Top, |body| body.anchor)
+        let ranges = self.cell_ranges();
+        let mut anchors = self.text_shapes().into_iter().filter_map(|i| {
+            let shape = &slide.shapes[i];
+            match &shape.table {
+                // A table: its cells in the range, or all.
+                Some(table) => {
+                    let range = ranges.iter().find(|(s, _)| *s == i)?.1;
+                    super::tables::origins(table, range)
+                        .into_iter()
+                        .find_map(|at| table.cell(at)?.text.as_ref().map(|b| b.anchor))
+                }
+                None => Some(shape.text.as_ref().map_or(Anchor::Top, |body| body.anchor)),
+            }
         });
         let first = anchors.next()?;
         anchors.all(|a| a == first).then_some(first)
     }
 
     /// Put the text of the selected shapes at the top, middle or bottom of
-    /// them; one step of undo. Returns whether anything changed; a
-    /// composition in progress is committed first.
+    /// them (of a table, of its selected cells, or all of them); one step of
+    /// undo. Returns whether anything changed; a composition in progress is
+    /// committed first.
     pub fn set_anchor(&mut self, anchor: Anchor) -> bool {
         self.commit_preedit();
         let shapes = self.text_shapes();
+        let ranges = self.cell_ranges();
         if shapes.is_empty() || self.presenting {
             return false;
         }
@@ -79,6 +94,12 @@ impl SlideView {
                 let Some(shape) = slide.shapes.get_mut(i) else {
                     continue;
                 };
+                if let Some(table) = shape.table.as_mut() {
+                    if let Some((_, range)) = ranges.iter().find(|(s, _)| *s == i) {
+                        changed |= table.set_anchor(*range, anchor);
+                    }
+                    continue;
+                }
                 let body = shape.text.get_or_insert_with(|| TextBody {
                     levels: Some(levels.clone()),
                     ..TextBody::default()
@@ -94,8 +115,8 @@ impl SlideView {
     }
 
     /// After an edit of slide `index` (`before` being the slide as it was):
-    /// the bodies whose text changed and that shrink their text on overflow
-    /// get their scale worked out again.
+    /// the bodies whose text or frame changed and that shrink their text on
+    /// overflow get their scale worked out again.
     pub(super) fn fit_changed(&mut self, index: usize, before: &Slide) {
         let Some(slide) = self.presentation.slides.get(index) else {
             return;
@@ -105,8 +126,15 @@ impl SlideView {
             .iter()
             .enumerate()
             .filter(|(i, shape)| {
+                let was = before.shapes.get(*i);
+                // The text changed, or the frame it fits in did (a resize,
+                // a new layout, a paste).
                 shape.text.as_ref().is_some_and(|body| body.shrink)
-                    && before.shapes.get(*i).and_then(|s| s.text.as_ref()) != shape.text.as_ref()
+                    && (was.and_then(|s| s.text.as_ref()) != shape.text.as_ref()
+                        || was.is_none_or(|s| {
+                            (s.frame.width, s.frame.height)
+                                != (shape.frame.width, shape.frame.height)
+                        }))
             })
             .map(|(i, _)| i)
             .collect();

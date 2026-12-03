@@ -603,6 +603,11 @@ fn shapes_are_pasted_into_another_presentation_and_what_cannot_be_is_said() {
     choose(ui, 148);
     with_slides(&app, |tab| {
         let n = tab.view.presentation().slides[0].shapes.len();
+        // The triangle gets an outline the file writer cannot make as a new
+        // shape (one the reader could not name), as a file might bring it.
+        let mut changed = (**tab.view.presentation()).clone();
+        changed.slides[0].shapes[n - 1].geometry = Geometry::Other("custom".to_owned());
+        tab.view.replace_presentation(std::sync::Arc::new(changed));
         tab.view.select_shapes(&[n - 2, n - 1]);
     });
     ui.invoke_edit_copy();
@@ -614,8 +619,8 @@ fn shapes_are_pasted_into_another_presentation_and_what_cannot_be_is_said() {
     }
     let before = shapes(&app).len();
     ui.invoke_edit_paste();
-    // The rectangle comes, the triangle (a preset the file writer cannot make
-    // as a new shape yet) is left out, and the status bar says so.
+    // The rectangle comes, the shape with the unnamed outline is left out,
+    // and the status bar says so.
     assert_eq!(shapes(&app).len(), before + 1);
     assert_eq!(
         ui.get_status_notice().as_str(),

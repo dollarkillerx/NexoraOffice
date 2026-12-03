@@ -50,11 +50,19 @@ pub use comment::{
     set_comment_resolved, set_comment_text,
 };
 pub use link::{insert_link, link_range, set_link};
+pub use marginal::{
+    can_link, different_odd_even, has_marginal, is_linked, link_to_previous, remove_marginal,
+    set_different_odd_even, set_title_page, title_page, unlink,
+};
 pub use page::{
     ColumnSetup, MAX_COLUMNS, MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide,
     Orientation, PageScope, PageSetup, PageSetupError, SectionBreak, has_section_break,
     insert_section_break, margin_limit, page_setup, remove_section_break, section_at,
     section_break_for, set_page_setup, validate as validate_page_setup,
+};
+pub use page_number::{
+    MAX_PAGE_START, PAGE_NUMBER_FORMATS, PageNumbering, PageNumberingError, page_numbering,
+    set_page_numbering,
 };
 pub use para::{
     MAX_INDENT, MAX_MULTIPLE, MAX_SPACING, MIN_EXACT_LINE, MIN_MULTIPLE, ParagraphField,
@@ -1897,7 +1905,9 @@ impl History {
 
 mod comment;
 mod link;
+mod marginal;
 mod page;
+mod page_number;
 mod para;
 mod picture;
 pub mod record;
@@ -1914,6 +1924,8 @@ mod comment_thread_tests;
 mod dialog_tests;
 #[cfg(test)]
 mod page_tests;
+#[cfg(test)]
+mod marginal_tests;
 #[cfg(test)]
 mod record_format_tests;
 #[cfg(test)]

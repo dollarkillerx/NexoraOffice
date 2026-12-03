@@ -387,23 +387,9 @@ pub fn existing_marginal(
     (index < doc.marginals.len()).then_some(StoryId::Marginal(index))
 }
 
-/// The header or footer a section shows in `slot` for editing: the one it
-/// has (editing one it inherits edits the earlier section's), or a new
-/// empty one, which the sections after that showed none now show too.
-/// `None` for a section that does not exist.
-pub fn ensure_marginal(
-    doc: &mut Document,
-    section: usize,
-    kind: MarginalKind,
-    slot: MarginalSlot,
-) -> Option<StoryId> {
-    if let Some(found) = existing_marginal(doc, section, kind, slot) {
-        return Some(found);
-    }
-    let count = doc.sections().len();
-    if section >= count {
-        return None;
-    }
+/// A new header or footer story: one empty paragraph in the style `Header`
+/// or `Footer` where the document has it.
+pub(super) fn empty_marginal(doc: &Document, kind: MarginalKind) -> Story {
     let style = match kind {
         MarginalKind::Header => HEADER_STYLE,
         MarginalKind::Footer => FOOTER_STYLE,
@@ -423,11 +409,32 @@ pub fn ensure_marginal(
         base,
         ..Paragraph::default()
     };
-    let index = doc.marginals.len();
-    doc.marginals.push(Arc::new(Story {
+    Story {
         blocks: vec![Block::paragraph(paragraph)],
         part: None,
-    }));
+    }
+}
+
+/// The header or footer a section shows in `slot` for editing: the one it
+/// has (editing one it inherits edits the earlier section's), or a new
+/// empty one, which the sections after that showed none now show too.
+/// `None` for a section that does not exist.
+pub fn ensure_marginal(
+    doc: &mut Document,
+    section: usize,
+    kind: MarginalKind,
+    slot: MarginalSlot,
+) -> Option<StoryId> {
+    if let Some(found) = existing_marginal(doc, section, kind, slot) {
+        return Some(found);
+    }
+    let count = doc.sections().len();
+    if section >= count {
+        return None;
+    }
+    let story = empty_marginal(doc, kind);
+    let index = doc.marginals.len();
+    doc.marginals.push(Arc::new(story));
     for later in section..count {
         let Some(target) = section_mut(doc, later) else {
             break;

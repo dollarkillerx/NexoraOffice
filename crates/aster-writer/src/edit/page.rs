@@ -89,6 +89,14 @@ pub struct PageSetup {
     /// Top, right, bottom, left, header and footer distance, gutter.
     pub margins: Margins,
     pub columns: ColumnSetup,
+    /// Mirror margins: on even pages the left and right margins change
+    /// places. A setting of the whole document ([`Settings::mirror_margins`]):
+    /// [`set_page_setup`] for one section changes it for every section.
+    pub mirror: bool,
+    /// The gutter goes above the text instead of beside it
+    /// ([`Settings::gutter_at_top`]). Also for the whole document, as
+    /// `mirror` is.
+    pub gutter_at_top: bool,
 }
 
 impl PageSetup {
@@ -214,11 +222,16 @@ pub fn section_at(doc: &Document, path: &Path) -> Option<usize> {
 pub fn page_setup(doc: &Document, section: usize) -> Option<PageSetup> {
     let sections = doc.sections();
     let (_, found) = sections.get(section)?;
-    Some(setup_of(found))
+    let mut setup = setup_of(found);
+    setup.mirror = doc.settings.mirror_margins;
+    setup.gutter_at_top = doc.settings.gutter_at_top;
+    Some(setup)
 }
 
 fn setup_of(section: &Section) -> PageSetup {
     PageSetup {
+        mirror: false,
+        gutter_at_top: false,
         width: section.page.0,
         height: section.page.1,
         margins: section.margins,
@@ -296,11 +309,16 @@ pub fn validate(setup: &PageSetup) -> Result<(), PageSetupError> {
     if m.header + m.footer > setup.height - MIN_TEXT {
         return Err(PageSetupError::Margin(MarginSide::Footer));
     }
-    let text_width = setup.width - m.left - m.right - m.gutter;
+    let (side_gutter, top_gutter) = if setup.gutter_at_top {
+        (0, m.gutter)
+    } else {
+        (m.gutter, 0)
+    };
+    let text_width = setup.width - m.left - m.right - side_gutter;
     if text_width < MIN_TEXT {
         return Err(PageSetupError::TextArea { width: true });
     }
-    if setup.height - m.top - m.bottom < MIN_TEXT {
+    if setup.height - m.top - m.bottom - top_gutter < MIN_TEXT {
         return Err(PageSetupError::TextArea { width: false });
     }
     let c = &setup.columns;
@@ -356,6 +374,13 @@ pub fn set_page_setup(
         PageScope::Document => (0..count).collect(),
     };
     let mut changed = false;
+    if doc.settings.mirror_margins != setup.mirror
+        || doc.settings.gutter_at_top != setup.gutter_at_top
+    {
+        doc.settings.mirror_margins = setup.mirror;
+        doc.settings.gutter_at_top = setup.gutter_at_top;
+        changed = true;
+    }
     for index in targets {
         let current = page_setup(doc, index).ok_or(PageSetupError::NoSuchSection)?;
         // Only touch a section that would change: the others stay shared.

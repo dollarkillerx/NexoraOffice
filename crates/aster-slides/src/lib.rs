@@ -107,6 +107,52 @@ impl Default for Presentation {
     }
 }
 
+impl Presentation {
+    /// The typefaces the presentation uses, in the order they first show:
+    /// those of the runs of its slides' own shapes and table cells and of
+    /// the levels they inherit (which is where the theme's major and minor
+    /// fonts come in), East Asian ones after the Latin of the same text.
+    pub fn used_fonts(&self) -> Vec<String> {
+        let mut fonts: Vec<String> = Vec::new();
+        let mut add = |name: &Option<String>| {
+            if let Some(name) = name.as_ref().filter(|n| !n.trim().is_empty())
+                && !fonts.contains(name)
+            {
+                fonts.push(name.clone());
+            }
+        };
+        let mut body = |body: &TextBody| {
+            if let Some(levels) = &body.levels {
+                for level in levels.iter().take(1) {
+                    add(&level.font);
+                    add(&level.east_asian_font);
+                }
+            }
+            for paragraph in &body.paragraphs {
+                for run in &paragraph.runs {
+                    add(&run.font);
+                    add(&run.east_asian_font);
+                }
+            }
+        };
+        for slide in &self.slides {
+            for shape in slide.shapes.iter().filter(|s| !s.inherited) {
+                if let Some(text) = &shape.text {
+                    body(text);
+                }
+                if let Some(table) = &shape.table {
+                    for cell in table.rows.iter().flat_map(|r| &r.cells) {
+                        if let Some(text) = &cell.text {
+                            body(text);
+                        }
+                    }
+                }
+            }
+        }
+        fonts
+    }
+}
+
 /// A slide layout of the presentation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
@@ -192,6 +238,9 @@ pub struct LevelLook {
     /// EMU.
     pub margin: i64,
     pub indent: i64,
+    pub line_spacing: LineSpacing,
+    pub space_before: ParaSpace,
+    pub space_after: ParaSpace,
 }
 
 impl Default for LevelLook {
@@ -207,7 +256,51 @@ impl Default for LevelLook {
             list: None,
             margin: 0,
             indent: 0,
+            line_spacing: LineSpacing::default(),
+            space_before: ParaSpace::default(),
+            space_after: ParaSpace::default(),
         }
+    }
+}
+
+/// The distance between the lines of a paragraph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LineSpacing {
+    /// A share of the single spacing of the text: 1.0 is single, 1.5 one
+    /// and a half lines.
+    Percent(f32),
+    /// Exactly this many points from line to line.
+    Points(f32),
+}
+
+impl Default for LineSpacing {
+    fn default() -> Self {
+        LineSpacing::Percent(1.0)
+    }
+}
+
+/// The space before or after a paragraph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParaSpace {
+    Points(f32),
+    /// A share of the text size of the paragraph: 0.2 is 20 percent.
+    Percent(f32),
+}
+
+impl Default for ParaSpace {
+    fn default() -> Self {
+        ParaSpace::Points(0.0)
+    }
+}
+
+impl ParaSpace {
+    /// The space in points for text of `size` points.
+    pub fn points(self, size: f32) -> f32 {
+        match self {
+            ParaSpace::Points(points) => points,
+            ParaSpace::Percent(share) => share * size,
+        }
+        .max(0.0)
     }
 }
 
@@ -393,7 +486,7 @@ pub struct Placeholder {
 }
 
 /// A shape as read from its slide's part.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct ShapeSource {
     /// Which shape of the part, counting `sp`, `cxnSp`, `pic` and
     /// `graphicFrame` elements in document order, through groups and the
@@ -409,6 +502,27 @@ pub struct ShapeSource {
     pub group: Option<[f64; 4]>,
     /// The paragraphs of its text as read, in order.
     pub paragraphs: Vec<Arc<ParaSource>>,
+    /// How its text body was set as read; `None` for a shape without one.
+    pub body: Option<BodyLook>,
+}
+
+/// What of a text body, besides its paragraphs, can be changed and written
+/// back: the vertical anchor and the scale "shrink text on overflow" sets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyLook {
+    pub anchor: Anchor,
+    pub font_scale: f32,
+    pub line_reduction: f32,
+}
+
+impl BodyLook {
+    pub fn of(body: &TextBody) -> Self {
+        Self {
+            anchor: body.anchor,
+            font_scale: body.font_scale,
+            line_reduction: body.line_reduction,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -541,6 +655,12 @@ pub struct TextBody {
     /// "Shrink text on overflow": the file's own scale for the text, 1.0 for
     /// none.
     pub font_scale: f32,
+    /// "Shrink text on overflow" is on (its own or its placeholder's): the
+    /// scale is worked out again when the text changes.
+    pub shrink: bool,
+    /// What that takes off the line spacing, as a share of single spacing
+    /// (0.1 is ten points of percent), 0 for none.
+    pub line_reduction: f32,
     /// "Resize shape to fit text": the shape grows and shrinks with it.
     pub grow: bool,
     /// What its paragraphs inherit at each level; `None` where nothing
@@ -558,6 +678,8 @@ impl Default for TextBody {
             anchor: Anchor::Top,
             wrap: true,
             font_scale: 1.0,
+            shrink: false,
+            line_reduction: 0.0,
             grow: false,
             levels: None,
         }
@@ -641,6 +763,10 @@ pub struct ParaSource {
     pub own_list: bool,
     pub own_margin: bool,
     pub own_indent: bool,
+    /// It sets its own line spacing and the space before and after.
+    pub own_line: bool,
+    pub own_before: bool,
+    pub own_after: bool,
 }
 
 /// A run as read.
@@ -673,6 +799,9 @@ pub struct Paragraph {
     /// hanging bullet), EMU.
     pub margin: i64,
     pub indent: i64,
+    pub line_spacing: LineSpacing,
+    pub space_before: ParaSpace,
+    pub space_after: ParaSpace,
     /// Size of an empty paragraph's line, points.
     pub end_size: f32,
     /// Its bullet or numbering scheme; `bullet` is worked out from it.
@@ -704,6 +833,9 @@ impl Paragraph {
             && self.list == other.list
             && self.margin == other.margin
             && self.indent == other.indent
+            && self.line_spacing == other.line_spacing
+            && self.space_before == other.space_before
+            && self.space_after == other.space_after
             && self.runs.len() == other.runs.len()
             && self
                 .runs
@@ -731,6 +863,15 @@ impl Paragraph {
         }
         if !own.is_some_and(|s| s.own_indent) {
             self.indent = look.indent;
+        }
+        if !own.is_some_and(|s| s.own_line) {
+            self.line_spacing = look.line_spacing;
+        }
+        if !own.is_some_and(|s| s.own_before) {
+            self.space_before = look.space_before;
+        }
+        if !own.is_some_and(|s| s.own_after) {
+            self.space_after = look.space_after;
         }
         for run in self.runs.iter_mut().chain(std::iter::once(&mut self.end)) {
             let source = run.source.clone();
@@ -770,6 +911,9 @@ impl Paragraph {
             bullet: None,
             margin: look.margin,
             indent: look.indent,
+            line_spacing: look.line_spacing,
+            space_before: look.space_before,
+            space_after: look.space_after,
             end_size: look.size,
             list: look.list.clone(),
             end,
@@ -803,6 +947,9 @@ pub struct Run {
     /// Typefaces for Latin and for East Asian text, as the file names them.
     pub font: Option<String>,
     pub east_asian_font: Option<String>,
+    /// Superscript (positive) or subscript (negative): how far the text is
+    /// raised or lowered, in percent of its size; 0 for none.
+    pub baseline: f32,
     /// Where it was read from; `None` for text typed here in a paragraph
     /// made here.
     pub source: Option<Arc<RunSource>>,
@@ -826,6 +973,7 @@ impl Run {
             color: None,
             font: None,
             east_asian_font: None,
+            baseline: 0.0,
             source: None,
         }
     }
@@ -840,6 +988,7 @@ impl Run {
             && self.color == other.color
             && self.font == other.font
             && self.east_asian_font == other.east_asian_font
+            && self.baseline == other.baseline
     }
 
     /// The same look and the same source: two such runs side by side can

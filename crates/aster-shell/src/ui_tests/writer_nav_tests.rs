@@ -630,3 +630,163 @@ fn a_table_of_contents_that_cannot_be_rebuilt_names_the_switch() {
     );
     assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), doc);
 }
+
+fn bookmark_rows(ui: &AppWindow) -> Vec<String> {
+    ui.get_bm_rows().iter().map(|row| row.to_string()).collect()
+}
+
+fn bookmark_names(app: &App, hidden: bool) -> Vec<String> {
+    with_doc(app, |tab| {
+        tab.view
+            .bookmarks(hidden)
+            .into_iter()
+            .map(|b| b.name)
+            .collect()
+    })
+}
+
+/// The path of the paragraph of the sample with this text.
+fn paragraph_path(app: &App, text: &str) -> aster_writer::Path {
+    with_doc(app, |tab| {
+        aster_writer::paragraphs_of(&tab.view.document().body.blocks)
+            .into_iter()
+            .find(|(_, p)| p.text() == text)
+            .map(|(path, _)| path)
+            .unwrap()
+    })
+}
+
+#[test]
+fn the_bookmarks_dialog_lists_adds_goes_to_and_deletes() {
+    let app = app();
+    let ui = &app.ui;
+    open_document(&app);
+    ui.invoke_focus_document();
+    let zh = i18n::Language::ZhHans.strings();
+    // The text "第二级标题 Heading two" selected: three characters.
+    let two = paragraph_path(&app, "第二级标题 Heading two");
+    let (from, to) = (
+        aster_writer::Pos::new(two.clone(), 0),
+        aster_writer::Pos::new(two, 3),
+    );
+    with_doc(&app, |tab| tab.view.set_selection(from.clone(), to.clone()));
+    writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+    ui.invoke_format(122);
+    assert!(ui.get_bm_open());
+    // The file's bookmark, with its page.
+    let page = i18n::fill(zh.bm_page, "n", "1");
+    assert_eq!(bookmark_rows(ui), [format!("intro  ·  {page}")]);
+    assert_eq!(ui.get_bm_selected(), -1);
+    // A row puts its name in the field and is marked.
+    ui.invoke_bm_row_chosen(0);
+    assert_eq!(ui.get_bm_name().as_str(), "intro");
+    assert_eq!(ui.get_bm_selected(), 0);
+    // Names that are not allowed are told under the field, in the language.
+    let long = "a".repeat(41);
+    for (name, said) in [
+        ("", zh.bm_err_empty.to_owned()),
+        ("1abc", zh.bm_err_start.to_owned()),
+        ("a b", zh.bm_err_char.to_owned()),
+        ("a-b", zh.bm_err_char.to_owned()),
+        (long.as_str(), i18n::fill(zh.bm_err_long, "max", "40")),
+    ] {
+        ui.set_bm_name(name.into());
+        ui.invoke_bm_add();
+        assert_eq!(ui.get_bm_problem().as_str(), said, "{name:?}");
+        assert!(ui.get_bm_open());
+    }
+    assert_eq!(bookmark_names(&app, true), ["intro"]);
+    // Added over the selection; one step; the list follows.
+    let before = revision(&app);
+    ui.set_bm_name(" 第二个_mark ".into());
+    ui.invoke_bm_add();
+    assert_eq!(ui.get_bm_problem().as_str(), "");
+    assert!(revision(&app) > before);
+    assert_eq!(bookmark_names(&app, false), ["intro", "第二个_mark"]);
+    let added = with_doc(&app, |tab| tab.view.bookmarks(false)[1].clone());
+    assert_eq!(added.range, (from.clone(), to.clone()));
+    assert_eq!(bookmark_rows(ui).len(), 2);
+    assert_eq!(ui.get_bm_selected(), 1);
+    // A name that exists (any case) is moved, and the dialog says so.
+    let one = paragraph_path(&app, "第一章 Introduction");
+    with_doc(&app, |tab| {
+        tab.view.set_selection(
+            aster_writer::Pos::new(one.clone(), 0),
+            aster_writer::Pos::new(one.clone(), 2),
+        );
+    });
+    ui.set_bm_name("INTRO".into());
+    ui.invoke_bm_add();
+    assert_eq!(
+        ui.get_bm_problem().as_str(),
+        i18n::fill(zh.bm_moved, "name", "INTRO")
+    );
+    assert_eq!(bookmark_names(&app, true).len(), 2);
+    // The hidden ones are listed only on request.
+    ui.set_bm_name("_hidden1".into());
+    ui.invoke_bm_add();
+    assert_eq!(bookmark_rows(ui).len(), 2);
+    ui.set_bm_hidden(1);
+    ui.invoke_bm_hidden_edited();
+    assert_eq!(bookmark_rows(ui).len(), 3);
+    ui.set_bm_hidden(0);
+    ui.invoke_bm_hidden_edited();
+    assert_eq!(bookmark_rows(ui).len(), 2);
+    // Go To closes the dialog and selects the bookmark's text.
+    ui.set_bm_name("第二个_mark".into());
+    ui.invoke_bm_go();
+    assert!(!ui.get_bm_open());
+    let selected = with_doc(&app, |tab| {
+        tab.view.selection().map(|(a, b)| (a.clone(), b.clone()))
+    });
+    assert_eq!(selected, Some((from.clone(), to.clone())));
+    // A name that is no bookmark: said, the dialog stays.
+    ui.invoke_format(122);
+    ui.set_bm_name("nothing".into());
+    ui.invoke_bm_go();
+    assert!(ui.get_bm_open());
+    assert_eq!(
+        ui.get_bm_problem().as_str(),
+        i18n::fill(zh.notice_bookmark_missing, "name", "nothing")
+    );
+    ui.invoke_bm_remove();
+    assert_eq!(
+        ui.get_bm_problem().as_str(),
+        i18n::fill(zh.notice_bookmark_missing, "name", "nothing")
+    );
+    // Delete takes the bookmark, not the text; one step; undo brings it back.
+    let text = with_doc(&app, |tab| tab.view.document().plain_text());
+    ui.set_bm_name("第二个_mark".into());
+    ui.invoke_bm_remove();
+    // (The moved bookmark is spelled as it was typed.)
+    assert_eq!(bookmark_names(&app, false), ["INTRO"]);
+    assert_eq!(bookmark_rows(ui).len(), 1);
+    assert_eq!(ui.get_bm_name().as_str(), "");
+    assert_eq!(with_doc(&app, |tab| tab.view.document().plain_text()), text);
+    ui.invoke_bm_close();
+    assert!(!ui.get_bm_open());
+    ui.invoke_edit_undo();
+    assert_eq!(bookmark_names(&app, false), ["INTRO", "第二个_mark"]);
+}
+
+#[test]
+fn every_bookmark_error_has_words_in_every_language() {
+    use aster_surface::doc_view::BookmarkError;
+    for language in i18n::Language::ALL {
+        let s = language.strings();
+        for error in [
+            BookmarkError::Empty,
+            BookmarkError::BadStart,
+            BookmarkError::BadCharacter,
+            BookmarkError::TooLong,
+            BookmarkError::NoRange,
+        ] {
+            let text = writer_nav::bookmark_message(s, &error);
+            assert!(
+                !text.is_empty() && !text.contains('{'),
+                "{}",
+                language.tag()
+            );
+        }
+    }
+}

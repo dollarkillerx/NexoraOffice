@@ -1172,6 +1172,7 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
         110..=114 => return writer_marginal::command(ui, shell, code),
         115..=117 => return writer_marginal::page_item(ui, shell, code),
         118..=121 => return writer_nav::toc_command(ui, shell, code),
+        122 => return writer_nav::open_bookmarks(ui, shell),
         65 => return writer_dialogs::open_paragraph(ui, shell),
         66 => return writer_dialogs::open_font(ui, shell),
         67 => return writer_dialogs::toggle_marks(ui, shell),

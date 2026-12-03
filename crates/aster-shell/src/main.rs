@@ -313,6 +313,8 @@ struct Shell {
     doc_numbering: Option<writer_marginal::NumberState>,
     /// The table of contents dialog is open for this Word document.
     doc_toc: Option<writer_nav::TocState>,
+    /// The Bookmarks dialog is open for this Word document.
+    doc_bookmarks: Option<writer_nav::BookmarkState>,
     /// The paragraph, font, borders and shading, and row height and column
     /// width dialogs are open for a Word document, with what they were
     /// opened with.
@@ -404,6 +406,7 @@ impl Shell {
             doc_page: None,
             doc_numbering: None,
             doc_toc: None,
+            doc_bookmarks: None,
             doc_para: None,
             doc_font: None,
             doc_borders: None,
@@ -1820,6 +1823,23 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_valign_top(strings.valign_top.into());
     s.set_valign_center(strings.valign_center.into());
     s.set_valign_bottom(strings.valign_bottom.into());
+    s.set_menu_bookmarks(strings.menu_bookmarks.into());
+    s.set_bm_title(strings.bm_title.into());
+    s.set_bm_name(strings.bm_name.into());
+    s.set_bm_show_hidden(strings.bm_show_hidden.into());
+    s.set_bm_add(strings.bm_add.into());
+    s.set_bm_delete(strings.bm_delete.into());
+    s.set_bm_go(strings.bm_go.into());
+    s.set_bm_page(strings.bm_page.into());
+    s.set_bm_elsewhere(strings.bm_elsewhere.into());
+    s.set_bm_none(strings.bm_none.into());
+    s.set_bm_moved(strings.bm_moved.into());
+    s.set_bm_err_empty(strings.bm_err_empty.into());
+    s.set_bm_err_start(strings.bm_err_start.into());
+    s.set_bm_err_char(strings.bm_err_char.into());
+    s.set_bm_err_long(strings.bm_err_long.into());
+    s.set_bm_err_range(strings.bm_err_range.into());
+    s.set_notice_bookmark_missing(strings.notice_bookmark_missing.into());
     s.set_toc_insert(strings.toc_insert.into());
     s.set_toc_insert_levels(strings.toc_insert_levels.into());
     s.set_toc_update(strings.toc_update.into());
@@ -7005,6 +7025,24 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_toc_cancel(handler!(|ui, shell| {
         writer_nav::cancel_toc(&ui, shell);
+    }));
+    ui.on_bm_row_chosen(handler!(|ui, shell, index| {
+        writer_nav::bookmark_row_chosen(&ui, shell, index);
+    }));
+    ui.on_bm_hidden_edited(handler!(|ui, shell| {
+        writer_nav::bookmark_hidden_edited(&ui, shell);
+    }));
+    ui.on_bm_add(handler!(|ui, shell| {
+        writer_nav::add_bookmark(&ui, shell);
+    }));
+    ui.on_bm_remove(handler!(|ui, shell| {
+        writer_nav::remove_bookmark(&ui, shell);
+    }));
+    ui.on_bm_go(handler!(|ui, shell| {
+        writer_nav::go_to_bookmark(&ui, shell);
+    }));
+    ui.on_bm_close(handler!(|ui, shell| {
+        writer_nav::close_bookmarks(&ui, shell);
     }));
     ui.on_encoding_accept(handler!(|ui, shell| {
         accept_encoding(&ui, shell);

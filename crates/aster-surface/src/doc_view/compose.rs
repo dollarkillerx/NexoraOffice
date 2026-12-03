@@ -141,6 +141,9 @@ impl DocView {
         if let Some(pending) = &self.pending {
             pending.apply(&mut look);
         }
+        if !self.show_marks() {
+            look.hidden = false;
+        }
         look.underline = Some(Underline {
             style: UnderlineStyle::Single,
             color: None,

@@ -193,11 +193,15 @@ impl Cx<'_> {
             Some(id) => Paths::Story(id),
             None => Paths::None,
         };
+        // Text with no colour of its own takes the one of the shape it is in.
+        let outer_text = self.text_color;
+        self.text_color = text_box.shape.as_ref().and_then(|shape| shape.text_color);
         let stack = if turn.is_turned() {
             self.layout_turned(&text_box.blocks, &paths, inner.height(), ec.depth + 1)
         } else {
             self.layout_stack(&text_box.blocks, &paths, inner.width(), ec.depth + 1)
         };
+        self.text_color = outer_text;
         let inner_ec = EmitCtx {
             record,
             depth: ec.depth + 1,

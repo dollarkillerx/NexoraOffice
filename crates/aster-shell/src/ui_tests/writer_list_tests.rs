@@ -278,6 +278,92 @@ fn a_character_style_is_made_applied_checked_changed_and_removed() {
 }
 
 #[test]
+fn the_character_page_names_its_kind_and_gives_the_highlight_field_room() {
+    let app = app();
+    let ui = &app.ui;
+    let words = strings(&app);
+    new_writer(&app);
+    type_text(ui, "plain words");
+    // The chips above the list carry the kind's name too (in Chinese the
+    // same words as the headings), so the headings are told apart by how
+    // often the words are on screen.
+    let count = |label: &str| ElementHandle::find_by_accessible_label(ui, label).count();
+    let found = |label: &str| count(label) > 0;
+    choose(ui, 123);
+    // The paragraph page: its own heading and the based-on hint.
+    assert!(count(words.style_list_head) > count(words.style_list_head_char));
+    ui.invoke_sty_new();
+    assert!(found(words.style_new_hint));
+    assert!(!found(words.style_new_hint_char));
+    ui.invoke_sty_back();
+    // The character page: the heading and the hint are true for the kind.
+    ui.invoke_sty_kind_chosen(1);
+    if with_doc(&app, |tab| tab.view.character_styles().len()) > 0 {
+        ui.invoke_sty_new();
+    }
+    assert_eq!(ui.get_sty_mode(), 1);
+    assert!(found(words.style_new_hint_char));
+    assert!(!found(words.style_new_hint));
+    ui.set_sty_new_name("Loud".into());
+    ui.set_sty_from_caret(0);
+    ui.invoke_sty_create();
+    assert_eq!(ui.get_sty_mode(), 0);
+    assert!(count(words.style_list_head_char) > count(words.style_list_head));
+    // The highlight field says its format and is as wide as a normal field.
+    let field = ElementHandle::find_by_accessible_label(ui, words.style_highlight)
+        .next()
+        .expect("the highlight field")
+        .size()
+        .width;
+    assert!(field >= 120.0, "{field}");
+    ui.invoke_sty_close();
+}
+
+#[test]
+fn none_is_checked_in_the_character_style_menu_only_when_no_text_has_a_style() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    type_text(ui, "plain words");
+    select(&app, paragraph_start(0), Pos::new(Path::body(0), 5));
+    choose(ui, 123);
+    ui.invoke_sty_kind_chosen(1);
+    if with_doc(&app, |tab| tab.view.character_styles().len()) > 0 {
+        ui.invoke_sty_new();
+    }
+    ui.set_sty_new_name("Loud".into());
+    ui.set_sty_from_caret(0);
+    ui.invoke_sty_create();
+    ui.invoke_sty_close();
+    let slot = rows(ui.get_doc_char_styles())
+        .iter()
+        .position(|n| n == "Loud")
+        .unwrap();
+    // Plain text: "none" is marked, no style is.
+    select(
+        &app,
+        Pos::new(Path::body(0), 6),
+        Pos::new(Path::body(0), 11),
+    );
+    ui.invoke_menu_marks();
+    assert!(ui.get_mark_cs_none());
+    // Styled text: the style is marked, "none" is not.
+    select(&app, paragraph_start(0), Pos::new(Path::body(0), 5));
+    choose(ui, 203 + slot as i32);
+    assert!(!ui.get_mark_cs_none());
+    assert_eq!(ui.get_doc_char_style(), slot as i32);
+    // Both in one selection: nothing is marked. A caret in plain text marks
+    // "none" again.
+    select(&app, paragraph_start(0), Pos::new(Path::body(0), 11));
+    ui.invoke_menu_marks();
+    assert!(!ui.get_mark_cs_none());
+    assert_eq!(ui.get_doc_char_style(), -2);
+    select(&app, Pos::new(Path::body(0), 8), Pos::new(Path::body(0), 8));
+    ui.invoke_menu_marks();
+    assert!(ui.get_mark_cs_none());
+}
+
+#[test]
 fn the_character_style_item_is_off_without_text_and_while_composing() {
     let app = app();
     let ui = &app.ui;
@@ -410,6 +496,39 @@ fn a_preset_is_applied_a_level_demoted_and_a_level_edited_in_the_dialog() {
         with_doc(&app, |tab| tab.view.list_levels().unwrap()[1].text.clone()),
         "%1-%2"
     );
+}
+
+#[test]
+fn the_levels_dialog_opens_on_the_level_of_the_item_the_caret_is_in() {
+    let app = app();
+    let ui = &app.ui;
+    three_paragraphs(&app);
+    select_all(&app);
+    choose(ui, 224);
+    // Paragraph two a level deeper, paragraph three two levels deeper.
+    select(&app, paragraph_start(1), Pos::new(Path::body(1), 0));
+    choose(ui, 229);
+    select(&app, paragraph_start(2), Pos::new(Path::body(2), 0));
+    choose(ui, 229);
+    choose(ui, 229);
+    for (paragraph, level) in [(0, 0), (1, 1), (2, 2)] {
+        select(
+            &app,
+            paragraph_start(paragraph),
+            Pos::new(Path::body(paragraph), 0),
+        );
+        ui.invoke_format(231);
+        assert!(ui.get_ll_open());
+        assert_eq!(ui.get_ll_selected(), level, "paragraph {paragraph}");
+        assert_eq!(
+            ui.get_ll_pattern().as_str(),
+            with_doc(&app, |tab| tab.view.list_levels().unwrap()[level as usize]
+                .text
+                .clone())
+        );
+        ui.invoke_ll_close();
+        assert!(!ui.get_ll_open());
+    }
 }
 
 #[test]

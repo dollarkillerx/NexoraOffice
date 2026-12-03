@@ -919,6 +919,7 @@ fn a_command_click_on_a_link_to_a_bookmark_goes_there_and_the_status_bar_says_ho
     let gone = find_point(&app, |view, x, y| {
         view.link_at(x, y).as_deref() == Some("#gone")
     });
+    let gone_scroll = with_doc(&app, |tab| tab.view.scroll_range().0);
     // Over it, and on a click, the bar says the bookmark is not there.
     let missing = i18n::fill(zh.link_missing, "name", "gone");
     let origin = ElementHandle::find_by_element_id(ui, "AppWindow::editor-pane")
@@ -935,6 +936,46 @@ fn a_command_click_on_a_link_to_a_bookmark_goes_there_and_the_status_bar_says_ho
     assert_eq!(ui.get_status_notice().as_str(), missing);
     command_click(&app, gone);
     assert_eq!(ui.get_status_notice().as_str(), missing);
+    // The click's notice does not outlast the pointer's moving on: over
+    // another link the bar says what that one does; over none it is empty.
+    let pointer_to = |at: (f64, f64)| {
+        ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(
+                origin.x + (at.0 / scale) as f32,
+                origin.y + (at.1 / scale) as f32,
+            ),
+        });
+    };
+    // Over another link (the contents entry, at the top) the hint of that
+    // link replaces it.
+    with_doc(&app, |tab| tab.view.set_scroll(0.0));
+    let entry = find_point(&app, |view, x, y| {
+        view.link_at(x, y).is_some_and(|t| t.starts_with("#_Toc"))
+    });
+    pointer_to(entry);
+    assert_ne!(ui.get_status_notice().as_str(), missing);
+    assert!(
+        ui.get_status_notice().contains(&text),
+        "{}",
+        ui.get_status_notice()
+    );
+    // Over no link at all the bar is empty.
+    with_doc(&app, |tab| tab.view.set_scroll(gone_scroll));
+    let blank = find_point(&app, |view, x, y| {
+        view.is_over_page(x, y) && view.link_at(x, y).is_none()
+    });
+    pointer_to(gone);
+    command_click(&app, gone);
+    assert_eq!(ui.get_status_notice().as_str(), missing);
+    pointer_to(blank);
+    assert_eq!(ui.get_status_notice().as_str(), "");
+    // Nor does it outlast a scroll.
+    with_doc(&app, |tab| tab.view.set_scroll(gone_scroll));
+    pointer_to(gone);
+    command_click(&app, gone);
+    assert_eq!(ui.get_status_notice().as_str(), missing);
+    ui.invoke_scrolled(0.0, -40.0, 0.0);
+    assert_eq!(ui.get_status_notice().as_str(), "");
 }
 
 #[test]

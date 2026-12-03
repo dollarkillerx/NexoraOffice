@@ -646,9 +646,16 @@ impl Ctx<'_> {
         text: Option<String>,
         new_part: bool,
     ) -> Result<()> {
-        self.carried.taken = saver.media.taken.clone();
+        let mut taken = saver.media.taken.clone();
         self.carried.docpr = saver.next_docpr;
-        collect_media(self.package, &saver.media, self.added, self.types_edit)?;
+        collect_media(
+            self.package,
+            &saver.media,
+            &mut taken,
+            self.added,
+            self.types_edit,
+        )?;
+        self.carried.taken = taken;
         let rels = rels_name(part);
         if saver.rels.changed {
             let bytes = saver.rels.text.clone().into_bytes();

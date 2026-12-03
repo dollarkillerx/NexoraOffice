@@ -80,7 +80,7 @@ export component ParagraphDialog inherits Rectangle {
                 HorizontalLayout {
                     spacing: Tokens.space-md;
                     left-input := LabeledInput {
-                        label: Strings.para-left + " (pt)";
+                        label: Strings.para-left + Strings.unit-suffix;
                         text <=> root.left-indent;
                         accepted => {
                             root.confirmed();
@@ -88,7 +88,7 @@ export component ParagraphDialog inherits Rectangle {
                     }
 
                     LabeledInput {
-                        label: Strings.para-right + " (pt)";
+                        label: Strings.para-right + Strings.unit-suffix;
                         text <=> root.right-indent;
                         accepted => {
                             root.confirmed();
@@ -119,7 +119,7 @@ export component ParagraphDialog inherits Rectangle {
                     LabeledInput {
                         horizontal-stretch: 0;
                         width: 160px;
-                        label: Strings.para-by + " (pt)";
+                        label: Strings.para-by + Strings.unit-suffix;
                         text <=> root.special-by;
                         accepted => {
                             root.confirmed();
@@ -130,7 +130,7 @@ export component ParagraphDialog inherits Rectangle {
                 HorizontalLayout {
                     spacing: Tokens.space-md;
                     LabeledInput {
-                        label: Strings.spacing-before + " (pt)";
+                        label: Strings.spacing-before + Strings.unit-suffix;
                         text <=> root.before;
                         accepted => {
                             root.confirmed();
@@ -138,7 +138,7 @@ export component ParagraphDialog inherits Rectangle {
                     }
 
                     LabeledInput {
-                        label: Strings.spacing-after + " (pt)";
+                        label: Strings.spacing-after + Strings.unit-suffix;
                         text <=> root.after;
                         accepted => {
                             root.confirmed();
@@ -170,7 +170,7 @@ export component ParagraphDialog inherits Rectangle {
                         horizontal-stretch: 0;
                         width: 160px;
                         // Points for at least and exactly, a plain factor for multiple.
-                        label: Strings.para-line-value + (root.line == 3 || root.line == 4 ? " (pt)" : "");
+                        label: Strings.para-line-value + (root.line == 3 || root.line == 4 ? Strings.unit-suffix : "");
                         editable: root.line >= 3;
                         text <=> root.line-value;
                         accepted => {

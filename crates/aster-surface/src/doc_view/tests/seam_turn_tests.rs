@@ -72,6 +72,7 @@ fn rectangle() -> DrawingContent {
         },
         xform: Xform::default(),
         fill_other: false,
+        text_color: None,
     })))
 }
 

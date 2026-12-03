@@ -98,6 +98,12 @@ pub struct BoxShape {
     /// pattern or a picture): `look.fill` is then only its first colour,
     /// and a fill query says "other" until the user chooses a colour.
     pub fill_other: bool,
+    /// The colour of the text in this shape where the text has none of its
+    /// own: the font colour of the shape's style (`a:fontRef` of
+    /// `wps:style`, white on the dark fill of a default shape). `None` for
+    /// automatic (black, or white on a dark background). Never written back
+    /// into the text.
+    pub text_color: Option<Rgba>,
 }
 
 /// Where text sits in a shape that is taller than it.

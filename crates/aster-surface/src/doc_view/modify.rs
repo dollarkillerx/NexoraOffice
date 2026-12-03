@@ -250,6 +250,12 @@ impl DocView {
         if selection.is_caret() {
             from
         } else {
+            // Taking out all the text of a bookmark takes the bookmark out
+            // too, as Word does (typing over it, Delete, Backspace, cut);
+            // not while the deletion is tracked: the text stays then.
+            if who.is_none() {
+                edit::remove_covered(document, &from, &to);
+            }
             record::delete(document, who, &from, &to)
         }
     }
@@ -288,13 +294,6 @@ impl DocView {
         };
         let who = self.recorder();
         self.apply(kind, false, |document, selection| {
-            // Typing over all the text of a bookmark deletes the bookmark,
-            // as Word does (not while the deletion is tracked: the text
-            // stays then).
-            if who.is_none() && !selection.is_caret() {
-                let (from, to) = selection.ordered();
-                edit::remove_covered(document, &from, &to);
-            }
             let at = Self::clear_range(document, selection, who.as_ref());
             let look = pending.map(|patch| {
                 let mut look = document
@@ -413,12 +412,13 @@ impl DocView {
             }
             let at = selection.focus.clone();
             let pos = match target {
-                Some(offset) => record::delete(
-                    document,
-                    who.as_ref(),
-                    &Pos::new(at.path.clone(), offset),
-                    &at,
-                ),
+                Some(offset) => {
+                    let from = Pos::new(at.path.clone(), offset);
+                    if who.is_none() {
+                        edit::remove_covered(document, &from, &at);
+                    }
+                    record::delete(document, who.as_ref(), &from, &at)
+                }
                 None => record::delete_backward(document, who.as_ref(), &at),
             };
             Some(Selection::caret(pos))
@@ -475,12 +475,11 @@ impl DocView {
             let at = selection.focus.clone();
             let caret = match target {
                 Some(offset) => {
-                    record::delete(
-                        document,
-                        who.as_ref(),
-                        &at,
-                        &Pos::new(at.path.clone(), offset),
-                    );
+                    let to = Pos::new(at.path.clone(), offset);
+                    if who.is_none() {
+                        edit::remove_covered(document, &at, &to);
+                    }
+                    record::delete(document, who.as_ref(), &at, &to);
                     at
                 }
                 None => record::delete_forward(document, who.as_ref(), &at),

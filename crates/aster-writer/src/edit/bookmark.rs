@@ -300,8 +300,9 @@ fn remove_markers(doc: &mut Document, bookmark: &Bookmark) {
 /// returns how many. The text is not touched. Table-of-contents updates
 /// make the `_Toc` bookmarks of headings again where they are missing.
 ///
-/// Typing is the case this is for: deleting the selection with Delete or
-/// Backspace leaves an empty bookmark in its place, as before.
+/// Typing over, Delete, Backspace and cut call this before they take the text
+/// out (not while the deletion is tracked); the document calls that leave a
+/// bookmark empty in place (a plain [`super::delete`]) do not.
 pub fn remove_covered(doc: &mut Document, from: &Pos, to: &Pos) -> usize {
     let Some((f, t)) = ends(doc, from, to) else {
         return 0;

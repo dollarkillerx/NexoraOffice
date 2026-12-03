@@ -14,7 +14,10 @@
 //! the paper is [`MIN_PAPER`] to [`MAX_PAPER`] each way (Word's own largest
 //! is 22 inches); a margin, the gutter, a header or footer distance is 0 to
 //! [`MAX_PAPER`]; the margins and the gutter must leave a text area of at
-//! least [`MIN_TEXT`] in each direction; columns are 1 to [`MAX_COLUMNS`]
+//! least [`MIN_TEXT`] in each direction; the header and the footer distance
+//! together leave a body of at least [`MIN_TEXT`] too ([`margin_limit`] says
+//! how far one may go; a file that has more still opens as it is, only the
+//! setter refuses); columns are 1 to [`MAX_COLUMNS`]
 //! with a space of 0 to [`MAX_PAPER`] and each at least [`MIN_COLUMN_WIDTH`]
 //! wide.
 //!
@@ -232,6 +235,33 @@ fn setup_of(section: &Section) -> PageSetup {
 // Setting
 // ---------------------------------------------------------------------------
 
+fn margin_of(m: &Margins, side: MarginSide) -> Twips {
+    match side {
+        MarginSide::Top => m.top,
+        MarginSide::Right => m.right,
+        MarginSide::Bottom => m.bottom,
+        MarginSide::Left => m.left,
+        MarginSide::Header => m.header,
+        MarginSide::Footer => m.footer,
+        MarginSide::Gutter => m.gutter,
+    }
+}
+
+/// The most the header distance (`MarginSide::Header`) or the footer
+/// distance (`MarginSide::Footer`) of `setup` may be on its paper, the other
+/// of the two as `setup` has it: the page height less [`MIN_TEXT`] less the
+/// other distance, and at most [`MAX_PAPER`]. For the other sides, the
+/// largest value the limits alone allow ([`MAX_PAPER`]). Never negative.
+pub fn margin_limit(setup: &PageSetup, side: MarginSide) -> Twips {
+    let m = &setup.margins;
+    let room = match side {
+        MarginSide::Header => setup.height - MIN_TEXT - m.footer,
+        MarginSide::Footer => setup.height - MIN_TEXT - m.header,
+        _ => MAX_PAPER,
+    };
+    room.clamp(0, MAX_PAPER)
+}
+
 /// Whether `setup` is within the limits (see the module documentation), and
 /// if not, the first thing that is not.
 pub fn validate(setup: &PageSetup) -> Result<(), PageSetupError> {
@@ -254,6 +284,17 @@ pub fn validate(setup: &PageSetup) -> Result<(), PageSetupError> {
         if !(0..=MAX_PAPER).contains(&value) {
             return Err(PageSetupError::Margin(side));
         }
+    }
+    // The header and footer sit inside the page, and together leave a body of
+    // at least `MIN_TEXT` (the rule of the top and bottom margins).
+    for side in [MarginSide::Header, MarginSide::Footer] {
+        if margin_of(m, side) > setup.height - MIN_TEXT {
+            return Err(PageSetupError::Margin(side));
+        }
+    }
+    // Each fits alone, but not both: the footer is the one blamed.
+    if m.header + m.footer > setup.height - MIN_TEXT {
+        return Err(PageSetupError::Margin(MarginSide::Footer));
     }
     let text_width = setup.width - m.left - m.right - m.gutter;
     if text_width < MIN_TEXT {

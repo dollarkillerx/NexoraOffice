@@ -142,6 +142,21 @@ pub(crate) fn accept_paragraph(ui: &AppWindow, shell: &mut Shell) {
     }
 }
 
+/// The line spacing kind was chosen in the Paragraph dialog: the value field
+/// is emptied for the named kinds and gets a start value for the others.
+pub(crate) fn paragraph_line_picked(ui: &AppWindow, shell: &mut Shell, old: i32, new: i32) {
+    let Some(state) = shell.doc_para.as_ref() else {
+        return;
+    };
+    let typed = ui.get_para_line_value().to_string();
+    ui.set_para_line_value(text(&dialog_forms::line_value_after_pick(
+        &state.shown,
+        old,
+        new,
+        &typed,
+    )));
+}
+
 pub(crate) fn cancel_paragraph(ui: &AppWindow, shell: &mut Shell) {
     ui.set_para_open(false);
     shell.doc_para = None;
@@ -260,6 +275,16 @@ fn selection_scope(view: &DocView) -> BorderScope {
     } else {
         BorderScope::Cells
     }
+}
+
+/// Whether the two distribute commands have two or more columns, and two or
+/// more rows, to act on (in the scope the commands use), for the menu.
+pub(crate) fn can_distribute(view: &DocView) -> (bool, bool) {
+    let scope = selection_scope(view);
+    (
+        view.can_distribute_columns(scope),
+        view.can_distribute_rows(scope),
+    )
 }
 
 /// The Format menu's table commands that need no dialog: 100 to 102 put the
@@ -498,16 +523,10 @@ pub(crate) fn accept_sizes(ui: &AppWindow, shell: &mut Shell) {
     };
     ui.set_sz_open(false);
     shell.doc_sizes = None;
-    let changed = shell.doc(id).is_some_and(|tab| {
-        let mut done = false;
-        if let Some(width) = change.column {
-            done |= tab.view.set_column_width(scope, width);
-        }
-        if let Some((rule, height)) = change.row {
-            done |= tab.view.set_row_height(scope, rule, height);
-        }
-        done
-    });
+    // Width and height together are one step of undo.
+    let changed = shell
+        .doc(id)
+        .is_some_and(|tab| tab.view.set_cell_sizes(scope, change.column, change.row));
     if changed {
         after_edit(ui, shell);
     }

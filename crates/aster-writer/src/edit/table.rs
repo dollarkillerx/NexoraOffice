@@ -27,6 +27,7 @@
 
 use std::sync::Arc;
 
+use super::story::{NoteRef, drop_lost_notes, refs_in_block};
 use super::{collect_markers, locate, snap, split_raw, style_base};
 use crate::{
     Block, Border, BorderStyle, Cell, CellLayer, Document, Paragraph, Path, Pos, Row, Run,
@@ -691,10 +692,12 @@ pub fn delete_rows(doc: &mut Document, from: &Pos, to: &Pos) -> Pos {
         return from.clone();
     };
     let mut moved: Vec<Run> = Vec::new();
+    let mut notes: Vec<NoteRef> = Vec::new();
     for row in table.rows.drain(sel.rows.0..=last) {
         for cell in &row.cells {
             for block in &cell.blocks {
                 collect_markers(block, &mut moved);
+                refs_in_block(block, &mut notes);
             }
         }
     }
@@ -706,6 +709,8 @@ pub fn delete_rows(doc: &mut Document, from: &Pos, to: &Pos) -> Pos {
         .min(table.rows[row].cells.len().saturating_sub(1));
     let caret = cell_start(&sel.table, table, row, cell).unwrap_or_else(|| from.clone());
     rehome(doc, &caret, moved);
+    // A note goes with the last reference to it.
+    drop_lost_notes(doc, &notes);
     doc.renumber();
     caret
 }
@@ -871,6 +876,7 @@ pub fn delete_columns(doc: &mut Document, from: &Pos, to: &Pos) -> Pos {
         return from.clone();
     };
     let mut moved: Vec<Run> = Vec::new();
+    let mut notes: Vec<NoteRef> = Vec::new();
     let overlap = |s: usize, e: usize| e.min(c1).saturating_sub(s.max(c0));
     table.columns.drain(c0..c1);
     for row in &mut table.rows {
@@ -889,6 +895,7 @@ pub fn delete_columns(doc: &mut Document, from: &Pos, to: &Pos) -> Pos {
             if cut >= span {
                 for block in &cell.blocks {
                     collect_markers(block, &mut moved);
+                    refs_in_block(block, &mut notes);
                 }
                 continue;
             }
@@ -912,7 +919,9 @@ pub fn delete_columns(doc: &mut Document, from: &Pos, to: &Pos) -> Pos {
         }
     }
     if table.rows.is_empty() {
-        return remove_table(doc, &sel.table);
+        let caret = remove_table(doc, &sel.table);
+        drop_lost_notes(doc, &notes);
+        return caret;
     }
     repair_merges(table);
     let row = (first_row - removed_before.min(first_row)).min(table.rows.len() - 1);
@@ -920,6 +929,7 @@ pub fn delete_columns(doc: &mut Document, from: &Pos, to: &Pos) -> Pos {
         .unwrap_or(table.rows[row].cells.len().saturating_sub(1));
     let caret = cell_start(&sel.table, table, row, cell).unwrap_or_else(|| from.clone());
     rehome(doc, &caret, moved);
+    drop_lost_notes(doc, &notes);
     doc.renumber();
     caret
 }
@@ -953,6 +963,8 @@ fn remove_table(doc: &mut Document, table: &Path) -> Pos {
         return Pos::default();
     }
     collect_markers(&siblings[index], &mut moved);
+    let mut notes: Vec<NoteRef> = Vec::new();
+    refs_in_block(&siblings[index], &mut notes);
     siblings.remove(index);
     if siblings.last().is_none_or(|b| b.as_table().is_some()) {
         siblings.push(Block::paragraph(blank));
@@ -972,6 +984,7 @@ fn remove_table(doc: &mut Document, table: &Path) -> Pos {
         .unwrap_or_default();
     let caret = Pos::new(caret.path.clone(), snap_in(doc, &caret));
     rehome(doc, &caret, moved);
+    drop_lost_notes(doc, &notes);
     doc.renumber();
     caret
 }

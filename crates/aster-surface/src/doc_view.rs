@@ -85,6 +85,7 @@ pub use aster_writer::edit::{
     BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MAX_COLUMNS,
     MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide, Orientation, PageScope,
     PageSetup, PageSetupError, ParagraphField, ParagraphFormatError, PictureLayout, SectionBreak,
+    margin_limit,
 };
 pub use aster_writer::{Align, Break, LineSpacing};
 pub use dialog_format::{

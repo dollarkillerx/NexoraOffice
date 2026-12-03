@@ -144,6 +144,7 @@ export component AppWindow inherits Window {
     in-out property <int> para-break;
     in property <bool> para-break-allowed;
     in property <string> para-problem;
+    callback para-line-picked(int, int);
     callback para-accept();
     callback para-cancel();
     // The font dialog of a Word document (see font_dialog.slint).
@@ -255,6 +256,9 @@ export component AppWindow inherits Window {
     in property <bool> doc-has-break;
     in property <bool> doc-can-endnote;
     in property <bool> doc-can-cells;
+    // Two or more columns / rows to make equal in what the commands act on.
+    in property <bool> doc-can-distribute-columns;
+    in property <bool> doc-can-distribute-rows;
     in property <int> doc-valign: -1;
     // The cells' shading (-1 not the same or none of the menu's: else 0 none,
     // 1 to 6 the menu's fills), the borders in place (bit 0 all, 1 none, 2
@@ -1985,7 +1989,7 @@ export component AppWindow inherits Window {
 
                 MenuItem {
                     title: Strings.table-distribute-columns;
-                    enabled: root.doc-editing && root.doc-can-cells;
+                    enabled: root.doc-editing && root.doc-can-distribute-columns;
                     activated => {
                         root.format(103);
                     }
@@ -1993,7 +1997,7 @@ export component AppWindow inherits Window {
 
                 MenuItem {
                     title: Strings.table-distribute-rows;
-                    enabled: root.doc-editing && root.doc-can-cells;
+                    enabled: root.doc-editing && root.doc-can-distribute-rows;
                     activated => {
                         root.format(104);
                     }
@@ -3281,6 +3285,9 @@ export component AppWindow inherits Window {
         page-break <=> root.para-break;
         page-break-allowed: root.para-break-allowed;
         problem: root.para-problem;
+        line-picked(old, new) => {
+            root.para-line-picked(old, new);
+        }
         confirmed => {
             root.para-accept();
         }

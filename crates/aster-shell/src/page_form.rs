@@ -275,6 +275,14 @@ pub fn is_landscape(form: &PageForm) -> bool {
 
 /// The words for a refusal, in the interface language, naming the field.
 pub fn message(strings: &Strings, error: FormError) -> String {
+    message_for(strings, error, None)
+}
+
+/// As [`message`]; with the setup that was refused, a header or footer
+/// distance that is too large names the real upper limit for that page (the
+/// page height less the least body less the other distance), not the
+/// largest paper.
+pub fn message_for(strings: &Strings, error: FormError, setup: Option<&PageSetup>) -> String {
     let unit = strings.page_unit;
     let label = |field: Field| match field {
         Field::Width => strings.page_width,
@@ -323,7 +331,13 @@ pub fn message(strings: &Strings, error: FormError) -> String {
                     MarginSide::Gutter => Field::Gutter,
                     _ => Field::Right,
                 };
-                range(field, 0, MAX_PAPER)
+                let max = match (side, setup) {
+                    (MarginSide::Header | MarginSide::Footer, Some(setup)) => {
+                        aster_surface::doc_view::margin_limit(setup, side)
+                    }
+                    _ => MAX_PAPER,
+                };
+                range(field, 0, max)
             }
             PageSetupError::TextArea { width: true } => text_area(strings.page_err_text_width),
             PageSetupError::TextArea { width: false } => text_area(strings.page_err_text_height),
@@ -469,6 +483,26 @@ mod tests {
             ("29.7", "21")
         );
         assert_eq!(turned.top, "?");
+    }
+
+    #[test]
+    fn a_header_distance_too_large_names_the_limit_of_the_page_not_the_paper() {
+        let mut setup = a4();
+        setup.margins.header = 22_680; // 40 cm on a page 29.7 cm high
+        let error = aster_surface::doc_view::PageSetupError::Margin(MarginSide::Header);
+        assert_eq!(aster_writer::edit::validate_page_setup(&setup), Err(error));
+        let limit = aster_surface::doc_view::margin_limit(&setup, MarginSide::Header);
+        assert_eq!(limit, 16_838 - MIN_TEXT - setup.margins.footer);
+        for language in Language::ALL {
+            let s = language.strings();
+            let text = message_for(s, FormError::Setup(error), Some(&setup));
+            assert!(text.contains(&cm_text(limit)), "{} {text}", language.tag());
+            assert!(
+                !text.contains(&cm_text(MAX_PAPER)),
+                "{} {text}",
+                language.tag()
+            );
+        }
     }
 
     #[test]

@@ -1704,6 +1704,8 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_spacing_after(strings.spacing_after.into());
     s.set_spacing_page_break(strings.spacing_page_break.into());
     s.set_spacing_mixed_hint(strings.spacing_mixed_hint.into());
+    s.set_cells_mixed_hint(strings.cells_mixed_hint.into());
+    s.set_text_mixed_hint(strings.text_mixed_hint.into());
     s.set_menu_show_marks(strings.menu_show_marks.into());
     s.set_menu_font(strings.menu_font.into());
     s.set_table_align_menu(strings.table_align_menu.into());
@@ -6705,6 +6707,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_para_accept(handler!(|ui, shell| {
         writer_dialogs::accept_paragraph(&ui, shell);
+    }));
+    ui.on_para_line_picked(handler!(|ui, shell, old, new| {
+        writer_dialogs::paragraph_line_picked(&ui, shell, old, new);
     }));
     ui.on_para_cancel(handler!(|ui, shell| {
         writer_dialogs::cancel_paragraph(&ui, shell);
@@ -13135,6 +13140,8 @@ mod ui_tests {
                 s.spacing_after,
                 s.spacing_page_break,
                 s.spacing_mixed_hint,
+                s.cells_mixed_hint,
+                s.text_mixed_hint,
                 s.cell_shading,
                 s.shade_none,
                 s.shade_light_gray,

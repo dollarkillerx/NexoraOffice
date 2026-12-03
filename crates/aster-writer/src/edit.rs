@@ -53,8 +53,8 @@ pub use link::{insert_link, link_range, set_link};
 pub use page::{
     ColumnSetup, MAX_COLUMNS, MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide,
     Orientation, PageScope, PageSetup, PageSetupError, SectionBreak, has_section_break,
-    insert_section_break, page_setup, remove_section_break, section_at, section_break_for,
-    set_page_setup, validate as validate_page_setup,
+    insert_section_break, margin_limit, page_setup, remove_section_break, section_at,
+    section_break_for, set_page_setup, validate as validate_page_setup,
 };
 pub use para::{
     MAX_INDENT, MAX_MULTIPLE, MAX_SPACING, MIN_EXACT_LINE, MIN_MULTIPLE, ParagraphField,
@@ -1922,6 +1922,8 @@ mod record_table_tests;
 mod record_tests;
 #[cfg(test)]
 mod story_tests;
+#[cfg(test)]
+mod table_notes_tests;
 #[cfg(test)]
 mod table_tests;
 #[cfg(test)]

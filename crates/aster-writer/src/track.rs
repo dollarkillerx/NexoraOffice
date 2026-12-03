@@ -31,9 +31,10 @@
 //! Comments themselves (author, initials, date, text) are
 //! [`Document::comments`]; see [`crate::edit::add_comment`].
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::{Document, Inline, ParaProps, Paragraph, Path, Pos, Run, RunLook, StoryId};
+use crate::{Block, Document, Inline, ParaProps, Paragraph, Path, Pos, Run, RunLook, StoryId};
 
 /// Who made a tracked change, and when.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,8 +244,10 @@ pub struct ChangeInfo {
     pub kind: ChangeKind,
     pub start: Pos,
     /// The same as `start` for a deletion; for a change of the paragraph's
-    /// mark both are the end of the paragraph, for formatting the paragraph's
-    /// start and end.
+    /// mark both are the end of the paragraph; for formatting the runs whose
+    /// formatting changed (neighbours with the same change are one entry),
+    /// or the paragraph's start and end for a change of the paragraph's own
+    /// formatting.
     pub end: Pos,
     pub author: Option<Arc<str>>,
     pub date: Option<Arc<str>>,
@@ -346,29 +349,55 @@ impl Document {
                 out.push(name.clone());
             }
         };
-        for story in story_ids(self) {
-            for (_, p) in self.paragraphs_in(story) {
-                for change in [&p.changes.inserted_mark, &p.changes.deleted_mark]
-                    .into_iter()
-                    .flatten()
-                {
-                    add(&change.author);
-                }
-                for run in &p.runs {
-                    match &run.annotation {
-                        Some(Annotation::CommentStart(id)) => {
-                            if let Some(comment) = self.comment(*id) {
-                                add(&Arc::from(comment.author.as_str()));
-                            }
+        fn walk(doc: &Document, blocks: &[Block], add: &mut dyn FnMut(&Arc<str>)) {
+            for block in blocks {
+                match block {
+                    Block::Paragraph(p) => {
+                        let c = &p.changes;
+                        let was = c.was.as_deref();
+                        for change in [&c.inserted_mark, &c.deleted_mark]
+                            .into_iter()
+                            .chain(was.map(|w| &w.change))
+                            .chain(was.map(|w| &w.mark_change))
+                            .flatten()
+                        {
+                            add(&change.author);
                         }
-                        Some(annotation) => {
-                            if let Some(change) = annotation.change() {
+                        for run in &p.runs {
+                            if let Some(change) = run.was.as_ref().and_then(|w| w.change.as_ref()) {
                                 add(&change.author);
                             }
+                            match &run.annotation {
+                                Some(Annotation::CommentStart(id)) => {
+                                    if let Some(comment) = doc.comment(*id) {
+                                        add(&Arc::from(comment.author.as_str()));
+                                    }
+                                }
+                                Some(annotation) => {
+                                    if let Some(change) = annotation.change() {
+                                        add(&change.author);
+                                    }
+                                }
+                                None => {}
+                            }
                         }
-                        None => {}
+                    }
+                    Block::Table(t) => {
+                        for row in &t.rows {
+                            for change in [&row.inserted, &row.deleted].into_iter().flatten() {
+                                add(&change.author);
+                            }
+                            for cell in &row.cells {
+                                walk(doc, &cell.blocks, add);
+                            }
+                        }
                     }
                 }
+            }
+        }
+        for story in story_ids(self) {
+            if let Some(blocks) = self.story_blocks(story) {
+                walk(self, blocks, &mut add);
             }
         }
         for comment in &self.comments {
@@ -437,10 +466,77 @@ impl Document {
             };
             out.push(CommentAnchor { id, start, end });
         }
-        out.sort_by(|a, b| a.start.cmp(&b.start).then(a.id.cmp(&b.id)));
-        out
+        // Reading order: a note at the place of its reference in the body, a
+        // text box at its anchor; what is in a note or a box follows the text
+        // before the reference or anchor and comes before what follows it.
+        let notes = self.note_reference_places();
+        let mut keyed: Vec<(ReadingKey, CommentAnchor)> = out
+            .into_iter()
+            .map(|a| (self.reading_key(&a.start, &notes, 0), a))
+            .collect();
+        keyed.sort_by(|(ka, a), (kb, b)| {
+            ka.cmp(kb).then(a.start.cmp(&b.start)).then(a.id.cmp(&b.id))
+        });
+        keyed.into_iter().map(|(_, a)| a).collect()
+    }
+
+    /// Where the first reference to each footnote (`false`) and endnote
+    /// (`true`) is in the body.
+    fn note_reference_places(&self) -> HashMap<(bool, i32), Pos> {
+        let mut found: HashMap<(bool, i32), Pos> = HashMap::new();
+        if self.footnotes.notes.is_empty() && self.endnotes.notes.is_empty() {
+            return found;
+        }
+        for (path, p) in self.paragraphs_in(StoryId::Body) {
+            for (at, run) in starts(p) {
+                let key = match run.kind {
+                    Inline::Footnote(id) => (false, id),
+                    Inline::Endnote(id) => (true, id),
+                    _ => continue,
+                };
+                found
+                    .entry(key)
+                    .or_insert_with(|| Pos::new(path.clone(), at));
+            }
+        }
+        found
+    }
+
+    /// Where a place is in the reading order of the body: the place in the
+    /// body it comes after (itself, or the reference of its note, or the
+    /// anchor of its text box) and, inside a note or box, the places in
+    /// those. A place that has no such place (a header, a note nothing
+    /// refers to) comes after all the others.
+    fn reading_key(&self, pos: &Pos, notes: &HashMap<(bool, i32), Pos>, depth: u8) -> ReadingKey {
+        let last = || (1, pos.clone(), Vec::new());
+        if depth > 8 {
+            return last();
+        }
+        let host = match pos.path.story {
+            StoryId::Body => return (0, pos.clone(), Vec::new()),
+            StoryId::Marginal(_) => return last(),
+            StoryId::Footnote(id) => notes.get(&(false, id)).cloned(),
+            StoryId::Endnote(id) => notes.get(&(true, id)).cloned(),
+            story @ StoryId::TextBox(_) => self
+                .text_box_site(story)
+                .map(|site| Pos::new(site.host, site.offset)),
+        };
+        let Some(host) = host else {
+            return last();
+        };
+        let (group, at, mut chain) = self.reading_key(&host, notes, depth + 1);
+        if group != 0 {
+            return last();
+        }
+        chain.push(pos.clone());
+        (0, at, chain)
     }
 }
+
+/// How a place sorts in reading order: 0 for places that are in the body or
+/// follow from it, then the body place and the places inside notes and boxes
+/// on the way; 1 for the rest.
+type ReadingKey = (u8, Pos, Vec<Pos>);
 
 fn paragraph_changes(path: &Path, p: &Paragraph, out: &mut Vec<ChangeInfo>) {
     let first = out.len();
@@ -504,14 +600,51 @@ fn paragraph_changes(path: &Path, p: &Paragraph, out: &mut Vec<ChangeInfo>) {
             });
         }
     }
-    if p.changes.formatting {
-        // Who, if the paragraph's own record or one of its runs' says.
+    // Formatting of the runs: neighbours with the same change are one entry,
+    // covering those runs only.
+    let run_level = p.runs.iter().any(|run| run.was.is_some());
+    type Group = Option<(Option<i64>, usize, usize, Option<Arc<Change>>)>;
+    let flush = |group: &mut Group, out: &mut Vec<ChangeInfo>| {
+        if let Some((_, from, to, change)) = group.take() {
+            out.push(ChangeInfo {
+                kind: ChangeKind::Formatting,
+                start: Pos::new(path.clone(), from),
+                end: Pos::new(path.clone(), to),
+                author: change.as_ref().map(|c| c.author.clone()),
+                date: change.and_then(|c| c.date.clone()),
+            });
+        }
+    };
+    let mut group: Group = None;
+    for (at, run) in starts(p) {
+        if run.text.is_empty() {
+            continue;
+        }
+        let end = at + run.text.len();
+        match &run.was {
+            Some(was) => {
+                let key = was.change.as_ref().map(|c| c.id);
+                match &mut group {
+                    Some((id, _, to, _)) if *id == key => *to = end,
+                    _ => {
+                        flush(&mut group, out);
+                        group = Some((key, at, end, was.change.clone()));
+                    }
+                }
+            }
+            None => flush(&mut group, out),
+        }
+    }
+    flush(&mut group, out);
+    // The paragraph's own formatting change (or the bare fact that
+    // something was changed, when no run says what): the whole paragraph.
+    if p.changes.formatting && (p.changes.was.is_some() || !run_level) {
+        // Who, if the paragraph's own record says.
         let by = p
             .changes
             .was
             .as_ref()
-            .and_then(|w| w.change.clone().or_else(|| w.mark_change.clone()))
-            .or_else(|| p.runs.iter().find_map(|r| r.was.as_ref()?.change.clone()));
+            .and_then(|w| w.change.clone().or_else(|| w.mark_change.clone()));
         out.push(ChangeInfo {
             kind: ChangeKind::Formatting,
             start: Pos::new(path.clone(), 0),

@@ -190,6 +190,26 @@ impl DocView {
         })
     }
 
+    /// There are two or more grid columns in `scope` to make equally wide:
+    /// [`DocView::distribute_columns`] has something to act on (it may
+    /// still change nothing if they are even already).
+    pub fn can_distribute_columns(&self, scope: BorderScope) -> bool {
+        self.can_style_cells()
+            && self
+                .look_ends()
+                .and_then(|(from, to)| edit::column_widths(&self.document, &from, &to, scope))
+                .is_some_and(|widths| widths.len() >= 2)
+    }
+
+    /// There are two or more rows in `scope` to make equally high.
+    pub fn can_distribute_rows(&self, scope: BorderScope) -> bool {
+        self.can_style_cells()
+            && self
+                .look_ends()
+                .and_then(|(from, to)| edit::row_heights(&self.document, &from, &to, scope))
+                .is_some_and(|heights| heights.len() >= 2)
+    }
+
     /// Make the columns of `scope` equally wide: the grid columns the
     /// selected cells cover (two or more of them) or all of the table's,
     /// sharing the width they have together. One step of undo. False where
@@ -263,14 +283,7 @@ impl DocView {
     /// sixth of an inch; the table changes in width, up to 22 inches). One
     /// step of undo. False where nothing changed or `width` is not a number.
     pub fn set_column_width(&mut self, scope: BorderScope, width: f32) -> bool {
-        if !self.can_style_cells() || !width.is_finite() {
-            return false;
-        }
-        let width = (width * TWIPS_PT).round().clamp(0.0, 1.0e6) as Twips;
-        self.apply(None, true, |document, selection| {
-            let (from, to) = selection.ordered();
-            edit::set_columns_width(document, &from, &to, scope, width).then(|| selection.clone())
-        })
+        self.set_cell_sizes(scope, Some(width), None)
     }
 
     /// Give every row of `scope` the height rule `rule` with `height` points
@@ -278,29 +291,72 @@ impl DocView {
     /// an exact one). One step of undo. False where nothing changed or
     /// `height` is not a number.
     pub fn set_row_height(&mut self, scope: BorderScope, rule: RowRule, height: f32) -> bool {
-        if !self.can_style_cells() || !height.is_finite() {
+        self.set_cell_sizes(scope, None, Some((rule, height)))
+    }
+
+    /// The column width (points) and the row height rule with its height
+    /// (points) of `scope`, either or both, as ONE step of undo (the Row
+    /// Height and Column Width dialog). All or nothing: when either part is
+    /// refused (a width or height that is not a number, cells that cannot be
+    /// styled) nothing is changed. False where nothing changed.
+    pub fn set_cell_sizes(
+        &mut self,
+        scope: BorderScope,
+        column: Option<f32>,
+        row: Option<(RowRule, f32)>,
+    ) -> bool {
+        if !self.can_style_cells()
+            || column.is_some_and(|w| !w.is_finite())
+            || row.is_some_and(|(_, h)| !h.is_finite())
+        {
             return false;
         }
-        let t = (height * TWIPS_PT).round().clamp(0.0, 1.0e6) as Twips;
-        let wanted = match rule {
-            RowRule::Auto => RowHeight::Auto,
-            RowRule::AtLeast => RowHeight::AtLeast(t),
-            RowRule::Exactly => RowHeight::Exactly(t),
-        };
+        let width = column.map(|w| (w * TWIPS_PT).round().clamp(0.0, 1.0e6) as Twips);
+        let wanted = row.map(|(rule, height)| {
+            let t = (height * TWIPS_PT).round().clamp(0.0, 1.0e6) as Twips;
+            match rule {
+                RowRule::Auto => RowHeight::Auto,
+                RowRule::AtLeast => RowHeight::AtLeast(t),
+                RowRule::Exactly => RowHeight::Exactly(t),
+            }
+        });
         let Some((from, to)) = self.look_ends() else {
             return false;
         };
-        let Some((table, first, last)) = edit::block_rows(&self.document, &from, &to, scope) else {
-            return false;
+        // The rows the heights are for, found before the widths change.
+        let rows = if wanted.is_some() {
+            let Some((table, first, last)) = edit::block_rows(&self.document, &from, &to, scope)
+            else {
+                return false;
+            };
+            let (Some(a), Some(b)) = (
+                edit::row_start(&self.document, &table, first),
+                edit::row_start(&self.document, &table, last),
+            ) else {
+                return false;
+            };
+            Some((a, b))
+        } else {
+            None
         };
-        let (Some(a), Some(b)) = (
-            edit::row_start(&self.document, &table, first),
-            edit::row_start(&self.document, &table, last),
-        ) else {
+        if width.is_none() && rows.is_none() {
             return false;
-        };
+        }
         self.apply(None, true, |document, selection| {
-            edit::set_row_height(document, &a, &b, wanted).then(|| selection.clone())
+            let (from, to) = selection.ordered();
+            if let Some(width) = width
+                && !edit::set_columns_width(document, &from, &to, scope, width)
+                && rows.is_none()
+            {
+                return None;
+            }
+            if let (Some((a, b)), Some(wanted)) = (&rows, wanted)
+                && !edit::set_row_height(document, a, b, wanted)
+                && width.is_none()
+            {
+                return None;
+            }
+            Some(selection.clone())
         })
     }
 

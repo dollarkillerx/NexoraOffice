@@ -636,8 +636,8 @@ fn a_note_goes_when_the_table_with_its_reference_is_deleted() {
     let before = doc.clone();
     let inside = Pos::new(Path::body(1).cell_block(0, 0, 0), 0);
     delete_table(&mut doc, &inside);
-    // The model operation alone leaves the note; the view's step drops it.
-    assert_eq!(doc.footnotes.notes.len(), 1);
+    // The operation drops the note itself, and so does the view's step.
+    assert!(doc.footnotes.notes.is_empty());
     drop_notes_without_references(&before, &mut doc);
     assert!(doc.footnotes.notes.is_empty());
     // Nothing happens to a note that is still referred to.

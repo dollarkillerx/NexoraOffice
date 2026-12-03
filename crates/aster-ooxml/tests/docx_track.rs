@@ -347,8 +347,8 @@ fn formatting_records_are_accepted_away() {
     let xml = main_xml(&saved);
     assert!(xml.contains("<w:pPrChange"), "{xml}");
     assert!(xml.contains("<w:rPrChange"), "{xml}");
-    // Accepting takes them out.
-    assert_eq!(accept_all(&mut doc), 1);
+    // Accepting takes them out: the paragraph's change and the run's.
+    assert_eq!(accept_all(&mut doc), 2);
     let (saved, back) = round_trip(&bytes, &doc);
     let xml = main_xml(&saved);
     assert!(!xml.contains("Change"), "{xml}");
@@ -369,7 +369,7 @@ fn rejecting_a_formatting_change_puts_the_old_formatting_back() {
     let p = doc.paragraph(&Path::body(0)).unwrap();
     assert_eq!(p.props.align, Align::Center);
     assert!(p.runs[0].look.bold && p.runs[0].look.italic);
-    assert_eq!(reject_all(&mut doc), 1);
+    assert_eq!(reject_all(&mut doc), 2);
     let p = doc.paragraph(&Path::body(0)).unwrap();
     assert_eq!(p.props.align, Align::Right);
     assert!(!p.runs[0].look.bold && p.runs[0].look.italic);
@@ -444,8 +444,9 @@ fn a_word_made_paragraph_with_every_kind_of_record_is_accepted_clean() {
     ))
     .bytes();
     let mut doc = read(&bytes);
-    assert_eq!(doc.changes().len(), 3);
-    assert_eq!(accept_all(&mut doc), 3);
+    // The inserted mark, the insertion, the paragraph's own formatting and the run's.
+    assert_eq!(doc.changes().len(), 4);
+    assert_eq!(accept_all(&mut doc), 4);
     let (saved, back) = round_trip(&bytes, &doc);
     let xml = main_xml(&saved);
     assert!(!xml.contains("Change"), "{xml}");

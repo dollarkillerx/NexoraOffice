@@ -575,13 +575,14 @@ fn rejecting_formatting_puts_back_the_old_look_props_and_mark() {
     }]);
     // Accepting forgets the old formatting and keeps the new.
     let mut accepted = d.clone();
-    assert_eq!(accept_all(&mut accepted), 1);
+    // The paragraph's own change and the run's are two entries of the list.
+    assert_eq!(accept_all(&mut accepted), 2);
     let p = accepted.paragraph(&Path::body(0)).unwrap();
     assert!(p.changes.is_none() && p.runs[0].was.is_none());
     assert_eq!(p.props, new_props);
     assert!(p.runs[0].look.bold);
     // Rejecting puts back the paragraph's properties, its mark and the run.
-    assert_eq!(reject_all(&mut d), 1);
+    assert_eq!(reject_all(&mut d), 2);
     let p = d.paragraph(&Path::body(0)).unwrap();
     assert!(p.changes.is_none());
     assert_eq!(p.props, old_props);
@@ -606,4 +607,227 @@ fn splitting_a_paragraph_with_a_formatting_change_keeps_it_with_the_first_half()
     let second = d.paragraph(&Path::body(1)).unwrap();
     assert!(first.changes.formatting && first.changes.inserted_mark.is_none());
     assert!(!second.changes.formatting && second.changes.inserted_mark.is_some());
+}
+
+fn bold_changed(text: &str, id: i64, author: &str) -> Run {
+    use crate::track::RunWas;
+    let mut run = Run::text(
+        text,
+        RunLook {
+            bold: true,
+            ..look()
+        },
+    );
+    run.was = Some(Arc::new(RunWas {
+        look: look(),
+        style: None,
+        change: Some(change(id, author)),
+    }));
+    run
+}
+
+fn formatted_sample() -> Document {
+    doc(vec![Paragraph {
+        runs: vec![bold_changed("First", 5, "Ann"), plain(" point ADD")],
+        changes: ParaChanges {
+            formatting: true,
+            ..ParaChanges::default()
+        },
+        ..Paragraph::default()
+    }])
+}
+
+#[test]
+fn a_change_of_run_formatting_is_listed_with_the_runs_that_changed() {
+    let d = formatted_sample();
+    let all = d.changes();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].kind, ChangeKind::Formatting);
+    assert_eq!((all[0].start.offset, all[0].end.offset), (0, 5));
+    assert_eq!(all[0].author.as_deref(), Some("Ann"));
+    // Neighbours with the same change are one entry, another change is
+    // another.
+    let d = doc(vec![Paragraph {
+        runs: vec![
+            plain("a "),
+            bold_changed("bb", 7, "Ann"),
+            bold_changed("cc", 7, "Ann"),
+            bold_changed("dd", 8, "Bob"),
+            plain(" e"),
+        ],
+        changes: ParaChanges {
+            formatting: true,
+            ..ParaChanges::default()
+        },
+        ..Paragraph::default()
+    }]);
+    let spans: Vec<_> = d
+        .changes()
+        .iter()
+        .map(|c| (c.start.offset, c.end.offset, c.author.clone()))
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            (2, 6, Some(Arc::from("Ann"))),
+            (6, 8, Some(Arc::from("Bob")))
+        ]
+    );
+}
+
+#[test]
+fn accepting_and_rejecting_a_run_formatting_change_act_on_its_own_range() {
+    // A caret in another word touches nothing.
+    let mut d = formatted_sample();
+    let pos = Pos::new(Path::body(0), 9);
+    assert_eq!(accept_in(&mut d, &pos, &pos), 0);
+    assert_eq!(reject_in(&mut d, &pos, &pos), 0);
+    assert_eq!(d, formatted_sample());
+    // The range the list gives (0..5) resolves it, and only it.
+    let listed = d.changes()[0].clone();
+    let mut accepted = d.clone();
+    assert_eq!(accept_in(&mut accepted, &listed.start, &listed.end), 1);
+    let p = accepted.paragraph(&Path::body(0)).unwrap();
+    assert!(p.runs[0].was.is_none() && p.runs[0].look.bold && !p.changes.formatting);
+    let mut rejected = d.clone();
+    assert_eq!(reject_in(&mut rejected, &listed.start, &listed.end), 1);
+    let p = rejected.paragraph(&Path::body(0)).unwrap();
+    assert!(!p.runs[0].look.bold && !p.changes.formatting);
+    assert_eq!(p.text(), "First point ADD");
+    // Two changes: resolving one leaves the other and the paragraph's flag.
+    let mut two = doc(vec![Paragraph {
+        runs: vec![
+            bold_changed("aa", 1, "Ann"),
+            plain(" "),
+            bold_changed("bb", 2, "Bob"),
+        ],
+        changes: ParaChanges {
+            formatting: true,
+            ..ParaChanges::default()
+        },
+        ..Paragraph::default()
+    }]);
+    let first = two.changes()[0].clone();
+    assert_eq!(reject_in(&mut two, &first.start, &first.end), 1);
+    let p = two.paragraph(&Path::body(0)).unwrap();
+    assert!(p.changes.formatting && p.runs.last().unwrap().was.is_some());
+    assert_eq!(two.changes().len(), 1);
+}
+
+#[test]
+fn a_change_of_the_paragraphs_own_formatting_is_the_whole_paragraph() {
+    use crate::track::ParaWas;
+    let old_props = crate::ParaProps::default();
+    let d = doc(vec![Paragraph {
+        runs: vec![plain("First point ADD")],
+        props: crate::ParaProps {
+            align: crate::Align::Center,
+            ..old_props.clone()
+        },
+        changes: ParaChanges {
+            formatting: true,
+            was: Some(Arc::new(ParaWas {
+                props: Some(old_props.clone()),
+                mark: None,
+                change: Some(change(4, "Ann")),
+                mark_change: None,
+            })),
+            ..ParaChanges::default()
+        },
+        ..Paragraph::default()
+    }]);
+    let all = d.changes();
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0].start.offset, all[0].end.offset), (0, 15));
+    // A caret anywhere in it resolves it.
+    let mut rejected = d.clone();
+    let pos = Pos::new(Path::body(0), 6);
+    assert_eq!(reject_in(&mut rejected, &pos, &pos), 1);
+    assert_eq!(rejected.paragraph(&Path::body(0)).unwrap().props, old_props);
+}
+
+#[test]
+fn comments_are_in_reading_order_notes_at_their_reference_and_boxes_at_their_anchor() {
+    let mut d = doc(vec![
+        para(vec![plain("aaaa bbbb cccc")]),
+        para(vec![plain("end")]),
+    ]);
+    let story = insert_text_box(&mut d, &at(0, 10)).unwrap();
+    let note = insert_footnote(&mut d, &at(0, 2)).unwrap().focus.path.story;
+    let add = |d: &mut Document, from: Pos, to: Pos, who: &str| {
+        add_comment(d, &from, &to, who, "x", None, who).unwrap()
+    };
+    let site = d.text_box_site(story).unwrap();
+    let anchor = site.offset;
+    let late = add(&mut d, at(1, 0), at(1, 2), "late");
+    let in_box = add(
+        &mut d,
+        Pos::new(Path::in_story(story, 0), 0),
+        Pos::new(Path::in_story(story, 0), 0),
+        "box",
+    );
+    let after_anchor = add(
+        &mut d,
+        at(0, anchor + crate::OBJECT.len()),
+        at(0, anchor + crate::OBJECT.len() + 1),
+        "after",
+    );
+    let before_anchor = add(&mut d, at(0, anchor - 1), at(0, anchor), "before");
+    let in_note = add(
+        &mut d,
+        Pos::new(Path::in_story(note, 0), 0),
+        Pos::new(Path::in_story(note, 0), 1),
+        "note",
+    );
+    let first = add(&mut d, at(0, 0), at(0, 1), "first");
+    let ids: Vec<i64> = d.comment_anchors().iter().map(|a| a.id).collect();
+    assert_eq!(
+        ids,
+        [first, in_note, before_anchor, in_box, after_anchor, late],
+        "first, the note (reference at 2), before the box, in the box, after it, the next paragraph"
+    );
+}
+
+#[test]
+fn authors_include_row_changes_and_formatting_changes_in_reading_order() {
+    use crate::track::ParaWas;
+    use crate::{Cell, Row, Table};
+    let mut run_was = bold_changed("bold", 3, "Cy");
+    run_was.look.bold = true;
+    let styled = Paragraph {
+        runs: vec![run_was],
+        changes: ParaChanges {
+            formatting: true,
+            was: Some(Arc::new(ParaWas {
+                props: None,
+                mark: None,
+                change: Some(change(4, "Dee")),
+                mark_change: Some(change(5, "Eve")),
+            })),
+            ..ParaChanges::default()
+        },
+        ..Paragraph::default()
+    };
+    let row = |inserted: Option<Arc<Change>>, deleted: Option<Arc<Change>>| Row {
+        cells: vec![Cell {
+            blocks: vec![Block::paragraph(para(vec![plain("x")]))],
+            ..Cell::default()
+        }],
+        inserted,
+        deleted,
+        ..Row::default()
+    };
+    let table = Table {
+        columns: vec![1000],
+        rows: vec![
+            row(Some(change(1, "Ann")), None),
+            row(None, Some(change(2, "Bob"))),
+        ],
+        ..Table::default()
+    };
+    let mut d = doc(vec![para(vec![plain("a")])]);
+    d.body.blocks.push(Block::table(table));
+    d.body.blocks.push(Block::paragraph(styled));
+    let names: Vec<String> = d.authors().iter().map(|a| a.to_string()).collect();
+    assert_eq!(names, ["Ann", "Bob", "Dee", "Eve", "Cy"]);
 }

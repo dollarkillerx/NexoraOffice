@@ -27,8 +27,8 @@ use std::sync::Arc;
 
 use super::{Selection, insert_index, snap};
 use crate::{
-    Block, Document, Inline, MarginalKind, MarginalSlot, Note, PageField, Paragraph, Pos, Run,
-    RunLook, Section, Story, StoryId, StyleKind, VertAlign,
+    Annotation, Block, Document, Inline, MarginalKind, MarginalSlot, Note, PageField, Paragraph,
+    Pos, Run, RunLook, Section, Story, StoryId, StyleKind, VertAlign,
 };
 
 const FOOTNOTE_TEXT: &str = "FootnoteText";
@@ -218,6 +218,23 @@ fn refs_of(p: &Paragraph, out: &mut Vec<NoteRef>) {
     }
 }
 
+/// The note references anywhere under `block` (a table's cells, nested
+/// tables too).
+pub(super) fn refs_in_block(block: &crate::Block, out: &mut Vec<NoteRef>) {
+    match block {
+        crate::Block::Paragraph(p) => refs_of(p, out),
+        crate::Block::Table(t) => {
+            for row in &t.rows {
+                for cell in &row.cells {
+                    for block in &cell.blocks {
+                        refs_in_block(block, out);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The note references in the paragraphs of the body from `from` to `to`
 /// (both inclusive; paths of the body only), or in the one paragraph
 /// when they are the same.
@@ -251,6 +268,8 @@ pub(super) fn drop_lost_notes(doc: &mut Document, candidates: &[NoteRef]) {
         refs_of(p, &mut still);
     }
     let still: HashSet<NoteRef> = still.into_iter().collect();
+    // The comments made in a note that goes.
+    let mut in_notes: Vec<i64> = Vec::new();
     for &(end, id) in candidates {
         if still.contains(&(end, id)) {
             continue;
@@ -260,7 +279,45 @@ pub(super) fn drop_lost_notes(doc: &mut Document, candidates: &[NoteRef]) {
         } else {
             &mut doc.footnotes.notes
         };
+        for note in notes.iter().filter(|n| n.id == id) {
+            for (_, p) in crate::paragraphs_of(&note.blocks) {
+                in_notes.extend(p.runs.iter().filter_map(|run| match run.annotation {
+                    Some(
+                        Annotation::CommentStart(i)
+                        | Annotation::CommentEnd(i)
+                        | Annotation::CommentReference(i),
+                    ) => Some(i),
+                    _ => None,
+                }));
+            }
+        }
         notes.retain(|n| n.id != id);
+    }
+    // A comment that had no text left anywhere goes with its note (with the
+    // replies of its thread).
+    in_notes.sort_unstable();
+    in_notes.dedup();
+    if !in_notes.is_empty() {
+        let mut anchored: HashSet<i64> = HashSet::new();
+        for story in crate::track::story_ids(doc) {
+            for (_, p) in doc.paragraphs_in(story) {
+                for run in &p.runs {
+                    if let Some(
+                        Annotation::CommentStart(i)
+                        | Annotation::CommentEnd(i)
+                        | Annotation::CommentReference(i),
+                    ) = run.annotation
+                    {
+                        anchored.insert(i);
+                    }
+                }
+            }
+        }
+        for id in in_notes {
+            if !anchored.contains(&id) {
+                super::comment::delete_comment(doc, id);
+            }
+        }
     }
     doc.renumber();
 }

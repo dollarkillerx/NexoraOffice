@@ -930,7 +930,7 @@ const TBL_PR_ORDER: &[&str] = &[
 
 /// `w:tblLook` for the switches, as Word writes it: the hexadecimal value
 /// and every switch.
-fn look_element(w: &str, look: aster_writer::TableLook) -> String {
+pub(super) fn look_element(w: &str, look: aster_writer::TableLook) -> String {
     let flag = |on: bool| if on { "1" } else { "0" };
     format!(
         "<{w}tblLook {w}val=\"{:04X}\" {w}firstRow=\"{}\" {w}lastRow=\"{}\" {w}firstColumn=\"{}\" {w}lastColumn=\"{}\" {w}noHBand=\"{}\" {w}noVBand=\"{}\"/>",

@@ -30,14 +30,13 @@ const TCPR_UNMODELED: [&str; 6] = [
 const TRPR_UNMODELED: [&str; 5] = ["cnfStyle", "divId", "tblCellSpacing", "jc", "hidden"];
 
 /// The children of a `tblPr` the model has no field for.
-const TBLPR_UNMODELED: [&str; 9] = [
+const TBLPR_UNMODELED: [&str; 8] = [
     "tblStyleRowBandSize",
     "tblStyleColBandSize",
     "tblpPr",
     "tblOverlap",
     "bidiVisual",
     "tblCellSpacing",
-    "tblLook",
     "tblCaption",
     "tblDescription",
 ];
@@ -403,6 +402,7 @@ impl<'a> Saver<'a> {
         out.push_str(&format!(
             "<{w}tblCellMar><{w}top {w}w=\"{top}\" {w}type=\"dxa\"/><{w}left {w}w=\"{left}\" {w}type=\"dxa\"/><{w}bottom {w}w=\"{bottom}\" {w}type=\"dxa\"/><{w}right {w}w=\"{right}\" {w}type=\"dxa\"/></{w}tblCellMar>"
         ));
+        out.push_str(&super::table::look_element(w, props.look));
         out
     }
 

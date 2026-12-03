@@ -296,6 +296,7 @@ impl Reader<'_> {
         if let Some(change) = tbl_pr.and_then(|pr| pr.child("tblPrChange")) {
             let (mut old, old_own, old_margins, _) = self.tbl_props(change.child("tblPr"));
             old.cell_margins = final_margins(whole.as_ref(), old.cell_margins, &old_margins);
+            old.look = parse_look(change.child("tblPr").and_then(|pr| pr.child("tblLook")));
             table_track.was = Some(Arc::new(TableWas {
                 change: Arc::new(change_of(change, false)),
                 props: old.clone(),

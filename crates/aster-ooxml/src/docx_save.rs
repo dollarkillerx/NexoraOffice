@@ -116,8 +116,11 @@
 //! copied byte for byte (a changed crop is written as `a:srcRect`, with the
 //! extent). A drawing read from the file that is there twice (a copy pasted
 //! into the same file) is written from the same bytes with a `wp:docPr` id
-//! of its own and uses the same image part. A changed description is not
-//! written.
+//! of its own and uses the same image part. A chart (`c:chart`, `cx:chart`)
+//! is the exception: the copy gets a chart part of its own (same bytes, a
+//! relationship, the content type of the original) and copies of the parts
+//! that part relates to (workbook, style, colours), so that nothing is shared
+//! between two charts. A changed description is not written.
 //!
 //! What cannot be written from the model, because it only exists as the
 //! bytes of a file, is kept by copying those bytes: drawings that were read,
@@ -381,7 +384,14 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
             types_edit: &mut types_edit,
         },
     )?;
-    collect_media(&mut package, &saver.media, &mut added, &mut types_edit)?;
+    let mut taken_now = saver.media.taken.clone();
+    collect_media(
+        &mut package,
+        &saver.media,
+        &mut taken_now,
+        &mut added,
+        &mut types_edit,
+    )?;
     if saver.rels.changed {
         let bytes = saver.rels.text.clone().into_bytes();
         if package.has(&rels_part) {
@@ -392,7 +402,7 @@ pub fn save(source: Vec<u8>, document: &Document) -> Result<Vec<u8>> {
     }
     // Headers, footers and notes: spliced like the body, in their own parts.
     let carried = Carried {
-        taken: saver.media.taken.clone(),
+        taken: taken_now,
         docpr: saver.next_docpr,
     };
     stories::write(
@@ -436,14 +446,18 @@ struct Carried {
 fn collect_media(
     package: &mut Package,
     media: &Media,
+    taken: &mut HashSet<String>,
     added: &mut Vec<(String, Vec<u8>)>,
     types_edit: &mut Vec<String>,
 ) -> Result<()> {
-    if media.items.is_empty() {
+    if media.items.is_empty() && media.chart_copies.is_empty() {
         return Ok(());
     }
     let types = package.read(TYPES)?;
     let types_text = String::from_utf8_lossy(&types).into_owned();
+    for (from, to) in &media.chart_copies {
+        copy_part(package, from, to, &types_text, taken, added, types_edit, 0)?;
+    }
     for item in &media.items {
         added.push((item.part.clone(), item.bytes.to_vec()));
         let entry = format!(
@@ -455,6 +469,102 @@ fn collect_media(
         }
     }
     Ok(())
+}
+
+/// The longest chain of parts a copied part leads to that is followed.
+const MAX_COPY_DEPTH: usize = 3;
+
+/// Copy the part `from` as `to`, with the parts it relates to (a chart's
+/// workbook, style and colours): each gets a name of its own, so that the
+/// copy shares nothing with the original and one can be edited or deleted
+/// without the other. Parts that are not in the package are left alone.
+#[allow(clippy::too_many_arguments)]
+fn copy_part(
+    package: &mut Package,
+    from: &str,
+    to: &str,
+    types: &str,
+    taken: &mut HashSet<String>,
+    added: &mut Vec<(String, Vec<u8>)>,
+    types_edit: &mut Vec<String>,
+    depth: usize,
+) -> Result<()> {
+    if !package.has(from) {
+        return Ok(());
+    }
+    added.push((to.to_owned(), package.read(from)?));
+    // The same content type as the original, where the type is spelled out
+    // for the part (not for a default by extension).
+    let wanted = format!("/{from}").to_ascii_lowercase();
+    for span in find_all(types, "Override") {
+        let xml = &types[span.start..span.end];
+        if attribute(xml, "PartName").is_some_and(|n| n.to_ascii_lowercase() == wanted)
+            && let Some(kind) = attribute(xml, "ContentType")
+        {
+            types_edit.push(format!(
+                "<Override PartName=\"/{}\" ContentType=\"{}\"/>",
+                escape_attribute(to),
+                kind
+            ));
+        }
+    }
+    let rels = rels_name(from);
+    if !package.has(&rels) || depth >= MAX_COPY_DEPTH {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&package.read(&rels)?).into_owned();
+    let mut out = text.clone();
+    for span in find_all(&text, "Relationship").into_iter().rev() {
+        let xml = &text[span.start..span.end];
+        let external =
+            attribute(xml, "TargetMode").is_some_and(|mode| mode.eq_ignore_ascii_case("External"));
+        let Some(target) = attribute(xml, "Target").filter(|_| !external) else {
+            continue;
+        };
+        let part = crate::package::resolve(from, &target);
+        if !package.has(&part) {
+            continue;
+        }
+        let new_part = unused_name(&part, taken);
+        copy_part(
+            package,
+            &part,
+            &new_part,
+            types,
+            taken,
+            added,
+            types_edit,
+            depth + 1,
+        )?;
+        // The target is written as it was, with the file name changed.
+        let file = new_part.rsplit('/').next().unwrap_or(&new_part);
+        let new_target = match target.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/{file}"),
+            None => file.to_owned(),
+        };
+        let tag = set_attribute(xml, "Target", &new_target);
+        out.replace_range(span.start..span.end, &tag);
+    }
+    added.push((rels_name(to), out.into_bytes()));
+    Ok(())
+}
+
+/// A name like `part` (the same folder and extension, the number after the
+/// stem changed) that no part of the package or of this save has; taken.
+fn unused_name(part: &str, taken: &mut HashSet<String>) -> String {
+    let (dir, file) = part.rsplit_once('/').map_or(("", part), |(d, f)| (d, f));
+    let (stem, extension) = file.rsplit_once('.').map_or((file, ""), |(s, e)| (s, e));
+    let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    let dir = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    let dot = if extension.is_empty() { "" } else { "." };
+    (1..)
+        .map(|n| format!("{dir}{stem}{n}{dot}{extension}"))
+        .find(|name| taken.insert(name.to_ascii_lowercase()))
+        .expect("some number is free")
 }
 
 const EMPTY_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>";
@@ -542,6 +652,9 @@ struct Media {
     taken: HashSet<String>,
     items: Vec<NewImage>,
     by_bytes: HashMap<Arc<[u8]>, usize>,
+    /// Chart parts copied for a second drawing of the same chart (a pasted
+    /// copy): the part to copy and the name of its copy.
+    chart_copies: Vec<(String, String)>,
 }
 
 impl Media {
@@ -2045,6 +2158,54 @@ impl Saver<'_> {
                 "id",
                 &self.next_docpr.to_string(),
             );
+            out.replace_range(span.start..span.end, &tag);
+        }
+        self.own_charts(&out)
+    }
+
+    /// `content` where each chart it shows (`c:chart` of the older kind,
+    /// `cx:chart` of the newer one) is a copy of a chart part of its own:
+    /// the same bytes as the part it was read from, and a relationship to
+    /// it (the workbook, style and colours of the chart are copied with it
+    /// when the package is written, see `copy_part`). Two drawings that
+    /// share a chart part are not valid in Word, and editing or deleting one
+    /// of them would change or break the other.
+    fn own_charts(&mut self, content: &str) -> String {
+        let mut out = content.to_owned();
+        let id_name = format!("{}id", self.r);
+        // The part this saver writes is in the main part's folder.
+        let base = format!("{}x", self.media.dir.trim_end_matches("media/"));
+        for span in find_all(content, "chart").into_iter().rev() {
+            let element = &content[span.start..span.end];
+            let Some(id) = attribute(element, &id_name) else {
+                continue;
+            };
+            let Some(rel) = find_all(&self.rels.text, "Relationship")
+                .into_iter()
+                .map(|s| self.rels.text[s.start..s.end].to_owned())
+                .find(|xml| attribute(xml, "Id").as_deref() == Some(id.as_str()))
+            else {
+                continue;
+            };
+            let (Some(kind), Some(target)) = (attribute(&rel, "Type"), attribute(&rel, "Target"))
+            else {
+                continue;
+            };
+            let external = attribute(&rel, "TargetMode")
+                .is_some_and(|mode| mode.eq_ignore_ascii_case("External"));
+            if external || !(kind.ends_with("/chart") || kind.ends_with("/chartEx")) {
+                continue;
+            }
+            let part = crate::package::resolve(&base, &target);
+            let copy = unused_name(&part, &mut self.media.taken);
+            let file = copy.rsplit('/').next().unwrap_or(&copy);
+            let new_target = match target.rsplit_once('/') {
+                Some((dir, _)) => format!("{dir}/{file}"),
+                None => file.to_owned(),
+            };
+            let new_id = self.rels.add_typed(&kind, &new_target, false);
+            self.media.chart_copies.push((part, copy));
+            let tag = set_attribute(element, &id_name, &new_id);
             out.replace_range(span.start..span.end, &tag);
         }
         out

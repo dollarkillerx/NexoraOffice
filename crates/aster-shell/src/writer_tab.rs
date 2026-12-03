@@ -558,6 +558,24 @@ impl DocTab {
         Ok(self.view.edit_document(edit))
     }
 
+    /// Like [`DocTab::edit_document`], and `edit` is given the reviewer to
+    /// record its changes for: `Some` while the document's change tracking
+    /// is on (the reviewer name and date the tab was last stamped with),
+    /// `None` when it is off.
+    pub fn edit_document_recorded(
+        &mut self,
+        edit: impl FnOnce(
+            &mut Document,
+            &Selection,
+            Option<&aster_writer::Reviewer>,
+        ) -> Option<Selection>,
+    ) -> Result<bool, &'static str> {
+        if self.view.is_composing() {
+            return Err(crate::doc_tools::COMPOSING);
+        }
+        Ok(self.view.edit_document_recorded(edit))
+    }
+
     /// The document came back from a recovery record: it has changes the
     /// file does not.
     pub fn mark_recovered(&mut self) {

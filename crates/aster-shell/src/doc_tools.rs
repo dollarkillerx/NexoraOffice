@@ -10,7 +10,13 @@
 //! checked against the document as it is when the call runs, and a bad one
 //! is answered with the range that is valid.
 //!
-//! **Changes.** Every write is one call to [`DocTab::edit_document`]: the
+//! **Tracked changes.** With the document's Track Changes on, text, rows,
+//! paragraph deletions and formatting are recorded as tracked changes under
+//! the reviewer name of the tab (`aster_writer::edit::record`); links,
+//! columns and new tables are not recorded yet. Deleted text is not in what
+//! `read_word` shows; deleted paragraphs and rows stay, so numbers hold.
+//!
+//! **Changes.** Every write is one call to [`DocTab::edit_document_recorded`]: the
 //! change is made on a copy of the document and put in as one step of undo,
 //! so a call that fails halfway changes nothing, and the user undoes a whole
 //! call with one Cmd+Z. Text is changed with the editing functions of
@@ -24,10 +30,10 @@
 //! or deleted whole, and a match that touches one is left alone, so that the
 //! assistant never destroys what it cannot see.
 
-use aster_writer::edit::{self, ListKind, Selection};
+use aster_writer::edit::{self, ListKind, Selection, record};
 use aster_writer::{
-    Align, Block, Document, Inline, Link, NumberFormat, OBJECT, Paragraph, Path, Pos, Rgba, Run,
-    RunLook, RunPatch, StoryId, Table, Underline, UnderlineStyle,
+    Align, Block, Document, Inline, Link, NumberFormat, OBJECT, Paragraph, Path, Pos, Reviewer,
+    Rgba, Run, RunLook, RunPatch, StoryId, Table, Underline, UnderlineStyle,
 };
 use serde_json::{Map, Value, json};
 
@@ -336,6 +342,9 @@ fn paragraph_json(doc: &Document, index: usize, p: &Paragraph) -> Value {
     if p.props.align != Align::Left {
         out.insert("align".into(), json!(align_name(p.props.align)));
     }
+    if p.changes.deleted_mark.is_some() {
+        out.insert("deleted".into(), json!(true));
+    }
     let objects = p.runs.iter().filter(|run| is_object(run)).count();
     if objects > 0 {
         out.insert("objects".into(), json!(objects));
@@ -384,6 +393,16 @@ fn table_json(index: usize, table: &Table, first_row: usize, max_rows: usize) ->
     out.insert("columns".into(), json!(table.columns.len()));
     out.insert("first_row".into(), json!(from + 1));
     out.insert("cells".into(), Value::Array(cells));
+    let deleted_rows: Vec<usize> = table
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.deleted.is_some())
+        .map(|(r, _)| r + 1)
+        .collect();
+    if !deleted_rows.is_empty() {
+        out.insert("deleted_rows".into(), json!(deleted_rows));
+    }
     if merged {
         out.insert(
             "note".into(),
@@ -469,7 +488,7 @@ fn read(doc: &Document, args: &Value, tracking: bool) -> Result<String, String> 
         out.insert(
             "tracking".into(),
             json!(
-                "Track Changes is on in the editor, but changes made with these tools are not recorded as tracked changes: they are made as plain edits (one undo step each)."
+                "Track Changes is on in the editor: changes made with these tools are recorded as tracked changes (insertions, deletions, formatting) under the user's reviewer name, one undo step each. Deleted text is not in the text shown: a deleted paragraph shows empty with \"deleted\": true and keeps its block number until the change is accepted."
             ),
         );
     }
@@ -595,6 +614,9 @@ fn other_stories(doc: &Document, out: &mut Map<String, Value>) {
 
 // --- Writing ------------------------------------------------------------------
 
+/// What a result says when the change was recorded.
+const TRACKED_NOTE: &str = "recorded as tracked changes (Track Changes is on); deleted text, paragraphs and table rows stay in the document as deleted until accepted, so block numbers and row counts do not shrink";
+
 /// What a change did: the answer for the caller and where the caret goes
 /// (`None`: the user's selection stays).
 struct Applied {
@@ -611,8 +633,9 @@ fn applied(result: Value, caret: Option<Pos>) -> Result<Applied, String> {
 
 fn write(tab: &mut DocTab, tool: &str, args: &Value) -> Result<(String, bool), String> {
     let mut outcome: Option<Result<Applied, String>> = None;
-    let changed = tab.edit_document(|doc, selection| {
-        let done = apply(doc, tool, args);
+    let tracked = tab.view.is_tracking();
+    let changed = tab.edit_document_recorded(|doc, selection, who| {
+        let done = apply(doc, who, tool, args);
         let next = match &done {
             Ok(applied) => Some(match &applied.caret {
                 Some(caret) => Selection::caret(caret.clone()),
@@ -626,6 +649,9 @@ fn write(tab: &mut DocTab, tool: &str, args: &Value) -> Result<(String, bool), S
     match outcome {
         Some(Ok(mut applied)) => {
             applied.result.insert("changed".into(), json!(changed));
+            if changed && tracked {
+                applied.result.insert("tracked".into(), json!(TRACKED_NOTE));
+            }
             Ok((Value::Object(applied.result).to_string(), changed))
         }
         Some(Err(error)) => Err(error),
@@ -633,14 +659,19 @@ fn write(tab: &mut DocTab, tool: &str, args: &Value) -> Result<(String, bool), S
     }
 }
 
-fn apply(doc: &mut Document, tool: &str, args: &Value) -> Result<Applied, String> {
+fn apply(
+    doc: &mut Document,
+    who: Option<&Reviewer>,
+    tool: &str,
+    args: &Value,
+) -> Result<Applied, String> {
     match tool {
-        "replace_paragraphs" => replace_paragraphs(doc, args),
-        "insert_paragraphs" => insert_paragraphs(doc, args),
-        "delete_blocks" => delete_blocks(doc, args),
-        "find_and_replace" => find_and_replace(doc, args),
-        "format_text" => format_text(doc, args),
-        "edit_table" => edit_table(doc, args),
+        "replace_paragraphs" => replace_paragraphs(doc, who, args),
+        "insert_paragraphs" => insert_paragraphs(doc, who, args),
+        "delete_blocks" => delete_blocks(doc, who, args),
+        "find_and_replace" => find_and_replace(doc, who, args),
+        "format_text" => format_text(doc, who, args),
+        "edit_table" => edit_table(doc, who, args),
         other => Err(format!("`{other}` is not a Word editing tool")),
     }
 }
@@ -659,7 +690,11 @@ fn end_of(doc: &Document, index: usize) -> Pos {
     Pos::new(path.clone(), doc.paragraph(&path).map_or(0, Paragraph::len))
 }
 
-fn replace_paragraphs(doc: &mut Document, args: &Value) -> Result<Applied, String> {
+fn replace_paragraphs(
+    doc: &mut Document,
+    who: Option<&Reviewer>,
+    args: &Value,
+) -> Result<Applied, String> {
     let (first, last) = block_range(doc, args)?;
     for index in first..=last {
         let p = paragraph_block(doc, index)?;
@@ -680,8 +715,8 @@ fn replace_paragraphs(doc: &mut Document, args: &Value) -> Result<Applied, Strin
     let look = replacement_look(paragraph_block(doc, first)?);
     let from = Pos::new(Path::body(first), 0);
     let to = end_of(doc, last);
-    edit::delete(doc, &from, &to);
-    let caret = edit::insert_text(doc, &from, &text, Some(&look));
+    record::delete(doc, who, &from, &to);
+    let caret = record::insert_text(doc, who, &from, &text, Some(&look));
     let end = caret.path.top();
     applied(
         json!({
@@ -757,7 +792,11 @@ fn blank_next_to(doc: &Document, path: &Path, after: bool) -> Paragraph {
     blank
 }
 
-fn insert_paragraphs(doc: &mut Document, args: &Value) -> Result<Applied, String> {
+fn insert_paragraphs(
+    doc: &mut Document,
+    who: Option<&Reviewer>,
+    args: &Value,
+) -> Result<Applied, String> {
     let total = doc.body.blocks.len();
     let anchor = need(args, "block")?;
     if anchor > total {
@@ -782,17 +821,25 @@ fn insert_paragraphs(doc: &mut Document, args: &Value) -> Result<Applied, String
     let style = optional_text(args, "style", 200)?
         .map(|name| style_id(doc, &name))
         .transpose()?;
-    let index = if after { anchor + 1 } else { anchor };
-    let blank = match &doc.body.blocks[anchor] {
-        Block::Paragraph(_) => blank_next_to(doc, &Path::body(anchor), after),
-        Block::Table(_) => default_paragraph(doc),
+    let from = match who {
+        Some(who) => tracked_blank(doc, who, anchor, after)?,
+        None => {
+            let index = if after { anchor + 1 } else { anchor };
+            let blank = match &doc.body.blocks[anchor] {
+                Block::Paragraph(_) => blank_next_to(doc, &Path::body(anchor), after),
+                Block::Table(_) => default_paragraph(doc),
+            };
+            doc.body.blocks.insert(index, Block::paragraph(blank));
+            doc.renumber();
+            Pos::new(Path::body(index), 0)
+        }
     };
-    doc.body.blocks.insert(index, Block::paragraph(blank));
-    doc.renumber();
-    let from = Pos::new(Path::body(index), 0);
-    let caret = edit::insert_text(doc, &from, &text, None);
+    let index = from.path.top();
+    let caret = record::insert_text(doc, who, &from, &text, None);
     if let Some(id) = style {
-        edit::set_style(doc, &from, &caret, &id);
+        record::format(doc, who, &from, &caret, |d| {
+            edit::set_style(d, &from, &caret, &id);
+        });
     }
     applied(
         json!({
@@ -803,6 +850,45 @@ fn insert_paragraphs(doc: &mut Document, args: &Value) -> Result<Applied, String
         }),
         Some(caret),
     )
+}
+
+/// With tracking on, the empty paragraph the new text goes in, made as
+/// pressing Enter makes it (the paragraph is cut and its mark that ends the
+/// first half is a tracked insertion), so that rejecting the change joins
+/// the paragraphs again and leaves the neighbours as they were. Next to a
+/// table the cut is made in the paragraph beside it. Returns where the new
+/// text goes.
+fn tracked_blank(
+    doc: &mut Document,
+    who: &Reviewer,
+    anchor: usize,
+    after: bool,
+) -> Result<Pos, String> {
+    let is_paragraph =
+        |doc: &Document, at: usize| matches!(doc.body.blocks.get(at), Some(Block::Paragraph(_)));
+    // The paragraph to cut and whether at its end (the new paragraph comes
+    // after it) or at its start (it comes before).
+    let (cut_at, at_end) = match (is_paragraph(doc, anchor), after) {
+        (true, after) => (anchor, after),
+        (false, true) if is_paragraph(doc, anchor + 1) => (anchor + 1, false),
+        (false, false) if anchor > 0 && is_paragraph(doc, anchor - 1) => (anchor - 1, true),
+        _ => {
+            return Err(
+                "with Track Changes on, a paragraph cannot be recorded at the very start of the document before a table; \
+                 insert it after another block or turn Track Changes off"
+                    .to_owned(),
+            );
+        }
+    };
+    let path = Path::body(cut_at);
+    let offset = if at_end {
+        doc.paragraph(&path).map_or(0, Paragraph::len)
+    } else {
+        0
+    };
+    let at = Pos::new(path, offset);
+    let next = record::split_paragraph(doc, Some(who), &at);
+    Ok(if at_end { next } else { at })
 }
 
 /// Every marker under `block`.
@@ -824,7 +910,21 @@ fn markers_of(block: &Block, out: &mut Vec<Run>) {
     }
 }
 
-fn delete_blocks(doc: &mut Document, args: &Value) -> Result<Applied, String> {
+/// The start of the paragraph at or after body block `at` (clamped), else
+/// the nearest one before.
+fn nearest_paragraph(doc: &Document, at: usize) -> Option<Pos> {
+    let at = at.min(doc.body.blocks.len().saturating_sub(1));
+    (at..doc.body.blocks.len())
+        .chain((0..at).rev())
+        .find(|i| matches!(doc.body.blocks[*i], Block::Paragraph(_)))
+        .map(|i| Pos::new(Path::body(i), 0))
+}
+
+fn delete_blocks(
+    doc: &mut Document,
+    who: Option<&Reviewer>,
+    args: &Value,
+) -> Result<Applied, String> {
     let (first, last) = block_range(doc, args)?;
     for index in first..=last {
         if objects_in(&doc.body.blocks[index..=index]) > 0 {
@@ -834,6 +934,19 @@ fn delete_blocks(doc: &mut Document, args: &Value) -> Result<Applied, String> {
                 index + 1
             ));
         }
+    }
+    if let Some(who) = who {
+        // Recorded: the blocks stay as deleted text (and deleted table
+        // rows) until the change is accepted, so numbers do not move.
+        record::delete_blocks(doc, who, first, last);
+        return applied(
+            json!({
+                "ok": true,
+                "deleted_blocks": last - first + 1,
+                "total_blocks": doc.body.blocks.len(),
+            }),
+            nearest_paragraph(doc, first),
+        );
     }
     let blank = match doc.body.blocks.get(first) {
         Some(Block::Paragraph(_)) => blank_next_to(doc, &Path::body(first), false),
@@ -884,11 +997,7 @@ fn delete_blocks(doc: &mut Document, args: &Value) -> Result<Applied, String> {
         }
     }
     doc.renumber();
-    let at = first.min(doc.body.blocks.len().saturating_sub(1));
-    let caret = (at..doc.body.blocks.len())
-        .chain((0..at).rev())
-        .find(|i| matches!(doc.body.blocks[*i], Block::Paragraph(_)))
-        .map(|i| Pos::new(Path::body(i), 0));
+    let caret = nearest_paragraph(doc, first);
     applied(
         json!({
             "ok": true,
@@ -984,7 +1093,11 @@ fn look_for(doc: &Document, at: &Pos) -> Option<RunLook> {
     Some(p.look_at(start + first).clone())
 }
 
-fn find_and_replace(doc: &mut Document, args: &Value) -> Result<Applied, String> {
+fn find_and_replace(
+    doc: &mut Document,
+    who: Option<&Reviewer>,
+    args: &Value,
+) -> Result<Applied, String> {
     if args["regex"].as_bool().unwrap_or(false) {
         return Err(
             "regular expressions are not supported in Word documents; give the text as it is"
@@ -1016,8 +1129,8 @@ fn find_and_replace(doc: &mut Document, args: &Value) -> Result<Applied, String>
     for (path, a, b) in hits.iter().rev() {
         let from = Pos::new(path.clone(), *a);
         let look = look_for(doc, &from);
-        edit::delete(doc, &from, &Pos::new(path.clone(), *b));
-        edit::insert_text(doc, &from, &replace, look.as_ref());
+        record::delete(doc, who, &from, &Pos::new(path.clone(), *b));
+        record::insert_text(doc, who, &from, &replace, look.as_ref());
     }
     let caret = hits
         .first()
@@ -1277,7 +1390,11 @@ fn cell_args(args: &Value) -> Result<Option<(usize, usize)>, String> {
     }
 }
 
-fn format_text(doc: &mut Document, args: &Value) -> Result<Applied, String> {
+fn format_text(
+    doc: &mut Document,
+    who: Option<&Reviewer>,
+    args: &Value,
+) -> Result<Applied, String> {
     let formatting = Formatting::parse(doc, args)?;
     let phrase = optional_text(args, "phrase", MAX_PHRASE)?.filter(|p| !p.is_empty());
     if phrase.is_some() && formatting.for_paragraphs() {
@@ -1320,13 +1437,19 @@ fn format_text(doc: &mut Document, args: &Value) -> Result<Applied, String> {
     let mut touched = paths.len();
     let mut phrases = 0;
     if let Some(style) = &formatting.style {
-        edit::set_style(doc, &from, &to, style);
+        record::format(doc, who, &from, &to, |d| {
+            edit::set_style(d, &from, &to, style)
+        });
     }
     if let Some(align) = formatting.align {
-        edit::set_align(doc, &from, &to, align);
+        record::format(doc, who, &from, &to, |d| {
+            edit::set_align(d, &from, &to, align)
+        });
     }
     if let Some(kind) = formatting.list {
-        edit::set_list(doc, &from, &to, kind);
+        record::format(doc, who, &from, &to, |d| {
+            edit::set_list(d, &from, &to, kind)
+        });
     }
     let char_level = !formatting.patch.is_empty() || formatting.link.is_some();
     if char_level {
@@ -1359,7 +1482,10 @@ fn format_text(doc: &mut Document, args: &Value) -> Result<Applied, String> {
             }
         };
         for (start, end) in &ranges {
-            edit::apply_run_patch(doc, start, end, &formatting.patch);
+            record::format(doc, who, start, end, |d| {
+                edit::apply_run_patch(d, start, end, &formatting.patch);
+            });
+            // Links are not recorded anywhere yet: a plain change.
             if let Some(link) = &formatting.link {
                 edit::set_link(doc, start, end, link.clone());
             }
@@ -1513,7 +1639,7 @@ fn insert_table(doc: &mut Document, args: &Value) -> Result<Applied, String> {
     )
 }
 
-fn set_cell(doc: &mut Document, args: &Value) -> Result<Applied, String> {
+fn set_cell(doc: &mut Document, who: Option<&Reviewer>, args: &Value) -> Result<Applied, String> {
     let block = need(args, "block")? - 1;
     let (row, cell) = (need(args, "row")? - 1, need(args, "cell")? - 1);
     let text = text_arg(args, "text", MAX_TEXT)?;
@@ -1543,8 +1669,8 @@ fn set_cell(doc: &mut Document, args: &Value) -> Result<Applied, String> {
     let look = doc.paragraph(first).map(replacement_look);
     let from = Pos::new(first.clone(), 0);
     let to = Pos::new(last.clone(), doc.paragraph(last).map_or(0, Paragraph::len));
-    edit::delete(doc, &from, &to);
-    let caret = edit::insert_text(doc, &from, &text, look.as_ref());
+    record::delete(doc, who, &from, &to);
+    let caret = record::insert_text(doc, who, &from, &text, look.as_ref());
     applied(
         json!({ "ok": true, "block": block + 1, "row": row + 1, "cell": cell + 1 }),
         Some(caret),
@@ -1570,11 +1696,11 @@ fn anchor_cell(doc: &Document, args: &Value, cell_needed: bool) -> Result<(usize
     Ok((block, Pos::new(paths[0].clone(), 0)))
 }
 
-fn edit_table(doc: &mut Document, args: &Value) -> Result<Applied, String> {
+fn edit_table(doc: &mut Document, who: Option<&Reviewer>, args: &Value) -> Result<Applied, String> {
     let action = args["action"].as_str().unwrap_or_default();
     match action {
         "insert" => return insert_table(doc, args),
-        "set_cell" => return set_cell(doc, args),
+        "set_cell" => return set_cell(doc, who, args),
         "insert_row" | "delete_row" | "insert_column" | "delete_column" => {}
         other => {
             return Err(format!(
@@ -1612,7 +1738,7 @@ fn edit_table(doc: &mut Document, args: &Value) -> Result<Applied, String> {
                 caret = if columns {
                     edit::insert_columns(doc, &at, &at, before)
                 } else {
-                    edit::insert_rows(doc, &at, &at, before)
+                    record::insert_rows(doc, who, &at, &at, before)
                 };
             }
             caret
@@ -1632,7 +1758,7 @@ fn edit_table(doc: &mut Document, args: &Value) -> Result<Applied, String> {
             if columns {
                 edit::delete_columns(doc, &at, &at)
             } else {
-                edit::delete_rows(doc, &at, &at)
+                record::delete_rows(doc, who, &at, &at)
             }
         }
     };

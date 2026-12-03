@@ -471,3 +471,82 @@ fn an_unlinked_copy_of_a_header_has_no_second_bookmark_and_keeps_its_page_number
     assert_eq!(again, out);
     assert_eq!(story_text(&back, 1, H, DEF), story_text(&d, 1, H, DEF));
 }
+
+const PNG: [u8; 70] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0xf8, 0x5f,
+    0x0f, 0x00, 0x02, 0x87, 0x01, 0x80, 0xeb, 0x47, 0xba, 0x92, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+fn header_picture(rid: &str) -> String {
+    format!(
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="100000" cy="100000"/><wp:docPr id="1" name="P"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="{rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    )
+}
+
+fn header_rels(targets: &[(&str, &str)]) -> Vec<u8> {
+    let items: String = targets
+        .iter()
+        .map(|(id, target)| {
+            format!(
+                r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/{target}"/>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{items}</Relationships>"#
+    )
+    .into_bytes()
+}
+
+#[test]
+fn removing_a_header_takes_the_images_only_it_used_and_keeps_the_shared_one() {
+    let first = format!(
+        "<w:p><w:pPr>{}</w:pPr><w:r><w:t>a</w:t></w:r></w:p>",
+        sect(r#"<w:headerReference w:type="default" r:id="rIdH"/>"#, "")
+    );
+    let second = format!(
+        "<w:p><w:pPr>{}</w:pPr><w:r><w:t>b</w:t></w:r></w:p>",
+        sect(r#"<w:headerReference w:type="default" r:id="rIdH2"/>"#, "")
+    );
+    let mut d = doc(&format!(
+        "{first}{second}{}{}",
+        paragraph("c"),
+        sect("", "")
+    ))
+    .marginal("rIdH", "header", "header1.xml", &header_picture("rIdI1"))
+    .marginal("rIdH2", "header", "header2.xml", &header_picture("rIdI2"));
+    d.binary.push((
+        "word/_rels/header1.xml.rels".into(),
+        header_rels(&[("rIdI1", "own.png"), ("rIdI3", "shared.png")]),
+    ));
+    d.binary.push((
+        "word/_rels/header2.xml.rels".into(),
+        header_rels(&[("rIdI2", "shared.png")]),
+    ));
+    d.binary.push(("word/media/own.png".into(), PNG.to_vec()));
+    d.binary
+        .push(("word/media/shared.png".into(), PNG.to_vec()));
+    let source = d.bytes();
+    assert!(has_part(&source, "word/media/own.png"));
+    let mut edited = read(&source);
+    assert!(can_remove_marginal(&edited, 0, H, DEF));
+    assert!(remove_marginal(&mut edited, 0, H, DEF));
+    let (out, back) = saved(&source, &edited);
+    assert!(!has_part(&out, "word/header1.xml"));
+    assert!(!has_part(&out, "word/_rels/header1.xml.rels"));
+    assert!(
+        !has_part(&out, "word/media/own.png"),
+        "the image only it used"
+    );
+    // The second section's header and its image are as they were.
+    assert!(has_part(&out, "word/header2.xml"));
+    assert!(has_part(&out, "word/media/shared.png"));
+    assert_eq!(
+        parts(&source)["word/header2.xml"],
+        parts(&out)["word/header2.xml"]
+    );
+    assert!(story_text(&back, 1, H, DEF).is_some());
+}

@@ -50,6 +50,11 @@ impl Doc {
         self.numbering = Some(format!(r#"<w:numbering {NS}>{inner}</w:numbering>"#));
         self
     }
+    /// The numbering part as it is, root element and all.
+    pub fn numbering_part(mut self, whole: &str) -> Self {
+        self.numbering = Some(whole.to_owned());
+        self
+    }
     pub fn settings(mut self, inner: &str) -> Self {
         self.settings = Some(format!(r#"<w:settings {NS}>{inner}</w:settings>"#));
         self

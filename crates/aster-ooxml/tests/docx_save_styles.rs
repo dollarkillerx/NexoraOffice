@@ -589,3 +589,35 @@ fn the_default_tab_and_another_switch_share_one_new_settings_part() {
         1
     );
 }
+
+#[test]
+fn a_numbering_part_with_an_empty_root_takes_the_new_list() {
+    let part_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering {}/>"#,
+        docx_doc::NS
+    );
+    let source = doc(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>"#)
+        .numbering_part(&part_xml)
+        .bytes();
+    let mut d = read(&source);
+    assert!(list::set_list_kind(
+        &mut d,
+        &pos(0, 0),
+        &pos(0, 0),
+        ListKind::UpperRoman
+    ));
+    let (out, back) = saved(&source, &d);
+    assert_eq!(
+        list::list_kind_at(&back, &pos(0, 0), &pos(0, 0)),
+        Some(ListKind::UpperRoman)
+    );
+    let xml = part(&out, "word/numbering.xml");
+    assert!(
+        xml.contains("upperRoman") && xml.ends_with("</w:numbering>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<w:abstractNum") && xml.contains("<w:num "),
+        "{xml}"
+    );
+}

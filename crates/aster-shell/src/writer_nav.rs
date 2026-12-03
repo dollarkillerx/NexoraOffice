@@ -212,8 +212,9 @@ pub(crate) fn bookmark_message(strings: &Strings, error: &BookmarkError) -> Stri
             "max",
             &aster_writer::edit::bookmark::MAX_NAME.to_string(),
         ),
-        // A bookmark between blocks cannot be replaced; the window agent words it.
-        BookmarkError::NoRange | BookmarkError::BetweenBlocks => strings.bm_err_range.to_owned(),
+        BookmarkError::NoRange => strings.bm_err_range.to_owned(),
+        // One between blocks of the file cannot be replaced or removed.
+        BookmarkError::BetweenBlocks => strings.bm_err_between.to_owned(),
     }
 }
 
@@ -341,6 +342,16 @@ pub(crate) fn remove_bookmark(ui: &AppWindow, shell: &mut Shell) {
     let Some(tab) = shell.doc(id) else {
         return;
     };
+    // One between blocks of the file is listed but cannot be removed.
+    let fixed = tab
+        .view
+        .bookmarks(true)
+        .iter()
+        .any(|info| info.between_blocks && info.name.eq_ignore_ascii_case(&name));
+    if fixed {
+        ui.set_bm_problem(bookmark_message(strings, &BookmarkError::BetweenBlocks).into());
+        return;
+    }
     if tab.view.remove_bookmark(&name) {
         ui.set_bm_problem(SharedString::new());
         ui.set_bm_name(SharedString::new());

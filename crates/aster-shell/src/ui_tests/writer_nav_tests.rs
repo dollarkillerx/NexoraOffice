@@ -871,12 +871,23 @@ fn a_command_click_on_a_link_to_a_bookmark_goes_there_and_the_status_bar_says_ho
         ),
     });
     let name = target.trim_start_matches('#');
+    // A hidden bookmark: the text of its heading, and the page it is on.
+    let hint = with_doc(&app, |tab| tab.view.link_hint(&target));
+    let aster_surface::doc_view::LinkHint::Place { text, page } = hint else {
+        panic!("a place");
+    };
+    assert!(!text.is_empty());
+    let page = page.expect("the heading is on a page");
     assert_eq!(
         ui.get_status_notice().as_str(),
         i18n::fill(
-            &i18n::fill(zh.link_follow_bookmark, "key", key_name()),
-            "name",
-            name
+            &i18n::fill(
+                &i18n::fill(zh.link_follow_place_page, "key", key_name()),
+                "text",
+                &text
+            ),
+            "page",
+            &page
         )
     );
     command_click(&app, entry);
@@ -908,11 +919,22 @@ fn a_command_click_on_a_link_to_a_bookmark_goes_there_and_the_status_bar_says_ho
     let gone = find_point(&app, |view, x, y| {
         view.link_at(x, y).as_deref() == Some("#gone")
     });
+    // Over it, and on a click, the bar says the bookmark is not there.
+    let missing = i18n::fill(zh.link_missing, "name", "gone");
+    let origin = ElementHandle::find_by_element_id(ui, "AppWindow::editor-pane")
+        .next()
+        .unwrap()
+        .absolute_position();
+    let scale = f64::from(ui.window().scale_factor());
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(
+            origin.x + (gone.0 / scale) as f32,
+            origin.y + (gone.1 / scale) as f32,
+        ),
+    });
+    assert_eq!(ui.get_status_notice().as_str(), missing);
     command_click(&app, gone);
-    assert_eq!(
-        ui.get_status_notice().as_str(),
-        i18n::fill(zh.notice_bookmark_missing, "name", "gone")
-    );
+    assert_eq!(ui.get_status_notice().as_str(), missing);
 }
 
 #[test]
@@ -950,4 +972,17 @@ fn word_documents_get_the_chart_words_of_the_interface_language() {
     assert!(words(&app).iter().all(|set| set.series == en.chart_series));
     let pdf = with_doc(&app, |tab| tab.pdf_job("t").bytes());
     assert!(pdf.is_ok_and(|bytes| bytes.starts_with(b"%PDF")));
+}
+
+#[test]
+fn a_bookmark_between_blocks_has_its_own_refusal_in_every_language() {
+    for language in i18n::Language::ALL {
+        let strings = language.strings();
+        let said = writer_nav::bookmark_message(
+            strings,
+            &aster_writer::edit::bookmark::BookmarkError::BetweenBlocks,
+        );
+        assert_eq!(said, strings.bm_err_between);
+        assert_ne!(said, strings.bm_err_range);
+    }
 }

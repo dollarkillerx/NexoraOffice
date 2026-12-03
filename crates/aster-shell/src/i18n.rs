@@ -1213,6 +1213,10 @@ strings! {
     color_green,
     color_blue,
     color_purple,
+    bm_err_between,
+    link_follow_place,
+    link_follow_place_page,
+    link_missing,
 }
 
 impl Strings {
@@ -2206,6 +2210,10 @@ pub const ZH_HANS: Strings = Strings {
     color_green: "绿色",
     color_blue: "蓝色",
     color_purple: "紫色",
+    bm_err_between: "这个书签位于段落之间，无法在这里删除。",
+    link_follow_place: "{key}+单击跳到：{text}",
+    link_follow_place_page: "{key}+单击跳到：{text}（第 {page} 页）",
+    link_missing: "找不到书签：{name}",
 };
 
 pub const JA: Strings = Strings {
@@ -3143,6 +3151,10 @@ pub const JA: Strings = Strings {
     color_green: "緑",
     color_blue: "青",
     color_purple: "紫",
+    bm_err_between: "このブックマークは段落の間にあるため、ここでは削除できません。",
+    link_follow_place: "{key} を押しながらクリックで移動：{text}",
+    link_follow_place_page: "{key} を押しながらクリックで移動：{text}（{page} ページ）",
+    link_missing: "ブックマークが見つかりません：{name}",
 };
 
 pub const EN: Strings = Strings {
@@ -4080,6 +4092,10 @@ pub const EN: Strings = Strings {
     color_green: "Green",
     color_blue: "Blue",
     color_purple: "Purple",
+    bm_err_between: "This bookmark sits between paragraphs and cannot be deleted here.",
+    link_follow_place: "{key}+click to go to: {text}",
+    link_follow_place_page: "{key}+click to go to: {text} (page {page})",
+    link_missing: "Bookmark not found: {name}",
 };
 
 pub const ZH_HANT: Strings = Strings {
@@ -5010,6 +5026,10 @@ pub const ZH_HANT: Strings = Strings {
     color_green: "綠色",
     color_blue: "藍色",
     color_purple: "紫色",
+    bm_err_between: "這個書籤位於段落之間，無法在這裡刪除。",
+    link_follow_place: "{key}+點按以跳到：{text}",
+    link_follow_place_page: "{key}+點按以跳到：{text}（第 {page} 頁）",
+    link_missing: "找不到書籤：{name}",
 };
 
 pub const FR: Strings = Strings {
@@ -5940,6 +5960,10 @@ pub const FR: Strings = Strings {
     color_green: "Vert",
     color_blue: "Bleu",
     color_purple: "Violet",
+    bm_err_between: "Ce signet se trouve entre deux paragraphes et ne peut pas être supprimé ici.",
+    link_follow_place: "{key}+clic pour aller à : {text}",
+    link_follow_place_page: "{key}+clic pour aller à : {text} (page {page})",
+    link_missing: "Signet introuvable : {name}",
 };
 
 pub const DE: Strings = Strings {
@@ -6870,6 +6894,10 @@ pub const DE: Strings = Strings {
     color_green: "Grün",
     color_blue: "Blau",
     color_purple: "Lila",
+    bm_err_between: "Diese Textmarke liegt zwischen Absätzen und kann hier nicht gelöscht werden.",
+    link_follow_place: "{key}+Klick springt zu: {text}",
+    link_follow_place_page: "{key}+Klick springt zu: {text} (Seite {page})",
+    link_missing: "Textmarke nicht gefunden: {name}",
 };
 
 pub const ES: Strings = Strings {
@@ -7800,6 +7828,10 @@ pub const ES: Strings = Strings {
     color_green: "Verde",
     color_blue: "Azul",
     color_purple: "Morado",
+    bm_err_between: "Este marcador está entre párrafos y no se puede eliminar aquí.",
+    link_follow_place: "{key}+clic para ir a: {text}",
+    link_follow_place_page: "{key}+clic para ir a: {text} (página {page})",
+    link_missing: "No se encuentra el marcador: {name}",
 };
 
 pub const KO: Strings = Strings {
@@ -8730,6 +8762,10 @@ pub const KO: Strings = Strings {
     color_green: "녹색",
     color_blue: "파란색",
     color_purple: "보라색",
+    bm_err_between: "이 책갈피는 단락 사이에 있어 여기에서 삭제할 수 없습니다.",
+    link_follow_place: "{key}+클릭하여 이동: {text}",
+    link_follow_place_page: "{key}+클릭하여 이동: {text} ({page}쪽)",
+    link_missing: "책갈피를 찾을 수 없습니다: {name}",
 };
 
 #[cfg(test)]
@@ -8834,6 +8870,8 @@ mod tests {
             "pbd_double",
             // "Orange" is the same word in English, French and German.
             "color_orange",
+            // "Triangle" is the same word in French.
+            "shape_triangle",
         ];
         let english = EN.fields();
         for language in Language::ALL {

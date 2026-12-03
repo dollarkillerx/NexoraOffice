@@ -1001,33 +1001,62 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
     ui.set_status_notice(if tab.link_refused {
         strings.notice_link_refused.into()
     } else if let Some(DocNotice::BookmarkMissing(name)) = &tab.notice {
-        i18n::fill(strings.notice_bookmark_missing, "name", name).into()
+        i18n::fill(strings.link_missing, "name", name).into()
     } else if let Some(DocNotice::NoChanges) = &tab.notice {
         strings.status_no_changes.into()
     } else if writer_marginal::unlink_refused(tab) {
         strings.notice_unlink_refused.into()
     } else if let Some(address) = &tab.hover_link {
-        let key = if cfg!(target_os = "macos") {
-            "Cmd"
-        } else {
-            "Ctrl"
-        };
-        match address.strip_prefix('#') {
-            Some(name) => i18n::fill(
-                &i18n::fill(strings.link_follow_bookmark, "key", key),
-                "name",
-                name,
-            ),
-            None => i18n::fill(
-                &i18n::fill(strings.link_follow, "key", key),
-                "address",
-                address,
-            ),
-        }
-        .into()
+        link_hint_text(strings, &tab.view, address).into()
     } else {
         SharedString::new()
     });
+}
+
+/// What the status bar says over a link to `address`: how to follow it, and
+/// for a link inside the document where it goes (a bookmark's name, the text
+/// and page of a heading, or that the bookmark is not there).
+pub(crate) fn link_hint_text(
+    strings: &'static i18n::Strings,
+    view: &aster_surface::doc_view::DocView,
+    address: &str,
+) -> String {
+    use aster_surface::doc_view::LinkHint;
+    let key = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    match view.link_hint(address) {
+        LinkHint::Address(address) => i18n::fill(
+            &i18n::fill(strings.link_follow, "key", key),
+            "address",
+            &address,
+        ),
+        LinkHint::Bookmark(name) => i18n::fill(
+            &i18n::fill(strings.link_follow_bookmark, "key", key),
+            "name",
+            &name,
+        ),
+        LinkHint::Place { text, page: None } => i18n::fill(
+            &i18n::fill(strings.link_follow_place, "key", key),
+            "text",
+            &text,
+        ),
+        LinkHint::Place {
+            text,
+            page: Some(page),
+        } => i18n::fill(
+            &i18n::fill(
+                &i18n::fill(strings.link_follow_place_page, "key", key),
+                "text",
+                &text,
+            ),
+            "page",
+            &page,
+        ),
+        LinkHint::Missing(name) => i18n::fill(strings.link_missing, "name", &name),
+    }
 }
 
 /// The status bar's left side: the page, and the counts.

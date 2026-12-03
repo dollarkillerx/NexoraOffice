@@ -257,6 +257,36 @@ fn replies_follow_their_comment_and_resolving_works_on_the_thread() {
     assert_eq!(view.reply_comment(99, "x"), None);
 }
 
+// --- edits made for the assistant -----------------------------------------------------
+
+#[test]
+fn edits_for_the_assistant_are_recorded_for_the_reviewer_it_names() {
+    use aster_writer::Reviewer;
+    let who = Reviewer::new("Assistant", Some("2024-08-01T00:00:00Z"));
+    let delete = |doc: &mut Document, selection: &aster_writer::edit::Selection, who: Option<&Reviewer>| {
+        aster_writer::edit::record::delete(doc, who, &pos(0, 0), &pos(0, 4));
+        Some(selection.clone())
+    };
+    // Tracking on: a tracked deletion by the assistant (not the view's
+    // reviewer), one step of undo.
+    let mut view = tracking();
+    assert!(view.edit_document_as(&who, delete));
+    let changes = view.changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].author.as_deref(), Some("Assistant"));
+    assert_eq!(plain(&view)[0], "two three");
+    assert!(view.undo());
+    assert!(!view.has_tracked_changes());
+    // With the view's own reviewer.
+    assert!(view.edit_document_recorded(delete));
+    assert_eq!(view.changes()[0].author.as_deref(), Some("Rae Reviewer"));
+    // Tracking off: the plain edit.
+    let mut view = simple();
+    assert!(view.edit_document_as(&who, delete));
+    assert!(!view.has_tracked_changes());
+    assert_eq!(plain(&view)[0], "two three");
+}
+
 // --- comments in notes ------------------------------------------------------------
 
 fn note_view() -> DocView {

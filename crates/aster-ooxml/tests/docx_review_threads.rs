@@ -179,3 +179,25 @@ fn comments_in_a_footnote_are_written_and_read_back() {
     let (saved2, _) = round_trip(&saved, &gone);
     assert!(!part(&saved2, "word/footnotes.xml").contains("commentRange"));
 }
+
+#[test]
+fn comments_in_a_text_box_are_written_and_read_back() {
+    let inner = "<w:p><w:r><w:t>Alpha one</w:t></w:r></w:p>";
+    let drawing = format!(
+        r##"<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>1200000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>50000</wp:posOffset></wp:positionV><wp:extent cx="2400000" cy="900000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapTopAndBottom/><wp:docPr id="3" name="A"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2400000" cy="900000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent>{inner}</w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="t" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape id="A" type="#_x0000_t202" style="position:absolute;margin-left:94.5pt;margin-top:3.9pt;width:189pt;height:70.9pt"><v:textbox><w:txbxContent>{inner}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>"##
+    );
+    let body = format!("<w:p><w:r><w:t>host </w:t></w:r>{drawing}</w:p>");
+    let bytes = docx_doc::doc(&body).bytes();
+    let mut doc = read(&bytes);
+    let story = doc.text_box_sites()[0].id;
+    let pos = |o| Pos::new(Path::in_story(story, 0), o);
+    let id = add_comment(&mut doc, &pos(0), &pos(5), "Dee", "D", None, "in box").unwrap();
+    let reply = reply_comment(&mut doc, id, "Eve", "E", None, "re").unwrap();
+    let (saved, back) = round_trip(&bytes, &doc);
+    assert_eq!(back.comment_parent(reply), Some(id));
+    assert!(part(&saved, "word/comments.xml").contains("in box"));
+    let mut gone = back.clone();
+    assert!(delete_comment(&mut gone, reply));
+    let (_, back2) = round_trip(&saved, &gone);
+    assert_eq!(back2.comments.len(), 1);
+}

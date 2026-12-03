@@ -199,6 +199,43 @@ fn an_inserted_picture_is_a_tracked_insertion() {
 }
 
 #[test]
+fn blocks_deleted_while_tracking_stay_until_accepted() {
+    let original = doc_of(&["p0", "p1", "p2", "p3"]);
+    let mut d = original.clone();
+    let caret = record::delete_blocks(&mut d, &ann(), 1, 2);
+    assert_eq!(caret, pos(1, 0));
+    assert_eq!(d.body.blocks.len(), 4);
+    assert_eq!(d.paragraph(&Path::body(1)).unwrap().text(), "");
+    assert!(d.has_changes());
+    let mut accepted = d.clone();
+    accept_all(&mut accepted);
+    let texts: Vec<String> = accepted.paragraphs().iter().map(|(_, p)| p.text()).collect();
+    assert_eq!(texts, ["p0", "p3"]);
+    reject_all(&mut d);
+    assert!(same_content(&d, &original));
+    // The last paragraph keeps its mark: only its text is deleted.
+    let mut d = original.clone();
+    record::delete_blocks(&mut d, &ann(), 3, 3);
+    assert_eq!(d.body.blocks.len(), 4);
+    let mut accepted = d.clone();
+    accept_all(&mut accepted);
+    assert_eq!(accepted.paragraph(&Path::body(3)).unwrap().text(), "");
+}
+
+#[test]
+fn a_table_deleted_with_the_blocks_around_it_is_a_tracked_deletion() {
+    let original = doc3();
+    let mut d = original.clone();
+    record::delete_blocks(&mut d, &ann(), 0, 2);
+    assert_eq!(flags(&d), [(false, true), (false, true), (false, true)]);
+    let mut rejected = d.clone();
+    reject_all(&mut rejected);
+    assert!(same_content(&rejected, &original));
+    accept_all(&mut d);
+    assert!(d.body.blocks.iter().all(|b| b.as_table().is_none()));
+}
+
+#[test]
 fn a_deleted_picture_stays_as_a_tracked_deletion() {
     let mut base = doc_of(&["abcd"]);
     insert_picture(&mut base, &pos(0, 2), png(), (1_000_000, 500_000), None).unwrap();

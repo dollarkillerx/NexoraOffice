@@ -86,6 +86,41 @@ pub fn insert_rows(
     caret
 }
 
+/// Delete the top-level blocks of the body from `first` to `last` while
+/// tracking, as the assistant's `delete_blocks` does: the text of each
+/// paragraph is deleted text and its mark is deleted too (so that accepting
+/// leaves no empty paragraph behind; the last paragraph of the body keeps its
+/// mark), and every row of a table is a deleted row. Blocks the reviewer
+/// inserted are really removed, as the other tracked deletions do. Returns
+/// the place of the first block (clamped to the document).
+pub fn delete_blocks(doc: &mut Document, who: &Reviewer, first: usize, last: usize) -> Pos {
+    let count = doc.body.blocks.len();
+    if count == 0 || first > last {
+        return Pos::new(Path::body(0), 0);
+    }
+    let last = last.min(count - 1);
+    for index in (first..=last).rev() {
+        match doc.body.blocks.get(index) {
+            Some(Block::Paragraph(p)) => {
+                let len = p.len();
+                let to = match doc.body.blocks.get(index + 1) {
+                    Some(Block::Paragraph(_)) => Pos::new(Path::body(index + 1), 0),
+                    _ => Pos::new(Path::body(index), len),
+                };
+                super::record::delete(doc, Some(who), &Pos::new(Path::body(index), 0), &to);
+            }
+            Some(Block::Table(t)) if !t.rows.is_empty() => {
+                let rows = t.rows.len();
+                let at = |r: usize| Pos::new(Path::body(index).cell_block(r, 0, 0), 0);
+                delete_rows(doc, Some(who), &at(0), &at(rows - 1));
+            }
+            _ => {}
+        }
+    }
+    let at = first.min(doc.body.blocks.len().saturating_sub(1));
+    Pos::new(Path::body(at), 0)
+}
+
 /// Delete the rows the selection covers as [`super::delete_rows`] does; with
 /// `who` they are marked deleted with their text, except rows the reviewer
 /// inserted, which go. The caret goes to the first cell of the row after the

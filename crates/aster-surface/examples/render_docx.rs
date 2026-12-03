@@ -1,8 +1,9 @@
 //! Read a DOCX file, lay it out and write one PNG per page.
 //!
-//! `cargo run -p aster-surface --example render_docx -- file.docx out-dir [scale] [--marks]`
+//! `cargo run -p aster-surface --example render_docx -- file.docx out-dir [scale] [--marks] [--markup]`
 //!
-//! With `--marks` the pages show formatting marks (labelled in English).
+//! With `--marks` the pages show formatting marks (labelled in English);
+//! with `--markup` tracked changes and comments are shown.
 
 use std::path::Path;
 
@@ -14,7 +15,10 @@ use aster_text::Shaper;
 fn main() {
     let all: Vec<String> = std::env::args().skip(1).collect();
     let marks = all.iter().any(|a| a == "--marks");
-    let mut args = all.into_iter().filter(|a| a != "--marks");
+    let markup = all.iter().any(|a| a == "--markup");
+    let mut args = all
+        .into_iter()
+        .filter(|a| a != "--marks" && a != "--markup");
     let file = args.next().expect("a .docx file");
     let out = args.next().expect("an output folder");
     let scale: f64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(1.5);
@@ -39,6 +43,7 @@ fn main() {
         });
         layouter.set_marks(true);
     }
+    layouter.set_markup(markup);
     let started = std::time::Instant::now();
     let layout = layouter.layout(&document);
     println!(

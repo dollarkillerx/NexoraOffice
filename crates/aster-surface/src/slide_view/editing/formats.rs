@@ -88,6 +88,27 @@ impl SlideView {
         self.join_steps(depth, saved)
     }
 
+    /// Several formats on the text the toolbar acts on, as one step of
+    /// undo (a dialog that sets line spacing and the space before and after
+    /// at once). Each format is refused or taken as [`SlideView::format`]
+    /// does, a composition in progress is committed first, and the
+    /// selection after is the one before. Returns whether any changed
+    /// anything.
+    pub fn format_all(&mut self, formats: &[TextFormat]) -> bool {
+        self.commit_preedit();
+        let saved = self.selection.clone();
+        let depth = self.history.undo.len();
+        let mut changed = false;
+        for format in formats {
+            changed |= self.format(format.clone());
+        }
+        if !changed {
+            return false;
+        }
+        self.selection = saved.clone();
+        self.join_steps(depth, saved)
+    }
+
     /// Make the steps of the history after the first `depth` one step that
     /// restores `selection`. Returns whether there were any.
     pub(super) fn join_steps(&mut self, depth: usize, selection: Selection) -> bool {

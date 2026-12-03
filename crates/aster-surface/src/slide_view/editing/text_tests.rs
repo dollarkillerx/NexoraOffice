@@ -98,6 +98,65 @@ fn spacing_commands_change_the_paragraphs_and_the_look_reports_them() {
 }
 
 #[test]
+fn several_formats_are_one_step_of_undo() {
+    let mut view = view(vec![vec![shape(0, 3_000_000, &["one", "two"])]], &[None]);
+    select_all(&mut view, 0);
+    let before = view.look().unwrap();
+    let depth = view.depth();
+    assert!(view.format_all(&[
+        TextFormat::LineSpacing(LineSpacing::Points(24.0)),
+        TextFormat::SpaceBefore(6.0),
+        TextFormat::SpaceAfter(3.0),
+    ]));
+    assert_eq!(view.depth(), depth + 1);
+    let look = view.look().unwrap();
+    assert_eq!(look.line_spacing, Some(LineSpacing::Points(24.0)));
+    assert_eq!(look.space_before, Some(ParaSpace::Points(6.0)));
+    assert_eq!(look.space_after, Some(ParaSpace::Points(3.0)));
+    assert_eq!(*view.selection(), Selection::Shape(0));
+    // One undo takes back all three, one redo puts them back.
+    assert!(view.undo());
+    assert_eq!(view.look().unwrap(), before);
+    assert_eq!(view.depth(), depth);
+    assert!(view.redo());
+    assert_eq!(
+        view.look().unwrap().line_spacing,
+        Some(LineSpacing::Points(24.0))
+    );
+    // Nothing to change: no step, false. Nothing selected: refused.
+    assert!(!view.format_all(&[TextFormat::SpaceBefore(6.0)]));
+    assert!(!view.format_all(&[]));
+    assert_eq!(view.depth(), depth + 1);
+    view.escape();
+    assert!(!view.format_all(&[TextFormat::SpaceBefore(9.0)]));
+}
+
+#[test]
+fn several_formats_on_text_with_a_caret_are_one_step_and_commit_a_composition() {
+    let mut view = view(vec![vec![shape(0, 3_000_000, &["one", "two"])]], &[None]);
+    view.select_shape(0);
+    view.enter(false);
+    let space = view.look().unwrap().space_before;
+    view.ime(ImeEvent::Preedit {
+        text: "ab".into(),
+        cursor: Some((2, 2)),
+    });
+    assert!(view.is_composing());
+    assert!(view.format_all(&[TextFormat::SpaceBefore(6.0), TextFormat::SpaceAfter(3.0)]));
+    // The composition went into the text first.
+    assert!(!view.is_composing());
+    assert!(text(&view, 0, 0).contains("ab"));
+    assert_eq!(
+        view.look().unwrap().space_before,
+        Some(ParaSpace::Points(6.0))
+    );
+    // One undo takes back both spaces and leaves the committed text.
+    assert!(view.undo());
+    assert_eq!(view.look().unwrap().space_before, space);
+    assert!(text(&view, 0, 0).contains("ab"));
+}
+
+#[test]
 fn lines_and_paragraphs_are_laid_out_with_their_spacing() {
     let mut view = view(
         vec![vec![shape(0, 3_000_000, &["alpha", "beta", "gamma"])]],

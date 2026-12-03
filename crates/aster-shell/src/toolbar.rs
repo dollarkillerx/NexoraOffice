@@ -241,6 +241,7 @@ impl Command {
                     | Command::InsertTextBox
                     | Command::InsertShape
                     | Command::InsertImage
+                    | Command::InsertTable
                     | Command::Bold
                     | Command::Italic
                     | Command::Underline
@@ -655,6 +656,7 @@ impl ViewState {
             Command::InsertTextBox
             | Command::InsertShape
             | Command::InsertImage
+            | Command::InsertTable
             | Command::Present => self.has_slide,
             _ => self.allows(command),
         }
@@ -1028,6 +1030,7 @@ pub fn toolbar_for(kind: DocKind, view: ViewState, doc: &DocLook, strings: &Stri
                 .icon(Icon::TextBox, Command::InsertTextBox)
                 .icon(Icon::Shapes, Command::InsertShape)
                 .icon(Icon::Image, Command::InsertImage)
+                .icon(Icon::Table, Command::InsertTable)
                 .sep()
                 .select(&doc.font, 132.0, Command::FontFamily)
                 .sep()
@@ -1332,6 +1335,7 @@ mod tests {
                         Command::InsertTextBox,
                         Command::InsertShape,
                         Command::InsertImage,
+                        Command::InsertTable,
                         Command::FontFamily,
                         Command::FontSizeDown,
                         Command::FontSize,

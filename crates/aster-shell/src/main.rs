@@ -84,6 +84,7 @@ mod colour_dialog;
 mod slides_clip;
 mod slides_find;
 mod slides_shapes;
+mod slides_table;
 mod slides_text;
 mod slides_ui;
 mod writer_borders;
@@ -294,6 +295,8 @@ struct Shell {
     colour_for: Option<(TabId, colour_dialog::ColourFor)>,
     /// What the Line Spacing Options dialog of a presentation was opened with.
     slide_spacing: Option<slides_text::SpacingState>,
+    /// The insert table dialog is open for this presentation.
+    slide_table_for: Option<TabId>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -418,6 +421,7 @@ impl Shell {
             slide_clip: None,
             colour_for: None,
             slide_spacing: None,
+            slide_table_for: None,
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -2083,6 +2087,8 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_menu_layout(strings.menu_layout.into());
     s.set_menu_hide_slide(strings.menu_hide_slide.into());
     s.set_slide_shapes_selected(strings.slide_shapes_selected.into());
+    s.set_table_style_fill(strings.table_style_fill.into());
+    s.set_table_limit_hint(strings.table_limit_hint.into());
     s.set_clipboard_slide(strings.clipboard_slide.into());
     s.set_menu_typeface(strings.menu_typeface.into());
     s.set_menu_text_colour(strings.menu_text_colour.into());
@@ -6997,6 +7003,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                     slides_ui::insert_picture(&ui, shell);
                     return;
                 }
+                Some(Command::InsertTable) => {
+                    slides_table::open_dialog(&ui, shell);
+                    return;
+                }
                 Some(Command::Present) => {
                     slides_ui::start_show(&ui, shell);
                     return;
@@ -7114,12 +7124,13 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         accept_link(&ui, shell);
     }));
     ui.on_table_accept(handler!(|ui, shell| {
+        if slides_table::accept(&ui, shell) {
+            return;
+        }
         writer_ui::accept_table(&ui, shell);
     }));
     ui.on_table_cancel(handler!(|ui, shell| {
-        ui.set_table_open(false);
-        shell.doc_table_for = None;
-        ui.invoke_focus_document();
+        slides_table::cancel(&ui, shell);
     }));
     ui.on_split_accept(handler!(|ui, shell| {
         writer_ui::accept_split(&ui, shell);
@@ -13946,6 +13957,7 @@ mod ui_tests {
     mod dialog_stability_tests;
     mod format_mark_tests;
     mod slides_shape_tests;
+    mod slides_table_tests;
     mod slides_text_tests;
     mod toolbar_tests;
     mod writer_border_tests;

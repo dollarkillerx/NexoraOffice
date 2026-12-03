@@ -130,6 +130,7 @@ export component AppWindow inherits Window {
     in property <bool> table-open;
     in-out property <string> table-rows;
     in-out property <string> table-columns;
+    in property <string> table-hint;
     callback table-accept();
     callback table-cancel();
     // The split cell dialog of a Word document: how many columns and rows
@@ -962,6 +963,19 @@ export component AppWindow inherits Window {
     in property <bool> slide-can-text;
     in property <bool> slide-can-anchor;
     in property <bool> slide-can-find;
+    // The tables of a presentation: whether a table can be inserted, and
+    // what the Table submenu of the Format menu may do with the table the
+    // caret or the selected cells are in.
+    in property <bool> slide-can-table;
+    in property <bool> slide-can-row;
+    in property <bool> slide-can-column;
+    in property <bool> slide-can-delete-rows;
+    in property <bool> slide-can-delete-columns;
+    in property <bool> slide-can-merge;
+    in property <bool> slide-can-unmerge;
+    in property <bool> slide-can-dist-rows;
+    in property <bool> slide-can-dist-columns;
+    in property <bool> slide-can-cells;
     in property <[string]> slide-fonts;
     // Which of the four line spacings (1.0, 1.15, 1.5, 2.0), which anchor
     // (top, middle, bottom) and which typeface of the list the selected text
@@ -2540,7 +2554,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.format-table;
                 shortcut: @keys(Control + Alt + T);
-                enabled: root.formatting || root.doc-editing;
+                enabled: root.formatting || root.doc-editing || (root.viewer == 2 && root.slide-can-table);
                 activated => {
                     root.format(10);
                 }
@@ -3403,9 +3417,153 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // The table of a presentation with the caret or the selected cells
+            // (codes 400 to 410 of `format`); the colour of a cell is the
+            // Shape Fill menu's.
+            if root.viewer == 2: Menu {
+                title: Strings.table-edit;
+
+                MenuItem {
+                    title: Strings.table-row-above;
+                    enabled: root.viewer == 2 && root.slide-can-row;
+                    activated => {
+                        root.format(400);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-row-below;
+                    enabled: root.viewer == 2 && root.slide-can-row;
+                    activated => {
+                        root.format(401);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.table-column-left;
+                    enabled: root.viewer == 2 && root.slide-can-column;
+                    activated => {
+                        root.format(402);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-column-right;
+                    enabled: root.viewer == 2 && root.slide-can-column;
+                    activated => {
+                        root.format(403);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.table-delete-row;
+                    enabled: root.viewer == 2 && root.slide-can-delete-rows;
+                    activated => {
+                        root.format(404);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-delete-column;
+                    enabled: root.viewer == 2 && root.slide-can-delete-columns;
+                    activated => {
+                        root.format(405);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.table-merge;
+                    enabled: root.viewer == 2 && root.slide-can-merge;
+                    activated => {
+                        root.format(406);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-unmerge;
+                    enabled: root.viewer == 2 && root.slide-can-unmerge;
+                    activated => {
+                        root.format(407);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-distribute-rows;
+                    enabled: root.viewer == 2 && root.slide-can-dist-rows;
+                    activated => {
+                        root.format(408);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-distribute-columns;
+                    enabled: root.viewer == 2 && root.slide-can-dist-columns;
+                    activated => {
+                        root.format(409);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.table-style-fill;
+                    enabled: root.viewer == 2 && root.slide-can-cells;
+                    activated => {
+                        root.format(410);
+                    }
+                }
+
+                Menu {
+                    title: Strings.cell-valign;
+
+                    MenuItem {
+                        title: Strings.valign-top;
+                        checkable: true;
+                        checked <=> root.mark-anchor-0;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && root.slide-can-anchor;
+                        activated => {
+                            root.format(340);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.valign-center;
+                        checkable: true;
+                        checked <=> root.mark-anchor-1;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && root.slide-can-anchor;
+                        activated => {
+                            root.format(341);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.valign-bottom;
+                        checkable: true;
+                        checked <=> root.mark-anchor-2;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && root.slide-can-anchor;
+                        activated => {
+                            root.format(342);
+                            root.menu-marks();
+                        }
+                    }
+
+                }
+            }
+
             // Rows and columns of the table with the caret; greyed out
             // elsewhere.
-            Menu {
+            if root.viewer != 2: Menu {
                 title: Strings.table-edit;
 
                 MenuItem {
@@ -6445,6 +6603,7 @@ export component AppWindow inherits Window {
     if root.table-open: TableDialog {
         rows <=> root.table-rows;
         columns <=> root.table-columns;
+        hint: root.table-hint;
         confirmed => {
             root.table-accept();
         }

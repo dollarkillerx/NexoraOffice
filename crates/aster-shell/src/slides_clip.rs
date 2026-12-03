@@ -14,6 +14,11 @@
 //!
 //! Pasting plain text with no caret in text makes a text box with it: the
 //! text box is one step of the history and the text another.
+//!
+//! With a range of table cells selected, Copy puts their text on the
+//! clipboard (tabs between cells, line breaks between rows) and Cut also
+//! clears it; neither takes the table. Pasting text puts it into the first
+//! cell of the range, replacing that cell's text.
 
 use aster_shell::i18n::Strings;
 use aster_shell::office::SlideNotice;
@@ -118,6 +123,10 @@ pub(crate) fn edit(ui: &AppWindow, shell: &mut Shell, what: Edit) -> bool {
             } else if let Some(text) = tab.view.copy(cut) {
                 ui.invoke_copy_to_clipboard(text.into());
                 cut
+            } else if let Some(text) = super::slides_table::cells_text(&tab.view) {
+                // A range of cells: their text (see `slides_table`).
+                ui.invoke_copy_to_clipboard(text.into());
+                cut && tab.view.delete(false)
             } else {
                 match tab.view.copy_shapes(cut) {
                     Some(clip) => {

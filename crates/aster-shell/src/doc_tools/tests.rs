@@ -1679,3 +1679,363 @@ fn a_sequence_of_edits_reads_back_and_undoes_step_by_step() {
     // Every call is in the audit log, with what it was.
     assert!(setup.audit.recent().len() >= 6);
 }
+
+// --- Tracked changes ----------------------------------------------------------
+
+/// The body as the tools see it: each paragraph's text, style, alignment and
+/// list, each table cell's text.
+fn shape(tab: &DocTab) -> Vec<String> {
+    let doc = tab.view.document();
+    doc.body
+        .blocks
+        .iter()
+        .map(|block| match block {
+            Block::Paragraph(p) => format!(
+                "{:?} {} {} {:?}",
+                p.text(),
+                style_name(doc, p),
+                align_name(p.props.align),
+                list_kind(doc, p)
+            ),
+            Block::Table(t) => format!(
+                "table {:?}",
+                t.rows
+                    .iter()
+                    .map(|row| row
+                        .cells
+                        .iter()
+                        .map(|cell| cell_text(&cell.blocks))
+                        .collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            ),
+        })
+        .collect()
+}
+
+/// The sample document with Track Changes on for a reviewer.
+fn tracking_sample() -> DocTab {
+    let mut tab = sample();
+    tab.view.set_reviewer("Ann Lee", "AL");
+    tab.view.set_review_date(Some("2026-01-01T00:00:00Z"));
+    assert!(tab.view.set_tracking(true));
+    tab
+}
+
+/// With tracking on the call is recorded: one step of undo, rejecting every
+/// change gives the document it started from, accepting every change gives
+/// what the same call makes with tracking off.
+fn is_recorded(tool: &str, args: Value) -> Value {
+    recorded(tool, args, true)
+}
+
+/// As [`is_recorded`], and accepting gives the same text and blocks but
+/// maybe not the same formatting of the paragraphs (see the README).
+fn is_recorded_in_text(tool: &str, args: Value) -> Value {
+    recorded(tool, args, false)
+}
+
+/// The text of a shape, without the formatting and without empty
+/// paragraphs (the last paragraph before a table keeps its mark when the
+/// block is deleted, so accepting can leave an empty one).
+fn text_only(shape: Vec<String>) -> Vec<String> {
+    shape
+        .into_iter()
+        .map(|line| match line.rfind("\" ") {
+            Some(at) if !line.starts_with("table") => line[..=at].to_owned(),
+            _ => line,
+        })
+        .filter(|line| line != "\"\"")
+        .collect()
+}
+
+fn recorded(tool: &str, args: Value, formatting: bool) -> Value {
+    let mut plain = sample();
+    ok(&mut plain, tool, args.clone());
+    assert!(!plain.view.document().has_changes());
+
+    let mut tab = tracking_sample();
+    let start = shape(&tab);
+    let before = tab.view.document().clone();
+    let depth = tab.view.can_undo();
+    let answer = ok(&mut tab, tool, args.clone());
+    assert_eq!(answer["changed"], true, "{tool} {args}");
+    assert!(answer["tracked"].is_string(), "{tool} {args}: {answer}");
+    assert!(tab.view.document().has_changes(), "{tool} {args}");
+    let after = tab.view.document().clone();
+    // One undo step for the whole call.
+    assert!(tab.view.undo());
+    assert!(
+        *tab.view.document() == before,
+        "{tool} {args}: one undo is not the whole call"
+    );
+    assert_eq!(tab.view.can_undo(), depth);
+    assert!(tab.view.redo());
+    assert!(*tab.view.document() == after);
+    // Rejecting everything is the start.
+    assert!(tab.view.reject_all_changes());
+    assert_eq!(shape(&tab), start, "{tool} {args}: rejected");
+    assert!(tab.view.undo());
+    assert!(*tab.view.document() == after);
+    // Accepting everything is the plain edit.
+    assert!(tab.view.accept_all_changes());
+    if formatting {
+        assert_eq!(shape(&tab), shape(&plain), "{tool} {args}: accepted");
+    } else {
+        assert_eq!(
+            text_only(shape(&tab)),
+            text_only(shape(&plain)),
+            "{tool} {args}: accepted"
+        );
+    }
+    answer
+}
+
+#[test]
+fn replacing_paragraphs_is_recorded() {
+    is_recorded(
+        "replace_paragraphs",
+        json!({ "block": 2, "text": "A new line" }),
+    );
+    is_recorded(
+        "replace_paragraphs",
+        json!({ "block": 3, "end_block": 4, "text": "One\nTwo\nThree" }),
+    );
+    is_recorded(
+        "replace_paragraphs",
+        json!({ "block": 3, "end_block": 4, "text": "Only" }),
+    );
+}
+
+#[test]
+fn inserting_paragraphs_is_recorded() {
+    for (block, position) in [(2, "after"), (2, "before"), (1, "before"), (6, "after")] {
+        is_recorded(
+            "insert_paragraphs",
+            json!({ "block": block, "position": position, "text": "Fresh\nlines" }),
+        );
+    }
+    // Next to a table the new paragraphs are cut from the paragraph beside
+    // it, so they look like it, not like a default paragraph.
+    for (block, position) in [(5, "after"), (5, "before")] {
+        is_recorded_in_text(
+            "insert_paragraphs",
+            json!({ "block": block, "position": position, "text": "Fresh\nlines" }),
+        );
+    }
+    is_recorded(
+        "insert_paragraphs",
+        json!({ "block": 2, "text": "Styled", "style": "heading 2" }),
+    );
+}
+
+#[test]
+fn deleting_blocks_is_recorded_and_numbers_do_not_move() {
+    let answer = is_recorded_in_text("delete_blocks", json!({ "block": 2 }));
+    assert_eq!(answer["deleted_blocks"], 1);
+    assert_eq!(answer["total_blocks"], 6);
+    is_recorded_in_text("delete_blocks", json!({ "block": 2, "end_block": 4 }));
+    is_recorded_in_text("delete_blocks", json!({ "block": 5 }));
+    is_recorded_in_text("delete_blocks", json!({ "block": 6 }));
+    is_recorded_in_text("delete_blocks", json!({ "block": 1, "end_block": 6 }));
+}
+
+#[test]
+fn the_assistant_reads_deleted_text_as_gone_and_deleted_blocks_as_marked() {
+    let mut tab = tracking_sample();
+    ok(&mut tab, "delete_blocks", json!({ "block": 2 }));
+    ok(&mut tab, "delete_blocks", json!({ "block": 5 }));
+    ok(
+        &mut tab,
+        "find_and_replace",
+        json!({ "find": "Coffee", "replace": "Mocha" }),
+    );
+    let read = ok(&mut tab, "read_word", json!({}));
+    assert_eq!(read["total_blocks"], 6);
+    let blocks = read["blocks"].as_array().unwrap();
+    assert_eq!(blocks[1]["text"], "");
+    assert_eq!(blocks[1]["deleted"], true);
+    assert_eq!(blocks[3]["text"], "Mocha");
+    assert!(blocks[3].get("deleted").is_none());
+    assert_eq!(blocks[4]["deleted_rows"], json!([1, 2, 3]));
+    assert!(read["tracked_changes"].is_string());
+    assert!(read["tracking"].as_str().unwrap().contains("recorded"));
+    // Block numbers are the same before and after, so a second call by
+    // number still reaches the same blocks.
+    let again = ok(
+        &mut tab,
+        "replace_paragraphs",
+        json!({ "block": 6, "text": "The end" }),
+    );
+    assert_eq!(again["first_block"], 6);
+    assert_eq!(texts(&tab)[5], "The end");
+}
+
+#[test]
+fn find_and_replace_is_recorded() {
+    is_recorded(
+        "find_and_replace",
+        json!({ "find": "budget", "replace": "plan" }),
+    );
+    // In several places, table cells too.
+    let answer = is_recorded(
+        "find_and_replace",
+        json!({ "find": "Tea", "replace": "Green tea" }),
+    );
+    assert_eq!(answer["replaced"], 2);
+    is_recorded(
+        "find_and_replace",
+        json!({ "find": "e", "replace": "E", "limit": 3 }),
+    );
+    is_recorded("find_and_replace", json!({ "find": "Tea", "replace": "" }));
+}
+
+#[test]
+fn formatting_is_recorded() {
+    for args in [
+        json!({ "block": 2, "style": "heading 2" }),
+        json!({ "block": 2, "end_block": 3, "align": "center" }),
+        json!({ "block": 2, "list": "numbered" }),
+        json!({ "block": 2, "bold": true, "italic": true }),
+        json!({ "block": 2, "phrase": "budget", "bold": true, "color": "#FF0000" }),
+        json!({ "block": 1, "end_block": 2, "size": 20 }),
+        json!({ "block": 5, "row": 2, "cell": 1, "bold": true }),
+    ] {
+        let mut plain = sample();
+        ok(&mut plain, "format_text", args.clone());
+        let mut tab = tracking_sample();
+        let start = shape(&tab);
+        let before = tab.view.document().clone();
+        let answer = ok(&mut tab, "format_text", args.clone());
+        assert_eq!(answer["changed"], true, "{args}");
+        assert!(tab.view.document().has_changes(), "{args}: not recorded");
+        assert!(tab.view.undo());
+        assert!(*tab.view.document() == before, "{args}: not one step");
+        assert!(tab.view.redo());
+        let recorded = tab.view.document().clone();
+        assert!(tab.view.reject_all_changes());
+        assert_eq!(shape(&tab), start, "{args}: rejected");
+        // The look is back too: the paragraphs are what they were.
+        for (now, was) in tab
+            .view
+            .document()
+            .body
+            .blocks
+            .iter()
+            .zip(&before.body.blocks)
+        {
+            if let (Block::Paragraph(a), Block::Paragraph(b)) = (now, was) {
+                assert_eq!(a.runs.len(), b.runs.len(), "{args}: runs after rejecting");
+                for (x, y) in a.runs.iter().zip(&b.runs) {
+                    assert_eq!(x.look, y.look, "{args}: look after rejecting");
+                }
+            }
+        }
+        assert!(tab.view.undo());
+        assert!(*tab.view.document() == recorded);
+        assert!(tab.view.accept_all_changes());
+        assert_eq!(shape(&tab), shape(&plain), "{args}: accepted");
+    }
+}
+
+#[test]
+fn a_link_is_not_recorded() {
+    let mut tab = tracking_sample();
+    let answer = ok(
+        &mut tab,
+        "format_text",
+        json!({ "block": 2, "phrase": "budget", "link": "https://example.org" }),
+    );
+    assert_eq!(answer["changed"], true);
+    assert!(!tab.view.document().has_changes());
+}
+
+#[test]
+fn table_cells_and_rows_are_recorded() {
+    is_recorded(
+        "edit_table",
+        json!({ "action": "set_cell", "block": 5, "row": 2, "cell": 2, "text": "9" }),
+    );
+    is_recorded(
+        "edit_table",
+        json!({ "action": "set_cell", "block": 5, "row": 2, "cell": 2, "text": "9\nten" }),
+    );
+    let answer = is_recorded(
+        "edit_table",
+        json!({ "action": "insert_row", "block": 5, "row": 2, "cell": 1 }),
+    );
+    assert_eq!(answer["rows"], 4);
+    is_recorded(
+        "edit_table",
+        json!({ "action": "insert_row", "block": 5, "row": 1, "position": "before", "count": 2 }),
+    );
+    let answer = is_recorded(
+        "edit_table",
+        json!({ "action": "delete_row", "block": 5, "row": 2 }),
+    );
+    // The row stays as a deleted row until accepted.
+    assert_eq!(answer["rows"], 3);
+}
+
+#[test]
+fn columns_and_new_tables_are_plain_edits_with_tracking_on() {
+    for args in [
+        json!({ "action": "insert_column", "block": 5, "row": 1, "cell": 1 }),
+        json!({ "action": "delete_column", "block": 5, "row": 1, "cell": 2 }),
+        json!({ "action": "insert", "block": 2, "cells": [["a", "b"]] }),
+    ] {
+        let mut tab = tracking_sample();
+        let before = tab.view.document().clone();
+        let answer = ok(&mut tab, "edit_table", args.clone());
+        assert_eq!(answer["changed"], true, "{args}");
+        assert!(
+            !tab.view.document().has_changes(),
+            "{args}: should not be recorded"
+        );
+        assert!(tab.view.undo());
+        assert!(*tab.view.document() == before);
+    }
+}
+
+#[test]
+fn nothing_is_recorded_with_tracking_off() {
+    for (tool, args) in [
+        ("replace_paragraphs", json!({ "block": 2, "text": "New" })),
+        ("insert_paragraphs", json!({ "block": 2, "text": "New" })),
+        ("delete_blocks", json!({ "block": 2 })),
+        ("find_and_replace", json!({ "find": "Tea", "replace": "Z" })),
+        ("format_text", json!({ "block": 2, "style": "heading 2" })),
+        (
+            "edit_table",
+            json!({ "action": "set_cell", "block": 5, "row": 1, "cell": 1, "text": "x" }),
+        ),
+        (
+            "edit_table",
+            json!({ "action": "delete_row", "block": 5, "row": 2 }),
+        ),
+    ] {
+        let mut tab = sample();
+        tab.view.set_reviewer("Ann Lee", "AL");
+        let answer = ok(&mut tab, tool, args.clone());
+        assert_eq!(answer["changed"], true, "{tool}");
+        assert!(answer.get("tracked").is_none(), "{tool}: {answer}");
+        assert!(!tab.view.document().has_changes(), "{tool} {args}");
+    }
+    let mut tab = sample();
+    let read = ok(&mut tab, "read_word", json!({}));
+    assert!(read.get("tracking").is_none());
+}
+
+#[test]
+fn edits_are_recorded_under_the_reviewer_name_of_the_tab() {
+    let mut tab = tracking_sample();
+    ok(
+        &mut tab,
+        "find_and_replace",
+        json!({ "find": "budget", "replace": "plan" }),
+    );
+    let authors = tab.view.document().authors();
+    assert_eq!(
+        authors.iter().map(|a| &**a).collect::<Vec<_>>(),
+        ["Ann Lee"]
+    );
+}

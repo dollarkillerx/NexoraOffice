@@ -61,6 +61,9 @@ mod search;
 mod stories;
 #[cfg(test)]
 mod story_tests;
+mod style_list;
+#[cfg(test)]
+mod style_list_tests;
 mod table_look;
 mod tables;
 #[cfg(test)]
@@ -88,6 +91,8 @@ use crate::text_surface::{HAN_FALLBACK_FAMILIES, Rgba8};
 
 pub use crate::pdf_view::{LINE_STEP, ZOOM_MAX, ZOOM_MIN, Zoom};
 pub use aster_layout::MarkLabels;
+pub use aster_writer::edit::list::{ListKind, NumberingState};
+pub use aster_writer::edit::style::{MAX_STYLE_NAME, StyleError, StyleField};
 pub use aster_writer::edit::{BookmarkError, TocError};
 pub use aster_writer::edit::{
     BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MAX_COLUMNS,
@@ -95,6 +100,7 @@ pub use aster_writer::edit::{
     PAGE_NUMBER_FORMATS, PageNumbering, PageNumberingError, PageScope, PageSetup, PageSetupError,
     ParagraphField, ParagraphFormatError, PictureLayout, SectionBreak, margin_limit,
 };
+pub use aster_writer::edit::{MAX_TAB_POSITION, MAX_TAB_STOPS, TabError};
 pub use aster_writer::{Align, Break, LineSpacing};
 pub use bookmarks::BookmarkInfo;
 pub use dialog_format::{
@@ -109,6 +115,7 @@ pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
 pub use review::CommentInfo;
 pub use search::{DocQuery, MAX_MATCHES, Match};
 pub use stories::CountScope;
+pub use style_list::{StyleChange, StyleDialog, TabStopDialog};
 pub use table_look::{CellSizes, ParagraphSpacing, RowRule};
 pub use text::text_between;
 

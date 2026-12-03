@@ -72,6 +72,14 @@
 //! is inserted when there are headings, every table that can be rebuilt is
 //! rebuilt, and the file is saved and read back (see `edit_docx/toc.rs`).
 //!
+//! With `--styles` the style of the first paragraph is changed (a point larger, 6 points
+//! of space after), a style is made from the second paragraph, two tab stops are set on the first,
+//! the first paragraph with text outside tables becomes a list of kind `a.` with its numbering
+//! restarted, and the formatting of the first run with direct formatting is cleared; the file is saved, read
+//! back and checked: the styles and every paragraph read back as the model has them, and only the main part,
+//! the styles, the numbering and what a new numbering part needs differ. The last line says what was
+//! done: `styles modify=<done|same|none> add=<made|refused> tabs=<set|none> list=<set|restarted|none> clear=<done|none>`.
+//!
 //! With `--new` a header is made (or the first section's default one is
 //! used, if it has one) and typed into, and a footnote is made at the end
 //! of the body and typed into; the file is checked as above, with the parts
@@ -1279,11 +1287,191 @@ fn in_table(
     Some(Pos::new(Path::from(steps), 0))
 }
 
+/// The look of every paragraph of the body: properties, base look, marks,
+/// runs and labels, for comparing a model with the file it was saved as.
+fn looks(document: &Document) -> Vec<String> {
+    document
+        .paragraphs()
+        .into_iter()
+        .map(|(path, p)| {
+            let runs: Vec<_> = p.runs.iter().map(|r| (&r.text, &r.look)).collect();
+            format!(
+                "{path:?} {:?} {:?} {:?} {:?} {runs:?}",
+                p.props, p.base, p.mark, p.label
+            )
+        })
+        .collect()
+}
+
+/// `--styles`: change the style of the first paragraph, add a style from the
+/// second, set tab stops on the first, make the first paragraph with text
+/// outside tables a list of kind `a.` and restart its numbering, clear the
+/// formatting of the first run that has any; save, read back, compare.
+fn styles(source: Vec<u8>, output: &str) {
+    use aster_writer::edit::list::{self, ListKind};
+    use aster_writer::edit::style::{self, StylePatch};
+    use aster_writer::edit::{clear_formatting, set_tab_stops};
+    use aster_writer::{TabAlign, TabLeader, TabStop};
+
+    let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");
+    let fail = |what: &str| -> ! {
+        eprintln!("styles check failed: {what}");
+        std::process::exit(1);
+    };
+    let paths: Vec<_> = document
+        .paragraphs()
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    let at = |i: usize| paths.get(i).map(|path| Pos::new(path.clone(), 0));
+    let mut modified = "none";
+    let mut modified_id = None;
+    if let Some(first) = at(0)
+        && let Some(id) = document.paragraph(&first.path).and_then(|p| {
+            p.props
+                .style
+                .clone()
+                .or(document.styles.default_style.clone())
+        })
+    {
+        let size = document
+            .paragraph(&first.path)
+            .map_or(10.0, |p| p.base.size);
+        let patch = StylePatch {
+            size: Some(size + 1.0),
+            space_after: Some(120),
+            ..StylePatch::default()
+        };
+        match style::modify_style(&mut document, &id, &patch) {
+            Ok(true) => modified = "done",
+            Ok(false) => modified = "same",
+            Err(_) => {}
+        }
+        modified_id = Some(id);
+    }
+    let mut added = "refused";
+    let mut added_id = None;
+    if let Some(second) = at(1)
+        && let Ok(id) = style::add_style(&mut document, "Aster Edit Style", None, Some(&second))
+    {
+        added = "made";
+        added_id = Some(id);
+    }
+    let mut tabs = "none";
+    if let Some(first) = at(0) {
+        let stops = [
+            TabStop {
+                position: 2000,
+                align: TabAlign::Left,
+                leader: TabLeader::None,
+            },
+            TabStop {
+                position: 6000,
+                align: TabAlign::Right,
+                leader: TabLeader::Dots,
+            },
+        ];
+        if matches!(
+            set_tab_stops(&mut document, &first, &first, &stops),
+            Ok(true)
+        ) {
+            tabs = "set";
+        }
+    }
+    let mut listed = "none";
+    let candidate = document
+        .paragraphs()
+        .into_iter()
+        .find(|(path, p)| path.in_cell().is_none() && !p.is_empty())
+        .map(|(path, _)| Pos::new(path, 0));
+    if let Some(item) = &candidate
+        && list::set_list_kind(&mut document, item, item, ListKind::LowerLetter)
+    {
+        listed = "set";
+        if list::restart_numbering(&mut document, item) {
+            listed = "restarted";
+        }
+    }
+    let mut cleared = "none";
+    let direct = document.paragraphs().into_iter().find_map(|(path, p)| {
+        let at = p.runs.iter().position(|r| {
+            !r.text.is_empty() && r.look != p.base && matches!(r.kind, Inline::Text)
+        })?;
+        let start: usize = p.runs[..at].iter().map(|r| r.text.len()).sum();
+        let end = start + p.runs[at].text.len();
+        Some((Pos::new(path.clone(), start), Pos::new(path, end)))
+    });
+    if let Some((from, to)) = direct
+        && clear_formatting(&mut document, &from, &to)
+    {
+        cleared = "done";
+    }
+
+    let saved = save(source.clone(), &document).expect("the document saves");
+    // Written first, so that a file that fails a check can be looked at.
+    std::fs::write(output, &saved).expect("the output file is written");
+    let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
+    if back.plain_text() != document.plain_text() {
+        fail("the text changed");
+    }
+    for id in [&modified_id, &added_id].into_iter().flatten() {
+        let (a, b) = (
+            style::style_format(&document, id),
+            style::style_format(&back, id),
+        );
+        if a != b {
+            fail(&format!("style {id} reads back as {b:?}, not {a:?}"));
+        }
+    }
+    let (a, b) = (looks(&document), looks(&back));
+    if a.len() != b.len() {
+        fail("the paragraphs are not the same number");
+    }
+    for (x, y) in a.iter().zip(&b) {
+        if x != y {
+            fail(&format!("a paragraph reads back differently:\n{x}\n{y}"));
+        }
+    }
+    // The other parts are as they were (a style change leaves headers, notes
+    // and every paragraph that only followed the style as they were).
+    let mut before = aster_ooxml::Package::open(source).expect("a package");
+    let mut after = aster_ooxml::Package::open(saved.clone()).expect("a package");
+    let mut names = before.part_names();
+    names.extend(after.part_names());
+    names.sort();
+    names.dedup();
+    for name in names {
+        if before.read(&name).ok() == after.read(&name).ok() {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        let allowed = lower.ends_with("styles.xml")
+            || lower.ends_with("numbering.xml")
+            || lower == "[content_types].xml"
+            || lower.ends_with("settings.xml")
+            || (lower.starts_with("word/_rels/") && lower.ends_with(".rels"))
+            || original_main(&document, &lower);
+        if !allowed {
+            fail(&format!("the part {name} differs"));
+        }
+    }
+    println!("styles modify={modified} add={added} tabs={tabs} list={listed} clear={cleared}");
+}
+
+/// The main part of the document (by its name).
+fn original_main(document: &Document, lower: &str) -> bool {
+    document
+        .body
+        .part
+        .as_deref()
+        .is_some_and(|p| p.eq_ignore_ascii_case(lower))
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(input), Some(output)) = (args.next(), args.next()) else {
         eprintln!(
-            "usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes | --objects | --toc]"
+            "usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes | --objects | --toc | --styles]"
         );
         std::process::exit(2);
     };
@@ -1300,6 +1488,7 @@ fn main() {
         Some("--boxes") => return boxes(source, &output),
         Some("--objects") => return objects(source, &output),
         Some("--toc") => return toc::run(source, &output),
+        Some("--styles") => return styles(source, &output),
         _ => {}
     }
     let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");

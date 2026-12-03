@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_writer::{
-    Align, Border, BorderStyle, LineSpacing, ListRef, ParaProps, Rgba, RunLook, TabAlign,
-    TabLeader, TabStop, Twips, Underline, UnderlineStyle, VertAlign,
+    Align, Border, BorderStyle, LineSpacing, ListRef, ParaFields, ParaProps, Rgba, RunFields,
+    RunLook, TabAlign, TabLeader, TabStop, Twips, Underline, UnderlineStyle, VertAlign,
 };
 
 use super::dom::Node;
@@ -706,6 +706,74 @@ pub fn finalize_para(p: &ParaPartial, size_pt: f32, pitch: Twips) -> ParaProps {
         border_between: p.between.flatten(),
         shading: p.shading.flatten(),
         snap_to_grid: p.snap.unwrap_or(true),
+    }
+}
+
+impl ParaPartial {
+    /// The model fields this layer sets.
+    pub fn fields(&self) -> ParaFields {
+        let mut out = ParaFields::NONE;
+        let mut add = |set: bool, flag: ParaFields| {
+            if set {
+                out.insert(flag);
+            }
+        };
+        add(self.align.is_some(), ParaFields::ALIGN);
+        add(self.left.is_some(), ParaFields::LEFT);
+        add(self.right.is_some(), ParaFields::RIGHT);
+        add(self.first.is_some(), ParaFields::FIRST);
+        add(self.before.is_some(), ParaFields::BEFORE);
+        add(self.after.is_some(), ParaFields::AFTER);
+        add(self.line.is_some(), ParaFields::LINE);
+        add(self.contextual.is_some(), ParaFields::CONTEXTUAL);
+        add(self.keep_next.is_some(), ParaFields::KEEP_NEXT);
+        add(self.keep_lines.is_some(), ParaFields::KEEP_LINES);
+        add(self.page_break_before.is_some(), ParaFields::PAGE_BREAK);
+        add(self.widow.is_some(), ParaFields::WIDOW);
+        add(self.outline.is_some(), ParaFields::OUTLINE);
+        add(
+            self.num_id.is_some() || self.ilvl.is_some(),
+            ParaFields::NUM,
+        );
+        add(!self.tabs.is_empty(), ParaFields::TABS);
+        add(
+            self.borders.iter().any(Option::is_some) || self.between.is_some(),
+            ParaFields::BORDERS,
+        );
+        add(self.shading.is_some(), ParaFields::SHADING);
+        add(self.snap.is_some(), ParaFields::SNAP);
+        out
+    }
+}
+
+impl RunProps {
+    /// The model fields this layer sets.
+    pub fn fields(&self) -> RunFields {
+        let mut out = RunFields::NONE;
+        let mut add = |set: bool, flag: RunFields| {
+            if set {
+                out.insert(flag);
+            }
+        };
+        add(self.font.is_some(), RunFields::FONT);
+        add(self.east_asian_font.is_some(), RunFields::EAST_ASIAN_FONT);
+        add(self.size.is_some(), RunFields::SIZE);
+        add(self.bold.is_some(), RunFields::BOLD);
+        add(self.italic.is_some(), RunFields::ITALIC);
+        add(self.underline.is_some(), RunFields::UNDERLINE);
+        add(self.strike.is_some(), RunFields::STRIKE);
+        add(self.double_strike.is_some(), RunFields::DOUBLE_STRIKE);
+        add(self.color.is_some(), RunFields::COLOR);
+        add(self.highlight.is_some(), RunFields::HIGHLIGHT);
+        add(self.shading.is_some(), RunFields::SHADING);
+        add(self.position.is_some(), RunFields::POSITION);
+        add(self.caps.is_some(), RunFields::CAPS);
+        add(self.small_caps.is_some(), RunFields::SMALL_CAPS);
+        add(self.hidden.is_some(), RunFields::HIDDEN);
+        add(self.spacing.is_some(), RunFields::SPACING);
+        add(self.scale.is_some(), RunFields::SCALE);
+        add(self.raise.is_some(), RunFields::RAISE);
+        out
     }
 }
 

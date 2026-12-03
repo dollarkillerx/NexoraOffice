@@ -79,6 +79,8 @@ fn toc_style(id: &str, name: &str, indent: i32) -> Style {
             ..ParaProps::default()
         },
         run: look(),
+        own_para: Default::default(),
+        own_run: Default::default(),
         hidden: false,
         quick: false,
         priority: 39,

@@ -39,11 +39,13 @@
 //! model. Nothing here knows about layout or the GUI toolkit either.
 
 pub mod edit;
+pub mod fields;
 pub mod graphic;
 pub mod numbering;
 pub mod textbox;
 pub mod track;
 
+pub use fields::{ParaFields, RunFields, StyleEdit};
 pub use graphic::Graphic;
 pub use textbox::{TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
@@ -839,6 +841,13 @@ pub struct ParaSource {
     pub mark: RunLook,
     pub section: Option<Arc<Section>>,
     pub changes: ParaChanges,
+    /// The fields the paragraph's own `pPr` set (what a style change must
+    /// leave as it is).
+    pub direct: ParaFields,
+    /// The fields the paragraph mark's own `rPr` set.
+    pub mark_direct: RunFields,
+    /// The character style of the paragraph mark (its `rStyle`).
+    pub mark_style: Option<Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1201,6 +1210,8 @@ pub struct RunSource {
     pub style: Option<Arc<str>>,
     pub link: Option<Arc<Link>>,
     pub annotation: Option<Annotation>,
+    /// The fields the run's own `rPr` set.
+    pub direct: RunFields,
 }
 
 /// How text looks, final.
@@ -1915,6 +1926,10 @@ pub struct StyleSheet {
     pub default_run: RunLook,
     /// The id of the style paragraphs have when they name none (`Normal`).
     pub default_style: Option<Arc<str>>,
+    /// What was changed or added since the file was read, for saving
+    /// (`styles.xml` is rewritten only inside these styles). See
+    /// [`edit::modify_style`].
+    pub edits: Vec<StyleEdit>,
 }
 
 impl StyleSheet {
@@ -1968,6 +1983,11 @@ pub struct Style {
     pub quick: bool,
     /// Lower first in style lists.
     pub priority: u32,
+    /// The paragraph fields the style itself sets (the others come from the
+    /// style it is based on, or the document defaults).
+    pub own_para: ParaFields,
+    /// The same for the run fields.
+    pub own_run: RunFields,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2205,6 +2225,7 @@ mod tests {
             style: None,
             link: None,
             annotation: None,
+            direct: RunFields::NONE,
         });
         let mut run = Run::text("hello", look.clone());
         run.source = Some(run_source.clone());
@@ -2219,6 +2240,9 @@ mod tests {
             mark: paragraph.mark.clone(),
             section: None,
             changes: ParaChanges::default(),
+            direct: ParaFields::NONE,
+            mark_direct: RunFields::NONE,
+            mark_style: None,
         }));
         assert!(paragraph.is_as_read());
 

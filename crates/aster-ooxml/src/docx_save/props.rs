@@ -18,7 +18,7 @@ use crate::xml_edit::{
     children, edit_children, escape_attribute, is_bare, remove_attribute, set_attribute,
 };
 
-const RPR_ORDER: &[&str] = &[
+pub(super) const RPR_ORDER: &[&str] = &[
     "rStyle",
     "rFonts",
     "b",
@@ -60,7 +60,7 @@ const RPR_ORDER: &[&str] = &[
     "oMath",
 ];
 
-const PPR_ORDER: &[&str] = &[
+pub(super) const PPR_ORDER: &[&str] = &[
     "pStyle",
     "keepNext",
     "keepLines",
@@ -101,7 +101,7 @@ const PPR_ORDER: &[&str] = &[
 
 /// `element` (a whole element, or empty to take it out) in place of the
 /// child of `xml` named `name`, at the place the schema gives it.
-fn put(xml: &str, order: &[&str], name: &str, element: &str) -> String {
+pub(super) fn put(xml: &str, order: &[&str], name: &str, element: &str) -> String {
     let mut after: Vec<&str> = order
         .iter()
         .position(|n| *n == name)
@@ -117,7 +117,7 @@ fn put(xml: &str, order: &[&str], name: &str, element: &str) -> String {
     edit_children(xml, &[name], element, &after)
 }
 
-fn child_text<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn child_text<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     children(xml)
         .into_iter()
         .find(|c| c.name == name)
@@ -174,7 +174,7 @@ fn underline_name(style: UnderlineStyle) -> &'static str {
     }
 }
 
-fn toggle(w: &str, name: &str, on: bool) -> String {
+pub(super) fn toggle(w: &str, name: &str, on: bool) -> String {
     if on {
         format!("<{w}{name}/>")
     } else {
@@ -182,7 +182,7 @@ fn toggle(w: &str, name: &str, on: bool) -> String {
     }
 }
 
-fn val(w: &str, name: &str, value: impl std::fmt::Display) -> String {
+pub(super) fn val(w: &str, name: &str, value: impl std::fmt::Display) -> String {
     format!(
         "<{w}{name} {w}val=\"{}\"/>",
         escape_attribute(&value.to_string())
@@ -365,7 +365,7 @@ pub enum SectionEdit {
     Set(String),
 }
 
-fn align_name(align: Align) -> &'static str {
+pub(super) fn align_name(align: Align) -> &'static str {
     match align {
         Align::Left => "left",
         Align::Center => "center",
@@ -417,37 +417,57 @@ pub fn borders_element(
     out
 }
 
-fn tabs_element(w: &str, tabs: &[aster_writer::TabStop]) -> String {
-    if tabs.is_empty() {
+/// The `w:tabs` element a paragraph (or style) needs to have the stops
+/// `new` where the style it takes stops from has `base`: the stops that are
+/// not the style's, and a `clear` entry for each of the style's stops that
+/// are gone. Empty where they are the same.
+pub(super) fn tabs_relative(
+    w: &str,
+    base: Option<&[aster_writer::TabStop]>,
+    new: &[aster_writer::TabStop],
+) -> String {
+    let base = base.unwrap_or(&[]);
+    let mut entries: Vec<(i32, String)> = Vec::new();
+    for t in new {
+        if !base.contains(t) {
+            entries.push((t.position, tab_entry(w, t)));
+        }
+    }
+    for b in base {
+        if !new.iter().any(|t| t.position == b.position) {
+            entries.push((
+                b.position,
+                format!("<{w}tab {w}val=\"clear\" {w}pos=\"{}\"/>", b.position),
+            ));
+        }
+    }
+    if entries.is_empty() {
         return String::new();
     }
-    let mut out = format!("<{w}tabs>");
-    for t in tabs {
-        let kind = match t.align {
-            TabAlign::Left => "left",
-            TabAlign::Center => "center",
-            TabAlign::Right => "right",
-            TabAlign::Decimal => "decimal",
-            TabAlign::Bar => "bar",
-        };
-        let leader = match t.leader {
-            TabLeader::None => "",
-            TabLeader::Dots => " dot",
-            TabLeader::Hyphens => " hyphen",
-            TabLeader::Underscore => " underscore",
-            TabLeader::MiddleDots => " middleDot",
-        };
-        let leader = match leader.trim() {
-            "" => String::new(),
-            name => format!(" {w}leader=\"{name}\""),
-        };
-        out.push_str(&format!(
-            "<{w}tab {w}val=\"{kind}\"{leader} {w}pos=\"{}\"/>",
-            t.position
-        ));
-    }
-    out.push_str(&format!("</{w}tabs>"));
-    out
+    entries.sort_by_key(|e| e.0);
+    let body: String = entries.into_iter().map(|e| e.1).collect();
+    format!("<{w}tabs>{body}</{w}tabs>")
+}
+
+fn tab_entry(w: &str, t: &aster_writer::TabStop) -> String {
+    let kind = match t.align {
+        TabAlign::Left => "left",
+        TabAlign::Center => "center",
+        TabAlign::Right => "right",
+        TabAlign::Decimal => "decimal",
+        TabAlign::Bar => "bar",
+    };
+    let leader = match t.leader {
+        TabLeader::None => String::new(),
+        TabLeader::Dots => format!(" {w}leader=\"dot\""),
+        TabLeader::Hyphens => format!(" {w}leader=\"hyphen\""),
+        TabLeader::Underscore => format!(" {w}leader=\"underscore\""),
+        TabLeader::MiddleDots => format!(" {w}leader=\"middleDot\""),
+    };
+    format!(
+        "<{w}tab {w}val=\"{kind}\"{leader} {w}pos=\"{}\"/>",
+        t.position
+    )
 }
 
 fn ind_element(w: &str, p: &ParaProps) -> String {
@@ -605,7 +625,11 @@ pub fn ppr_patch(
         "tabs",
         new.tabs != src.tabs,
         |st: &ParaProps| new.tabs != st.tabs,
-        tabs_element(w, &new.tabs)
+        tabs_relative(
+            w,
+            Some(style.map_or(src.tabs.as_slice(), |st| st.tabs.as_slice())),
+            &new.tabs
+        )
     );
     field!(
         "snapToGrid",

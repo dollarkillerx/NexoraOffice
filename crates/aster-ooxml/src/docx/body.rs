@@ -309,6 +309,16 @@ impl Reader<'_> {
             mark: mark.clone(),
             section: section.clone(),
             changes: changes.clone(),
+            direct: direct.fields(),
+            mark_direct: ppr
+                .as_ref()
+                .and_then(|p| p.mark.as_ref())
+                .map(RunProps::fields)
+                .unwrap_or_default(),
+            mark_style: ppr
+                .as_ref()
+                .and_then(|p| p.mark.as_ref())
+                .and_then(|m| m.style.clone()),
         };
         Paragraph {
             runs,
@@ -638,6 +648,7 @@ impl Reader<'_> {
             style: style.clone(),
             link: link.clone(),
             annotation: annotation.clone(),
+            direct: aster_writer::RunFields::NONE,
         });
         out.push(Run {
             text: piece.text,
@@ -675,6 +686,7 @@ impl Reader<'_> {
             })
         });
         let first = out.len();
+        let direct = rpr.as_ref().map(RunProps::fields).unwrap_or_default();
         let (look, style) = self.run_look(cx.base, rpr.as_ref());
         let mut items: Vec<Item<'_, '_>> = Vec::new();
         flatten(&node.children, &|_| false, &mut items);
@@ -703,6 +715,7 @@ impl Reader<'_> {
             for run in &mut out[first..] {
                 run.was = was.clone();
             }
+            set_direct(&mut out[first..], direct);
             return;
         }
         let single = content.len() == 1;
@@ -727,6 +740,7 @@ impl Reader<'_> {
         for run in &mut out[first..] {
             run.was = was.clone();
         }
+        set_direct(&mut out[first..], direct);
     }
 
     /// The text of a `w:t`, or the page number if it is the result of a page
@@ -901,6 +915,18 @@ impl Reader<'_> {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// Note which fields the runs' own formatting set.
+fn set_direct(runs: &mut [Run], direct: aster_writer::RunFields) {
+    if direct.is_empty() {
+        return;
+    }
+    for run in runs {
+        if let Some(source) = run.source.as_mut() {
+            Arc::make_mut(source).direct = direct;
         }
     }
 }

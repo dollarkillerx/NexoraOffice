@@ -40,7 +40,7 @@ pub enum LineRule {
 }
 
 impl LineRule {
-    fn of(line: LineSpacing) -> LineRule {
+    pub(super) fn of(line: LineSpacing) -> LineRule {
         match line {
             LineSpacing::Multiple(1.0) => LineRule::Single,
             LineSpacing::Multiple(1.5) => LineRule::OnePointFive,
@@ -53,7 +53,7 @@ impl LineRule {
 
     /// The model's value; a point value that is not a number is kept out
     /// of range so that validation names the field.
-    fn to_model(self) -> LineSpacing {
+    pub(super) fn to_model(self) -> LineSpacing {
         match self {
             LineRule::Single => LineSpacing::Multiple(1.0),
             LineRule::OnePointFive => LineSpacing::Multiple(1.5),
@@ -67,14 +67,14 @@ impl LineRule {
 
 /// Points to twips, rounded; a value that is not a number, or too big, comes
 /// out beyond every limit so that validation refuses it.
-fn twips(points: f32) -> Twips {
+pub(super) fn twips(points: f32) -> Twips {
     if points.is_nan() {
         return Twips::MAX;
     }
     (points * TWIPS_PT).round().clamp(-1.0e9, 1.0e9) as Twips
 }
 
-fn points(twips: Option<Twips>) -> Option<f32> {
+pub(super) fn points(twips: Option<Twips>) -> Option<f32> {
     twips.map(|t| t as f32 / TWIPS_PT)
 }
 

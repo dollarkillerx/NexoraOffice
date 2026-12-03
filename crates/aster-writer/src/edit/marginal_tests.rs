@@ -310,3 +310,52 @@ fn a_gutter_at_the_top_counts_against_the_height() {
         Err(PageSetupError::TextArea { width: true })
     );
 }
+
+#[test]
+fn a_header_with_a_graphic_a_copy_would_lose_is_not_unlinked() {
+    use crate::{Drawing, DrawingContent, Inline, Picture};
+    let draw = |content| Run {
+        text: "\u{FFFC}".into(),
+        kind: Inline::Drawing(Arc::new(Drawing {
+            size: (100, 100),
+            content,
+            float: None,
+            alt: None,
+            vml: false,
+        })),
+        ..Run::default()
+    };
+    // A picture of a format the saver can write is copied; one it cannot
+    // (an EMF, here bytes that are none of the known formats) is not, and
+    // neither is a shape.
+    let png: Arc<[u8]> = Arc::from(&b"\x89PNG\r\n\x1a\n...."[..]);
+    let emf: Arc<[u8]> = Arc::from(&[1u8, 0, 0, 0, 0][..]);
+    for (content, copied) in [
+        (
+            DrawingContent::Picture(Picture {
+                image: png,
+                crop: [0.0; 4],
+            }),
+            true,
+        ),
+        (
+            DrawingContent::Picture(Picture {
+                image: emf,
+                crop: [0.0; 4],
+            }),
+            false,
+        ),
+        (DrawingContent::Other("shape".into()), false),
+    ] {
+        let mut doc = three();
+        let mut story = (*doc.marginals[0]).clone();
+        let Block::Paragraph(p) = &mut story.blocks[0] else {
+            panic!("a paragraph");
+        };
+        Arc::make_mut(p).runs.push(draw(content));
+        doc.marginals[0] = Arc::new(story);
+        assert_eq!(can_unlink(&doc, 1, H, DEF), copied);
+        assert_eq!(unlink(&mut doc, 1, H, DEF), copied);
+        assert_eq!(is_linked(&doc, 1, H, DEF), !copied);
+    }
+}

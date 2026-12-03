@@ -31,7 +31,7 @@
 use std::sync::Arc;
 
 use super::story::{empty_marginal, section_mut};
-use crate::{Block, Document, MarginalKind, MarginalSlot, Story};
+use crate::{Block, Document, DrawingContent, Inline, MarginalKind, MarginalSlot, Story};
 
 /// The index of the story the section shows for the slot: `None` when there
 /// is no such section, `Some(None)` when it shows none.
@@ -234,7 +234,7 @@ pub fn link_to_previous(
 /// anything changed: `false` for the first section, for one that has its own
 /// already, or one that does not exist.
 pub fn unlink(doc: &mut Document, section: usize, kind: MarginalKind, slot: MarginalSlot) -> bool {
-    if !can_link(doc, section) || !is_linked(doc, section, kind, slot) {
+    if !can_unlink(doc, section, kind, slot) {
         return false;
     }
     let Some(old) = shown(doc, section, kind, slot) else {
@@ -251,6 +251,37 @@ pub fn unlink(doc: &mut Document, section: usize, kind: MarginalKind, slot: Marg
     doc.marginals.push(Arc::new(story));
     follow(doc, section, kind, slot, old, Some(index));
     true
+}
+
+/// Whether [`unlink`] would change anything. It is refused when the story
+/// shown holds something a copy cannot carry into a part of its own when
+/// saved (a shape, chart or other graphic that is not a picture or a text
+/// box, a picture in a format that is not PNG, JPEG, GIF or the like, or a
+/// ruby): the copy would lose it.
+pub fn can_unlink(doc: &Document, section: usize, kind: MarginalKind, slot: MarginalSlot) -> bool {
+    if !can_link(doc, section) || !is_linked(doc, section, kind, slot) {
+        return false;
+    }
+    let Some(Some(index)) = shown(doc, section, kind, slot) else {
+        return true;
+    };
+    let Some(story) = doc.marginals.get(index) else {
+        return true;
+    };
+    !crate::paragraphs_of(&story.blocks).iter().any(|(_, p)| {
+        p.runs.iter().any(|run| match &run.kind {
+            Inline::Drawing(d) => match &d.content {
+                DrawingContent::Other(_) => true,
+                // Saved from the bytes: a format that is not known is lost.
+                DrawingContent::Picture(picture) => {
+                    super::picture::image_format(&picture.image).is_none()
+                }
+                DrawingContent::TextBox(_) => false,
+            },
+            Inline::Ruby(_) => true,
+            _ => false,
+        })
+    })
 }
 
 /// Whether the section shows a story in the slot (of its own or the earlier

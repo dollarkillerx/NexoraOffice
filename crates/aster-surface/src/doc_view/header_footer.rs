@@ -214,13 +214,14 @@ impl DocView {
     }
 
     /// The header or footer being edited is the section before's, shown
-    /// again, and can be given a copy of its own.
+    /// again, and can be given a copy of its own (not when it holds a shape or
+    /// other graphic that a copy would lose when saved).
     pub fn can_unlink(&self) -> bool {
         let Some(ctx) = self.options_context() else {
             return false;
         };
         ctx.editing
-            .is_some_and(|(kind, slot)| edit::is_linked(&self.document, ctx.section, kind, slot))
+            .is_some_and(|(kind, slot)| edit::can_unlink(&self.document, ctx.section, kind, slot))
     }
 
     /// Give the header or footer being edited a copy of its own, so that

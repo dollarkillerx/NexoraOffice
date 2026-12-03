@@ -898,7 +898,6 @@ fn page(source: Vec<u8>, output: &str) {
         insert_text(&mut document, &at, OPTION_MARK, None);
         options.push('u');
     }
-    let odd_even_was = original.settings.even_and_odd_headers;
     if set_different_odd_even(&mut document, true) {
         options.push('e');
     }
@@ -967,7 +966,39 @@ fn page(source: Vec<u8>, output: &str) {
             fail("the borders of the whole table do not read back");
         }
     }
-    if !same_content(&document, &back) {
+    // Headers and footers come back in the order the sections name them, which
+    // is not always the order they were made in: with a header of its own the
+    // check goes by what every section shows.
+    let shown_texts = |d: &Document| -> Vec<Option<String>> {
+        let mut out = Vec::new();
+        for section in 0..d.sections().len() {
+            for kind in [MarginalKind::Header, MarginalKind::Footer] {
+                for slot in [
+                    MarginalSlot::Default,
+                    MarginalSlot::First,
+                    MarginalSlot::Even,
+                ] {
+                    out.push(
+                        aster_writer::edit::existing_marginal(d, section, kind, slot).map(
+                            |story| {
+                                d.paragraphs_in(story)
+                                    .into_iter()
+                                    .map(|(_, p)| p.text())
+                                    .collect()
+                            },
+                        ),
+                    );
+                }
+            }
+        }
+        out
+    };
+    let same_but_the_order = options.contains('u')
+        && aster_writer::edit::same_blocks(&document.body.blocks, &back.body.blocks)
+        && document.settings == back.settings
+        && document.marginals.len() == back.marginals.len()
+        && shown_texts(&document) == shown_texts(&back);
+    if !same_but_the_order && !same_content(&document, &back) {
         let which = if document.body.blocks.len() != back.body.blocks.len() {
             "block count"
         } else if document.plain_text() != back.plain_text() {
@@ -983,9 +1014,29 @@ fn page(source: Vec<u8>, output: &str) {
         } else {
             "properties"
         };
-        fail(&format!(
-            "the saved file does not read back as edited ({which})"
-        ));
+        fail(
+            &(format!(
+                "the saved file does not read back as edited ({which}; options {options}; body {} settings {} marginals {}/{} shown {})",
+                aster_writer::edit::same_blocks(&document.body.blocks, &back.body.blocks),
+                document.settings == back.settings,
+                document.marginals.len(),
+                back.marginals.len(),
+                shown_texts(&document) == shown_texts(&back)
+            ) + &format!(
+                " first difference at {:?}",
+                shown_texts(&document)
+                    .iter()
+                    .zip(shown_texts(&back).iter())
+                    .position(|(a, b)| a != b)
+                    .map(|i| (
+                        i / 6,
+                        (i % 6) / 3,
+                        i % 3,
+                        shown_texts(&document)[i].clone(),
+                        shown_texts(&back)[i].clone()
+                    ))
+            )),
+        );
     }
     for i in 0..document.sections().len() {
         if page_setup(&back, i) != page_setup(&document, i) {
@@ -1064,6 +1115,7 @@ fn page(source: Vec<u8>, output: &str) {
             || (a.is_none()
                 && (lower.starts_with("word/header") || lower.starts_with("word/footer"))
                 && lower.ends_with(".xml"))
+            || (a.is_none() && lower.starts_with("word/media/") && options.contains('u'))
             || (a.is_none() && lower.starts_with("word/_rels/header") && options.contains('u'))
             || (a.is_none() && lower.starts_with("word/_rels/footer") && options.contains('u'));
         if !allowed {
@@ -1071,22 +1123,41 @@ fn page(source: Vec<u8>, output: &str) {
         }
         if settings_part {
             // Nothing but the element that names the separator notes.
-            let (Some(a), Some(b)) = (a, b) else {
-                fail("the settings part appeared or went");
+            let (a, b) = match (a, b) {
+                (Some(a), Some(b)) => (a, b),
+                // A file with no settings part gets one for the odd and even
+                // pages.
+                (None, Some(b))
+                    if options.contains('e')
+                        && String::from_utf8_lossy(&b).contains("evenAndOddHeaders") =>
+                {
+                    settings = "made";
+                    continue;
+                }
+                _ => fail("the settings part appeared or went"),
             };
             let (a, b) = (String::from_utf8_lossy(&a), String::from_utf8_lossy(&b));
-            // What turning on different odd and even pages put in.
-            let b = if options.contains('e') && !odd_even_was {
-                b.replace("<w:evenAndOddHeaders/>", "")
-            } else {
-                b.into_owned()
-            };
-            if options.contains('e') && note.is_none() {
-                // Only that element differs (a settings element that was
-                // empty is opened to hold it).
-                if b.replacen("></w:settings>", "/>", 1) != a && b != a {
-                    fail("the settings changed by more than the odd and even element");
+            // What turning on different odd and even pages put in (or
+            // changed): without the element the parts are as they were.
+            let without = |text: &str| -> String {
+                let mut text = text.to_owned();
+                while let Some(end) = text.find("evenAndOddHeaders") {
+                    let Some(start) = text[..end].rfind('<') else {
+                        break;
+                    };
+                    let Some(close) = text[end..].find("/>") else {
+                        break;
+                    };
+                    text.replace_range(start..end + close + 2, "");
                 }
+                text
+            };
+            let (a, b) = if options.contains('e') {
+                (without(&a), without(&b))
+            } else {
+                (a.into_owned(), b.into_owned())
+            };
+            if b == a || b.replacen("></w:settings>", "/>", 1) == a {
                 settings = "spliced";
                 continue;
             }

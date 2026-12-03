@@ -51,8 +51,8 @@ pub use comment::{
 };
 pub use link::{insert_link, link_range, set_link};
 pub use marginal::{
-    can_link, can_remove_marginal, different_odd_even, has_marginal, is_linked, link_to_previous,
-    remove_marginal, set_different_odd_even, set_title_page, title_page, unlink,
+    can_link, can_remove_marginal, can_unlink, different_odd_even, has_marginal, is_linked,
+    link_to_previous, remove_marginal, set_different_odd_even, set_title_page, title_page, unlink,
 };
 pub use page::{
     ColumnSetup, MAX_COLUMNS, MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide,

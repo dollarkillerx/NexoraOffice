@@ -238,8 +238,56 @@ fn set_declaration(style: &str, name: &str, emu: i64) -> String {
         .join(";")
 }
 
-/// The first `wp:inline` or `wp:anchor` in `content`.
+/// The `wp:inline` or `wp:anchor` of `content` the reader reads: the first
+/// one, or, where it is in an `mc:AlternateContent`, the first of the
+/// branch the reader chooses (the first `mc:Choice` whose required
+/// namespaces it understands, else the fallback, else the first choice), so
+/// that a drawing whose choice is a kind of drawing we do not model (a
+/// chart) is written in its fallback picture, the one that was read.
 fn holder(content: &str) -> Option<Span> {
+    let first = first_holder(content)?;
+    let alternates = find_all(content, "AlternateContent");
+    let Some(alternate) = alternates
+        .iter()
+        .filter(|a| a.start <= first.start && first.end <= a.end)
+        .min_by_key(|a| a.end - a.start)
+    else {
+        return Some(first);
+    };
+    const UNDERSTOOD: [&str; 10] = [
+        "wps", "wpg", "wp14", "w14", "w15", "w16se", "w16cid", "w16", "wpc", "a14",
+    ];
+    let inside = &content[alternate.start..alternate.end];
+    let shift = |spans: Vec<Span>| {
+        spans
+            .into_iter()
+            .map(|span| Span {
+                name: span.name,
+                start: span.start + alternate.start,
+                end: span.end + alternate.start,
+            })
+            .collect::<Vec<_>>()
+    };
+    let choices = shift(find_all(inside, "Choice"));
+    let understood = |span: &Span| {
+        attribute(&content[span.start..span.end], "Requires")
+            .is_some_and(|req| req.split_whitespace().all(|p| UNDERSTOOD.contains(&p)))
+    };
+    let chosen = choices
+        .iter()
+        .find(|c| understood(c))
+        .cloned()
+        .or_else(|| shift(find_all(inside, "Fallback")).into_iter().next())
+        .or_else(|| choices.first().cloned())?;
+    first_holder(&content[chosen.start..chosen.end]).map(|span| Span {
+        name: span.name,
+        start: span.start + chosen.start,
+        end: span.end + chosen.start,
+    })
+}
+
+/// The first `wp:inline` or `wp:anchor` in `content`.
+fn first_holder(content: &str) -> Option<Span> {
     ["inline", "anchor"]
         .iter()
         .filter_map(|name| find_all(content, name).into_iter().next())

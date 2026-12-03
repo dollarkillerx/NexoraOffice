@@ -356,14 +356,57 @@ fn objects(source: Vec<u8>, output: &str) {
     }
     let saved = save(source.clone(), &document).expect("the document saves");
     let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
-    let after = body_drawings(&back);
-    let shift = usize::from(made);
-    if after.len() != before.len() + shift {
+    let mut after = body_drawings(&back);
+    if after.len() != before.len() + usize::from(made) {
         fail("the number of drawings changed");
     }
+    // The new box is the one that holds only the word; take it out, so that
+    // the others are where they were.
+    if made {
+        let is_new = |d: &aster_writer::Drawing| match &d.content {
+            DrawingContent::TextBox(t) => {
+                let text: String = t
+                    .blocks
+                    .iter()
+                    .filter_map(|b| b.as_paragraph())
+                    .map(|p| p.text())
+                    .collect();
+                text == NEW_BOX_WORD && d.float.is_some() && t.autofit
+            }
+            _ => false,
+        };
+        // Search from the first paragraph that took it, which is where the
+        // reading order puts it.
+        let Some(at) = after.iter().position(|(_, d)| is_new(d)) else {
+            fail("the new box is not in the saved file");
+        };
+        let (_, new) = after.remove(at);
+        let DrawingContent::TextBox(t) = &new.content else {
+            fail("the new box is not a text box");
+        };
+        if t.blocks.len() != 1 {
+            fail("the new box has more than one paragraph");
+        }
+    }
+    let shift = 0;
     if let Some((k, size, float)) = &moved {
         let d = &after[k + shift].1;
-        if d.size != *size || d.float != *float {
+        // The wrap side may have been set on the same drawing afterwards.
+        let same_float =
+            |a: &Option<aster_writer::Float>, b: &Option<aster_writer::Float>| match (a, b) {
+                (Some(a), Some(b)) => {
+                    aster_writer::Float {
+                        wrap_text: b.wrap_text,
+                        ..*a
+                    } == *b
+                }
+                (a, b) => a == b,
+            };
+        if d.size != *size || !same_float(float, &d.float) {
+            eprintln!(
+                "expected {size:?} {float:?}\n   found {:?} {:?}",
+                d.size, d.float
+            );
             fail("the moved box reads back differently");
         }
     }
@@ -379,22 +422,11 @@ fn objects(source: Vec<u8>, output: &str) {
         };
         let ok = pic.crop.iter().zip(crop).all(|(a, b)| (a - b).abs() < 1e-4);
         if !ok || d.size != *size {
+            eprintln!(
+                "expected {crop:?} {size:?}\n   found {:?} {:?}",
+                pic.crop, d.size
+            );
             fail("the crop reads back differently");
-        }
-    }
-    if made {
-        let new = &after[0].1;
-        let DrawingContent::TextBox(t) = &new.content else {
-            fail("the new box is not a text box");
-        };
-        let text: String = t
-            .blocks
-            .iter()
-            .filter_map(|b| b.as_paragraph())
-            .map(|p| p.text())
-            .collect();
-        if text != NEW_BOX_WORD || new.float.is_none() {
-            fail("the new box reads back differently");
         }
     }
     let strip = |d: &Document| d.plain_text().replace('\u{fffc}', "");

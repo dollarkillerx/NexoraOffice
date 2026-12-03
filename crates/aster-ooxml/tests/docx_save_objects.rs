@@ -472,3 +472,25 @@ fn drawings_read_from_vml_are_marked_and_refuse_changes() {
     );
     assert_eq!(save(source.clone(), &doc).unwrap(), source);
 }
+
+#[test]
+fn a_picture_in_the_fallback_of_a_chart_is_cropped_there_and_the_choice_is_untouched() {
+    let graphic = GRAPHIC.replace("SRC", "");
+    let chart = r#"<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="914400" cy="457200"/><wp:docPr id="2" name="Chart 2"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"/></a:graphic></wp:inline></w:drawing>"#;
+    let picture = format!(
+        r#"<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="914400" cy="457200"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="2" name="Chart 2"/><wp:cNvGraphicFramePr/>{graphic}</wp:inline></w:drawing>"#
+    );
+    let body = format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">before </w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="cx">{chart}</mc:Choice><mc:Fallback>{picture}</mc:Fallback></mc:AlternateContent></w:r></w:p>"#
+    );
+    let mut d = docx_doc::doc(&body).rel("rIdImg", "image", "media/pic.png");
+    d.binary
+        .push(("word/media/pic.png".to_owned(), docx_sample::png(24, 12)));
+    let source = d.bytes();
+    let mut doc = read(&source);
+    assert!(set_picture_crop(&mut doc, &box_at(), [0.5, 0.0, 0.0, 0.0]));
+    let (bytes, xml) = saved(&source, &doc);
+    assert!(xml.contains(chart), "the choice is as it was");
+    assert!(xml.contains("<a:srcRect l=\"50000\"/>"));
+    assert_eq!(crop_of(&read(&bytes)), [0.5, 0.0, 0.0, 0.0]);
+}

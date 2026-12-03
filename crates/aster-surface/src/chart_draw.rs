@@ -6,6 +6,19 @@
 //! and colours stay the same. All that is drawn is bounded by what
 //! [`aster_sheets::chart`] resolved: at most 64 series of 10,000 points,
 //! and labels thinned out to what fits.
+//!
+//! Charts of the newer kind (`ex`) are drawn by the child module of that
+//! name. Simplifications of those: the values are the ones saved in the
+//! part (a workbook shows its cells' current values); quartiles of a box
+//! chart follow `QUARTILE.EXC` or `QUARTILE.INC` as the part says; a
+//! waterfall's total bar takes its own cell value and the running total
+//! goes on from it; a Pareto line always has a 0 to 100 percent axis on the
+//! right; treemap and sunburst labels are left out of tiles and segments
+//! too small to hold them, and a treemap parent's label is always the
+//! header ("overlapping" and "banner" layouts look the same); the region
+//! map is a placeholder. Not drawn in any chart: radar, bubble and stock
+//! charts, trend lines, error bars, gradient fills (the first stop is
+//! used), data label positions and number formats of data labels.
 
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -191,7 +204,10 @@ impl Scale {
     fn ticks(&self) -> Vec<f64> {
         let mut out = Vec::new();
         if self.log {
-            let (a, b) = (self.lo.log10().round() as i32, self.hi.log10().round() as i32);
+            let (a, b) = (
+                self.lo.log10().round() as i32,
+                self.hi.log10().round() as i32,
+            );
             for k in a..=b.min(a + 200) {
                 out.push(10f64.powi(k));
             }
@@ -593,7 +609,15 @@ pub(crate) fn render_chart(
         .iter()
         .find(|plot| matches!(plot.kind, PlotKind::Pie { .. }));
     if let Some(ex) = new_kind {
-        ex::draw(&mut p, chart, ex, area, style, (text_color, label_color), texts);
+        ex::draw(
+            &mut p,
+            chart,
+            ex,
+            area,
+            style,
+            (text_color, label_color),
+            texts,
+        );
     } else if let Some(plot) = pie {
         draw_pie(&mut p, plot, area, background, text_color);
     } else {
@@ -1704,7 +1728,12 @@ mod log_tests {
         // Limits of the file are rounded out to powers; nonsense is mended.
         let s = nice_scale(1.0, 2.0, Some(&log_axis(Some(20.0), Some(5000.0))), true);
         assert_eq!((s.lo, s.hi), (10.0, 10_000.0));
-        let s = nice_scale(f64::NAN, f64::NAN, Some(&log_axis(Some(-1.0), Some(-5.0))), true);
+        let s = nice_scale(
+            f64::NAN,
+            f64::NAN,
+            Some(&log_axis(Some(-1.0), Some(-5.0))),
+            true,
+        );
         assert!(s.hi > s.lo && s.ticks().len() >= 2);
     }
 }

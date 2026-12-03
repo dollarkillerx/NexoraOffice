@@ -86,7 +86,9 @@ pub(super) fn legend_entries(
         ExKind::Funnel => (0..first.values.len().min(MAX_LEGEND))
             .map(|row| {
                 entry(
-                    first.category(row).map_or_else(|| (row + 1).to_string(), str::to_owned),
+                    first
+                        .category(row)
+                        .map_or_else(|| (row + 1).to_string(), str::to_owned),
                     point_color(first, row, color(0)),
                 )
             })
@@ -187,7 +189,12 @@ fn axes(
         scale
             .ticks()
             .into_iter()
-            .map(|v| (v, p.text(&value_format.number(v, date), size, false, ctx.label)))
+            .map(|v| {
+                (
+                    v,
+                    p.text(&value_format.number(v, date), size, false, ctx.label),
+                )
+            })
             .collect()
     };
     let widest = ticks
@@ -206,8 +213,13 @@ fn axes(
         .as_deref()
         .filter(|t| !t.is_empty())
         .map(|t| p.text(t, size, false, ctx.text));
-    let left_w = if ticks.is_empty() { 0.0 } else { widest + 8.0 * s }
-        + title.as_ref().map_or(0.0, |t| f64::from(t.height()) + 4.0 * s);
+    let left_w = if ticks.is_empty() {
+        0.0
+    } else {
+        widest + 8.0 * s
+    } + title
+        .as_ref()
+        .map_or(0.0, |t| f64::from(t.height()) + 4.0 * s);
     let right_w = if right {
         f64::from(p.text("100%", size, false, ctx.label).width()) + 8.0 * s
     } else {
@@ -251,7 +263,11 @@ fn axes(
     let base = y_of(0.0).clamp(plot.y0, plot.y1);
     p.line((plot.x0, base), (plot.x1, base), ctx.style.grid, s.max(1.0));
     if let Some(t) = &title {
-        p.put_rotated(t, area.x0 + f64::from(t.height()) / 2.0, (plot.y0 + plot.y1) / 2.0);
+        p.put_rotated(
+            t,
+            area.x0 + f64::from(t.height()) / 2.0,
+            (plot.y0 + plot.y1) / 2.0,
+        );
     }
     if let Some(t) = &cat_title {
         p.put(
@@ -280,8 +296,13 @@ fn axes(
             let center = plot.x0 + slot * (k as f64 + 0.5);
             let w = f64::from(t.width());
             p.ctx.push_clip_layer(
-                &Rect::new(center - room / 2.0, ty, center + room / 2.0, ty + f64::from(t.height()) + 2.0)
-                    .to_path(0.1),
+                &Rect::new(
+                    center - room / 2.0,
+                    ty,
+                    center + room / 2.0,
+                    ty + f64::from(t.height()) + 2.0,
+                )
+                .to_path(0.1),
             );
             p.put(t, center - w.min(room) / 2.0, ty);
             p.ctx.pop_layer();
@@ -304,7 +325,11 @@ fn category_texts(series: &ExSeries, n: usize) -> Vec<String> {
 /// A label centred over `x`, its bottom at `y`.
 fn label_above(p: &mut Painter<'_>, text: &str, x: f64, y: f64, color: Rgba8) {
     let t = p.text(text, 11.0, false, color);
-    p.put(&t, x - f64::from(t.width()) / 2.0, y - f64::from(t.height()));
+    p.put(
+        &t,
+        x - f64::from(t.width()) / 2.0,
+        y - f64::from(t.height()),
+    );
 }
 
 fn waterfall(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
@@ -331,7 +356,12 @@ fn waterfall(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) 
     let y_of = |v: f64| plot.y1 - scale.share(v) * plot.height();
     let slot = plot.width() / steps.len() as f64;
     let bar_w = (slot / 1.5).max(1.0);
-    let label_format = format_of(series.label_format.as_deref().or(series.value_format.as_deref()));
+    let label_format = format_of(
+        series
+            .label_format
+            .as_deref()
+            .or(series.value_format.as_deref()),
+    );
     let mut previous: Option<(f64, f64)> = None;
     for (k, st) in steps.iter().enumerate().take(MAX_SHAPES) {
         let center = plot.x0 + slot * (k as f64 + 0.5);
@@ -347,7 +377,12 @@ fn waterfall(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) 
         if series.connector_lines
             && let Some((px, py)) = previous
         {
-            p.line((px, py), (x0, py), ctx.style.grid.map(|c| c.saturating_sub(40)), s.max(1.0));
+            p.line(
+                (px, py),
+                (x0, py),
+                ctx.style.grid.map(|c| c.saturating_sub(40)),
+                s.max(1.0),
+            );
         }
         p.fill(&Rect::new(x0, top, x1, bottom.max(top + s.max(1.0))), color);
         previous = Some((x1, yb));
@@ -396,19 +431,39 @@ fn funnel(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
     }
     let slot = plot.height() / values.len() as f64;
     let bar_h = (slot / 1.06).max(1.0);
-    let format = format_of(series.label_format.as_deref().or(series.value_format.as_deref()));
+    let format = format_of(
+        series
+            .label_format
+            .as_deref()
+            .or(series.value_format.as_deref()),
+    );
     let center = (plot.x0 + plot.x1) / 2.0;
     for (k, v) in values.iter().enumerate() {
         let width = plot.width() * v / max;
         let mid = plot.y0 + slot * (k as f64 + 0.5);
-        let rect = Rect::new(center - width / 2.0, mid - bar_h / 2.0, center + width / 2.0, mid + bar_h / 2.0);
+        let rect = Rect::new(
+            center - width / 2.0,
+            mid - bar_h / 2.0,
+            center + width / 2.0,
+            mid + bar_h / 2.0,
+        );
         let color = point_color(series, k, ctx.color(0));
         p.fill(&rect, color);
         let t = &texts[k];
         p.ctx.push_clip_layer(
-            &Rect::new(area.x0, mid - slot / 2.0, area.x0 + label_w + 4.0 * s, mid + slot / 2.0).to_path(0.1),
+            &Rect::new(
+                area.x0,
+                mid - slot / 2.0,
+                area.x0 + label_w + 4.0 * s,
+                mid + slot / 2.0,
+            )
+            .to_path(0.1),
         );
-        p.put(t, area.x0 + label_w - f64::from(t.width()).min(label_w), mid - f64::from(t.height()) / 2.0);
+        p.put(
+            t,
+            area.x0 + label_w - f64::from(t.width()).min(label_w),
+            mid - f64::from(t.height()) / 2.0,
+        );
         p.ctx.pop_layer();
         if series.labels.value || series.labels.category {
             let mut parts = Vec::new();
@@ -419,8 +474,14 @@ fn funnel(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
                 parts.push(format.number(*v, ctx.chart.date1904));
             }
             let l = p.text(&parts.join(" "), 11.0, false, dark_for(color));
-            if f64::from(l.width()) <= width.max(f64::from(l.width()) * 0.0) + 1.0 || width > 20.0 * s {
-                p.put(&l, center - f64::from(l.width()) / 2.0, mid - f64::from(l.height()) / 2.0);
+            if f64::from(l.width()) <= width.max(f64::from(l.width()) * 0.0) + 1.0
+                || width > 20.0 * s
+            {
+                p.put(
+                    &l,
+                    center - f64::from(l.width()) / 2.0,
+                    mid - f64::from(l.height()) / 2.0,
+                );
             }
         }
     }
@@ -470,7 +531,12 @@ fn histogram(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) 
     let label_format = format_of(series.label_format.as_deref());
     for (k, (_, v)) in items.iter().enumerate().take(MAX_SHAPES) {
         let center = plot.x0 + slot * (k as f64 + 0.5);
-        let rect = Rect::new(center - bar_w / 2.0, y_of(*v).min(base), center + bar_w / 2.0, base.max(y_of(*v)));
+        let rect = Rect::new(
+            center - bar_w / 2.0,
+            y_of(*v).min(base),
+            center + bar_w / 2.0,
+            base.max(y_of(*v)),
+        );
         let mut color = point_color(series, k, ctx.color(0));
         if binned
             && !ctx.ex.pareto
@@ -481,10 +547,20 @@ fn histogram(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) 
         }
         p.fill(&rect, color);
         if gap == 0.0 && slot > 3.0 * s {
-            p.stroke(&rect.to_path(0.1), ctx.chart.plot_background.unwrap_or(ctx.style.background), s.max(1.0));
+            p.stroke(
+                &rect.to_path(0.1),
+                ctx.chart.plot_background.unwrap_or(ctx.style.background),
+                s.max(1.0),
+            );
         }
         if series.labels.value {
-            label_above(p, &label_format.number(*v, ctx.chart.date1904), center, rect.y0 - 2.0 * s, ctx.text);
+            label_above(
+                p,
+                &label_format.number(*v, ctx.chart.date1904),
+                center,
+                rect.y0 - 2.0 * s,
+                ctx.text,
+            );
         }
     }
     if ctx.ex.pareto {
@@ -582,21 +658,51 @@ fn boxes(p: &mut Painter<'_>, ctx: &Ctx<'_>, area: Rect) {
         } else {
             mix(color, -0.45)
         };
-        let ink = if series.fill.is_some() { ink } else { mix(color, -0.5) };
+        let ink = if series.fill.is_some() {
+            ink
+        } else {
+            mix(color, -0.5)
+        };
         let mut mean_points: Vec<Point> = Vec::new();
         for (gi, st) in per.iter().enumerate() {
             let Some(st) = st else { continue };
-            let center = plot.x0 + slot * (gi as f64 + 0.5) - share / 2.0 + each * (si as f64 + 0.5);
+            let center =
+                plot.x0 + slot * (gi as f64 + 0.5) - share / 2.0 + each * (si as f64 + 0.5);
             let w = (each * 0.9).max(2.0);
             let (x0, x1) = (center - w / 2.0, center + w / 2.0);
             let (yq1, yq3) = (y_of(st.q1), y_of(st.q3));
             // Whiskers.
-            p.line((center, y_of(st.whisker_hi)), (center, yq3), ink, s.max(1.0));
-            p.line((center, yq1), (center, y_of(st.whisker_lo)), ink, s.max(1.0));
+            p.line(
+                (center, y_of(st.whisker_hi)),
+                (center, yq3),
+                ink,
+                s.max(1.0),
+            );
+            p.line(
+                (center, yq1),
+                (center, y_of(st.whisker_lo)),
+                ink,
+                s.max(1.0),
+            );
             let cap = w / 4.0;
-            p.line((center - cap, y_of(st.whisker_hi)), (center + cap, y_of(st.whisker_hi)), ink, s.max(1.0));
-            p.line((center - cap, y_of(st.whisker_lo)), (center + cap, y_of(st.whisker_lo)), ink, s.max(1.0));
-            let rect = Rect::new(x0, yq3.min(yq1), x1, yq1.max(yq3).max(yq3.min(yq1) + s.max(1.0)));
+            p.line(
+                (center - cap, y_of(st.whisker_hi)),
+                (center + cap, y_of(st.whisker_hi)),
+                ink,
+                s.max(1.0),
+            );
+            p.line(
+                (center - cap, y_of(st.whisker_lo)),
+                (center + cap, y_of(st.whisker_lo)),
+                ink,
+                s.max(1.0),
+            );
+            let rect = Rect::new(
+                x0,
+                yq3.min(yq1),
+                x1,
+                yq1.max(yq3).max(yq3.min(yq1) + s.max(1.0)),
+            );
             p.fill(&rect, color);
             p.stroke(&rect.to_path(0.1), ink, s.max(1.0));
             p.line((x0, y_of(st.median)), (x1, y_of(st.median)), ink, 1.5 * s);
@@ -609,14 +715,28 @@ fn boxes(p: &mut Painter<'_>, ctx: &Ctx<'_>, area: Rect) {
             }
             if series.outliers {
                 for v in &st.outliers {
-                    p.stroke(&Circle::new((center, y_of(*v)), 3.0 * s).to_path(0.1), ink, s.max(1.0));
+                    p.stroke(
+                        &Circle::new((center, y_of(*v)), 3.0 * s).to_path(0.1),
+                        ink,
+                        s.max(1.0),
+                    );
                 }
             }
             let mean = Point::new(center, y_of(st.mean));
             if series.mean_marker {
                 let r = 3.5 * s;
-                p.line((mean.x - r, mean.y - r), (mean.x + r, mean.y + r), ink, s.max(1.0));
-                p.line((mean.x - r, mean.y + r), (mean.x + r, mean.y - r), ink, s.max(1.0));
+                p.line(
+                    (mean.x - r, mean.y - r),
+                    (mean.x + r, mean.y + r),
+                    ink,
+                    s.max(1.0),
+                );
+                p.line(
+                    (mean.x - r, mean.y + r),
+                    (mean.x + r, mean.y - r),
+                    ink,
+                    s.max(1.0),
+                );
             }
             mean_points.push(mean);
         }
@@ -635,7 +755,11 @@ fn boxes(p: &mut Painter<'_>, ctx: &Ctx<'_>, area: Rect) {
 }
 
 fn series_values(values: &[f64]) -> impl Iterator<Item = f64> + '_ {
-    values.iter().copied().filter(|v| v.is_finite()).take(MAX_SHAPES)
+    values
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .take(MAX_SHAPES)
 }
 
 fn treemap(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
@@ -652,7 +776,12 @@ fn treemap(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
     };
     let header = 16.0 * s;
     let tiles = cx::treemap(&roots, frame, header);
-    let format = format_of(series.label_format.as_deref().or(series.value_format.as_deref()));
+    let format = format_of(
+        series
+            .label_format
+            .as_deref()
+            .or(series.value_format.as_deref()),
+    );
     let two = series.levels.len() > 1;
     for t in tiles.iter().take(MAX_SHAPES) {
         let rect = Rect::new(t.tile.x, t.tile.y, t.tile.x + t.tile.w, t.tile.y + t.tile.h);
@@ -661,7 +790,11 @@ fn treemap(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
         }
         let base = point_color(series, t.top, ctx.color(t.top));
         let color = if t.leaf {
-            if two { mix(base, 0.1 * t.depth as f64) } else { base }
+            if two {
+                mix(base, 0.1 * t.depth as f64)
+            } else {
+                base
+            }
         } else {
             mix(base, -0.2)
         };
@@ -694,7 +827,12 @@ fn sunburst(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
     let radius = (area.width().min(area.height()) / 2.0 - 4.0 * s).max(4.0);
     let center = Point::new((area.x0 + area.x1) / 2.0, (area.y0 + area.y1) / 2.0);
     let ring = radius / depth as f64;
-    let format = format_of(series.label_format.as_deref().or(series.value_format.as_deref()));
+    let format = format_of(
+        series
+            .label_format
+            .as_deref()
+            .or(series.value_format.as_deref()),
+    );
     for a in arcs.iter().take(MAX_SHAPES) {
         let (inner, outer) = (ring * a.depth as f64, ring * (a.depth + 1) as f64);
         let start = a.start * TAU - FRAC_PI_2;
@@ -720,7 +858,9 @@ fn sunburst(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
         let mid = start + sweep / 2.0;
         let r = (inner + outer) / 2.0;
         // The segment must have room for the text.
-        if r * sweep >= lw + 4.0 * s && ring >= lh + 2.0 * s || (a.depth == 0 && r * sweep >= lw * 0.6 && ring >= lh) {
+        if r * sweep >= lw + 4.0 * s && ring >= lh + 2.0 * s
+            || (a.depth == 0 && r * sweep >= lw * 0.6 && ring >= lh)
+        {
             let at = Point::new(center.x + r * mid.cos(), center.y + r * mid.sin());
             p.put(&l, at.x - lw / 2.0, at.y - lh / 2.0);
         }
@@ -768,7 +908,15 @@ mod tests {
             label: [0x59, 0x59, 0x59, 0xff],
             grid: [0xd9, 0xd9, 0xd9, 0xff],
         };
-        let pixmap = render_chart(&mut shaper, &mut resources, &drawn, (480, 320), 1.0, &style, &WORDS);
+        let pixmap = render_chart(
+            &mut shaper,
+            &mut resources,
+            &drawn,
+            (480, 320),
+            1.0,
+            &style,
+            &WORDS,
+        );
         let data = pixmap.data_as_u8_slice().to_vec();
         if let Ok(dir) = std::env::var("ASTER_DUMP_DIR") {
             use std::sync::atomic::{AtomicUsize, Ordering};
@@ -812,9 +960,16 @@ mod tests {
 
     #[test]
     fn a_waterfall_draws_increase_decrease_and_total_in_their_colours() {
-        let mut s = series(&["Start", "Up", "Down", "End"], &[100.0, 50.0, -30.0, 120.0]);
+        let mut s = series(
+            &["Start", "Up", "Down", "End"],
+            &[100.0, 50.0, -30.0, 120.0],
+        );
         s.subtotals = vec![0, 3];
-        let shot = render(chart_of(ExKind::Waterfall, s), Some("Cash"), Some(LegendPos::Bottom));
+        let shot = render(
+            chart_of(ExKind::Waterfall, s),
+            Some("Cash"),
+            Some(LegendPos::Bottom),
+        );
         // Palette 0 for increases, 1 for decreases, 2 for totals: the first
         // appears in the legend and the one bar, and so on.
         assert!(near(&shot, RED) > 200, "increase");
@@ -934,7 +1089,11 @@ mod tests {
             ExKind::Treemap,
             ExKind::Sunburst,
         ] {
-            let _ = render(chart_of(kind, ExSeries::default()), Some(""), Some(LegendPos::Right));
+            let _ = render(
+                chart_of(kind, ExSeries::default()),
+                Some(""),
+                Some(LegendPos::Right),
+            );
             let nan = series(&["x"], &[f64::NAN]);
             let _ = render(chart_of(kind, nan), None, None);
             let n = MAX_EX_POINTS;

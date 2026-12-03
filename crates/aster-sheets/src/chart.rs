@@ -626,10 +626,12 @@ impl Workbook {
                 // when there is only one; with several it stays empty and
                 // the drawing writes its "Chart Title" word (as Word and
                 // Excel do).
-                Some("") if chart.ex.is_some() => match &chart.ex.as_ref().expect("ex").series[..] {
-                    [only] => only.name.clone(),
-                    _ => Some(String::new()),
-                },
+                Some("") if chart.ex.is_some() => {
+                    match &chart.ex.as_ref().expect("ex").series[..] {
+                        [only] => only.name.clone(),
+                        _ => Some(String::new()),
+                    }
+                }
                 Some("") => match plots.iter().map(|p| p.series.len()).sum::<usize>() {
                     1 => plots
                         .first()

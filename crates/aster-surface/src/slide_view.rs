@@ -1575,11 +1575,7 @@ mod tests {
         let mut reds = 0;
         for i in 0..20 {
             for j in 0..20 {
-                let (x, y) = on_page(
-                    &view,
-                    1_200_000 + i * 190_000,
-                    1_200_000 + j * 130_000,
-                );
+                let (x, y) = on_page(&view, 1_200_000 + i * 190_000, 1_200_000 + j * 130_000);
                 let p = pixel(&mut view, x, y);
                 if p[0] > 0xd0 && p[1] < 0x40 && p[2] < 0x40 {
                     reds += 1;

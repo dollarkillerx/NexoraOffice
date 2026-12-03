@@ -23,9 +23,7 @@ use aster_sheets::chartex::{
     MAX_EX_SERIES,
 };
 
-use crate::drawingml::{
-    ColorContext, ColorMap, ColorSpec, FillSpec, Theme, is_fill, read_fill,
-};
+use crate::drawingml::{ColorContext, ColorMap, ColorSpec, FillSpec, Theme, is_fill, read_fill};
 use crate::error::Result;
 use crate::xml::{Ev, Tag, XmlReader, decode_escapes, each_child};
 
@@ -461,9 +459,8 @@ impl Parser<'_> {
                             item.attr("quartileMethod").as_deref() == Some("inclusive");
                     }
                     b"visibility" => {
-                        let flag = |name: &str, default: bool| {
-                            item.attr_bool(name).unwrap_or(default)
-                        };
+                        let flag =
+                            |name: &str, default: bool| item.attr_bool(name).unwrap_or(default);
                         series.connector_lines = flag("connectorLines", true);
                         series.mean_line = flag("meanLine", false);
                         series.mean_marker = flag("meanMarker", true);
@@ -579,7 +576,12 @@ fn fill_data(series: &mut ExSeries, data: &Data) {
             let mut out = vec![f64::NAN; len];
             for (i, text) in &level.points {
                 if let Some(slot) = out.get_mut(*i) {
-                    *slot = text.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(f64::NAN);
+                    *slot = text
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(f64::NAN);
                 }
             }
             series.values = out;
@@ -621,14 +623,21 @@ mod tests {
     fn chart_with(layout: &str, layout_pr: &str, extra: &str) -> String {
         format!(
             r#"{}<cx:chart><cx:title pos="t"><cx:tx><cx:txData><cx:v>Cash</cx:v></cx:txData></cx:tx></cx:title><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="{layout}"><cx:tx><cx:txData><cx:v>Flow</cx:v></cx:txData></cx:tx><cx:dataId val="0"/>{layout_pr}</cx:series></cx:plotAreaRegion>{extra}</cx:plotArea><cx:legend pos="b"/></cx:chart>"#,
-            data(&["Start", "Sales", "Costs", "End"], &["100", "50", "-30", "120"])
+            data(
+                &["Start", "Sales", "Costs", "End"],
+                &["100", "50", "-30", "120"]
+            )
         )
     }
 
     #[test]
     fn the_namespace_tells_the_kind_of_part() {
-        assert!(is_chartex(format!(r#"<cx:chartSpace xmlns:cx="{NS}"/>"#).as_bytes()));
-        assert!(!is_chartex(b"<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"/>"));
+        assert!(is_chartex(
+            format!(r#"<cx:chartSpace xmlns:cx="{NS}"/>"#).as_bytes()
+        ));
+        assert!(!is_chartex(
+            b"<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"/>"
+        ));
     }
 
     #[test]
@@ -662,7 +671,10 @@ mod tests {
         assert_eq!(ex.kind, ExKind::Histogram);
         let b = ex.series[0].binning.unwrap();
         assert!(b.closed_left);
-        assert_eq!((b.size, b.underflow, b.overflow), (Some(2.5), Some(5.0), None));
+        assert_eq!(
+            (b.size, b.underflow, b.overflow),
+            (Some(2.5), Some(5.0), None)
+        );
         assert!(!ex.pareto);
         let with_line = chart_with("clusteredColumn", "", "").replace(
             "</cx:series>",
@@ -694,7 +706,10 @@ mod tests {
         assert_eq!(ex.kind, ExKind::Treemap);
         let s = &ex.series[0];
         assert_eq!(s.levels.len(), 2);
-        assert_eq!(s.levels[1], vec![Some("A".to_owned()), None, Some("B".to_owned())]);
+        assert_eq!(
+            s.levels[1],
+            vec![Some("A".to_owned()), None, Some("B".to_owned())]
+        );
         assert_eq!(s.values, vec![1.0, 2.0, 3.0]);
         assert_eq!(ex.value_axis.max, Some(10.0));
         assert_eq!(ex.value_axis.major_unit, Some(2.0));
@@ -719,7 +734,11 @@ mod tests {
         let map = read(&chart_with("regionMap", "", ""));
         assert!(map.ex.is_none());
         assert_eq!(map.not_shown, vec!["regionMap".to_owned()]);
-        let broken = read_chartex(b"<cx:chartSpace xmlns:cx=\"x\"><cx:chart>", "c.xml", &Theme::default());
+        let broken = read_chartex(
+            b"<cx:chartSpace xmlns:cx=\"x\"><cx:chart>",
+            "c.xml",
+            &Theme::default(),
+        );
         assert!(broken.ex.is_none());
         let empty = read("");
         assert!(empty.ex.is_none());

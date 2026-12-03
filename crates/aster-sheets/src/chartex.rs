@@ -5,7 +5,8 @@
 //! saved; this module holds the model and the calculations a drawing needs
 //! that are not drawing: the bins of a histogram, the quartiles of a box,
 //! the running total of a waterfall, the tiles of a treemap and the arcs of
-//! a sunburst. Everything is bounded: points, bins, levels and nodes are
+//! a sunburst. Quartiles follow `QUARTILE.EXC` or `QUARTILE.INC`; a
+//! waterfall's total bar takes its own value. Everything is bounded: points, bins, levels and nodes are
 //! clamped, nothing here panics on odd numbers.
 
 use std::collections::HashMap;
@@ -489,7 +490,9 @@ pub fn box_stats(values: &[f64], inclusive: bool) -> Option<BoxStats> {
     let median = quantile(&data, 0.5, inclusive);
     let q3 = quantile(&data, 0.75, inclusive);
     let (low_fence, high_fence) = (q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1));
-    let inside = data.iter().filter(|v| **v >= low_fence && **v <= high_fence);
+    let inside = data
+        .iter()
+        .filter(|v| **v >= low_fence && **v <= high_fence);
     let whisker_lo = inside.clone().copied().next().unwrap_or(q1);
     let whisker_hi = inside.copied().last().unwrap_or(q3);
     Some(BoxStats {

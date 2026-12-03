@@ -10,7 +10,11 @@
 //! What is not drawn is named in [`Chart::not_shown`] instead of dropped
 //! without a word: other kinds of chart (radar, stock, surface, bubble
 //! and the second chart of a pie of pie), the third dimension, trend
-//! lines, error bars and data tables.
+//! lines, error bars and data tables. Logarithmic axes are drawn.
+//!
+//! Parts of the newer kind (waterfall, funnel, histogram and Pareto, box
+//! and whisker, treemap, sunburst) are handed to [`crate::chartex`]; only
+//! `regionMap` and kinds Office adds later are not drawn.
 //!
 //! Everything read is bounded: parts over [`MAX_PART`] bytes are not read,
 //! and series, points, text and nesting are cut where they run past what
@@ -858,15 +862,12 @@ mod tests {
         let chart = read(
             r#"<c:chartSpace xmlns:c="c"><c:chart><c:view3D/><c:plotArea><c:radarChart/><c:bar3DChart><c:barDir val="bar"/></c:bar3DChart><c:valAx><c:axId val="1"/><c:scaling><c:logBase val="10"/></c:scaling></c:valAx><c:dTable/></c:plotArea></c:chart></c:chartSpace>"#,
         );
-        for name in [
-            "radar chart",
-            "3-D",
-            "3-D view",
-            "logarithmic axis",
-            "data table",
-        ] {
+        for name in ["radar chart", "3-D", "3-D view", "data table"] {
             assert!(chart.not_shown.iter().any(|n| n == name), "{name}");
         }
+        // A logarithmic axis is drawn, so it is not a missing part.
+        assert!(!chart.not_shown.iter().any(|n| n == "logarithmic axis"));
+        assert_eq!(chart.axes[0].log_base, Some(10.0));
         // The 3-D bar chart is still drawn, flat.
         assert_eq!(chart.plots.len(), 1);
     }

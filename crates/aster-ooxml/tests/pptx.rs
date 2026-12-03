@@ -583,26 +583,14 @@ fn charts_of_both_kinds_are_read_into_their_shapes() {
     };
     let slide = format!(
         r#"<p:sld {NS}><p:cSld><p:spTree>{}{}{}{}</p:spTree></p:cSld></p:sld>"#,
-        frame(
-            2,
-            C,
-            &format!(r#"<c:chart xmlns:c="{C}" r:id="rId2"/>"#)
-        ),
+        frame(2, C, &format!(r#"<c:chart xmlns:c="{C}" r:id="rId2"/>"#)),
         frame(
             3,
             CX,
             &format!(r#"<cx:chart xmlns:cx="{CX}" r:id="rId3"/>"#)
         ),
-        frame(
-            4,
-            C,
-            &format!(r#"<c:chart xmlns:c="{C}" r:id="rId4"/>"#)
-        ),
-        frame(
-            5,
-            C,
-            &format!(r#"<c:chart xmlns:c="{C}" r:id="rId9"/>"#)
-        ),
+        frame(4, C, &format!(r#"<c:chart xmlns:c="{C}" r:id="rId4"/>"#)),
+        frame(5, C, &format!(r#"<c:chart xmlns:c="{C}" r:id="rId9"/>"#)),
     );
     let bar = format!(
         r#"<c:chartSpace xmlns:c="{C}"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>5</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#

@@ -834,10 +834,11 @@ impl Chart {
                 .any(|s| refers(&s.value_formula) || refers(&s.category_formula))
             {
                 for series in &mut Arc::make_mut(ex).series {
-                    for formula in [&mut series.value_formula, &mut series.category_formula] {
-                        if let Some(text) = formula {
-                            *text = crate::sheets::retarget(text, from, to);
-                        }
+                    for text in [&mut series.value_formula, &mut series.category_formula]
+                        .into_iter()
+                        .flatten()
+                    {
+                        *text = crate::sheets::retarget(text, from, to);
                     }
                 }
             }

@@ -358,10 +358,10 @@ impl DocView {
     /// boxes, not headers and footers). One paragraph per line; objects
     /// (pictures, note references) are left out.
     pub fn counted_text(&self, scope: CountScope) -> String {
-        let text = match scope {
-            CountScope::Body => self.document.plain_text(),
-            CountScope::All => self.document.plain_text_all(),
-        };
+        // Hidden text counts while it is shown (formatting marks on).
+        let text = self
+            .document
+            .plain_text_shown(scope == CountScope::All, self.show_marks());
         text.replace(aster_writer::OBJECT, "")
     }
 

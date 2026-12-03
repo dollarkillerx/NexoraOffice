@@ -507,8 +507,27 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
                     out.push(entry(ChangeKind::TableFormatting, first.clone(), change));
                 }
             }
-            // A table that is all insertion is one change.
+            // A table that is all insertion is one change; so is one that
+            // is all deletion.
             let whole = whole_inserted(table);
+            let whole_gone = whole_deleted(table);
+            if let (Some(change), Some(first)) = (&whole_gone, &first) {
+                out.push(entry(ChangeKind::TableDeleted, first.clone(), change));
+                for (r, row) in table.rows.iter().enumerate() {
+                    for (c, cell) in row.cells.iter().enumerate() {
+                        for (inner, _) in paragraphs_of(&cell.blocks) {
+                            let mut steps = path.steps.clone();
+                            steps.extend([r as u32, c as u32]);
+                            steps.extend(inner.steps);
+                            hidden.push((
+                                path.with_steps(steps),
+                                change.author.clone(),
+                                change.date.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
             if let Some(change) = &whole {
                 if let Some(first) = &first {
                     out.push(entry(ChangeKind::TableInserted, first.clone(), change));
@@ -595,7 +614,11 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
                 ] {
                     let change = if deleted { &row.deleted } else { &row.inserted };
                     if let Some(change) = change
-                        && (deleted || whole.is_none())
+                        && (if deleted {
+                            whole_gone.is_none()
+                        } else {
+                            whole.is_none()
+                        })
                         && row_stands_alone(row, deleted)
                     {
                         out.push(entry(kind, at.clone(), change));
@@ -877,13 +900,16 @@ pub fn cell_change_at(doc: &Document, from: &Pos, to: &Pos) -> Option<ChangeInfo
                 date: change.date.clone(),
             })
         };
-        let table_level = if let Some(change) = whole_inserted(table) {
+        let table_level = if let Some((kind, change)) = whole_inserted(table)
+            .map(|c| (ChangeKind::TableInserted, c))
+            .or_else(|| whole_deleted(table).map(|c| (ChangeKind::TableDeleted, c)))
+        {
             let first = table
                 .rows
                 .iter()
                 .enumerate()
                 .find_map(|(i, row)| row_first_pos(path, i, row));
-            own(ChangeKind::TableInserted, first, &change)
+            own(kind, first, &change)
         } else {
             let in_rows = |pos: &Pos| pos.path.steps[n] as usize;
             shape_groups(table)
@@ -1055,6 +1081,22 @@ pub fn whole_inserted(table: &Table) -> Option<Arc<Change>> {
                     .inserted
                     .as_ref()
                     .is_some_and(|c| c.author == first.author && c.date == first.date)
+        })
+        .then(|| first.clone())
+}
+
+/// The change of a table whose rows are all deleted by one author at one
+/// date: such a table is one change to the user (a table deleted while
+/// tracking), not one per row.
+pub fn whole_deleted(table: &Table) -> Option<Arc<Change>> {
+    let first = table.rows.first()?.deleted.as_ref()?;
+    table
+        .rows
+        .iter()
+        .all(|row| {
+            row.deleted
+                .as_ref()
+                .is_some_and(|c| c.author == first.author && c.date == first.date)
         })
         .then(|| first.clone())
 }

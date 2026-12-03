@@ -17,6 +17,61 @@ use super::track_table::{cell_paragraphs, overlaps, span_of};
 
 type Range = Option<(Pos, Pos)>;
 
+/// The range, taken out to cover every wholly deleted table it touches
+/// ([`crate::track_table::whole_deleted`]): such a table is one change, so a
+/// range in one of its cells resolves all of it, and the rows and text in it
+/// are then resolved as they are for any deleted rows. Positions in other
+/// blocks are not added: a table is a stretch of the story of its own.
+pub(super) fn widen(doc: &Document, range: Range) -> Range {
+    let (mut from, mut to) = range?;
+    let story = from.path.story;
+    let mut spans: Vec<(Pos, Pos)> = Vec::new();
+    if let Some(blocks) = doc.story_blocks(story) {
+        walk_tables(story, blocks, &mut Vec::new(), &mut |path, table| {
+            if crate::track_table::whole_deleted(table).is_none() {
+                return;
+            }
+            let paths: Vec<Path> = table
+                .rows
+                .iter()
+                .enumerate()
+                .flat_map(|(r, row)| {
+                    row.cells
+                        .iter()
+                        .enumerate()
+                        .flat_map(move |(c, cell)| cell_paragraphs(path, r, c, &cell.blocks))
+                })
+                .collect();
+            spans.extend(span_of(doc, &paths));
+        });
+    }
+    // A table the widening reaches can reach another: a few rounds.
+    for _ in 0..4 {
+        let mut grew = false;
+        for (a, b) in &spans {
+            let touched = if from == to {
+                from >= *a && from <= *b
+            } else {
+                from < *b && *a < to
+            };
+            if touched {
+                if *a < from {
+                    from = a.clone();
+                    grew = true;
+                }
+                if *b > to {
+                    to = b.clone();
+                    grew = true;
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    Some((from, to))
+}
+
 /// Resolve the whole inserted tables of `story` that the range touches. How
 /// many changes that were.
 pub(super) fn resolve(doc: &mut Document, story: StoryId, range: &Range, accept: bool) -> usize {

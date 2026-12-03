@@ -59,6 +59,7 @@ pub use super::record_shape::{
     can_merge_cells, can_split_cell, can_unmerge_cell, merge_cells, split_cell, unmerge_cell,
 };
 pub use super::record_table::{delete_blocks, delete_rows, insert_rows};
+pub use super::record_table_delete::{can_delete_table, delete_table};
 pub use super::shapes::insert_shape_recorded as insert_shape;
 
 /// Hands out change ids above every one the document has.
@@ -347,7 +348,7 @@ struct Group {
 
 /// A run that can be shown and brought back in a deletion: text, tabs and
 /// line breaks, and pictures, shapes, groups and charts.
-fn keepable(run: &Run) -> bool {
+pub(super) fn keepable(run: &Run) -> bool {
     match &run.kind {
         Inline::Text | Inline::Tab | Inline::Break(Break::Line) => true,
         // Text boxes too: the box stays in the deletion, laid out, and its

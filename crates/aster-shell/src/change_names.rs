@@ -28,6 +28,7 @@ pub fn kind_name(strings: &Strings, kind: ChangeKind) -> &'static str {
         ChangeKind::CellsMerged => strings.change_cells_merged,
         ChangeKind::CellsSplit => strings.change_cells_split,
         ChangeKind::TableInserted => strings.change_table_inserted,
+        ChangeKind::TableDeleted => strings.change_table_deleted,
     }
 }
 
@@ -81,7 +82,7 @@ mod tests {
     use super::*;
     use crate::i18n::Language;
 
-    const KINDS: [ChangeKind; 17] = [
+    const KINDS: [ChangeKind; 18] = [
         ChangeKind::Inserted,
         ChangeKind::Deleted,
         ChangeKind::MarkInserted,
@@ -99,6 +100,7 @@ mod tests {
         ChangeKind::CellsMerged,
         ChangeKind::CellsSplit,
         ChangeKind::TableInserted,
+        ChangeKind::TableDeleted,
     ];
 
     fn info(kind: ChangeKind, author: Option<&str>, date: Option<&str>) -> ChangeInfo {

@@ -73,6 +73,19 @@ impl DocView {
         })
     }
 
+    /// The caret (the start of the selection) is in a table that can be
+    /// deleted: with change tracking on, one whose content a tracked
+    /// deletion can keep (not note references, page-number fields, ruby
+    /// texts, page or column breaks).
+    pub fn can_delete_table(&self) -> bool {
+        if self.compose.is_some() || self.new_marginal.is_some() {
+            return false;
+        }
+        let who = self.recorder();
+        self.ordered_ends()
+            .is_some_and(|(from, _)| record::can_delete_table(&self.document, who.as_ref(), &from))
+    }
+
     /// Merge the selected cells into one; the caret goes to its start. One
     /// step of undo. False where [`DocView::can_merge_cells`] is.
     pub fn merge_cells(&mut self) -> bool {

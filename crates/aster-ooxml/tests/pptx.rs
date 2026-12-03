@@ -650,3 +650,77 @@ fn charts_of_both_kinds_are_read_into_their_shapes() {
     assert!(charts[2].chart.is_none());
     assert!(charts[3].chart.is_none());
 }
+
+/// A chart of the newer kind inside `mc:AlternateContent`, whose fallback is
+/// a picture: the chart when it can be drawn, the picture when not.
+#[test]
+fn a_chart_that_is_not_drawn_shows_the_picture_the_file_gives_for_it() {
+    const CX: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
+    let alternate = |id: u32, rel: &str| {
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="cx1"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="Chart {id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="100" y="100"/><a:ext cx="4000" cy="3000"/></p:xfrm><a:graphic><a:graphicData uri="{CX}"><cx:chart xmlns:cx="{CX}" r:id="{rel}"/></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId9"/></p:blipFill><p:spPr><a:xfrm><a:off x="100" y="100"/><a:ext cx="4000" cy="3000"/></a:xfrm></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let slide = format!(
+        r#"<p:sld {NS}><p:cSld><p:spTree>{}{}</p:spTree></p:cSld></p:sld>"#,
+        alternate(2, "rId2"),
+        alternate(3, "rId3"),
+    );
+    let part = |kind: &str| {
+        format!(
+            r#"<cx:chartSpace xmlns:cx="{CX}"><cx:chartData><cx:data id="0"><cx:numDim type="val"><cx:lvl ptCount="2"><cx:pt idx="0">4</cx:pt><cx:pt idx="1">-1</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="{kind}"><cx:dataId val="0"/></cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#
+        )
+    };
+    let to_slide = rels(&[
+        ("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"),
+        ("rId2", "chartEx", "../charts/chartEx1.xml"),
+        ("rId3", "chartEx", "../charts/chartEx2.xml"),
+        ("rId9", "image", "../media/image1.png"),
+    ]);
+    let presentation = format!(
+        r#"<p:presentation {NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#
+    );
+    let presentation_rels = rels(&[
+        ("rId1", "slideMaster", "slideMasters/slideMaster1.xml"),
+        ("rId2", "slide", "slides/slide1.xml"),
+    ]);
+    let to_master = rels(&[("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")]);
+    let png: &[u8] = b"\x89PNG\r\n\x1a\npicture";
+    let waterfall = part("waterfall");
+    let region = part("regionMap");
+    let bytes = package(&[
+        ("[Content_Types].xml", content_types().as_bytes()),
+        ("_rels/.rels", root_rels("ppt/presentation.xml").as_bytes()),
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            presentation_rels.as_bytes(),
+        ),
+        ("ppt/slides/slide1.xml", slide.as_bytes()),
+        ("ppt/slides/_rels/slide1.xml.rels", to_slide.as_bytes()),
+        ("ppt/charts/chartEx1.xml", waterfall.as_bytes()),
+        ("ppt/charts/chartEx2.xml", region.as_bytes()),
+        ("ppt/media/image1.png", png),
+        ("ppt/slideLayouts/slideLayout1.xml", layout().as_bytes()),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            to_master.as_bytes(),
+        ),
+        ("ppt/slideMasters/slideMaster1.xml", master().as_bytes()),
+    ]);
+    let presentation = Pptx.read(bytes).unwrap();
+    let shapes: Vec<_> = presentation.slides[0]
+        .shapes
+        .iter()
+        .filter(|s| !s.inherited)
+        .collect();
+    assert_eq!(shapes.len(), 2);
+    // Drawn: the chart, no picture.
+    assert_eq!(shapes[0].role, Role::Chart);
+    assert!(shapes[0].chart.is_some() && shapes[0].picture.is_none());
+    // Not drawn: the picture of the file in the same frame.
+    assert_eq!(shapes[1].role, Role::Picture);
+    assert!(shapes[1].chart.is_none());
+    assert!(shapes[1].picture.is_some());
+    assert_eq!(shapes[1].frame, shapes[0].frame);
+}

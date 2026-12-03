@@ -821,6 +821,28 @@ impl Chart {
                 source.formula = Some(crate::sheets::retarget(formula, from, to));
             }
         }
+        // A chart of the newer kind names its ranges on its series.
+        if let Some(ex) = &mut self.ex {
+            let refers = |formula: &Option<String>| {
+                formula
+                    .as_deref()
+                    .is_some_and(|f| crate::sheets::retarget(f, from, to) != f)
+            };
+            if ex
+                .series
+                .iter()
+                .any(|s| refers(&s.value_formula) || refers(&s.category_formula))
+            {
+                for series in &mut Arc::make_mut(ex).series {
+                    for text in [&mut series.value_formula, &mut series.category_formula]
+                        .into_iter()
+                        .flatten()
+                    {
+                        *text = crate::sheets::retarget(text, from, to);
+                    }
+                }
+            }
+        }
     }
 
     /// The cell ranges the chart plots, for finding out whether it is over
@@ -836,6 +858,16 @@ impl Chart {
                     if let Some(formula) = &source.formula {
                         out.extend(parse_areas(formula));
                     }
+                }
+            }
+        }
+        if let Some(ex) = &self.ex {
+            for series in &ex.series {
+                for formula in [&series.value_formula, &series.category_formula]
+                    .into_iter()
+                    .flatten()
+                {
+                    out.extend(parse_areas(formula));
                 }
             }
         }

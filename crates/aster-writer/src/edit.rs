@@ -2026,6 +2026,7 @@ mod record_link;
 mod record_page;
 mod record_shape;
 mod record_table;
+mod record_table_delete;
 mod shapes;
 mod story;
 pub mod style;
@@ -2068,6 +2069,10 @@ mod record_shape_tests;
 mod record_table_tests;
 #[cfg(test)]
 mod record_tests;
+#[cfg(test)]
+mod seam_box_tests;
+#[cfg(test)]
+mod seam_tests;
 #[cfg(test)]
 mod story_tests;
 #[cfg(test)]

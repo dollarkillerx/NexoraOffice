@@ -24,6 +24,10 @@ impl DocView {
         }
         self.layouter.set_marks(on);
         self.refresh();
+        // What a search finds depends on what is shown.
+        if let Some(query) = self.find_query().cloned() {
+            self.set_find(query);
+        }
         true
     }
 

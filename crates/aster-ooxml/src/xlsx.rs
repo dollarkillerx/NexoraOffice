@@ -1300,7 +1300,7 @@ fn linked_charts(package: &mut Package, drawing: &str) -> Result<Vec<String>> {
     Ok(package
         .relationships(drawing)?
         .into_iter()
-        .filter(|rel| rel.kind == "chart" || rel.kind == "drawing")
+        .filter(|rel| rel.kind == "chart" || rel.kind == "chartEx" || rel.kind == "drawing")
         .filter_map(|rel| rel.target)
         .collect())
 }

@@ -149,6 +149,8 @@ fn has_work(range: &Option<(Pos, Pos)>, path: &Path, p: &Paragraph, accept: bool
 }
 
 fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize {
+    // A table deleted as a whole is one change: a range in it takes it all.
+    let range = super::track_whole::widen(doc, range);
     let stories = match &range {
         Some((from, _)) => vec![from.path.story],
         None => story_ids(doc),

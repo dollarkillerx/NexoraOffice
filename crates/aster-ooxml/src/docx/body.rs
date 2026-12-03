@@ -4,8 +4,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use aster_writer::{
-    Annotation, Block, Break, Change, Deleted, Inline, Link, OBJECT, PageField, ParaChanges,
-    ParaSource, Paragraph, Ruby, Run, RunLook, RunSource,
+    Annotation, Block, Break, Change, Deleted, DrawingContent, Inline, Link, OBJECT, PageField,
+    ParaChanges, ParaSource, Paragraph, Ruby, Run, RunLook, RunSource,
     track::{ParaWas, RunWas},
 };
 
@@ -765,7 +765,20 @@ impl Reader<'_> {
             } else {
                 (item.range.clone(), Some(range.clone()))
             };
-            let piece = self.piece(item.node, part, &look);
+            let mut piece = self.piece(item.node, part, &look);
+            // A chart of the newer kind that cannot be drawn (a kind we do
+            // not know, a part that is missing): the picture the file gives
+            // for it is better than a placeholder.
+            if let Some(fallback) = item.fallback
+                && matches!(&piece.kind, Inline::Drawing(d)
+                    if matches!(&d.content, DrawingContent::Other(label) if label == "chart"))
+                && let Some(alt) = fallback
+                    .children
+                    .iter()
+                    .find(|n| matches!(n.local(), b"drawing" | b"pict" | b"object"))
+            {
+                piece = self.piece(alt, part, &look);
+            }
             self.push_run(
                 out,
                 piece,

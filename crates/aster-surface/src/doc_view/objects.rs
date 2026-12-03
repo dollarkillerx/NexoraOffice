@@ -37,6 +37,13 @@
 //! [`DocView::picture_layout`] and [`DocView::set_picture_layout`] ask and
 //! set how it sits in relation to the text.
 //!
+//! **Text boxes** are objects too (see `box_objects.rs`): a click on a box's
+//! border selects it (the selection is its object character, as for a
+//! picture), the same handles resize it (freely; with Shift keeping the
+//! proportions), its border moves it, the arrow keys nudge it, Delete
+//! removes it, and it has the layouts of a picture. Its inside is its text:
+//! a press there enters it.
+//!
 //! **While composing.** An input method that is composing makes the view
 //! ignore clicks and commands until it ends: no drag begins, and one that
 //! was going on changes nothing when the button goes up.
@@ -68,7 +75,7 @@ fn drawing_at(paragraph: &aster_writer::Paragraph, offset: usize) -> bool {
 }
 
 /// EMU in a point, and in a twip.
-const EMU_PT: f64 = 12_700.0;
+pub(super) const EMU_PT: f64 = 12_700.0;
 const EMU_TWIP: i64 = 635;
 /// EMU in a pixel at 96 to the inch.
 const EMU_PIXEL: i64 = 9_525;
@@ -133,9 +140,20 @@ pub enum Handle {
     RowBorder,
 }
 
-/// The picture that is selected as an object.
+/// What kind of object is selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectKind {
+    Picture,
+    /// A text box of the body or of a header or footer (see
+    /// [`DocView::selected_text_box`]).
+    TextBox,
+}
+
+/// The picture or text box that is selected as an object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectInfo {
+    /// Which it is.
+    pub kind: ObjectKind,
     /// Just before its object character.
     pub pos: Pos,
     /// In the line, not floating: only these can be resized.
@@ -163,6 +181,7 @@ pub struct LinkInfo {
 
 /// A resize in progress.
 pub(super) struct Resize {
+    kind: ObjectKind,
     pos: Pos,
     /// The document and selection as they were when the pointer went down.
     before: Document,
@@ -485,7 +504,7 @@ impl DocView {
 
     /// The drawing the selection is exactly the object character of, and
     /// where it starts.
-    fn selected_drawing(&self) -> Option<(Pos, &Drawing)> {
+    pub(super) fn selected_drawing(&self) -> Option<(Pos, &Drawing)> {
         let sel = self.sel.as_ref()?;
         let (a, b) = if sel.anchor <= sel.focus {
             (&sel.anchor, &sel.focus)
@@ -498,20 +517,37 @@ impl DocView {
         Some((a.clone(), edit::drawing_at(&self.document, a)?))
     }
 
-    /// A picture is selected as an object (cheap: no layout is asked).
-    pub(super) fn object_selected(&self) -> bool {
-        self.selected_drawing()
-            .is_some_and(|(_, d)| matches!(d.content, DrawingContent::Picture(_)))
+    /// The drawing that is selected as an object, where it starts, and what
+    /// it is: a picture, or a text box the editor can select
+    /// ([`edit::can_select_text_box`]).
+    pub(super) fn selected_object_drawing(&self) -> Option<(Pos, &Drawing, ObjectKind)> {
+        let (pos, drawing) = self.selected_drawing()?;
+        match &drawing.content {
+            DrawingContent::Picture(_) => Some((pos, drawing, ObjectKind::Picture)),
+            DrawingContent::TextBox(_) if edit::can_select_text_box(&self.document, &pos) => {
+                Some((pos, drawing, ObjectKind::TextBox))
+            }
+            _ => None,
+        }
     }
 
-    /// The picture that is selected as an object, if one is.
+    /// A picture or a text box is selected as an object (cheap: no layout
+    /// is asked).
+    pub(super) fn object_selected(&self) -> bool {
+        self.selected_object_drawing().is_some()
+    }
+
+    /// The picture or text box that is selected as an object, if one is.
     pub fn selected_object(&self) -> Option<ObjectInfo> {
-        let (pos, drawing) = self.selected_drawing()?;
-        let DrawingContent::Picture(picture) = &drawing.content else {
-            return None;
+        let (pos, drawing, kind) = self.selected_object_drawing()?;
+        let (page, rect) = match &drawing.content {
+            DrawingContent::Picture(picture) => {
+                self.picture_rect(&picture.image, drawing.size, &pos)?
+            }
+            _ => self.text_box_rect(&pos)?,
         };
-        let (page, rect) = self.picture_rect(&picture.image, drawing.size, &pos)?;
         Some(ObjectInfo {
+            kind,
             inline: drawing.float.is_none(),
             size: drawing.size,
             layout: edit::picture_layout(drawing),
@@ -521,15 +557,16 @@ impl DocView {
         })
     }
 
-    /// How the selected picture sits in relation to the text.
+    /// How the selected picture or text box sits in relation to the text.
     pub fn picture_layout(&self) -> Option<PictureLayout> {
-        let (_, drawing) = self.selected_drawing()?;
-        matches!(drawing.content, DrawingContent::Picture(_)).then(|| edit::picture_layout(drawing))
+        let (_, drawing, _) = self.selected_object_drawing()?;
+        Some(edit::picture_layout(drawing))
     }
 
-    /// Give the selected picture another layout (see
+    /// Give the selected picture or text box another layout (see
     /// [`edit::set_picture_layout`] for what stays and what changes). One
-    /// step of undo. False where no picture is selected or it has the layout.
+    /// step of undo. False where none is selected, it has the layout, or it
+    /// was read from VML (whose layout is not written back).
     pub fn set_picture_layout(&mut self, layout: PictureLayout) -> bool {
         if self.compose.is_some() || !self.object_selected() {
             return false;
@@ -751,6 +788,10 @@ impl DocView {
     /// Whether a point of the window (physical pixels) is in the rectangle
     /// of the picture `info`.
     fn over_object(&self, info: &ObjectInfo, x: f64, y: f64) -> bool {
+        // A text box is moved by its border; its inside is its text.
+        if info.kind == ObjectKind::TextBox {
+            return self.on_border(info.page, &info.rect, x, y);
+        }
         let rect = self.page_rect(info.page);
         let ppp = self.pixels_per_point();
         info.rect
@@ -794,7 +835,7 @@ impl DocView {
     /// drawing's position is measured from them (EMU): horizontally, and
     /// vertically. Only needed for positions given by alignment. A column is
     /// taken as the margin box, and a paragraph (vertically) too.
-    fn float_spans(&self, at: &Pos, page: usize) -> (i64, i64) {
+    pub(super) fn float_spans(&self, at: &Pos, page: usize) -> (i64, i64) {
         let Some(float) = edit::drawing_at(&self.document, at).and_then(|d| d.float) else {
             return (0, 0);
         };
@@ -834,15 +875,25 @@ impl DocView {
             let selection = self.selection_value()?;
             let spans = (!info.inline).then(|| self.float_spans(&info.pos, info.page));
             self.press = None;
+            // A text box is resized from the frame as it is drawn: one that
+            // fits its text is not as tall as its size says.
+            let start = match info.kind {
+                ObjectKind::Picture => info.size,
+                ObjectKind::TextBox => (
+                    (f64::from(info.rect.width()) * EMU_PT).round() as i64,
+                    (f64::from(info.rect.height()) * EMU_PT).round() as i64,
+                ),
+            };
             self.resizing = Some(Resize {
+                kind: info.kind,
                 pos: info.pos,
                 before: self.document.clone(),
                 selection,
                 page: info.page,
                 corner,
                 fixed: corner.opposite().of(&info.rect),
-                start: info.size,
-                size: info.size,
+                start,
+                size: start,
                 spans,
             });
             return Some(false);
@@ -868,7 +919,7 @@ impl DocView {
 
     /// The button is down on a picture: if the pointer goes some way before
     /// it is let go, the picture moves.
-    fn arm_move(&mut self, info: &ObjectInfo, x: f64, y: f64) {
+    pub(super) fn arm_move(&mut self, info: &ObjectInfo, x: f64, y: f64) {
         self.press = None;
         self.moving = Some(Moving {
             pos: info.pos.clone(),
@@ -887,9 +938,10 @@ impl DocView {
         });
     }
 
-    /// The pointer moved while a picture is being resized. `None` when none
-    /// is.
-    pub(super) fn drag_object(&mut self, x: f64, y: f64) -> Option<bool> {
+    /// The pointer moved while a picture or a text box is being resized.
+    /// `None` when none is. A picture keeps its proportions; a text box
+    /// does not, unless `shift` says so.
+    pub(super) fn drag_object(&mut self, x: f64, y: f64, shift: bool) -> Option<bool> {
         let resize = self.resizing.as_ref()?;
         let rect = self.page_rect(resize.page);
         let ppp = self.pixels_per_point();
@@ -906,12 +958,20 @@ impl DocView {
         );
         let dx = (f64::from(px - resize.fixed.0) * sx).max(0.0) * EMU_PT;
         let dy = (f64::from(py - resize.fixed.1) * sy).max(0.0) * EMU_PT;
-        let least = MIN_SIDE * EMU_PT / w0.min(h0);
-        let scale = (dx / w0).max(dy / h0).max(least);
-        let size = (
-            (w0 * scale).round().max(1.0) as i64,
-            (h0 * scale).round().max(1.0) as i64,
-        );
+        let size = if resize.kind == ObjectKind::Picture || shift {
+            let least = MIN_SIDE * EMU_PT / w0.min(h0);
+            let scale = (dx / w0).max(dy / h0).max(least);
+            (
+                (w0 * scale).round().max(1.0) as i64,
+                (h0 * scale).round().max(1.0) as i64,
+            )
+        } else {
+            let least = MIN_SIDE * EMU_PT;
+            (
+                dx.max(least).round().max(1.0) as i64,
+                dy.max(least).round().max(1.0) as i64,
+            )
+        };
         if size == resize.size {
             return Some(false);
         }
@@ -1030,18 +1090,18 @@ impl DocView {
         })
     }
 
-    /// Move the selected floating picture by `dx` and `dy` steps of
-    /// [`NUDGE`] points (negative for left and up); what the arrow keys do
-    /// while one is selected. Each is a step of undo. False where no
-    /// floating picture is selected.
+    /// Move the selected floating picture or text box by `dx` and `dy`
+    /// steps of [`NUDGE`] points (negative for left and up); what the arrow
+    /// keys do while one is selected. Each is a step of undo. False where
+    /// none is selected (or the drawing is not editable).
     pub fn nudge_object(&mut self, dx: i32, dy: i32) -> bool {
         if self.compose.is_some() || self.is_dragging() {
             return false;
         }
-        let Some((at, drawing)) = self.selected_drawing() else {
+        let Some((at, drawing, _)) = self.selected_object_drawing() else {
             return false;
         };
-        if drawing.float.is_none() || !matches!(drawing.content, DrawingContent::Picture(_)) {
+        if drawing.float.is_none() {
             return false;
         }
         let Some(page) = self
@@ -1059,12 +1119,11 @@ impl DocView {
         })
     }
 
-    /// Whether the selection is a floating picture, which the arrow keys
-    /// move instead of the caret.
+    /// Whether the selection is a floating picture or text box, which the
+    /// arrow keys move instead of the caret.
     pub(super) fn floating_picture_selected(&self) -> bool {
-        self.selected_drawing().is_some_and(|(_, d)| {
-            d.float.is_some() && matches!(d.content, DrawingContent::Picture(_))
-        })
+        self.selected_object_drawing()
+            .is_some_and(|(_, d, _)| d.float.is_some())
     }
 
     /// An edit that does not scroll to the caret: what dragging does, where

@@ -30,6 +30,9 @@
 //! few hundred milliseconds: do it on a worker thread, [`DocView`] is `Send`.
 
 #[cfg(test)]
+mod box_object_tests;
+mod box_objects;
+#[cfg(test)]
 mod box_tests;
 mod compose;
 mod dialog_format;

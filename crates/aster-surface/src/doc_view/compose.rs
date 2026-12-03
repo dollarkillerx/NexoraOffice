@@ -98,6 +98,8 @@ impl DocView {
         if self.press.is_some() {
             return false;
         }
+        // Composing with a text box selected goes into the box.
+        self.enter_selected_text_box();
         let Some(sel) = self.sel.clone() else {
             // No paragraph yet: the preedit goes into a new one.
             if !self.document.paragraphs().is_empty() {

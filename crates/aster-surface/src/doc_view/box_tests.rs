@@ -67,6 +67,7 @@ fn anchor(text: &str, blocks: Vec<Block>, y: i64) -> Block {
             fill: None,
             line: None,
             insets: [0; 4],
+            autofit: false,
         }),
         float: Some(Float {
             wrap_text: aster_writer::WrapText::BothSides,
@@ -84,6 +85,7 @@ fn anchor(text: &str, blocks: Vec<Block>, y: i64) -> Block {
             polygon: None,
         }),
         alt: None,
+        vml: false,
     };
     let mut p = paragraph(text);
     p.runs
@@ -101,6 +103,7 @@ fn picture_run() -> Run {
             }),
             float: None,
             alt: None,
+            vml: false,
         })),
         look(),
     )
@@ -404,12 +407,12 @@ fn a_box_in_a_header_is_entered_from_the_header_and_left_in_two_steps() {
             .unwrap()
             .1,
     );
-    let point = window_point(&view, frame_page, frame.x0 + 5.0, frame.y0 + 3.0);
+    let point = window_point(&view, frame_page, frame.x0 + 12.0, frame.y0 + 8.0);
     click_at(&mut view, point, 1);
     assert_eq!(view.in_text_box(), None);
     // Inside the header, it is entered.
     assert!(view.enter_header());
-    let point = window_point(&view, 0, frame.x0 + 5.0, frame.y0 + 3.0);
+    let point = window_point(&view, 0, frame.x0 + 12.0, frame.y0 + 8.0);
     click_at(&mut view, point, 1);
     assert_eq!(view.in_text_box(), Some(story));
     assert!(view.in_marginal());

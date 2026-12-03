@@ -624,6 +624,7 @@ fn a_floating_picture_is_selected_and_deleted_and_has_handles_too() {
             polygon: None,
         }),
         alt: None,
+        vml: false,
     };
     let mut p = paragraph("ab");
     p.runs.insert(
@@ -707,6 +708,7 @@ fn the_same_picture_three_times_is_told_apart_by_where_it_is_anchored() {
             polygon: None,
         }),
         alt: None,
+        vml: false,
     };
     let with = |text: &str, drawing: Drawing| {
         let mut p = paragraph(text);

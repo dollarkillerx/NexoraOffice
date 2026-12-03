@@ -17,10 +17,10 @@
 //! Nothing here acts while an input method composes: the items are disabled
 //! and the commands return.
 //!
-//! Table cells: the view has no cell selection yet, so `look` and `format`
-//! only see shapes. When a cell selection exists, `look`, `format` and the
-//! status bar need nothing here; only [`set_anchor`] needs a cell case (the
-//! view's `set_cell_anchor`).
+//! Table cells: the view's `look`, `format` and `set_anchor` act on the cell
+//! with the caret, on a range of selected cells and on a whole table
+//! selected, so the typeface, colour, super- and subscript, spacing and
+//! vertical alignment need nothing special here (see `slides_table`).
 
 use aster_shell::dialog_forms::{self, Label, Problem};
 use aster_shell::office::SlidesTab;
@@ -405,7 +405,7 @@ fn typed(ui: &AppWindow) -> SpacingForm {
 
 /// OK in the dialog: a field that was changed must be a number within the
 /// limits (else the dialog stays open and says which); the changes are
-/// applied to the text, each as one step of undo.
+/// applied to the text as one step of undo.
 pub(crate) fn accept_spacing(ui: &AppWindow, shell: &mut Shell) {
     let Some(state) = shell.slide_spacing.as_ref() else {
         ui.set_spc_open(false);
@@ -425,11 +425,8 @@ pub(crate) fn accept_spacing(ui: &AppWindow, shell: &mut Shell) {
     if shell.tabs.active_id() == Some(id)
         && let Some(tab) = shell.active_slides()
     {
-        let mut changed = false;
-        for format in formats {
-            changed |= tab.view.format(format);
-        }
-        if changed {
+        // All of them one step of undo.
+        if tab.view.format_all(&formats) {
             after_change(ui, shell);
         }
     }

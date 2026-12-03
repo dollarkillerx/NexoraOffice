@@ -47,6 +47,7 @@ pub(crate) fn after_change(ui: &AppWindow, shell: &mut Shell) {
 pub(crate) fn refresh(ui: &AppWindow, tab: &SlidesTab) {
     slides_shapes::sync(ui, tab);
     slides_text::sync(ui, tab);
+    super::slides_table::sync(ui, tab);
     let view = &tab.view;
     let notes = view
         .presentation()
@@ -293,6 +294,11 @@ pub(crate) fn key(
     let view = &mut tab.view;
     let editing = view.is_editing_text();
     let selected = matches!(view.selection(), Selection::Shape(_) | Selection::Shapes(_));
+    // A range of cells is selected: Tab, the arrows, Return, typing and the
+    // formats act on it as the view says (the first cell, the next cell,
+    // the cells' text).
+    let cells = matches!(view.selection(), Selection::Cells { .. });
+    let typing = editing || cells;
     let one_selected = matches!(view.selection(), Selection::Shape(_));
     let caret = |left: CaretMove, word: CaretMove, line: CaretMove| {
         if primary {
@@ -304,7 +310,7 @@ pub(crate) fn key(
         }
     };
     // Cmd+B, Cmd+I, Cmd+U, when the Format menu did not take them.
-    if primary && (editing || selected) {
+    if primary && (typing || selected) {
         let command = match text {
             "b" | "B" => Some(Command::Bold),
             "i" | "I" => Some(Command::Italic),
@@ -326,21 +332,21 @@ pub(crate) fn key(
         view.escape()
     } else if is(Key::Backspace) || is(Key::Delete) {
         view.delete(is(Key::Delete))
-    } else if editing && is(Key::Return) {
+    } else if typing && is(Key::Return) {
         view.enter(shift)
-    } else if editing && (is(Key::Tab) || is(Key::Backtab)) {
+    } else if typing && (is(Key::Tab) || is(Key::Backtab)) {
         view.tab(shift || is(Key::Backtab))
-    } else if editing && is(Key::LeftArrow) {
+    } else if typing && is(Key::LeftArrow) {
         view.move_caret(
             caret(CaretMove::Left, CaretMove::WordLeft, CaretMove::LineStart),
             shift,
         )
-    } else if editing && is(Key::RightArrow) {
+    } else if typing && is(Key::RightArrow) {
         view.move_caret(
             caret(CaretMove::Right, CaretMove::WordRight, CaretMove::LineEnd),
             shift,
         )
-    } else if editing && is(Key::UpArrow) {
+    } else if typing && is(Key::UpArrow) {
         view.move_caret(
             if primary {
                 CaretMove::Start
@@ -349,7 +355,7 @@ pub(crate) fn key(
             },
             shift,
         )
-    } else if editing && is(Key::DownArrow) {
+    } else if typing && is(Key::DownArrow) {
         view.move_caret(
             if primary {
                 CaretMove::End
@@ -376,11 +382,11 @@ pub(crate) fn key(
             },
             shift,
         )
-    } else if editing && primary && (text == "a" || text == "A") {
+    } else if typing && primary && (text == "a" || text == "A") {
         view.select_all()
     } else if one_selected && (is(Key::Tab) || is(Key::Backtab)) {
         slides_shapes::cycle(view, shift || is(Key::Backtab))
-    } else if (editing || selected) && is_typed(text) && !primary {
+    } else if (typing || selected) && is_typed(text) && !primary {
         view.type_text(text)
     } else if selected && is(Key::Return) {
         view.enter(false)
@@ -447,9 +453,11 @@ pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    if tab.view.release() {
-        after_change(ui, shell);
-    }
+    // A drag that selected cells or text changed what the menus, the
+    // toolbar and the status bar show even when it changed nothing in the
+    // slide, so they are brought up to date either way.
+    tab.view.release();
+    after_change(ui, shell);
 }
 
 pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {

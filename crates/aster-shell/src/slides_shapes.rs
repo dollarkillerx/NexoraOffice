@@ -314,6 +314,11 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
             return;
         }
         310..=315 | 320..=325 => set_arrowhead(view, code >= 320, (code % 10) as usize),
+        // The Table dialog and the table items.
+        10 | 400..=410 => {
+            super::slides_table::format(ui, shell, code);
+            return;
+        }
         // The text: line spacing, anchor, typeface, text colour.
         330..=379 => {
             super::slides_text::format(ui, shell, code);
@@ -451,8 +456,10 @@ pub(crate) fn selection_name(strings: &Strings, view: &SlideView) -> Option<Stri
             "count",
             &shapes.len().to_string(),
         )),
-        // A range of cells gets no name yet: the table part of the window
-        // says what it is.
-        Selection::Text { .. } | Selection::Cells { .. } | Selection::None => None,
+        // The caret in a cell, a range of cells: the table's words.
+        Selection::Text { .. } | Selection::Cells { .. } => {
+            super::slides_table::selection_name(strings, view)
+        }
+        Selection::None => None,
     }
 }

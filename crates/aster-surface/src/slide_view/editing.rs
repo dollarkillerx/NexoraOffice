@@ -48,6 +48,14 @@ impl Selection {
             Selection::Shape(shape) | Selection::Text { shape, .. } => Some(*shape),
         }
     }
+
+    /// Every selected shape, in drawing order: one for a shape or a caret
+    /// in its text. Commands that act on shapes (fill, outline, order,
+    /// align) take their shapes from here, so that they follow a selection
+    /// of several shapes.
+    pub fn shapes(&self) -> Vec<usize> {
+        self.shape().into_iter().collect()
+    }
 }
 
 /// The pointer's look over a point of the view.

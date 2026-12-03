@@ -27,6 +27,7 @@ mod body;
 mod dom;
 mod drawing;
 mod numbering;
+mod page_border;
 mod props;
 mod section;
 mod shapes;

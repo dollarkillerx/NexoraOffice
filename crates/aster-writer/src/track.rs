@@ -236,6 +236,29 @@ pub enum ChangeKind {
     MarkDeleted,
     /// Formatting of the paragraph or something in it changed.
     Formatting,
+    /// A table cell was inserted (`w:cellIns`); the entry is at the cell's
+    /// first place.
+    CellInserted,
+    /// A table cell was deleted (`w:cellDel`).
+    CellDeleted,
+    /// Table cells were merged (`w:cellMerge`).
+    CellMerged,
+    /// The properties of a cell changed (`w:tcPrChange`).
+    CellFormatting,
+    /// The properties of a table row changed (`w:trPrChange`,
+    /// `w:tblPrExChange`); at the row's first place.
+    RowFormatting,
+    /// A table row was inserted and only the row says so (its paragraphs
+    /// have no change of their own); at the row's first place.
+    RowInserted,
+    /// The same for a deleted row.
+    RowDeleted,
+    /// The properties or the grid of a table changed (`w:tblPrChange`,
+    /// `w:tblGridChange`); at the table's first place.
+    TableFormatting,
+    /// The properties of a section changed (`w:sectPrChange`); the entry
+    /// covers the last paragraph of the section.
+    SectionFormatting,
 }
 
 /// A change in the text, for stepping through them and listing them.
@@ -284,17 +307,18 @@ impl Document {
     /// Some text of the document is a tracked insertion or deletion, or some
     /// paragraph has a tracked change of its own.
     pub fn has_changes(&self) -> bool {
-        story_ids(self).into_iter().any(|story| {
-            self.paragraphs_in(story).iter().any(|(_, p)| {
-                !p.changes.is_none()
-                    || p.runs.iter().any(|run| {
-                        matches!(
-                            run.annotation,
-                            Some(Annotation::Inserted(_) | Annotation::Deleted(_))
-                        )
-                    })
+        crate::track_table::has_table_changes(self)
+            || story_ids(self).into_iter().any(|story| {
+                self.paragraphs_in(story).iter().any(|(_, p)| {
+                    !p.changes.is_none()
+                        || p.runs.iter().any(|run| {
+                            matches!(
+                                run.annotation,
+                                Some(Annotation::Inserted(_) | Annotation::Deleted(_))
+                            )
+                        })
+                })
             })
-        })
     }
 
     /// The comment with this id.
@@ -353,6 +377,9 @@ impl Document {
             for block in blocks {
                 match block {
                     Block::Paragraph(p) => {
+                        if let Some(was) = p.section.as_ref().and_then(|s| s.was.as_ref()) {
+                            add(&was.change.author);
+                        }
                         let c = &p.changes;
                         let was = c.was.as_deref();
                         for change in [&c.inserted_mark, &c.deleted_mark]
@@ -383,11 +410,20 @@ impl Document {
                         }
                     }
                     Block::Table(t) => {
+                        for change in crate::track_table::table_changes_of(t) {
+                            add(&change.author);
+                        }
                         for row in &t.rows {
                             for change in [&row.inserted, &row.deleted].into_iter().flatten() {
                                 add(&change.author);
                             }
+                            for change in crate::track_table::row_changes_of(row) {
+                                add(&change.author);
+                            }
                             for cell in &row.cells {
+                                for change in crate::track_table::cell_changes_of(cell) {
+                                    add(&change.author);
+                                }
                                 walk(doc, &cell.blocks, add);
                             }
                         }
@@ -399,6 +435,9 @@ impl Document {
             if let Some(blocks) = self.story_blocks(story) {
                 walk(self, blocks, &mut add);
             }
+        }
+        if let Some(was) = &self.last_section.was {
+            add(&was.change.author);
         }
         for comment in &self.comments {
             add(&Arc::from(comment.author.as_str()));
@@ -412,8 +451,15 @@ impl Document {
     pub fn changes(&self) -> Vec<ChangeInfo> {
         let mut out = Vec::new();
         for story in story_ids(self) {
+            let first = out.len();
             for (path, p) in self.paragraphs_in(story) {
                 paragraph_changes(&path, p, &mut out);
+            }
+            if crate::track_table::table_changes(self, story, &mut out) {
+                // Reading order: the entries of tables and sections go
+                // where their places are (the sort is stable, and what
+                // sorts equal stays after the entry of the table).
+                out[first..].sort_by(|a, b| a.start.cmp(&b.start));
             }
         }
         out

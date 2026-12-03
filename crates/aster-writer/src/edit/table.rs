@@ -122,7 +122,7 @@ pub fn cell_at(doc: &Document, pos: &Pos) -> Option<CellPos> {
 pub(super) struct Covered {
     pub(super) table: Path,
     pub(super) rows: (usize, usize),
-    columns: (usize, usize),
+    pub(super) columns: (usize, usize),
     /// The cell of the first position (its row and cell index).
     first: (usize, usize),
 }
@@ -329,7 +329,7 @@ fn find_cell(row: &Row, column: usize, span: usize) -> Option<&Cell> {
 }
 
 /// Make vertical merges valid again (see the module documentation).
-fn repair_merges(table: &mut Table) {
+pub(super) fn repair_merges(table: &mut Table) {
     for r in 0..table.rows.len() {
         let mut fixes = Vec::new();
         {
@@ -407,6 +407,7 @@ fn cell_like(doc: &Document, template: &Cell, span: u32, merge: VMerge) -> Cell 
         margins: template.margins,
         align: template.align,
         layer: template.layer.clone(),
+        track: Default::default(),
         source: None,
     }
 }
@@ -568,6 +569,7 @@ pub fn insert_table(
             .collect(),
         props,
         source: None,
+        track: Default::default(),
     };
 
     let index = at.path.steps.last().copied().unwrap_or(0) as usize;
@@ -716,7 +718,7 @@ pub fn delete_rows(doc: &mut Document, from: &Pos, to: &Pos) -> Pos {
 }
 
 /// Markers put at the start of the paragraph at `caret`.
-fn rehome(doc: &mut Document, caret: &Pos, markers: Vec<Run>) {
+pub(super) fn rehome(doc: &mut Document, caret: &Pos, markers: Vec<Run>) {
     if markers.is_empty() {
         return;
     }
@@ -950,7 +952,7 @@ pub fn delete_table(doc: &mut Document, at: &Pos) -> Pos {
     }
 }
 
-fn remove_table(doc: &mut Document, table: &Path) -> Pos {
+pub(super) fn remove_table(doc: &mut Document, table: &Path) -> Pos {
     let Some(index) = table.steps.last().map(|&step| step as usize) else {
         return Pos::default();
     };

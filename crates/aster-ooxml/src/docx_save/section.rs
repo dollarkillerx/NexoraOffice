@@ -199,7 +199,7 @@ pub(super) fn patch(w: &str, bytes: &str, then: &Section, now: &Section) -> Stri
             (Some(_), false) => Some(String::new()),
         });
     }
-    xml
+    super::section_track::patch_record(w, bytes, xml, then, now)
 }
 
 /// A section made here, written whole, with `refs` (header and footer

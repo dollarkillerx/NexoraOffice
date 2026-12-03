@@ -42,9 +42,14 @@ pub mod edit;
 pub mod numbering;
 pub mod textbox;
 pub mod track;
+pub mod track_table;
 
 pub use textbox::{TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
+pub use track_table::{
+    CellChangeKind, CellMerge, CellTrack, CellValues, CellWas, GridWas, RowExWas, RowTrack, RowWas,
+    SectionWas, TableTrack, TableWas,
+};
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -1571,6 +1576,8 @@ pub struct Table {
     pub props: TableProps,
     /// The `<w:tbl>` element, in the bytes of its story's part.
     pub source: Option<Range<usize>>,
+    /// Tracked changes of the table's properties and grid.
+    pub track: TableTrack,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1618,6 +1625,8 @@ pub struct Row {
     /// The row was deleted with change tracking on (`w:del` in `w:trPr`):
     /// accepting the change removes the row. Its text is deleted text.
     pub deleted: Option<Arc<track::Change>>,
+    /// Tracked changes of the row's properties.
+    pub track: RowTrack,
     /// The `<w:tr>` element.
     pub source: Option<Range<usize>>,
 }
@@ -1650,6 +1659,8 @@ pub struct Cell {
     /// Style changes in the cell need it to give the same result the reader
     /// would.
     pub layer: Option<Arc<CellLayer>>,
+    /// Tracked changes of the cell.
+    pub track: CellTrack,
     /// The `<w:tc>` element.
     pub source: Option<Range<usize>>,
 }
@@ -1676,6 +1687,7 @@ impl Default for Cell {
             margins: [115, 0, 115, 0],
             align: CellAlign::Top,
             layer: None,
+            track: CellTrack::default(),
             source: None,
         }
     }
@@ -1732,6 +1744,9 @@ pub struct Section {
     pub footnote_format: Option<NumberFormat>,
     /// The same for endnotes ([`Settings::endnote_format`]).
     pub endnote_format: Option<NumberFormat>,
+    /// The properties before a tracked change of the section
+    /// (`w:sectPrChange`).
+    pub was: Option<Arc<SectionWas>>,
     /// The `<w:sectPr>` element, in the bytes of the main part.
     pub source: Option<Range<usize>>,
 }
@@ -1754,6 +1769,7 @@ impl Default for Section {
             vertical_text: false,
             footnote_format: None,
             endnote_format: None,
+            was: None,
             source: None,
         }
     }

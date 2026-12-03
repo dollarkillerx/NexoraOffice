@@ -59,7 +59,7 @@ impl Piece {
 }
 
 /// A tracked change's `w:id`, author and date.
-fn change_of(node: &Node<'_>, moved: bool) -> Change {
+pub(super) fn change_of(node: &Node<'_>, moved: bool) -> Change {
     Change {
         id: node.int("id").unwrap_or(0),
         author: Arc::from(node.attr("author").unwrap_or_default().as_str()),

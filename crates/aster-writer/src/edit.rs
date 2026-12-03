@@ -1606,6 +1606,7 @@ fn same_numbering(a: &Numbering, b: &Numbering) -> bool {
 fn same_section(a: &crate::Section, b: &crate::Section) -> bool {
     let strip = |s: &crate::Section| crate::Section {
         source: None,
+        was: s.was.clone().filter(|w| !w.rejected),
         ..s.clone()
     };
     strip(a) == strip(b)
@@ -1623,6 +1624,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
         (Block::Table(x), Block::Table(y)) => {
             x.columns == y.columns
                 && x.props == y.props
+                && x.track.same_open(&y.track)
                 && x.rows.len() == y.rows.len()
                 && x.rows.iter().zip(&y.rows).all(|(r, s)| {
                     r.height == s.height
@@ -1632,6 +1634,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
                         && r.grid_after == s.grid_after
                         && r.inserted == s.inserted
                         && r.deleted == s.deleted
+                        && r.track.same_open(&s.track)
                         && r.cells.len() == s.cells.len()
                         && r.cells.iter().zip(&s.cells).all(|(c, d)| {
                             c.span == d.span
@@ -1640,6 +1643,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
                                 && c.shading == d.shading
                                 && c.margins == d.margins
                                 && c.align == d.align
+                                && c.track.same_open(&d.track)
                                 && same_blocks(&c.blocks, &d.blocks)
                         })
                 })
@@ -1901,12 +1905,14 @@ mod page;
 mod para;
 mod picture;
 pub mod record;
+mod record_cells;
 mod record_format;
 mod record_table;
 mod story;
 mod table;
 mod text_box;
 mod track;
+mod track_table;
 
 #[cfg(test)]
 mod comment_thread_tests;

@@ -3,9 +3,11 @@
 use std::sync::Arc;
 
 use aster_writer::{
-    CellAlign, Columns, DocGrid, GridKind, Marginals, Margins, Section, SectionStart, Twips,
+    CellAlign, Columns, DocGrid, GridKind, Marginals, Margins, Section, SectionStart, SectionWas,
+    Twips,
 };
 
+use super::body::change_of;
 use super::dom::Node;
 use super::numbering::number_format;
 use super::{PartState, Reader};
@@ -36,6 +38,55 @@ fn length(node: &Node<'_>, names: &[&str]) -> Option<Twips> {
 
 impl Reader<'_> {
     pub(super) fn section(&mut self, node: &Node<'_>, part: &PartState) -> Arc<Section> {
+        let mut section = self.section_values(node);
+        if let Some(change) = node.child("sectPrChange") {
+            // The old properties: the old `sectPr` inside it, which names no
+            // headers or footers.
+            let old = change
+                .child("sectPr")
+                .map_or_else(Section::default, |old| self.section_values(old));
+            section.was = Some(Arc::new(SectionWas::of(
+                &old,
+                Arc::new(change_of(change, false)),
+            )));
+        }
+
+        // Headers and footers: what the section names, and for the rest
+        // what the section before had.
+        let mut headers = self.inherited.0;
+        let mut footers = self.inherited.1;
+        for reference in &node.children {
+            let header = reference.is("headerReference");
+            if !header && !reference.is("footerReference") {
+                continue;
+            }
+            let Some(target) = reference
+                .attrs("id")
+                .into_iter()
+                .find_map(|id| part.rels.get(&id))
+                .and_then(|rel| rel.target.clone())
+            else {
+                continue;
+            };
+            let Some(index) = self.marginal(&target) else {
+                continue;
+            };
+            let slots: &mut Marginals = if header { &mut headers } else { &mut footers };
+            match reference.attr("type").as_deref() {
+                Some("first") => slots.first = Some(index),
+                Some("even") => slots.even = Some(index),
+                _ => slots.default = Some(index),
+            }
+        }
+        self.inherited = (headers, footers);
+        section.headers = headers;
+        section.footers = footers;
+        Arc::new(section)
+    }
+
+    /// The properties of a `sectPr` the model holds, without the headers and
+    /// footers it names.
+    fn section_values(&self, node: &Node<'_>) -> Section {
         let mut section = Section {
             page: LETTER,
             source: Some(node.range()),
@@ -138,37 +189,7 @@ impl Reader<'_> {
             Some("tbRl" | "tbRlV" | "btLr" | "tbLrV" | "lrTbV")
         );
 
-        // Headers and footers: what the section names, and for the rest
-        // what the section before had.
-        let mut headers = self.inherited.0;
-        let mut footers = self.inherited.1;
-        for reference in &node.children {
-            let header = reference.is("headerReference");
-            if !header && !reference.is("footerReference") {
-                continue;
-            }
-            let Some(target) = reference
-                .attrs("id")
-                .into_iter()
-                .find_map(|id| part.rels.get(&id))
-                .and_then(|rel| rel.target.clone())
-            else {
-                continue;
-            };
-            let Some(index) = self.marginal(&target) else {
-                continue;
-            };
-            let slots: &mut Marginals = if header { &mut headers } else { &mut footers };
-            match reference.attr("type").as_deref() {
-                Some("first") => slots.first = Some(index),
-                Some("even") => slots.even = Some(index),
-                _ => slots.default = Some(index),
-            }
-        }
-        self.inherited = (headers, footers);
-        section.headers = headers;
-        section.footers = footers;
-        Arc::new(section)
+        section
     }
 
     /// The index in the document's headers and footers of the part, reading

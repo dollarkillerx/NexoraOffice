@@ -4,10 +4,12 @@
 use std::sync::Arc;
 
 use aster_writer::{
-    Align, Block, Border, Cell, CellAlign, Change, Rgba, Row, RowHeight, StyleKind, Table,
-    TableProps, Twips, VMerge,
+    Align, Block, Border, Cell, CellAlign, CellMerge, CellTrack, CellValues, CellWas, GridWas,
+    Rgba, Row, RowExWas, RowHeight, RowWas, StyleKind, Table, TableProps, TableTrack, TableWas,
+    Twips, VMerge,
 };
 
+use super::body::change_of;
 use super::dom::{Node, flatten};
 use super::props::{
     Env, Sides, finalize_para, finalize_run, merge_sides, parse_border, parse_sides, shading_of,
@@ -175,36 +177,8 @@ impl Reader<'_> {
             return None;
         }
         let tbl_pr = node.child("tblPr");
-        let mut props = TableProps::default();
-        let mut own_borders = TblBorders::default();
-        let mut own_margins = [None; 4];
-        let mut style_name = None;
-        let mut look = parse_look(None);
-        if let Some(pr) = tbl_pr {
-            style_name = pr.child("tblStyle").and_then(Node::val);
-            props.style = style_name.as_deref().map(|s| self.env.intern(s));
-            props.align = match pr.child("jc").and_then(Node::val).as_deref() {
-                Some("center") => Align::Center,
-                Some("right" | "end") => Align::Right,
-                _ => Align::Left,
-            };
-            props.indent = pr
-                .child("tblInd")
-                .and_then(|n| n.int("w"))
-                .map_or(0, |w| w.clamp(-100_000, 100_000) as Twips);
-            props.fixed_layout = pr
-                .child("tblLayout")
-                .and_then(|l| l.attr("type"))
-                .as_deref()
-                == Some("fixed");
-            if let Some(b) = pr.child("tblBorders") {
-                own_borders = parse_tbl_borders(b, &self.env);
-            }
-            if let Some(m) = pr.child("tblCellMar") {
-                own_margins = parse_cell_margins(m);
-            }
-            look = parse_look(pr.child("tblLook"));
-        }
+        let (mut props, own_borders, own_margins, style_name) = self.tbl_props(tbl_pr);
+        let look = parse_look(tbl_pr.and_then(|pr| pr.child("tblLook")));
         let style = style_name
             .as_deref()
             .and_then(|id| self.styles.index_of(id))
@@ -326,20 +300,42 @@ impl Reader<'_> {
 
         // Table-wide style layers and margins.
         let whole = style.map(|s| self.styles.table_format(s, 0));
-        let mut margins = props.cell_margins;
-        if let Some(whole) = &whole {
-            for (m, s) in margins.iter_mut().zip(&whole.margins) {
-                if let Some(s) = s {
-                    *m = *s;
-                }
-            }
-        }
-        for (m, s) in margins.iter_mut().zip(&own_margins) {
-            if let Some(s) = s {
-                *m = *s;
-            }
-        }
+        let margins = final_margins(whole.as_ref(), props.cell_margins, &own_margins);
         props.cell_margins = margins;
+
+        // Tracked changes of the table's properties and grid.
+        let mut table_track = TableTrack::default();
+        let mut old_table: Option<(TblBorders, TableProps)> = None;
+        if let Some(change) = tbl_pr.and_then(|pr| pr.child("tblPrChange")) {
+            let (mut old, old_own, old_margins, _) = self.tbl_props(change.child("tblPr"));
+            old.cell_margins = final_margins(whole.as_ref(), old.cell_margins, &old_margins);
+            table_track.was = Some(Arc::new(TableWas {
+                change: Arc::new(change_of(change, false)),
+                props: old.clone(),
+                borders: Vec::new(),
+                rejected: false,
+            }));
+            old_table = Some((old_own, old));
+        }
+        if let Some(change) = node.child("tblGrid").and_then(|g| g.child("tblGridChange")) {
+            table_track.grid_was = Some(Arc::new(GridWas {
+                change: Arc::new(change_of(change, false)),
+                columns: change
+                    .child("tblGrid")
+                    .map(|g| {
+                        g.each("gridCol")
+                            .take(MAX_COLUMNS)
+                            .map(|c| {
+                                c.int("w")
+                                    .map_or(DEFAULT_COLUMN, |w| w.clamp(0, 1_000_000) as Twips)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                rejected: false,
+            }));
+        }
+        let mut old_cell_borders: Vec<[Option<Border>; 4]> = Vec::new();
 
         // How far down each merged cell goes, for its bottom edge.
         let row_count = rows.len();
@@ -377,26 +373,32 @@ impl Reader<'_> {
                 out.cant_split = pr.toggle("cantSplit").unwrap_or(false);
                 for (name, slot) in [("ins", &mut out.inserted), ("del", &mut out.deleted)] {
                     if let Some(node) = pr.child(name) {
-                        *slot = Some(Arc::new(Change {
-                            id: node.int("id").unwrap_or(0),
-                            author: Arc::from(node.attr("author").unwrap_or_default().as_str()),
-                            date: node
-                                .attr("date")
-                                .filter(|d| !d.is_empty())
-                                .map(|d| Arc::from(d.as_str())),
-                            moved: false,
-                        }));
+                        *slot = Some(Arc::new(change_of(node, false)));
                     }
                 }
-                if let Some(h) = pr.child("trHeight") {
-                    let value = h.int("val").unwrap_or(0).clamp(0, 1_000_000) as Twips;
-                    out.height = match h.attr("hRule").as_deref() {
-                        Some("exact") => RowHeight::Exactly(value),
-                        Some("auto") => RowHeight::Auto,
-                        _ if value > 0 => RowHeight::AtLeast(value),
-                        _ => RowHeight::Auto,
-                    };
+                out.height = row_height(pr);
+                if let Some(change) = pr.child("trPrChange") {
+                    let old = change.child("trPr");
+                    out.track.was = Some(Arc::new(RowWas {
+                        change: Arc::new(change_of(change, false)),
+                        height: old.map_or(RowHeight::Auto, row_height),
+                        header: old.and_then(|o| o.toggle("tblHeader")).unwrap_or(false),
+                        cant_split: old.and_then(|o| o.toggle("cantSplit")).unwrap_or(false),
+                        grid_before: old.map_or(0, |o| grid_skip(o, "gridBefore")),
+                        grid_after: old.map_or(0, |o| grid_skip(o, "gridAfter")),
+                        rejected: false,
+                    }));
                 }
+            }
+            if let Some(change) = row
+                .node
+                .child("tblPrEx")
+                .and_then(|ex| ex.child("tblPrExChange"))
+            {
+                out.track.ex_was = Some(Arc::new(RowExWas {
+                    change: Arc::new(change_of(change, false)),
+                    rejected: false,
+                }));
             }
             let count = row.cells.len();
             for (c, cell) in row.cells.iter().enumerate() {
@@ -410,57 +412,45 @@ impl Reader<'_> {
                 let cf = format.as_deref();
                 let pr = cell.node.child("tcPr");
 
-                // Borders: table style, table, cell; none/nil overrides.
-                let mut layers: Sides = [None; 4];
-                if let Some(cf) = cf {
-                    merge_sides(
-                        &mut layers,
-                        &cf.borders
-                            .for_cell(first_row, last_row, first_col, last_col),
+                let at = (first_row, last_row, first_col, last_col);
+                let now = self.cell_values(cf, &own_borders, margins, &own_margins, at, pr);
+                if let Some((old_own, _)) = &old_table {
+                    old_cell_borders.push(
+                        self.cell_values(cf, old_own, margins, &own_margins, at, pr)
+                            .borders,
                     );
-                    merge_sides(&mut layers, &cf.cell_borders);
                 }
-                merge_sides(
-                    &mut layers,
-                    &own_borders.for_cell(first_row, last_row, first_col, last_col),
-                );
-                if let Some(b) = pr.and_then(|p| p.child("tcBorders")) {
-                    merge_sides(&mut layers, &parse_tc_borders(b, &self.env));
-                }
-                let borders = final_sides(&layers);
-
-                let mut shading: Option<Option<Rgba>> = cf.and_then(|f| f.shading);
-                if let Some(s) = pr
-                    .and_then(|p| p.child("shd"))
-                    .and_then(|s| shading_of(s, &self.env))
-                {
-                    shading = Some(s);
-                }
-
-                let mut cell_margins = margins;
-                if let Some(cf) = cf {
-                    for i in 0..4 {
-                        if let (Some(s), None) = (cf.margins[i], own_margins[i]) {
-                            cell_margins[i] = s;
-                        }
+                let mut track = CellTrack::default();
+                if let Some(pr) = pr {
+                    track.inserted = pr.child("cellIns").map(|n| Arc::new(change_of(n, false)));
+                    track.deleted = pr.child("cellDel").map(|n| Arc::new(change_of(n, false)));
+                    track.merged = pr.child("cellMerge").map(|n| {
+                        Arc::new(CellMerge {
+                            change: Arc::new(change_of(n, false)),
+                            now: annotation_merge(n.attr("vMerge").as_deref()),
+                            original: annotation_merge(n.attr("vMergeOrig").as_deref()),
+                            rejected: false,
+                        })
+                    });
+                    if let Some(change) = pr.child("tcPrChange") {
+                        let old = change.child("tcPr");
+                        let values =
+                            self.cell_values(cf, &own_borders, margins, &own_margins, at, old);
+                        track.was = Some(Arc::new(CellWas {
+                            change: Arc::new(change_of(change, false)),
+                            values: CellValues {
+                                span: old.map_or(1, grid_span),
+                                merge: old.map_or(VMerge::None, merge_of),
+                                borders: values.borders,
+                                shading: values.shading,
+                                margins: values.margins,
+                                align: values.align,
+                                width: old.and_then(width_of),
+                            },
+                            rejected: false,
+                        }));
                     }
                 }
-                if let Some(m) = pr.and_then(|p| p.child("tcMar")) {
-                    for (slot, v) in cell_margins.iter_mut().zip(parse_cell_margins(m)) {
-                        if let Some(v) = v {
-                            *slot = v;
-                        }
-                    }
-                }
-                let align = match pr
-                    .and_then(|p| p.child("vAlign"))
-                    .and_then(Node::val)
-                    .as_deref()
-                {
-                    Some("center") => CellAlign::Center,
-                    Some("bottom") => CellAlign::Bottom,
-                    _ => CellAlign::Top,
-                };
 
                 let previous = std::mem::replace(&mut part.cell, format.clone());
                 let mut blocks = self.blocks(&cell.node.children, part);
@@ -472,15 +462,21 @@ impl Reader<'_> {
                     blocks,
                     span: cell.span,
                     merge: cell.merge,
-                    borders,
-                    shading: shading.flatten(),
-                    margins: cell_margins,
-                    align,
+                    borders: now.borders,
+                    shading: now.shading,
+                    margins: now.margins,
+                    align: now.align,
                     layer,
+                    track,
                     source: Some(cell.range.clone()),
                 });
             }
             out_rows.push(out);
+        }
+        if let Some(was) = &mut table_track.was
+            && !old_cell_borders.is_empty()
+        {
+            Arc::make_mut(was).borders = old_cell_borders;
         }
         part.depth -= 1;
         Some(Table {
@@ -488,7 +484,119 @@ impl Reader<'_> {
             rows: out_rows,
             props,
             source: Some(node.range()),
+            track: table_track,
         })
+    }
+
+    /// The table's own properties from its `tblPr` (or the old one of a
+    /// `tblPrChange`): the properties the model holds, the table's own
+    /// borders and margins, and the name of its style.
+    fn tbl_props(
+        &self,
+        pr: Option<&Node<'_>>,
+    ) -> (TableProps, TblBorders, [Option<Twips>; 4], Option<String>) {
+        let mut props = TableProps::default();
+        let mut own_borders = TblBorders::default();
+        let mut own_margins = [None; 4];
+        let mut style_name = None;
+        if let Some(pr) = pr {
+            style_name = pr.child("tblStyle").and_then(Node::val);
+            props.style = style_name.as_deref().map(|s| self.env.intern(s));
+            props.align = match pr.child("jc").and_then(Node::val).as_deref() {
+                Some("center") => Align::Center,
+                Some("right" | "end") => Align::Right,
+                _ => Align::Left,
+            };
+            props.indent = pr
+                .child("tblInd")
+                .and_then(|n| n.int("w"))
+                .map_or(0, |w| w.clamp(-100_000, 100_000) as Twips);
+            props.fixed_layout = pr
+                .child("tblLayout")
+                .and_then(|l| l.attr("type"))
+                .as_deref()
+                == Some("fixed");
+            if let Some(b) = pr.child("tblBorders") {
+                own_borders = parse_tbl_borders(b, &self.env);
+            }
+            if let Some(m) = pr.child("tblCellMar") {
+                own_margins = parse_cell_margins(m);
+            }
+        }
+        (props, own_borders, own_margins, style_name)
+    }
+
+    /// The borders, shading, margins and alignment of a cell: what the table
+    /// style (`cf`), the table (`own_borders`, `table_margins`) and the
+    /// cell's own `tcPr` (`pr`) add up to. `at` says where the cell is: first
+    /// row, last row, first column, last column.
+    fn cell_values(
+        &self,
+        cf: Option<&CondFormat>,
+        own_borders: &TblBorders,
+        table_margins: [Twips; 4],
+        own_margins: &[Option<Twips>; 4],
+        at: (bool, bool, bool, bool),
+        pr: Option<&Node<'_>>,
+    ) -> NowValues {
+        let (first_row, last_row, first_col, last_col) = at;
+        // Borders: table style, table, cell; none/nil overrides.
+        let mut layers: Sides = [None; 4];
+        if let Some(cf) = cf {
+            merge_sides(
+                &mut layers,
+                &cf.borders
+                    .for_cell(first_row, last_row, first_col, last_col),
+            );
+            merge_sides(&mut layers, &cf.cell_borders);
+        }
+        merge_sides(
+            &mut layers,
+            &own_borders.for_cell(first_row, last_row, first_col, last_col),
+        );
+        if let Some(b) = pr.and_then(|p| p.child("tcBorders")) {
+            merge_sides(&mut layers, &parse_tc_borders(b, &self.env));
+        }
+        let borders = final_sides(&layers);
+
+        let mut shading: Option<Option<Rgba>> = cf.and_then(|f| f.shading);
+        if let Some(s) = pr
+            .and_then(|p| p.child("shd"))
+            .and_then(|s| shading_of(s, &self.env))
+        {
+            shading = Some(s);
+        }
+
+        let mut margins = table_margins;
+        if let Some(cf) = cf {
+            for i in 0..4 {
+                if let (Some(s), None) = (cf.margins[i], own_margins[i]) {
+                    margins[i] = s;
+                }
+            }
+        }
+        if let Some(m) = pr.and_then(|p| p.child("tcMar")) {
+            for (slot, v) in margins.iter_mut().zip(parse_cell_margins(m)) {
+                if let Some(v) = v {
+                    *slot = v;
+                }
+            }
+        }
+        let align = match pr
+            .and_then(|p| p.child("vAlign"))
+            .and_then(Node::val)
+            .as_deref()
+        {
+            Some("center") => CellAlign::Center,
+            Some("bottom") => CellAlign::Bottom,
+            _ => CellAlign::Top,
+        };
+        NowValues {
+            borders,
+            shading: shading.flatten(),
+            margins,
+            align,
+        }
     }
 
     /// What the table style gives the paragraphs of a cell, final, kept for
@@ -520,6 +628,94 @@ impl Reader<'_> {
         self.cell_formats.insert((style, mask), format.clone());
         format
     }
+}
+
+/// What a cell's properties add up to.
+struct NowValues {
+    borders: [Option<Border>; 4],
+    shading: Option<Rgba>,
+    margins: [Twips; 4],
+    align: CellAlign,
+}
+
+/// The table margins with what the table style and the table's own
+/// `tblCellMar` say.
+fn final_margins(
+    whole: Option<&CondFormat>,
+    default: [Twips; 4],
+    own: &[Option<Twips>; 4],
+) -> [Twips; 4] {
+    let mut margins = default;
+    if let Some(whole) = whole {
+        for (m, s) in margins.iter_mut().zip(&whole.margins) {
+            if let Some(s) = s {
+                *m = *s;
+            }
+        }
+    }
+    for (m, s) in margins.iter_mut().zip(own) {
+        if let Some(s) = s {
+            *m = *s;
+        }
+    }
+    margins
+}
+
+/// A row's height from its `trPr`.
+fn row_height(pr: &Node<'_>) -> RowHeight {
+    let Some(h) = pr.child("trHeight") else {
+        return RowHeight::Auto;
+    };
+    let value = h.int("val").unwrap_or(0).clamp(0, 1_000_000) as Twips;
+    match h.attr("hRule").as_deref() {
+        Some("exact") => RowHeight::Exactly(value),
+        Some("auto") => RowHeight::Auto,
+        _ if value > 0 => RowHeight::AtLeast(value),
+        _ => RowHeight::Auto,
+    }
+}
+
+/// `gridBefore` or `gridAfter` of a `trPr`.
+fn grid_skip(pr: &Node<'_>, name: &str) -> u32 {
+    pr.child(name)
+        .and_then(Node::val)
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .map_or(0, |v| v.clamp(0, MAX_COLUMNS as i64) as u32)
+}
+
+fn grid_span(pr: &Node<'_>) -> u32 {
+    pr.child("gridSpan")
+        .and_then(Node::val)
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .map_or(1, |v| v.clamp(1, 256) as u32)
+}
+
+fn merge_of(pr: &Node<'_>) -> VMerge {
+    match pr.child("vMerge") {
+        None => VMerge::None,
+        Some(m) => match m.val().as_deref() {
+            Some("restart") => VMerge::Start,
+            _ => VMerge::Continue,
+        },
+    }
+}
+
+/// `rest` and `cont` of `w:cellMerge`.
+fn annotation_merge(value: Option<&str>) -> VMerge {
+    match value.map(str::trim) {
+        Some("rest") => VMerge::Start,
+        Some("cont") => VMerge::Continue,
+        _ => VMerge::None,
+    }
+}
+
+/// A cell's width in twips from its `tcPr`.
+fn width_of(pr: &Node<'_>) -> Option<Twips> {
+    pr.child("tcW")
+        .filter(|w| matches!(w.attr("type").as_deref(), None | Some("dxa")))
+        .and_then(|w| w.int("w"))
+        .filter(|w| *w > 0)
+        .map(|w| w.min(1_000_000) as Twips)
 }
 
 /// Which conditional formats a cell has: the bits of [`Cond`].

@@ -144,8 +144,10 @@ mod drawing;
 mod props;
 mod review;
 mod section;
+mod section_track;
 mod stories;
 mod table;
+mod table_track;
 mod track;
 mod xml;
 
@@ -2054,6 +2056,7 @@ fn run_same_run(a: &aster_writer::Run, b: &aster_writer::Run) -> bool {
 fn same_structure(model: &Table, ot: &Table) -> bool {
     model.columns == ot.columns
         && model.props == ot.props
+        && model.track == ot.track
         && model.rows.len() == ot.rows.len()
         && model.rows.iter().zip(&ot.rows).all(|(r, o)| same_row(r, o))
 }
@@ -2066,6 +2069,7 @@ fn row_props_equal(row: &Row, orow: &Row) -> bool {
         && row.grid_after == orow.grid_after
         && row.inserted == orow.inserted
         && row.deleted == orow.deleted
+        && row.track == orow.track
 }
 
 fn same_row(row: &Row, orow: &Row) -> bool {
@@ -2082,6 +2086,7 @@ fn same_row(row: &Row, orow: &Row) -> bool {
                 && c.shading == oc.shading
                 && c.margins == oc.margins
                 && c.align == oc.align
+                && c.track == oc.track
         })
 }
 

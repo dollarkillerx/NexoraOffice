@@ -221,3 +221,91 @@ fn a_sheet_a_chart_plots_cannot_have_rows_inserted_as_before() {
     let book = Xlsx.read(source()).unwrap();
     assert_eq!(book.sheets[0].structure_blocker.as_deref(), Some("chart"));
 }
+
+const CX: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
+
+/// A workbook whose only chart is of the newer kind (a waterfall over the
+/// first sheet's cells).
+fn source_with_chartex() -> Vec<u8> {
+    let content_types = format!(
+        r#"{CONTENT_TYPES_HEAD}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#
+    );
+    let workbook_rels = rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+    ]);
+    let sheet_rels = rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let drawing_rels = rels(&[("rId1", "chartEx", "../charts/chartEx1.xml")]);
+    let drawing = format!(
+        r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="3000000" cy="2000000"/><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="图表 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="{CX}"><cx:chart xmlns:cx="{CX}" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>"#
+    );
+    let chart = format!(
+        r#"<cx:chartSpace xmlns:cx="{CX}"><cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:f>数据!$A$2:$A$4</cx:f><cx:lvl ptCount="3"><cx:pt idx="0">北</cx:pt><cx:pt idx="1">南</cx:pt><cx:pt idx="2">东</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:f>数据!$B$2:$B$4</cx:f><cx:lvl ptCount="3" formatCode="General"><cx:pt idx="0">1</cx:pt><cx:pt idx="1">2</cx:pt><cx:pt idx="2">3</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="waterfall"><cx:dataId val="0"/></cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#
+    );
+    let other = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>5</v></c></row></sheetData></worksheet>"#;
+    package(&[
+        ("[Content_Types].xml", content_types.as_bytes()),
+        ("_rels/.rels", root_rels("xl/workbook.xml").as_bytes()),
+        ("xl/workbook.xml", WORKBOOK.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", workbook_rels.as_bytes()),
+        ("xl/worksheets/sheet1.xml", SHEET1.as_bytes()),
+        ("xl/worksheets/sheet2.xml", other.as_bytes()),
+        ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+        ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+        (
+            "xl/drawings/_rels/drawing1.xml.rels",
+            drawing_rels.as_bytes(),
+        ),
+        ("xl/charts/chartEx1.xml", chart.as_bytes()),
+    ])
+}
+
+#[test]
+fn a_chart_of_the_newer_kind_follows_its_sheet_like_a_classic_one() {
+    let source = source_with_chartex();
+    let mut book = Xlsx.read(source.clone()).unwrap();
+    // The sheet it plots cannot have rows inserted, as for a classic chart.
+    assert_eq!(book.sheets[0].structure_blocker.as_deref(), Some("chart"));
+    let chart = book.sheets[0].pictures[0].chart.clone().unwrap();
+    assert!(chart.ex.is_some());
+    assert_eq!(chart.references().len(), 2);
+    // Its values come from the cells, not from the saved ones.
+    let drawn = book.resolve_chart(&chart);
+    assert_eq!(drawn.ex.as_ref().unwrap().series[0].values, [10.0, 30.0, 20.0]);
+    // Renaming the sheet changes the chart in the model and in the file.
+    let mut changes = Changes::default();
+    for cell in book.rename_sheet(0, "Q1 data") {
+        changes.cells.insert(cell);
+        changes.edited.insert(cell);
+    }
+    changes.formulas_changed = true;
+    let chart = book.sheets[0].pictures[0].chart.clone().unwrap();
+    let series = &chart.ex.as_ref().unwrap().series[0];
+    assert_eq!(series.value_formula.as_deref(), Some("'Q1 data'!$B$2:$B$4"));
+    assert_eq!(
+        series.category_formula.as_deref(),
+        Some("'Q1 data'!$A$2:$A$4")
+    );
+    assert_eq!(
+        book.resolve_chart(&chart).ex.as_ref().unwrap().series[0].values,
+        [10.0, 30.0, 20.0]
+    );
+    let saved = save(source, &book, &changes).unwrap();
+    let xml = part(&saved, "xl/charts/chartEx1.xml");
+    assert!(xml.contains("<cx:f>'Q1 data'!$B$2:$B$4</cx:f>"), "{xml}");
+    let again = Xlsx.read(saved).unwrap();
+    let reread = again.sheets[0].pictures[0].chart.clone().unwrap();
+    assert_eq!(
+        again.resolve_chart(&reread).ex.as_ref().unwrap().series[0].values,
+        [10.0, 30.0, 20.0]
+    );
+    // A chart over another sheet's cells has that sheet's name in it.
+    let mut elsewhere = chart.as_ref().clone();
+    elsewhere.retarget("Q1 data", None);
+    assert!(
+        elsewhere.ex.as_ref().unwrap().series[0]
+            .value_formula
+            .as_deref()
+            .is_some_and(|f| f.contains("#REF!"))
+    );
+}

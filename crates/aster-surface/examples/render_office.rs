@@ -28,7 +28,13 @@ fn main() {
         std::fs::write(&path, png).expect("write");
         println!("{}", path.display());
     };
-    if file.to_ascii_lowercase().ends_with(".pptx") {
+    // Presentations come as .pptx, .pptm, .ppsx and .potx; everything that is
+    // not a workbook is read as one.
+    let lower = file.to_ascii_lowercase();
+    let workbook = [".xlsx", ".xlsm", ".xltx"]
+        .iter()
+        .any(|extension| lower.ends_with(extension));
+    if !workbook {
         let presentation = aster_ooxml::Pptx.read(bytes).expect("decode");
         let mut view = SlideView::new(Arc::new(presentation));
         view.resize(WIDTH, HEIGHT, scale);

@@ -85,7 +85,7 @@ fn insert_refusal(tab: &DocTab) -> Option<TocError> {
 /// the one at the caret (or the first), 121 update every one.
 pub(crate) fn toc_command(ui: &AppWindow, shell: &mut Shell, code: i32) {
     match code {
-        119 => return open_toc_dialog(ui, shell),
+        119 => open_toc_dialog(ui, shell),
         118 => insert_toc(ui, shell, QUICK_LEVELS),
         120 | 121 => update_tocs(ui, shell, code == 121),
         _ => {}

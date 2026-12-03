@@ -1296,7 +1296,15 @@ fn looks(document: &Document) -> Vec<String> {
         .paragraphs()
         .into_iter()
         .map(|(path, p)| {
-            let runs: Vec<_> = p.runs.iter().map(|r| (&r.text, &r.look)).collect();
+            // Runs without text and without a mark of any kind in them (only
+            // properties) are not content: a paragraph written again from
+            // the model leaves them out.
+            let runs: Vec<_> = p
+                .runs
+                .iter()
+                .filter(|r| !(r.text.is_empty() && r.annotation.is_none()))
+                .map(|r| (&r.text, &r.look))
+                .collect();
             format!(
                 "{path:?} {:?} {:?} {:?} {:?} {runs:?}",
                 p.props, p.base, p.mark, p.label

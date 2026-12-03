@@ -412,6 +412,7 @@ fn cell_like(doc: &Document, template: &Cell, span: u32, merge: VMerge) -> Cell 
         margins: template.margins,
         align: template.align,
         layer: template.layer.clone(),
+        own: template.own,
         track: Default::default(),
         source: None,
     }

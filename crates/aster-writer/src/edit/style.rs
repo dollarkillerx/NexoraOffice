@@ -849,12 +849,17 @@ pub fn restyle(doc: &mut Document, new: Arc<StyleSheet>) {
     if Arc::ptr_eq(&old, &new) {
         return;
     }
-    let mut paths: Vec<Path> = Vec::new();
+    let mut paths: Vec<(Path, Option<Arc<crate::CellLayer>>)> = Vec::new();
     for story in doc.all_stories() {
         for (path, p) in doc.paragraphs_in(story) {
             let style = p.props.style.as_deref();
-            let (po, ro) = old.paragraph_look(style);
-            let (pn, rn) = new.paragraph_look(style);
+            // In a table cell, what the style sets itself decides what the
+            // table style's layer still shows (`style_base`), so a style
+            // that comes to set a field to the default takes the layer's
+            // value away although its own value did not change.
+            let layer = super::cell_layer_of(doc, &path);
+            let (po, ro) = super::style_base(&old, layer.as_deref(), style);
+            let (pn, rn) = super::style_base(&new, layer.as_deref(), style);
             if po != pn
                 || ro != rn
                 || p.runs.iter().any(|r| {
@@ -863,13 +868,13 @@ pub fn restyle(doc: &mut Document, new: Arc<StyleSheet>) {
                         .is_some_and(|id| char_changed(&old, &new, id))
                 })
             {
-                paths.push(path);
+                paths.push((path, layer));
             }
         }
     }
-    for path in paths {
+    for (path, layer) in paths {
         if let Some(p) = doc.paragraph_mut(&path) {
-            restyle_paragraph(p, &old, &new);
+            restyle_paragraph(p, &old, &new, layer.as_deref());
         }
     }
     doc.styles = new;
@@ -908,11 +913,16 @@ pub(super) fn char_look(sheet: &StyleSheet, base: &RunLook, id: Option<&str>) ->
     look
 }
 
-fn restyle_paragraph(p: &mut Paragraph, old: &StyleSheet, new: &StyleSheet) {
+fn restyle_paragraph(
+    p: &mut Paragraph,
+    old: &StyleSheet,
+    new: &StyleSheet,
+    layer: Option<&crate::CellLayer>,
+) {
     let style = p.props.style.clone();
-    let (po, ro) = old.paragraph_look(style.as_deref());
-    let (pn, rn) = new.paragraph_look(style.as_deref());
-    restyle_looks(p, (po, ro), (pn, rn), old, new);
+    let (po, ro) = super::style_base(old, layer, style.as_deref());
+    let (pn, rn) = super::style_base(new, layer, style.as_deref());
+    restyle_looks(p, (&po, &ro), (&pn, &rn), old, new);
 }
 
 /// The paragraphs of a cell whose table style gave it another layer: the

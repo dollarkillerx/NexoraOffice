@@ -9,7 +9,8 @@
 //! lists' levels, and the character style of every run.
 //!
 //! The summary says what was done:
-//! `parent=<done|none> charstyle=<made|none> preset=<done|none> level=<done|none>`.
+//! `parent=<done|none> charstyle=<made|none> preset=<done|none> level=<done|none>
+//! table=<done|none>`.
 
 use aster_writer::edit::change_level;
 use aster_writer::edit::char_style::{
@@ -17,7 +18,8 @@ use aster_writer::edit::char_style::{
 };
 use aster_writer::edit::list_levels::{LevelPatch, MultilevelPreset, apply_preset, set_list_level};
 use aster_writer::edit::style::{self, StylePatch};
-use aster_writer::{Document, Inline, Pos, StyleKind};
+use aster_writer::edit::{LookPatch, set_table_look, set_table_style, table_style_of};
+use aster_writer::{Block, Document, Inline, Path, Pos, StyleKind, TableStyles};
 
 pub struct Report {
     pub summary: String,
@@ -25,7 +27,56 @@ pub struct Report {
     pub styles: Vec<String>,
 }
 
+/// How many cells of the tables (the body's, and those in cells) have what
+/// the table style resolver says, and how many there are: a cell that was
+/// set by hand differs, so this is not expected to be all of them.
+fn agreement(document: &Document) -> (usize, usize) {
+    fn walk(set: &dyn TableStyles, blocks: &[Block], out: &mut (usize, usize)) {
+        for block in blocks {
+            let Block::Table(t) = block else {
+                continue;
+            };
+            let styled =
+                aster_writer::table_style::resolve(set, t, t.props.style.as_deref(), t.props.look);
+            for (row, srow) in t.rows.iter().zip(&styled) {
+                for (cell, s) in row.cells.iter().zip(srow) {
+                    out.1 += 1;
+                    let side = |i: usize| {
+                        cell.own.borders[i] || cell.borders[i] == s.borders[i]
+                    };
+                    let margin = |i: usize| {
+                        cell.own.margins[i] || cell.margins[i] == s.margins[i]
+                    };
+                    if (0..4).all(|i| side(i) && margin(i))
+                        && (cell.own.shading || cell.shading == s.shading)
+                        && cell.layer == s.layer
+                    {
+                        out.0 += 1;
+                    } else if std::env::var("AGREE_DEBUG").is_ok() {
+                        eprintln!(
+                            "DIFF {:?} {:?} {:?} / {:?} {:?} {:?}",
+                            cell.borders,
+                            cell.shading,
+                            cell.margins,
+                            s.borders,
+                            s.shading,
+                            s.margins
+                        );
+                    }
+                    walk(set, &cell.blocks, out);
+                }
+            }
+        }
+    }
+    let mut out = (0, 0);
+    if let Some(set) = document.table_styles.get() {
+        walk(set, &document.body.blocks, &mut out);
+    }
+    out
+}
+
 pub fn run(document: &mut Document) -> Report {
+    let agree = agreement(document);
     let mut styles = Vec::new();
     let mut parent = "none";
     let candidate = document
@@ -33,23 +84,12 @@ pub fn run(document: &mut Document) -> Report {
         .styles
         .iter()
         .filter(|s| {
-            // Styles made earlier in this run are left out (see the report:
-            // a style made from a paragraph with frame, border or shading
-            // and then given another parent rewrites its paragraphs).
-            s.kind == StyleKind::Paragraph
-                && s.para.list.is_none()
-                && !document.styles.edits.iter().any(|e| e.id == s.id && e.added)
-                // Nor styles used in table cells: a table style's paragraph
-                // layer cannot tell "no shading" from "not set" (see the
-                // report).
-                && !document.paragraphs().iter().any(|(path, p)| {
-                    path.in_cell().is_some() && p.props.style.as_ref() == Some(&s.id)
-                })
+            // Styles with a list of their own are left out: a numPr without
+            // a level takes the level of its parent in Word's reading.
+            s.kind == StyleKind::Paragraph && s.para.list.is_none()
         })
         .find_map(|s| {
             let now = s.based_on.clone()?;
-            // Styles with a list of their own are left out: a numPr without
-            // a level takes the level of its parent in Word's reading.
             let choice = style::style_format(document, &s.id)?
                 .based_on_choices
                 .into_iter()
@@ -129,10 +169,78 @@ pub fn run(document: &mut Document) -> Report {
             }
         }
     }
+
+    // The first table outside other tables: another table style, and two
+    // of the look switches flipped.
+    let mut table = "none";
+    let first_table = document
+        .body
+        .blocks
+        .iter()
+        .position(|b| b.as_table().is_some())
+        .map(|i| Pos::new(Path::body(i).cell_block(0, 0, 0), 0));
+    if let Some(at) = first_table
+        && let Some(state) = table_style_of(document, &at)
+    {
+        let other = state
+            .offered
+            .iter()
+            .map(|s| s.id.clone())
+            .find(|id| Some(id) != state.effective.as_ref());
+        let mut changed = false;
+        if let Some(id) = other {
+            changed |= matches!(set_table_style(document, &at, Some(&id)), Ok(true));
+        }
+        let flip = LookPatch {
+            first_row: Some(!state.look.first_row),
+            banded_rows: Some(state.look.no_h_band),
+            ..LookPatch::default()
+        };
+        changed |= matches!(set_table_look(document, &at, &flip), Ok(true));
+        if changed {
+            table = "done";
+        }
+    }
     Report {
-        summary: format!("parent={parent} charstyle={charstyle} preset={preset} level={level}"),
+        summary: format!(
+            "parent={parent} charstyle={charstyle} preset={preset} level={level} table={table} resolver={}/{}",
+            agree.0, agree.1
+        ),
         styles,
     }
+}
+
+/// What the tables of the body look like: style, switches and the values of
+/// the cells (not where they were read from), the tables in cells too.
+fn tables(document: &Document) -> Vec<String> {
+    fn walk(blocks: &[Block], out: &mut Vec<String>) {
+        for block in blocks {
+            let Block::Table(t) = block else {
+                continue;
+            };
+            let mut text = format!(
+                "{:?} {:?} {:?} {:?}",
+                t.props.style, t.props.look, t.props.cell_margins, t.columns
+            );
+            for row in &t.rows {
+                for cell in &row.cells {
+                    text.push_str(&format!(
+                        "|{:?} {:?} {:?} {:?}",
+                        cell.borders, cell.shading, cell.margins, cell.layer
+                    ));
+                }
+            }
+            out.push(text);
+            for row in &t.rows {
+                for cell in &row.cells {
+                    walk(&cell.blocks, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&document.body.blocks, &mut out);
+    out
 }
 
 /// What the saved file must read back as: the formats of the styles named in
@@ -166,6 +274,26 @@ pub fn verify(report: &Report, document: &Document, back: &Document) -> Result<(
                 ));
             }
         }
+    }
+    let (a, b) = (tables(document), tables(back));
+    if a != b {
+        let at = a.iter().zip(&b).position(|(x, y)| x != y);
+        let near = at.map(|i| {
+            let (x, y): (Vec<&str>, Vec<&str>) =
+                (a[i].split('|').collect(), b[i].split('|').collect());
+            let cell = x.iter().zip(&y).position(|(p, q)| p != q);
+            let cut = |t: &str| t.chars().take(330).collect::<String>();
+            format!(
+                "cell {cell:?}: edited {} / read {}",
+                cell.map_or(String::new(), |c| cut(x[c])),
+                cell.map_or(String::new(), |c| cut(y[c]))
+            )
+        });
+        return Err(format!(
+            "the tables read back differently ({} and {} tables; first difference at {at:?}: {near:?})",
+            a.len(),
+            b.len()
+        ));
     }
     // Per character, since runs with the same look are merged on reading.
     let runs = |d: &Document| -> Vec<Option<String>> {

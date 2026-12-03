@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use aster_writer::{
-    Align, Block, Border, Cell, CellAlign, CellMerge, CellTrack, CellValues, CellWas, GridWas,
-    Rgba, Row, RowExWas, RowHeight, RowWas, StyleKind, Table, TableLook, TableOwn, TableProps,
-    TableTrack, TableWas, Twips, VMerge,
+    Align, Block, Border, Cell, CellAlign, CellMerge, CellOwn, CellTrack, CellValues, CellWas,
+    GridWas, Rgba, Row, RowExWas, RowHeight, RowWas, StyleKind, Table, TableLook, TableOwn,
+    TableProps, TableTrack, TableWas, Twips, VMerge,
 };
 
 use super::body::change_of;
@@ -454,6 +454,7 @@ impl Reader<'_> {
                     margins: now.margins,
                     align: now.align,
                     layer,
+                    own: own_of(pr, &self.env),
                     track,
                     source: Some(cell.range.clone()),
                 });
@@ -615,6 +616,27 @@ impl Reader<'_> {
         self.cell_formats.insert((style, mask), format.clone());
         format
     }
+}
+
+/// What a cell's own `tcPr` sets: sides of its borders (a side without a
+/// line included), shading, and margins.
+fn own_of(pr: Option<&Node<'_>>, env: &Env) -> CellOwn {
+    let mut own = CellOwn::default();
+    let Some(pr) = pr else {
+        return own;
+    };
+    if let Some(b) = pr.child("tcBorders") {
+        for (flag, side) in own.borders.iter_mut().zip(parse_tc_borders(b, env)) {
+            *flag = side.is_some();
+        }
+    }
+    own.shading = pr.child("shd").and_then(|s| shading_of(s, env)).is_some();
+    if let Some(m) = pr.child("tcMar") {
+        for (flag, side) in own.margins.iter_mut().zip(parse_cell_margins(m)) {
+            *flag = side.is_some();
+        }
+    }
+    own
 }
 
 /// What a cell's properties add up to.

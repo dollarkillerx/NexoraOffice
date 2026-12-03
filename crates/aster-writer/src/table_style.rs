@@ -139,6 +139,27 @@ impl PartialEq for TableOwn {
     }
 }
 
+/// Which values a cell sets itself in its `tcPr` (a side set to no line
+/// included), over what the table style and the table give: such a value
+/// does not follow a change of the table's style or look switches.
+///
+/// Two cells are equal whatever this says: it is where a value came from,
+/// not a value (see [`TableOwn`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CellOwn {
+    /// Left, top, right, bottom.
+    pub borders: [bool; 4],
+    pub shading: bool,
+    /// Left, top, right, bottom.
+    pub margins: [bool; 4],
+}
+
+impl PartialEq for CellOwn {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// Where a cell is in its table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellSpot {
@@ -368,16 +389,26 @@ pub fn refit_table(
     for (r, row) in table.rows.iter_mut().enumerate() {
         for (c, cell) in row.cells.iter_mut().enumerate() {
             let (was, now) = (&old[r][c], &new[r][c]);
-            if cell.borders == was.borders && was.borders != now.borders {
-                cell.borders = now.borders;
-                out.changed = true;
+            // What the cell sets itself stays; so does what differs from the
+            // old style's value (it was changed some other way).
+            for i in 0..4 {
+                if !cell.own.borders[i]
+                    && cell.borders[i] == was.borders[i]
+                    && was.borders[i] != now.borders[i]
+                {
+                    cell.borders[i] = now.borders[i];
+                    out.changed = true;
+                }
+                if !cell.own.margins[i]
+                    && cell.margins[i] == was.margins[i]
+                    && was.margins[i] != now.margins[i]
+                {
+                    cell.margins[i] = now.margins[i];
+                    out.changed = true;
+                }
             }
-            if cell.shading == was.shading && was.shading != now.shading {
+            if !cell.own.shading && cell.shading == was.shading && was.shading != now.shading {
                 cell.shading = now.shading;
-                out.changed = true;
-            }
-            if cell.margins == was.margins && was.margins != now.margins {
-                cell.margins = now.margins;
                 out.changed = true;
             }
             if cell.layer != now.layer {

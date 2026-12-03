@@ -57,7 +57,7 @@ pub mod track_table;
 
 pub use fields::{ParaFields, RunFields, StyleEdit};
 pub use graphic::Graphic;
-pub use table_style::{TableLook, TableOwn, TableStyleSet, TableStyles};
+pub use table_style::{CellOwn, TableLook, TableOwn, TableStyleSet, TableStyles};
 pub use textbox::{TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
 pub use track_table::{
@@ -1708,6 +1708,8 @@ pub struct Cell {
     /// Style changes in the cell need it to give the same result the reader
     /// would.
     pub layer: Option<Arc<CellLayer>>,
+    /// Which of the values above the cell sets itself (see [`CellOwn`]).
+    pub own: CellOwn,
     /// Tracked changes of the cell.
     pub track: CellTrack,
     /// The `<w:tc>` element.
@@ -1736,6 +1738,7 @@ impl Default for Cell {
             margins: [115, 0, 115, 0],
             align: CellAlign::Top,
             layer: None,
+            own: CellOwn::default(),
             track: CellTrack::default(),
             source: None,
         }

@@ -4,11 +4,19 @@
 //! or how text wraps around it changed, only the parts of the element that
 //! say so are written again (the extent, the position, the wrap, the
 //! distances, `behindDoc`); everything else, the graphic and whatever is
-//! under it (effects, crop, outlines, shape properties) included, is
-//! copied byte for byte. Going from the line to floating or back builds
-//! the other kind of element from the same parts.
+//! under it (effects, outlines, shape properties) included, is copied byte
+//! for byte. Going from the line to floating or back builds the other kind
+//! of element from the same parts.
+//!
+//! A crop is the `a:srcRect` of the picture's `blipFill`: written again, put
+//! in after the `a:blip`, or taken out, when the crop changed. A text box
+//! that stops fitting its text has its `a:spAutoFit` replaced by
+//! `a:noAutofit`. The size of a drawing that has a VML copy (`mc:Fallback`)
+//! is written in the copy's `style` as well.
 
-use aster_writer::{Drawing, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapText};
+use aster_writer::{
+    Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapText,
+};
 
 use crate::xml_edit::{
     Span, attribute, children, find_all, inner, prefix_of, qualified_name, remove_attribute,
@@ -21,7 +29,25 @@ pub(super) fn changed<'d>(
     then: &'d Drawing,
     now: &'d Drawing,
 ) -> Option<(&'d Drawing, &'d Drawing)> {
-    (then.size != now.size || then.float != now.float).then_some((then, now))
+    (then.size != now.size
+        || then.float != now.float
+        || crop_of(then) != crop_of(now)
+        || autofit_of(then) != autofit_of(now))
+    .then_some((then, now))
+}
+
+fn crop_of(drawing: &Drawing) -> Option<[f64; 4]> {
+    match &drawing.content {
+        DrawingContent::Picture(picture) => Some(picture.crop),
+        _ => None,
+    }
+}
+
+fn autofit_of(drawing: &Drawing) -> Option<bool> {
+    match &drawing.content {
+        DrawingContent::TextBox(text_box) => Some(text_box.autofit),
+        _ => None,
+    }
 }
 
 /// `content` (the children of a run or one `w:drawing`) with the drawing's
@@ -33,11 +59,21 @@ pub(super) fn patch_drawing(content: &str, then: &Drawing, now: &Drawing) -> Str
         return content.to_owned();
     };
     let element = &content[span.start..span.end];
-    let element = if then.size != now.size {
+    let mut element = if then.size != now.size {
         super::patch_extent(element, then.size, now.size)
     } else {
         element.to_owned()
     };
+    if let (Some(a), Some(b)) = (crop_of(then), crop_of(now))
+        && a != b
+    {
+        element = patch_crop(&element, b);
+    }
+    if let (Some(a), Some(b)) = (autofit_of(then), autofit_of(now))
+        && a != b
+    {
+        element = patch_autofit(&element, b);
+    }
     let is_anchor = local(&element) == "anchor";
     let written = match (&now.float, is_anchor) {
         (None, false) => element,
@@ -45,11 +81,162 @@ pub(super) fn patch_drawing(content: &str, then: &Drawing, now: &Drawing) -> Str
         (Some(float), true) => patch_anchor(&element, then.float.as_ref(), float),
         (Some(float), false) => inline_to_anchor(&element, float),
     };
-    format!(
+    let out = format!(
         "{}{written}{}",
         &content[..span.start],
         &content[span.end..]
+    );
+    if then.size != now.size {
+        patch_vml_size(&out, then.size, now.size)
+    } else {
+        out
+    }
+}
+
+/// `element` (a `wp:inline` or `wp:anchor`) with the crop of its picture:
+/// the `a:srcRect` in its `blipFill` written for `crop`, or, where it had
+/// none, put in right after the `a:blip`. A crop of nothing takes the
+/// element out. Nothing else changes.
+fn patch_crop(element: &str, crop: [f64; 4]) -> String {
+    let tag = |prefix: &str| {
+        let mut tag = format!("<{prefix}srcRect");
+        for (name, share) in ["l", "t", "r", "b"].iter().zip(crop) {
+            let value = (share.clamp(0.0, 1.0) * 100_000.0).round() as i64;
+            if value > 0 {
+                tag.push_str(&format!(" {name}=\"{value}\""));
+            }
+        }
+        tag.push_str("/>");
+        tag
+    };
+    let none = crop.iter().all(|share| *share <= 0.0);
+    if let Some(old) = find_all(element, "srcRect").into_iter().next() {
+        let new = if none {
+            String::new()
+        } else {
+            tag(&prefix_of(&element[old.start..old.end]))
+        };
+        return format!("{}{new}{}", &element[..old.start], &element[old.end..]);
+    }
+    if none {
+        return element.to_owned();
+    }
+    match find_all(element, "blip").into_iter().next() {
+        Some(blip) => format!(
+            "{}{}{}",
+            &element[..blip.end],
+            tag(&prefix_of(&element[blip.start..blip.end])),
+            &element[blip.end..]
+        ),
+        None => element.to_owned(),
+    }
+}
+
+/// `element` with the text fitting of its text box (`bodyPr`) set: the
+/// `a:spAutoFit`, `a:noAutofit` or `a:normAutofit` it has replaced by the
+/// one `fit` says, or that one put in (a `bodyPr` that is empty is opened
+/// for it).
+fn patch_autofit(element: &str, fit: bool) -> String {
+    let Some(body) = find_all(element, "bodyPr").into_iter().next() else {
+        return element.to_owned();
+    };
+    let text = &element[body.start..body.end];
+    let word = if fit { "spAutoFit" } else { "noAutofit" };
+    let a = find_all(element, "graphic")
+        .into_iter()
+        .next()
+        .map_or_else(String::new, |g| prefix_of(&element[g.start..g.end]));
+    let found = children(text)
+        .into_iter()
+        .find(|c| matches!(c.name.as_str(), "spAutoFit" | "noAutofit" | "normAutofit"));
+    let new = match found {
+        Some(old) => {
+            let prefix = prefix_of(&text[old.start..old.end]);
+            format!(
+                "{}<{prefix}{word}/>{}",
+                &text[..old.start],
+                &text[old.end..]
+            )
+        }
+        None => {
+            let (open, close) = inner(text);
+            if open == close && text.ends_with("/>") {
+                let head = text[..text.len() - 2].trim_end();
+                let name = qualified_name(text);
+                format!("{head}><{a}{word}/></{name}>")
+            } else {
+                format!("{}<{a}{word}/>{}", &text[..close], &text[close..])
+            }
+        }
+    };
+    format!("{}{new}{}", &element[..body.start], &element[body.end..])
+}
+
+/// `content` with the width and height of the VML shapes in its
+/// `mc:Fallback` (the old-format copy of a DrawingML shape) set to `size`
+/// (EMU) from `then`: the declarations in their `style` of the sides that
+/// changed.
+fn patch_vml_size(content: &str, then: (i64, i64), size: (i64, i64)) -> String {
+    let Some(fallback) = find_all(content, "Fallback").into_iter().next() else {
+        return content.to_owned();
+    };
+    let region = &content[fallback.start..fallback.end];
+    let mut out = String::with_capacity(region.len());
+    let mut at = 0;
+    while let Some(i) = region[at..].find('<') {
+        let start = at + i;
+        let Some(len) = region[start..].find('>') else {
+            break;
+        };
+        let tag = &region[start..start + len + 1];
+        out.push_str(&region[at..start]);
+        let name = qualified_name(tag);
+        let local = name.rsplit(':').next().unwrap_or(name);
+        let vml = name.contains(':')
+            && matches!(local, "shape" | "rect" | "roundrect" | "oval");
+        match attribute(tag, "style").filter(|style| vml && has_size(style)) {
+            Some(style) => {
+                let mut style = style;
+                if then.0 != size.0 {
+                    style = set_declaration(&style, "width", size.0);
+                }
+                if then.1 != size.1 {
+                    style = set_declaration(&style, "height", size.1);
+                }
+                out.push_str(&set_attribute(tag, "style", &style));
+            }
+            None => out.push_str(tag),
+        }
+        at = start + len + 1;
+    }
+    out.push_str(&region[at..]);
+    format!(
+        "{}{out}{}",
+        &content[..fallback.start],
+        &content[fallback.end..]
     )
+}
+
+fn has_size(style: &str) -> bool {
+    let has = |name: &str| {
+        style
+            .split(';')
+            .any(|d| d.split_once(':').is_some_and(|(k, _)| k.trim() == name))
+    };
+    has("width") && has("height")
+}
+
+/// The declaration `name` of a CSS `style` set to `emu` in points.
+fn set_declaration(style: &str, name: &str, emu: i64) -> String {
+    let points = (emu as f64 / 12_700.0 * 100.0).round() / 100.0;
+    style
+        .split(';')
+        .map(|declaration| match declaration.split_once(':') {
+            Some((key, _)) if key.trim() == name => format!("{key}:{points}pt"),
+            _ => declaration.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 /// The first `wp:inline` or `wp:anchor` in `content`.

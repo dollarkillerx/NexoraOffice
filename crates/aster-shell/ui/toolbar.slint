@@ -1,4 +1,4 @@
-import { Tokens, Icons, ToolItem } from "tokens.slint";
+import { Tokens, Icons, Strings, ToolItem, OverflowItem } from "tokens.slint";
 import { Icon, MenuRow, MenuFrame } from "widgets.slint";
 
 component ToolControl inherits Rectangle {
@@ -205,19 +205,78 @@ component ToolControl inherits Rectangle {
 }
 
 // The single-row toolbar: one capsule, groups divided by thin rules.
+//
+// When the items are wider than the window the bar keeps those that fit
+// completely, and a button at its right end opens a panel under the bar with
+// the rest. The bar decides from `end`, the right edge each item has in a
+// bar that has room; nothing is measured by a layout, so nothing loops and
+// nothing flickers while the window is dragged. The panel's rows are made by
+// the shell (`toolbar_overflow.rs`) from the same numbers: it is told the
+// width through `layout`.
 export component Toolbar inherits Rectangle {
     in property <[ToolItem]> items;
+    // The panel's items with their places, and the height of its rows.
+    in property <[OverflowItem]> overflow-items;
+    in property <length> overflow-height;
     callback command(int);
     // An entry of a select field's list: the field's command, the index.
     callback option(int, int);
     // A list is about to open.
     callback opening();
+    // The room changed: the width inside the bar, and the width of a row of
+    // the panel.
+    callback layout(length, length);
     height: Tokens.toolbar-height + 2 * Tokens.space-xs + 2px;
     background: Tokens.surface;
 
+    property <length> bar-padding: Tokens.space-md;
+    property <length> panel-padding: Tokens.space-sm;
+    property <length> available: capsule.width - 2 * root.bar-padding;
+    // The right edge the last item kept in the bar may have: the button for
+    // the panel and one gap are kept free.
+    property <length> limit: root.available - (Tokens.control-height + 1px);
+    property <length> total: root.items.length > 0 ? root.items[root.items.length - 1].end : 0px;
+    property <bool> overflowing: root.total > root.available;
+
+    pure function fits(i: int) -> bool {
+        return root.items[i].end <= root.limit;
+    }
+
+    // Whether the bar shows item `i`. With room for everything, all of
+    // them (and the spacer stretches); otherwise the ones that fit, without
+    // the spacer, and a separator only between two items that are shown.
+    pure function shown(i: int) -> bool {
+        if (!root.overflowing) {
+            return true;
+        }
+        if (root.items[i].control == 5 || !root.fits(i)) {
+            return false;
+        }
+        if (root.items[i].control != 4) {
+            return true;
+        }
+        if (i == 0) {
+            return false;
+        }
+        let next = (i + 1 < root.items.length && root.items[i + 1].control == 5) ? i + 2 : i + 1;
+        return next < root.items.length && root.items[next].control != 4 && root.fits(next);
+    }
+
+    init => {
+        root.layout(root.available, capsule.width - 2 * root.panel-padding);
+    }
+    changed available => {
+        root.layout(root.available, capsule.width - 2 * root.panel-padding);
+    }
+    changed overflowing => {
+        if (!root.overflowing) {
+            panel.close();
+        }
+    }
+
     // Sized by hand rather than by a layout, so that a toolbar wider than the
-    // window is clipped instead of forcing the window to grow.
-    Rectangle {
+    // window never forces the window to grow.
+    capsule := Rectangle {
         x: Tokens.space-sm;
         y: Tokens.space-xs + 1px;
         width: parent.width - 2 * Tokens.space-sm;
@@ -228,13 +287,15 @@ export component Toolbar inherits Rectangle {
         HorizontalLayout {
             x: 0;
             width: max(parent.width, self.min-width);
-            padding-left: Tokens.space-md;
-            padding-right: Tokens.space-md;
+            padding-left: root.bar-padding;
+            padding-right: root.bar-padding;
             spacing: 1px;
-            for item in root.items: VerticalLayout {
+            // An item the bar does not show is an empty cell: it still takes
+            // its gap, as the edges (`end`) count one for every item.
+            for item[i] in root.items: VerticalLayout {
                 alignment: center;
-                horizontal-stretch: item.control == 5 ? 1 : 0;
-                ToolControl {
+                horizontal-stretch: item.control == 5 && root.shown(i) ? 1 : 0;
+                if root.shown(i): bar-control := ToolControl {
                     item: item;
                     activated => {
                         root.command(item.command);
@@ -245,6 +306,64 @@ export component Toolbar inherits Rectangle {
                     opening => {
                         root.opening();
                     }
+                }
+            }
+        }
+
+        if root.overflowing: Rectangle {
+            x: parent.width - root.bar-padding - Tokens.control-height;
+            y: (parent.height - self.height) / 2;
+            width: Tokens.control-height;
+            height: Tokens.control-height;
+            border-radius: Tokens.radius-md;
+            background: more-touch.pressed ? Tokens.pressed : more-touch.has-hover ? Tokens.hover : transparent;
+            accessible-role: button;
+            accessible-label: Strings.toolbar-more;
+            accessible-action-default => {
+                root.opening();
+                panel.show();
+            }
+            animate background { duration: Tokens.quick; }
+            Icon {
+                data: Icons.chevron-down;
+                tint: Tokens.text-secondary;
+            }
+
+            more-touch := TouchArea {
+                clicked => {
+                    root.opening();
+                    panel.show();
+                }
+            }
+        }
+
+        // The items the bar has no room for, wrapped into rows as wide as
+        // the bar. Drawn by Slint rather than as a native menu, as the lists
+        // are. A click outside, or Esc, closes it.
+        panel := PopupWindow {
+            x: 0;
+            y: parent.height + 4px;
+            width: parent.width;
+            height: root.overflow-height + 2 * root.panel-padding;
+            close-policy: PopupClosePolicy.close-on-click-outside;
+            MenuFrame { }
+
+            for placed in root.overflow-items: panel-control := ToolControl {
+                x: root.panel-padding + placed.x;
+                y: root.panel-padding + placed.y;
+                width: placed.width;
+                item: placed.item;
+                activated => {
+                    root.command(placed.item.command);
+                    if (!placed.item.sticky) {
+                        panel.close();
+                    }
+                }
+                chosen(index) => {
+                    root.option(placed.item.command, index);
+                }
+                opening => {
+                    root.opening();
                 }
             }
         }

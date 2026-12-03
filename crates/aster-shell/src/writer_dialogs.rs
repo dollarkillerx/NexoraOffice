@@ -624,6 +624,7 @@ fn crop_said(shell: &Shell, problem: CropProblem) -> SharedString {
 /// the dotted lines of breaks in the interface language.
 pub(crate) fn set_marks(ui: &AppWindow, shell: &mut Shell, on: bool) {
     shell.show_marks = on;
+    shell.save_settings();
     shell.apply_marks();
     sync_flags(ui, shell);
     after_move(ui, shell);

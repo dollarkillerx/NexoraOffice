@@ -75,7 +75,6 @@ pub enum Command {
     FindInDocument,
     IndentMore,
     IndentLess,
-    More,
 }
 
 impl Command {
@@ -141,7 +140,6 @@ impl Command {
         Command::FindInDocument,
         Command::IndentMore,
         Command::IndentLess,
-        Command::More,
     ];
 
     /// Stable number, used to hand the command to the UI layer and back.
@@ -439,6 +437,8 @@ pub struct DocLook {
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
+    pub superscript: bool,
+    pub subscript: bool,
     /// The typeface name, empty if mixed or the document's own.
     pub font: String,
     /// Points; 0 if mixed.
@@ -922,9 +922,7 @@ pub fn toolbar_for(kind: DocKind, view: ViewState, doc: &DocLook, strings: &Stri
                 .icon(Icon::Link, Command::InsertLink)
                 .icon(Icon::Image, Command::InsertImage)
                 .icon(Icon::Table, Command::InsertTable)
-                .icon(Icon::Comment, Command::InsertComment)
-                .spacer()
-                .icon(Icon::More, Command::More);
+                .icon(Icon::Comment, Command::InsertComment);
         }
         DocKind::Markdown => {
             let levels = heading_names(strings);
@@ -1008,9 +1006,7 @@ pub fn toolbar_for(kind: DocKind, view: ViewState, doc: &DocLook, strings: &Stri
                 ];
             }
             b.icon(Icon::Filter, Command::FilterRange)
-                .icon(Icon::Chart, Command::InsertChart)
-                .spacer()
-                .icon(Icon::More, Command::More);
+                .icon(Icon::Chart, Command::InsertChart);
         }
         DocKind::Slides => {
             // New Slide lists the presentation's layouts and Shapes the

@@ -3,7 +3,7 @@
 // one image that the Rust side draws itself, and Slint only forwards input to it.
 // A Markdown tab has up to two: the source and the preview.
 
-import { Tokens, Icons, Strings, TabItem, ToolItem, KindItem, RecentItem, TreeItem, RecoveryItem, ChatItem, ApprovalItem, OutlineItem, CommentItem, EncodingChoice, FilterChoice, HintItem } from "tokens.slint";
+import { Tokens, Icons, Strings, TabItem, ToolItem, OverflowItem, KindItem, RecentItem, TreeItem, RecoveryItem, ChatItem, ApprovalItem, OutlineItem, CommentItem, EncodingChoice, FilterChoice, HintItem } from "tokens.slint";
 import { FilterList } from "filter_list.slint";
 import { ChoiceList } from "choice_list.slint";
 import { TabStrip } from "tabstrip.slint";
@@ -56,6 +56,13 @@ export component AppWindow inherits Window {
     in property <string> placeholder-title;
     in property <string> placeholder-plan;
     in property <[ToolItem]> toolbar-items;
+    // What the toolbar's "more" panel holds, and how much room the bar and
+    // the panel's rows have (the toolbar reports it).
+    in property <[OverflowItem]> toolbar-overflow;
+    in property <length> toolbar-overflow-height;
+    in-out property <length> toolbar-available;
+    in-out property <length> toolbar-row;
+    callback toolbar-layout();
     in property <[KindItem]> kinds;
     // Every recent file, for the start page.
     in property <[RecentItem]> recent;
@@ -426,6 +433,9 @@ export component AppWindow inherits Window {
     in property <bool> cell-italic;
     in property <bool> cell-underline;
     in property <bool> cell-strike;
+    // A Word document's selection is (wholly) superscript or subscript.
+    in property <bool> doc-super;
+    in property <bool> doc-sub;
     // The Format menu's character formats act on a workbook's cells.
     // Workbooks, and text on a slide: the Format menu's bold, italic,
     // underline and strikethrough act on them through `sheet-format`.
@@ -1467,6 +1477,25 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // Word documents only; no shortcuts (Cmd + = is the zoom).
+            if root.viewer == 4: MenuItem {
+                title: Strings.font-superscript;
+                checked: root.doc-super;
+                enabled: root.sheet-formatting;
+                activated => {
+                    root.sheet-format(4);
+                }
+            }
+
+            if root.viewer == 4: MenuItem {
+                title: Strings.font-subscript;
+                checked: root.doc-sub;
+                enabled: root.sheet-formatting;
+                activated => {
+                    root.sheet-format(5);
+                }
+            }
+
             MenuItem {
                 title: Strings.format-code;
                 checked: root.formatting && root.mark-code;
@@ -2463,6 +2492,13 @@ export component AppWindow inherits Window {
                 horizontal-stretch: 1;
                 if root.active-kind >= 0: Toolbar {
                     items: root.toolbar-items;
+                    overflow-items: root.toolbar-overflow;
+                    overflow-height: root.toolbar-overflow-height;
+                    layout(available, row) => {
+                        root.toolbar-available = available;
+                        root.toolbar-row = row;
+                        root.toolbar-layout();
+                    }
                     command(id) => {
                         root.toolbar-command(id);
                     }

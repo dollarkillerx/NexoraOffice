@@ -101,17 +101,21 @@ impl DocView {
         })
     }
 
-    /// The paragraph the caret is in ends a section (carries a section
-    /// break).
+    /// There is a section break to take out at the caret: the paragraph the
+    /// caret is in ends a section (carries a section break), or, if it does
+    /// not, the body paragraph directly before it does. The second case is
+    /// the caret right after inserting a break, in the first paragraph of the
+    /// new section.
     pub fn has_section_break(&self) -> bool {
         self.in_plain_body()
             && self
                 .caret_pos()
-                .is_some_and(|pos| edit::has_section_break(&self.document, &pos.path))
+                .is_some_and(|pos| edit::section_break_for(&self.document, &pos.path).is_some())
     }
 
-    /// Take out the section break the caret's paragraph carries: the text
-    /// before it joins the section after it. One step of undo. False where
+    /// Take out the section break at the caret (see
+    /// [`DocView::has_section_break`]): the text before it joins the section
+    /// after it. One step of undo, the selection kept. False where
     /// [`DocView::has_section_break`] is.
     pub fn remove_section_break(&mut self) -> bool {
         if !self.has_section_break() {

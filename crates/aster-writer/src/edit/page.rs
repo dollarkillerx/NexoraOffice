@@ -365,21 +365,40 @@ pub fn insert_section_break(
 }
 
 /// Whether the paragraph at `path` ends a section (carries a section
-/// break) that [`remove_section_break`] can take out.
+/// break) that [`remove_section_break`] can take out. Strictly that
+/// paragraph: see [`section_break_for`] for the break the command finds from
+/// a caret.
 pub fn has_section_break(doc: &Document, path: &Path) -> bool {
     path.story == StoryId::Body
         && path.steps.len() == 1
         && doc.paragraph(path).is_some_and(|p| p.section.is_some())
 }
 
-/// Take out the section break the paragraph at `path` carries: its section
-/// goes and the text takes the setup of the section after it. Returns
-/// whether there was one.
-pub fn remove_section_break(doc: &mut Document, path: &Path) -> bool {
-    if !has_section_break(doc, path) {
-        return false;
+/// The paragraph that carries the break [`remove_section_break`] takes out
+/// when the caret is in the paragraph at `path`: that paragraph if it ends a
+/// section, otherwise the body paragraph directly before it if that does
+/// (a caret in the first paragraph of a section, where nothing on screen
+/// shows the break before it). `None` if there is no such break.
+pub fn section_break_for(doc: &Document, path: &Path) -> Option<Path> {
+    if has_section_break(doc, path) {
+        return Some(path.clone());
     }
-    match doc.paragraph_mut(path) {
+    let index = *path.steps.first()?;
+    if path.story != StoryId::Body || path.steps.len() != 1 || index == 0 {
+        return None;
+    }
+    let before = Path::body(index as usize - 1);
+    has_section_break(doc, &before).then_some(before)
+}
+
+/// Take out the section break for the caret's paragraph at `path` (see
+/// [`section_break_for`]): the carrier's section goes and the text takes the
+/// setup of the section after it. Returns whether there was one.
+pub fn remove_section_break(doc: &mut Document, path: &Path) -> bool {
+    let Some(path) = section_break_for(doc, path) else {
+        return false;
+    };
+    match doc.paragraph_mut(&path) {
         Some(p) => {
             p.section = None;
             true

@@ -51,6 +51,7 @@ pub use comment::{
     add_comment, can_comment, can_edit_comment, can_reply_comment, delete_comment, reply_comment,
     set_comment_resolved, set_comment_text,
 };
+pub use foreign::{Foreign, for_other_document};
 pub use link::{insert_link, link_range, set_link};
 pub use marginal::{
     can_link, can_remove_marginal, can_unlink, different_odd_even, has_marginal, is_linked,
@@ -1478,8 +1479,8 @@ pub fn plain_text(doc: &Document, from: &Pos, to: &Pos) -> String {
 /// application: the first and last cut to the range. Only the paragraphs of
 /// the container the range starts in are taken; tables are left out in this
 /// version. Drawings, rubies and page numbers keep the source they were read
-/// from: saving the same document can write them again, saving another cannot
-/// and leaves them out.
+/// from: saving the same document can write them again. For another document
+/// use [`for_other_document`] on the result first.
 pub fn fragment(doc: &Document, from: &Pos, to: &Pos) -> Vec<Block> {
     let Some((f, t)) = ends(doc, from, to) else {
         return Vec::new();
@@ -2010,6 +2011,7 @@ pub mod bookmark;
 pub mod char_style;
 mod clear;
 mod comment;
+mod foreign;
 mod link;
 pub mod list;
 pub mod list_levels;
@@ -2051,6 +2053,8 @@ mod char_style_tests;
 mod comment_thread_tests;
 #[cfg(test)]
 mod dialog_tests;
+#[cfg(test)]
+mod foreign_tests;
 #[cfg(test)]
 mod list_levels_tests;
 #[cfg(test)]

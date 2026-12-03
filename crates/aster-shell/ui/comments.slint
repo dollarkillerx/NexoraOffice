@@ -35,9 +35,13 @@ component CommentRow inherits Rectangle {
     callback clicked;
     callback edit;
     callback delete;
+    callback reply;
+    callback resolve;
     // The row was chosen from the list itself (see `touch`).
     callback reveal(length, length);
     height: column.preferred-height + 2 * Tokens.space-sm;
+    // A reply is drawn under its first comment, set in.
+    property <length> indent: root.item.reply ? Tokens.space-lg : 0px;
 
     // The row that the caret's comment is: shown in full when it becomes the
     // current one, unless the click on it in this list is what made it so.
@@ -65,12 +69,13 @@ component CommentRow inherits Rectangle {
     }
 
     Rectangle {
-        x: Tokens.space-md;
+        x: Tokens.space-md + root.indent;
         y: Tokens.space-sm;
         width: 3px;
         height: parent.height - 2 * Tokens.space-sm;
         border-radius: 1.5px;
         background: root.item.color;
+        opacity: root.item.resolved ? 0.4 : 1.0;
     }
 
     // Under the text and the links, which are above it.
@@ -82,7 +87,7 @@ component CommentRow inherits Rectangle {
     }
 
     column := VerticalLayout {
-        x: Tokens.space-md + 3px + Tokens.space-sm;
+        x: Tokens.space-md + root.indent + 3px + Tokens.space-sm;
         y: Tokens.space-sm;
         width: root.available - self.x - Tokens.space-md;
         // Inside the card, with the same padding below as above: without a
@@ -96,10 +101,17 @@ component CommentRow inherits Rectangle {
                 text: root.item.author;
                 font-size: Tokens.font-md;
                 font-weight: 600;
-                color: root.item.color;
+                color: root.item.resolved ? Tokens.text-tertiary : root.item.color;
                 overflow: elide;
                 horizontal-stretch: 1;
                 min-width: 0px;
+            }
+
+            if root.item.resolved && !root.item.reply: Text {
+                text: Strings.comment-resolved-tag;
+                font-size: Tokens.font-xs;
+                color: Tokens.text-secondary;
+                vertical-alignment: center;
             }
 
             Text {
@@ -113,13 +125,40 @@ component CommentRow inherits Rectangle {
         Text {
             text: root.item.text;
             font-size: Tokens.font-md;
-            color: Tokens.text;
+            color: root.item.resolved ? Tokens.text-secondary : Tokens.text;
             wrap: word-wrap;
         }
 
-        if root.item.can-edit || root.item.can-delete: HorizontalLayout {
+        // Two lines of links in a card that starts a thread (answer and
+        // resolve; edit and delete), so that four links in a long language
+        // do not run out of the card; one line in a reply, which has no
+        // resolve link.
+        if !root.item.reply: HorizontalLayout {
             spacing: Tokens.space-md;
             alignment: end;
+            if root.item.can-reply: ActionLink {
+                text: Strings.comment-reply;
+                clicked => {
+                    root.reply();
+                }
+            }
+            ActionLink {
+                text: root.item.resolved ? Strings.comment-reopen : Strings.comment-resolve;
+                clicked => {
+                    root.resolve();
+                }
+            }
+        }
+
+        if (root.item.reply && root.item.can-reply) || root.item.can-edit || root.item.can-delete: HorizontalLayout {
+            spacing: Tokens.space-md;
+            alignment: end;
+            if root.item.reply && root.item.can-reply: ActionLink {
+                text: Strings.comment-reply;
+                clicked => {
+                    root.reply();
+                }
+            }
             if root.item.can-edit: ActionLink {
                 text: Strings.comment-edit;
                 clicked => {
@@ -146,6 +185,8 @@ export component CommentsPanel inherits Rectangle {
     callback clicked(int);
     callback edit(int);
     callback delete(int);
+    callback reply(int);
+    callback resolve(int);
     callback add();
     callback close();
     // How far the list is scrolled (zero or less), for tests.
@@ -222,6 +263,12 @@ export component CommentsPanel inherits Rectangle {
                     }
                     delete => {
                         root.delete(index);
+                    }
+                    reply => {
+                        root.reply(index);
+                    }
+                    resolve => {
+                        root.resolve(index);
                     }
                     reveal(y, height) => {
                         // Just enough to show it whole; one taller than the

@@ -8,7 +8,9 @@
 //! view says, reads the fields back, and keeps a dialog open (saying which
 //! field is wrong) until the form is taken.
 
-use aster_shell::dialog_forms::{self, BordersForm, FontForm, ParaForm, Problem, SizesForm};
+use aster_shell::dialog_forms::{
+    self, BordersForm, CropForm, CropProblem, FontForm, ParaForm, Problem, SizesForm,
+};
 use aster_shell::tabs::TabId;
 use aster_shell::toolbar::PALETTE;
 use aster_shell::writer_tab::{DocTab, mark_labels};
@@ -516,6 +518,84 @@ pub(crate) fn cancel_sizes(ui: &AppWindow, shell: &mut Shell) {
     ui.set_sz_open(false);
     shell.doc_sizes = None;
     ui.invoke_focus_document();
+}
+
+// --- Crop Picture ---
+
+/// The Crop Picture dialog is open for this tab.
+pub(crate) struct CropState {
+    tab: TabId,
+}
+
+/// Open the Crop Picture dialog on the selected picture's crop. Not unless a
+/// picture is selected, and not while an input method composes.
+pub(crate) fn open_crop(ui: &AppWindow, shell: &mut Shell) {
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    if tab.view.is_composing() {
+        return;
+    }
+    let Some(crop) = tab.view.picture_crop() else {
+        return;
+    };
+    let shown = CropForm::of(crop);
+    ui.set_crop_left(text(&shown.left));
+    ui.set_crop_top(text(&shown.top));
+    ui.set_crop_right(text(&shown.right));
+    ui.set_crop_bottom(text(&shown.bottom));
+    ui.set_crop_problem(SharedString::new());
+    shell.doc_crop = Some(CropState { tab: id });
+    ui.set_crop_open(true);
+}
+
+/// OK in the Crop Picture dialog. A field that is not a number from 0 to 95
+/// keeps the dialog open and is named, and so does a pair of opposite sides
+/// that together cut off 95 percent or more; empty fields are 0. A crop that
+/// is the one in place changes nothing. One step of undo.
+pub(crate) fn accept_crop(ui: &AppWindow, shell: &mut Shell) {
+    let Some(state) = shell.doc_crop.as_ref() else {
+        return;
+    };
+    let id = state.tab;
+    let form = CropForm {
+        left: ui.get_crop_left().to_string(),
+        top: ui.get_crop_top().to_string(),
+        right: ui.get_crop_right().to_string(),
+        bottom: ui.get_crop_bottom().to_string(),
+    };
+    let crop = match form.to_crop() {
+        Ok(crop) => crop,
+        Err(problem) => return ui.set_crop_problem(crop_said(shell, problem)),
+    };
+    let Some(tab) = shell.doc(id) else {
+        ui.set_crop_open(false);
+        shell.doc_crop = None;
+        return;
+    };
+    let unchanged = tab.view.picture_crop() == Some(crop);
+    if !unchanged && !tab.view.set_picture_crop(crop) {
+        return ui.set_crop_problem(crop_said(shell, CropProblem::Refused));
+    }
+    ui.set_crop_open(false);
+    shell.doc_crop = None;
+    if !unchanged {
+        after_edit(ui, shell);
+    }
+    ui.invoke_focus_document();
+}
+
+pub(crate) fn cancel_crop(ui: &AppWindow, shell: &mut Shell) {
+    ui.set_crop_open(false);
+    shell.doc_crop = None;
+    ui.invoke_focus_document();
+}
+
+fn crop_said(shell: &Shell, problem: CropProblem) -> SharedString {
+    dialog_forms::crop_message(shell.language.strings(), problem).into()
 }
 
 // --- Formatting marks ---

@@ -312,6 +312,7 @@ struct Shell {
     doc_font: Option<writer_dialogs::FontState>,
     doc_borders: Option<writer_dialogs::BordersState>,
     doc_sizes: Option<writer_dialogs::SizesState>,
+    doc_crop: Option<writer_dialogs::CropState>,
     /// Formatting marks are shown in every Word document: an application
     /// setting for the session, applied to the open documents and to those
     /// opened later.
@@ -394,6 +395,7 @@ impl Shell {
             doc_font: None,
             doc_borders: None,
             doc_sizes: None,
+            doc_crop: None,
             show_marks: false,
             reviewer: review::Reviewer::default(),
             workspace_loaded: false,
@@ -1728,6 +1730,24 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_sz_at_least(strings.sz_at_least.into());
     s.set_sz_exactly(strings.sz_exactly.into());
     s.set_sz_height(strings.sz_height.into());
+    s.set_format_text_box(strings.format_text_box.into());
+    s.set_wrap_side_menu(strings.wrap_side_menu.into());
+    s.set_wrap_both(strings.wrap_both.into());
+    s.set_wrap_left(strings.wrap_left.into());
+    s.set_wrap_right(strings.wrap_right.into());
+    s.set_wrap_largest(strings.wrap_largest.into());
+    s.set_menu_crop_picture(strings.menu_crop_picture.into());
+    s.set_crop_title(strings.crop_title.into());
+    s.set_crop_left(strings.crop_left.into());
+    s.set_crop_top(strings.crop_top.into());
+    s.set_crop_right(strings.crop_right.into());
+    s.set_crop_bottom(strings.crop_bottom.into());
+    s.set_crop_hint(strings.crop_hint.into());
+    s.set_comment_reply(strings.comment_reply.into());
+    s.set_comment_resolve(strings.comment_resolve.into());
+    s.set_comment_reopen(strings.comment_reopen.into());
+    s.set_comment_resolved_tag(strings.comment_resolved_tag.into());
+    s.set_review_reply(strings.review_reply.into());
     s.set_para_left(strings.para_left.into());
     s.set_para_right(strings.para_right.into());
     s.set_para_special(strings.para_special.into());
@@ -4190,6 +4210,8 @@ enum Prompt {
     /// What a comment of this Word document says: a new one at the selection
     /// (`None`), or the one with this id.
     DocComment(TabId, Option<i64>),
+    /// What an answer to this comment of this Word document says.
+    DocReply(TabId, i64),
     /// The password of this PDF file.
     PdfPassword(PathBuf),
     /// A page of this PDF to go to.
@@ -4247,7 +4269,7 @@ fn show_prompt(
     ui.set_prompt_text(text.into());
     ui.set_prompt_multiline(matches!(
         shell.prompt,
-        Some(Prompt::Comment(_) | Prompt::DocComment(..))
+        Some(Prompt::Comment(_) | Prompt::DocComment(..) | Prompt::DocReply(..))
     ));
     ui.set_prompt_secret(false);
     ui.set_prompt_open(true);
@@ -6665,6 +6687,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_comment_delete(handler!(|ui, shell, index| {
         writer_ui::comment_delete(&ui, shell, index);
     }));
+    ui.on_comment_reply(handler!(|ui, shell, index| {
+        writer_ui::comment_reply(&ui, shell, index);
+    }));
+    ui.on_comment_resolve(handler!(|ui, shell, index| {
+        writer_ui::comment_resolve(&ui, shell, index);
+    }));
     ui.on_comment_new(handler!(|ui, shell| {
         writer_ui::new_comment(&ui, shell);
     }));
@@ -6698,6 +6726,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_bs_swatch(handler!(|ui, shell, target, index| {
         writer_dialogs::borders_swatch(&ui, shell, target, index);
+    }));
+    ui.on_crop_accept(handler!(|ui, shell| {
+        writer_dialogs::accept_crop(&ui, shell);
+    }));
+    ui.on_crop_cancel(handler!(|ui, shell| {
+        writer_dialogs::cancel_crop(&ui, shell);
     }));
     ui.on_sz_accept(handler!(|ui, shell| {
         writer_dialogs::accept_sizes(&ui, shell);
@@ -6908,6 +6942,11 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                         ui.set_prompt_problem(sheet_name_problem(strings, &problem).into());
                     }
                 }
+            }
+            Some(Prompt::DocReply(id, comment)) => {
+                let typed = ui.get_prompt_text().to_string();
+                hide_prompt(&ui, shell);
+                writer_ui::accept_reply(&ui, shell, id, comment, &typed);
             }
             Some(Prompt::DocComment(id, comment)) => {
                 let typed = ui.get_prompt_text().to_string();
@@ -11574,7 +11613,11 @@ mod ui_tests {
         let rows: Vec<_> = ElementHandle::find_by_element_type_name(ui, "CommentRow").collect();
         let links: Vec<_> = ElementHandle::find_by_element_type_name(ui, "ActionLink").collect();
         assert_eq!(rows.len(), count as usize);
-        assert_eq!(links.len(), 2 * count as usize, "Edit and Delete on each");
+        assert_eq!(
+            links.len(),
+            4 * count as usize,
+            "Reply and Resolve on one line, Edit and Delete on the next, on each"
+        );
         for row in &rows {
             let (top, bottom) = (
                 row.absolute_position().y,
@@ -11584,21 +11627,28 @@ mod ui_tests {
                 .iter()
                 .filter(|link| {
                     let y = link.absolute_position().y;
-                    y >= top && y < bottom + 40.0
+                    y >= top && y < bottom
                 })
                 .collect();
-            assert!(!inside.is_empty());
-            // Of the links that belong to this row (the nearest ones above
-            // its bottom edge, and not those of the next row).
-            for link in inside.iter().filter(|l| l.absolute_position().y < bottom) {
-                let link_bottom = link.absolute_position().y + link.size().height;
-                // The same padding as the card has above its first line.
-                let gap = bottom - link_bottom;
-                let padding = ui.global::<Tokens>().get_space_sm();
-                assert!(
-                    (gap - padding).abs() < 1.0,
-                    "a link ends at {link_bottom}, the card at {bottom}"
-                );
+            assert_eq!(inside.len(), 4);
+            let padding = ui.global::<Tokens>().get_space_sm();
+            let lowest = inside
+                .iter()
+                .map(|l| l.absolute_position().y + l.size().height)
+                .fold(f32::MIN, f32::max);
+            // The last line of links has the same padding below as the card
+            // has above its first line; no link is lower, none is outside.
+            assert!(
+                (bottom - lowest - padding).abs() < 1.0,
+                "a link ends at {lowest}, the card at {bottom}"
+            );
+            let (left, right) = (
+                row.absolute_position().x,
+                row.absolute_position().x + row.size().width,
+            );
+            for link in &inside {
+                let x = link.absolute_position().x;
+                assert!(x >= left && x + link.size().width <= right);
             }
         }
     }
@@ -12454,13 +12504,25 @@ mod ui_tests {
                 .collect::<Vec<_>>()),
             ["alXpha", "beta"]
         );
+        // The first Esc (batch 5) makes the box the selected object, the
+        // caret is out of it; the status bar still names it.
         key(ui, Key::Escape);
         assert_eq!(with_doc(&app, |tab| tab.view.in_text_box()), None);
+        assert_eq!(
+            with_doc(&app, |tab| tab.view.selected_text_box()),
+            Some(story)
+        );
         assert_eq!(ui.get_doc_story(), 0);
-        assert_eq!(status_note(ui), "");
+        assert_eq!(
+            status_note(ui),
+            app.shell.borrow().language.strings().story_textbox
+        );
         assert!(ui.get_doc_can_page());
         assert!(ui.get_doc_can_endnote());
-        // Another Esc has the box's text unselected and nothing else to do.
+        // Another Esc clears that selection and nothing else is left to do.
+        key(ui, Key::Escape);
+        assert_eq!(with_doc(&app, |tab| tab.view.selected_text_box()), None);
+        assert_eq!(status_note(ui), "");
         assert!(!with_doc(&app, |tab| tab.view.has_selection()));
         // The menu's "back to the body" leaves a box too.
         with_doc(&app, |tab| {
@@ -13099,4 +13161,5 @@ mod ui_tests {
     }
 
     mod writer_dialog_tests;
+    mod writer_object_tests;
 }

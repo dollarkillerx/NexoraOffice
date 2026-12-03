@@ -515,6 +515,131 @@ impl SizesForm {
     }
 }
 
+// --- The Crop Picture dialog ---
+
+/// The most that may be cut off one side, in percent (the model's limit).
+pub const MAX_CROP: f32 = 95.0;
+
+/// A side of a picture the crop dialog has a field for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CropSide {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+impl CropSide {
+    fn text(self, strings: &Strings) -> &'static str {
+        match self {
+            CropSide::Left => strings.crop_left,
+            CropSide::Top => strings.crop_top,
+            CropSide::Right => strings.crop_right,
+            CropSide::Bottom => strings.crop_bottom,
+        }
+    }
+}
+
+/// Why a crop is not taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CropProblem {
+    /// The field is not a number.
+    Number(CropSide),
+    /// The number is below 0 or above 95.
+    Range(CropSide),
+    /// Two opposite sides together cut off 95 percent or more.
+    Pair(CropSide, CropSide),
+    /// The view refused the crop (a picture read from VML).
+    Refused,
+}
+
+/// The words for a crop problem in the interface language, naming the field
+/// or the pair.
+pub fn crop_message(strings: &Strings, problem: CropProblem) -> String {
+    match problem {
+        CropProblem::Number(side) => {
+            i18n::fill(strings.crop_err_number, "field", side.text(strings))
+        }
+        CropProblem::Range(side) => i18n::fill(strings.crop_err_range, "field", side.text(strings)),
+        CropProblem::Pair(first, second) => i18n::fill(
+            &i18n::fill(strings.crop_err_pair, "first", first.text(strings)),
+            "second",
+            second.text(strings),
+        ),
+        CropProblem::Refused => strings.crop_err_refused.to_owned(),
+    }
+}
+
+/// The Crop Picture dialog's fields: how much is cut off each side, in
+/// percent of the picture's width (left, right) or height (top, bottom),
+/// with at most one decimal.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CropForm {
+    pub left: String,
+    pub top: String,
+    pub right: String,
+    pub bottom: String,
+}
+
+/// A share (0 to 1) as a field shows it: percent, one decimal, none when it
+/// is a whole number.
+fn percent_text(share: f32) -> String {
+    let tenths = (share * 1000.0).round() as i32;
+    if tenths % 10 == 0 {
+        (tenths / 10).to_string()
+    } else {
+        format!("{}.{}", tenths / 10, tenths % 10)
+    }
+}
+
+/// A percentage typed, in tenths of a percent (rounded to one decimal).
+fn tenths_in(side: CropSide, text: &str) -> Result<i32, CropProblem> {
+    let value = parse_points(text).ok_or(CropProblem::Number(side))?;
+    let tenths = (value * 10.0).round();
+    if (0.0..=MAX_CROP * 10.0).contains(&tenths) {
+        Ok(tenths as i32)
+    } else {
+        Err(CropProblem::Range(side))
+    }
+}
+
+impl CropForm {
+    /// The fields for a picture's crop (left, top, right, bottom as shares).
+    pub fn of(crop: [f32; 4]) -> Self {
+        Self {
+            left: percent_text(crop[0]),
+            top: percent_text(crop[1]),
+            right: percent_text(crop[2]),
+            bottom: percent_text(crop[3]),
+        }
+    }
+
+    /// The crop the fields say, as shares (left, top, right, bottom). An
+    /// empty field is 0. The first field in the order left, top, right,
+    /// bottom that is wrong is named; then the pairs.
+    pub fn to_crop(&self) -> Result<[f32; 4], CropProblem> {
+        let field = |side, text: &str| {
+            if text.trim().is_empty() {
+                Ok(0)
+            } else {
+                tenths_in(side, text)
+            }
+        };
+        let left = field(CropSide::Left, &self.left)?;
+        let top = field(CropSide::Top, &self.top)?;
+        let right = field(CropSide::Right, &self.right)?;
+        let bottom = field(CropSide::Bottom, &self.bottom)?;
+        let limit = (MAX_CROP * 10.0) as i32;
+        if left + right >= limit {
+            return Err(CropProblem::Pair(CropSide::Left, CropSide::Right));
+        }
+        if top + bottom >= limit {
+            return Err(CropProblem::Pair(CropSide::Top, CropSide::Bottom));
+        }
+        Ok([left, top, right, bottom].map(|tenths| tenths as f32 / 1000.0))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -768,6 +893,74 @@ mod tests {
                 assert!(!text.contains('{'), "{} {text}", language.tag());
             }
             assert!(!message(s, Problem::Script).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_crop_form_shows_percent_and_reads_it_back() {
+        let form = CropForm::of([0.0, 0.125, 0.5, 0.8]);
+        assert_eq!(form.left, "0");
+        assert_eq!(form.top, "12.5");
+        assert_eq!(form.right, "50");
+        assert_eq!(form.bottom, "80");
+        assert_eq!(form.to_crop(), Ok([0.0, 0.125, 0.5, 0.8]));
+        // Empty is 0, a comma is a decimal point, a second decimal is rounded.
+        let form = CropForm {
+            left: " ".into(),
+            top: "7,26".into(),
+            right: "10".into(),
+            bottom: "".into(),
+        };
+        assert_eq!(form.to_crop(), Ok([0.0, 0.073, 0.1, 0.0]));
+    }
+
+    #[test]
+    fn a_bad_crop_value_names_its_field_or_its_pair() {
+        let with = |edit: &dyn Fn(&mut CropForm)| {
+            let mut form = CropForm::of([0.0; 4]);
+            edit(&mut form);
+            form.to_crop().unwrap_err()
+        };
+        assert_eq!(
+            with(&|f| f.top = "x".into()),
+            CropProblem::Number(CropSide::Top)
+        );
+        assert_eq!(
+            with(&|f| f.bottom = "96".into()),
+            CropProblem::Range(CropSide::Bottom)
+        );
+        assert_eq!(
+            with(&|f| f.left = "-1".into()),
+            CropProblem::Range(CropSide::Left)
+        );
+        assert_eq!(
+            with(&|f| {
+                f.left = "50".into();
+                f.right = "45".into();
+            }),
+            CropProblem::Pair(CropSide::Left, CropSide::Right)
+        );
+        assert_eq!(
+            with(&|f| {
+                f.top = "90".into();
+                f.bottom = "5".into();
+            }),
+            CropProblem::Pair(CropSide::Top, CropSide::Bottom)
+        );
+        let mut form = CropForm::of([0.0; 4]);
+        form.left = "94.9".into();
+        assert!(form.to_crop().is_ok());
+        for language in Language::ALL {
+            let strings = language.strings();
+            for problem in [
+                CropProblem::Number(CropSide::Left),
+                CropProblem::Range(CropSide::Top),
+                CropProblem::Pair(CropSide::Left, CropSide::Right),
+                CropProblem::Refused,
+            ] {
+                let said = crop_message(strings, problem);
+                assert!(!said.is_empty() && !said.contains('{'), "{said}");
+            }
         }
     }
 }

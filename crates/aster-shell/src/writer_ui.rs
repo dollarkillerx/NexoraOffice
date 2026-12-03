@@ -24,7 +24,9 @@ use aster_surface::doc_view::{
     Align, BorderPreset, BorderScope, Break, Corner, DocCommand, Handle, Move, PageScope,
     PageSetup, PictureLayout, SectionBreak,
 };
+use aster_surface::doc_view::{CommentInfo, DocView};
 use aster_writer::CellAlign;
+use aster_writer::WrapText;
 use slint::{ComponentHandle, SharedString, TimerMode};
 
 use super::{
@@ -100,6 +102,11 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     ui.set_mark_wrap_3(wrap == 3);
     ui.set_mark_wrap_4(wrap == 4);
     ui.set_mark_wrap_5(wrap == 5);
+    let side = ui.get_doc_wrap_side();
+    ui.set_mark_side_0(side == 0);
+    ui.set_mark_side_1(side == 1);
+    ui.set_mark_side_2(side == 2);
+    ui.set_mark_side_3(side == 3);
     if rebuild {
         thread_local! {
             static EPOCH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -131,6 +138,39 @@ const WRAPS: [PictureLayout; 6] = [
     PictureLayout::InFrontOfText,
 ];
 
+/// Which side of a drawing the text goes on, in the order of the window's
+/// menu.
+const SIDES: [WrapText; 4] = [
+    WrapText::BothSides,
+    WrapText::Left,
+    WrapText::Right,
+    WrapText::Largest,
+];
+
+/// The comment the caret is in, for the Review menu: of the comments whose
+/// text holds the caret (or the end of the selection) the innermost; for a
+/// reply the thread's first comment is meant, as a reply goes to the thread.
+/// `None` where the caret is in no comment's text.
+pub(crate) fn comment_at_caret(view: &DocView, comments: &[CommentInfo]) -> Option<i64> {
+    let at = view.caret()?;
+    let mut found: Option<&CommentInfo> = None;
+    for comment in comments {
+        let Some((start, end)) = &comment.range else {
+            continue;
+        };
+        if start.path.story != at.path.story || at < start || at > end {
+            continue;
+        }
+        if found
+            .and_then(|f| f.range.as_ref())
+            .is_none_or(|(s, _)| s <= start)
+        {
+            found = Some(comment);
+        }
+    }
+    found.map(|c| c.parent.unwrap_or(c.id))
+}
+
 /// Tell the window what the Word document in front allows, for its menus:
 /// whether the caret is in a table (and which cell commands apply), where it
 /// is, what is selected, and what there is to review. The status bar and
@@ -143,6 +183,11 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         ui.set_doc_can_split(false);
         ui.set_doc_can_unmerge(false);
         ui.set_doc_wrap(-1);
+        ui.set_doc_wrap_side(-1);
+        ui.set_doc_picture(false);
+        ui.set_doc_can_text_box(false);
+        ui.set_doc_can_reply(false);
+        ui.set_doc_thread(-1);
         ui.set_doc_markup(true);
         ui.set_doc_has_changes(false);
         ui.set_doc_has_comments(false);
@@ -185,9 +230,31 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
             .position(|l| *l == layout)
             .map_or(-1, |i| i as i32)
     }));
+    ui.set_doc_wrap_side(if composing {
+        -1
+    } else {
+        view.wrap_side().map_or(-1, |side| {
+            SIDES
+                .iter()
+                .position(|s| *s == side)
+                .map_or(-1, |i| i as i32)
+        })
+    });
+    ui.set_doc_picture(!composing && view.picture_crop().is_some());
+    ui.set_doc_can_text_box(!composing && view.can_insert_text_box());
+    let comments = view.comments();
+    let at_caret = comment_at_caret(view, &comments);
+    ui.set_doc_can_reply(!composing && at_caret.is_some_and(|id| view.can_reply_comment(id)));
+    ui.set_doc_thread(match (composing, at_caret) {
+        (false, Some(id)) => comments
+            .iter()
+            .find(|c| c.id == id)
+            .map_or(-1, |c| i32::from(c.resolved)),
+        _ => -1,
+    });
     ui.set_doc_markup(view.show_markup());
     ui.set_doc_has_changes(view.has_tracked_changes());
-    ui.set_doc_has_comments(!view.comments().is_empty());
+    ui.set_doc_has_comments(!comments.is_empty());
     let tracking = view.is_tracking();
     ui.set_doc_tracking(tracking);
     ui.set_doc_can_comment(!composing && view.can_add_comment());
@@ -244,9 +311,12 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
     );
     ui.set_doc_marks(view.show_marks());
     sync_menu_marks(ui, false);
-    let moved = tab.shown_place != place || tab.shown_tracking != tracking;
+    let boxed = view.selected_text_box().is_some();
+    let moved =
+        tab.shown_place != place || tab.shown_tracking != tracking || tab.shown_box != boxed;
     tab.shown_place = place;
     tab.shown_tracking = tracking;
+    tab.shown_box = boxed;
     if moved {
         refresh_status(ui, shell);
     }
@@ -275,6 +345,9 @@ fn refresh_comments(ui: &AppWindow, shell: &mut Shell) {
             color: c.color,
             can_edit: c.can_edit,
             can_delete: c.can_delete,
+            parent: c.parent,
+            resolved: c.resolved,
+            can_reply: c.can_reply,
         })
         .collect();
     use slint::Model;
@@ -320,6 +393,9 @@ fn refresh_comments(ui: &AppWindow, shell: &mut Shell) {
             current: row.current,
             can_edit: row.can_edit,
             can_delete: row.can_delete,
+            reply: row.parent.is_some(),
+            resolved: row.resolved,
+            can_reply: row.can_reply,
         })
         .collect();
     tab.comments_shown = rows;
@@ -399,8 +475,12 @@ pub(crate) fn key(
             super::after_find(ui, shell, None);
             return true;
         }
-        // Out of a text box, to just after where it is anchored.
-        if tab.view.in_text_box().is_some() && tab.view.leave_text_box() {
+        // With the caret in a text box: the box becomes the selected object
+        // (typing or Enter goes back into its text); where that is not
+        // possible, out of it, to just after where it is anchored.
+        if tab.view.in_text_box().is_some()
+            && (tab.view.select_text_box() || tab.view.leave_text_box())
+        {
             after_move(ui, shell);
             return true;
         }
@@ -506,10 +586,12 @@ pub(crate) fn pointer_down(
 /// The pointer moved with the button down: the selection follows, and past
 /// the top or bottom edge the window scrolls while the button is held.
 pub(crate) fn pointer_drag(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
+    // Shift as the last pointer event of the pages reported it.
+    let shift = ui.get_drag_shift();
     let Some(tab) = shell.active_doc() else {
         return;
     };
-    tab.pointer_drag(x, y);
+    tab.pointer_drag(x, y, shift);
     let height = f64::from(tab.view.size().1);
     if y < 0.0 || y > height {
         shell.doc_drag_at = Some((x, y));
@@ -788,8 +870,14 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
         Place::Endnote => strings.story_endnote,
         Place::TextBox => strings.story_textbox,
     };
+    // A text box that is selected as an object.
+    let boxed = tab
+        .view
+        .selected_text_box()
+        .is_some()
+        .then_some(strings.story_textbox);
     let tracking = tab.view.is_tracking().then_some(strings.status_tracking);
-    let note: Vec<&str> = [Some(place).filter(|p| !p.is_empty()), tracking]
+    let note: Vec<&str> = [Some(place).filter(|p| !p.is_empty()), boxed, tracking]
         .into_iter()
         .flatten()
         .collect();
@@ -1035,7 +1123,9 @@ pub(crate) fn find(ui: &AppWindow, shell: &mut Shell, action: FindAction) -> boo
 /// column break, 30 to 35 and 39 the table's rows, columns and the table
 /// itself, 40 and 41 the header and footer, 42 back to the body, 43 a page
 /// number, 44 to 46 merging, splitting and unmerging cells, 50 to 55 the
-/// picture's wrap (in the order of [`WRAPS`]), 60 to 63 a section break (in
+/// picture's wrap (in the order of [`WRAPS`]), 56 to 59 the side the text
+/// goes on (in the order of [`SIDES`]), 17 a new text box, 18 the crop
+/// dialog, 60 to 63 a section break (in
 /// the order of [`SECTIONS`]), 64 taking the section break out, 65 the
 /// paragraph dialog, 66 the font dialog, 67 formatting marks on or off, 70 to 76 the cells' shading (none, then
 /// [`SHADES`]), 80 to 83 their borders (all, none, outside, inside), 90 to
@@ -1048,7 +1138,9 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
         8 => return open_link_dialog(ui, shell),
         9 => return insert_picture(ui, shell),
         10 => return open_table_dialog(ui, shell),
-        14..=16 | 40..=43 | 50..=55 | 60..=64 => {
+        17 => return insert_text_box(ui, shell),
+        18 => return writer_dialogs::open_crop(ui, shell),
+        14..=16 | 40..=43 | 50..=59 | 60..=64 => {
             return story_or_picture(ui, shell, code);
         }
         65 => return writer_dialogs::open_paragraph(ui, shell),
@@ -1110,6 +1202,7 @@ fn story_or_picture(ui: &AppWindow, shell: &mut Shell, code: i32) {
         // A page number makes no sense in a note.
         43 if matches!(place, Place::Footnote | Place::Endnote) => (false, false),
         43 => (view.insert_page_number(), true),
+        56..=59 => (view.set_wrap_side(SIDES[(code - 56) as usize]), true),
         _ => {
             let layout = WRAPS[(code - 50) as usize];
             (view.set_picture_layout(layout), true)
@@ -1121,6 +1214,18 @@ fn story_or_picture(ui: &AppWindow, shell: &mut Shell, code: i32) {
         } else {
             after_move(ui, shell);
         }
+    }
+    ui.invoke_focus_document();
+}
+
+/// Insert a text box at the caret; the caret goes into it. The view refuses
+/// where a box cannot be (not in the body, in a table cell, while composing).
+fn insert_text_box(ui: &AppWindow, shell: &mut Shell) {
+    if shell
+        .active_doc()
+        .is_some_and(|tab| tab.view.insert_text_box())
+    {
+        after_edit(ui, shell);
     }
     ui.invoke_focus_document();
 }
@@ -1176,11 +1281,14 @@ pub(crate) fn accept_split(ui: &AppWindow, shell: &mut Shell) {
 /// markup, 1 and 2 step through the changes, 3 and 4 accept or reject the
 /// changes at the selection, 5 and 6 all of them, 7 opens or closes the
 /// comments panel, 8 switches the tracking of changes, 9 asks for a new
-/// comment, 10 for the reviewer's name.
+/// comment, 10 for the reviewer's name, 11 for an answer to the comment at the
+/// caret, 12 marks its thread resolved or open again.
 pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
     match code {
         9 => return new_comment(ui, shell),
         10 => return open_reviewer_dialog(ui, shell),
+        11 => return reply_at_caret(ui, shell),
+        12 => return resolve_at_caret(ui, shell),
         _ => {}
     }
     if code == 7 {
@@ -1358,6 +1466,126 @@ pub(crate) fn comment_delete(ui: &AppWindow, shell: &mut Shell, index: i32) {
         if tab.comment_current == Some(comment) {
             tab.comment_current = None;
         }
+        after_edit(ui, shell);
+    }
+    ui.invoke_focus_document();
+}
+
+/// The comments panel's reply link of the row `index`: ask for the answer.
+pub(crate) fn comment_reply(ui: &AppWindow, shell: &mut Shell, index: i32) {
+    let Some(tab) = shell.active_doc() else {
+        return;
+    };
+    let Some(comment) = usize::try_from(index)
+        .ok()
+        .and_then(|i| tab.comments_shown.get(i))
+        .map(|row| row.id)
+    else {
+        return;
+    };
+    ask_reply(ui, shell, comment);
+}
+
+/// The Review menu's reply item: the comment at the caret is answered.
+fn reply_at_caret(ui: &AppWindow, shell: &mut Shell) {
+    let Some(tab) = shell.active_doc() else {
+        return;
+    };
+    let comments = tab.view.comments();
+    let Some(comment) = comment_at_caret(&tab.view, &comments) else {
+        return;
+    };
+    ask_reply(ui, shell, comment);
+}
+
+/// Ask for the text of an answer to the comment `comment`; nothing where it
+/// cannot be answered.
+fn ask_reply(ui: &AppWindow, shell: &mut Shell, comment: i64) {
+    let strings = shell.language.strings();
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    if !tab.view.can_reply_comment(comment) {
+        return;
+    }
+    show_prompt(
+        ui,
+        shell,
+        Prompt::DocReply(id, comment),
+        strings.doc_comment_reply.to_owned(),
+        strings.doc_comment_label.to_owned(),
+        String::new(),
+    );
+}
+
+/// OK in the answer question: the reply joins the thread (the panel opens
+/// and marks it). An empty text does nothing.
+pub(crate) fn accept_reply(
+    ui: &AppWindow,
+    shell: &mut Shell,
+    id: TabId,
+    comment: i64,
+    typed: &str,
+) {
+    let text = typed.trim_end();
+    if text.trim().is_empty() {
+        return;
+    }
+    let Some(tab) = shell.doc(id) else {
+        return;
+    };
+    if let Some(made) = tab.view.reply_comment(comment, text) {
+        tab.comment_current = Some(made);
+        tab.comments_shown.clear();
+        ui.set_comments_open(true);
+        sync_menu_marks(ui, true);
+        after_edit(ui, shell);
+    }
+    ui.invoke_focus_document();
+}
+
+/// The comments panel's resolve link of the row `index`: its thread is
+/// marked resolved, or open again when it was resolved.
+pub(crate) fn comment_resolve(ui: &AppWindow, shell: &mut Shell, index: i32) {
+    let Some(tab) = shell.active_doc() else {
+        return;
+    };
+    let Some(comment) = usize::try_from(index)
+        .ok()
+        .and_then(|i| tab.comments_shown.get(i))
+        .map(|row| row.id)
+    else {
+        return;
+    };
+    toggle_resolved(ui, shell, comment);
+}
+
+/// The Review menu's resolve item: the thread of the comment at the caret.
+fn resolve_at_caret(ui: &AppWindow, shell: &mut Shell) {
+    let Some(tab) = shell.active_doc() else {
+        return;
+    };
+    let comments = tab.view.comments();
+    let Some(comment) = comment_at_caret(&tab.view, &comments) else {
+        return;
+    };
+    toggle_resolved(ui, shell, comment);
+}
+
+fn toggle_resolved(ui: &AppWindow, shell: &mut Shell, comment: i64) {
+    let Some(tab) = shell.active_doc() else {
+        return;
+    };
+    let resolved = tab
+        .view
+        .comments()
+        .iter()
+        .find(|c| c.id == comment)
+        .is_some_and(|c| c.resolved);
+    if tab.view.set_comment_resolved(comment, !resolved) {
         after_edit(ui, shell);
     }
     ui.invoke_focus_document();

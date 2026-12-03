@@ -80,6 +80,9 @@ slint::include_modules!();
 mod docx_sample;
 
 mod agent;
+mod colour_dialog;
+mod slides_clip;
+mod slides_shapes;
 mod slides_ui;
 mod writer_borders;
 mod writer_dialogs;
@@ -281,6 +284,12 @@ struct Shell {
     /// document closed and opened again is another tab, so another
     /// document).
     doc_clip: Option<(String, Vec<aster_writer::Block>, TabId)>,
+    /// What the last copy from a presentation put on the clipboard: shapes
+    /// or a slide, with the text that went on the system clipboard (see
+    /// `slides_clip`).
+    slide_clip: Option<slides_clip::SlideClipboard>,
+    /// What the colour dialog is open for, and in which tab.
+    colour_for: Option<(TabId, colour_dialog::ColourFor)>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -402,6 +411,8 @@ impl Shell {
             shown_doc: None,
             doc_count_timer: Timer::default(),
             doc_clip: None,
+            slide_clip: None,
+            colour_for: None,
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -2040,6 +2051,34 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_dash_long(strings.dash_long.into());
     s.set_dash_long_dot(strings.dash_long_dot.into());
     s.set_menu_shape_text(strings.menu_shape_text.into());
+    s.set_menu_more_colours(strings.menu_more_colours.into());
+    s.set_colour_title(strings.colour_title.into());
+    s.set_colour_hex(strings.colour_hex.into());
+    s.set_colour_err_hex(strings.colour_err_hex.into());
+    s.set_menu_arrange(strings.menu_arrange.into());
+    s.set_arrange_rotate_right(strings.arrange_rotate_right.into());
+    s.set_arrange_rotate_left(strings.arrange_rotate_left.into());
+    s.set_arrange_flip_h(strings.arrange_flip_h.into());
+    s.set_arrange_flip_v(strings.arrange_flip_v.into());
+    s.set_arrange_align(strings.arrange_align.into());
+    s.set_align_top(strings.align_top.into());
+    s.set_align_middle(strings.align_middle.into());
+    s.set_align_bottom(strings.align_bottom.into());
+    s.set_arrange_distribute_h(strings.arrange_distribute_h.into());
+    s.set_arrange_distribute_v(strings.arrange_distribute_v.into());
+    s.set_menu_arrowheads(strings.menu_arrowheads.into());
+    s.set_arrow_start(strings.arrow_start.into());
+    s.set_arrow_end(strings.arrow_end.into());
+    s.set_arrow_none(strings.arrow_none.into());
+    s.set_arrow_open(strings.arrow_open.into());
+    s.set_arrow_triangle(strings.arrow_triangle.into());
+    s.set_arrow_stealth(strings.arrow_stealth.into());
+    s.set_arrow_oval(strings.arrow_oval.into());
+    s.set_arrow_diamond(strings.arrow_diamond.into());
+    s.set_menu_layout(strings.menu_layout.into());
+    s.set_menu_hide_slide(strings.menu_hide_slide.into());
+    s.set_slide_shapes_selected(strings.slide_shapes_selected.into());
+    s.set_clipboard_slide(strings.clipboard_slide.into());
     s.set_color_white(strings.color_white.into());
     s.set_color_light_gray(strings.color_light_gray.into());
     s.set_color_gray(strings.color_gray.into());
@@ -2562,11 +2601,17 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
             }
             ui.set_status_notice(notice.into());
         }
-        Some(Content::Slides(_)) => {
+        Some(Content::Slides(tab)) => {
             ui.set_status_zoom(SharedString::new());
             ui.set_zoom_enabled(false);
             ui.set_status_format("PPTX".into());
-            ui.set_status_notice(SharedString::new());
+            let notice = match tab.notice {
+                Some(office::SlideNotice::PasteLeftOut(count)) => {
+                    i18n::fill(strings.paste_left_out, "count", &group_digits(count))
+                }
+                None => String::new(),
+            };
+            ui.set_status_notice(notice.into());
         }
         Some(Content::Pdf(tab)) => {
             ui.set_status_zoom(format!("{}%", tab.view.zoom_percent()).into());
@@ -2635,6 +2680,8 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
             position = format!("{position} · {}", strings.slide_hidden);
         }
         ui.set_status_words(position.into());
+        let selected = slides_shapes::selection_name(strings, &tab.view);
+        ui.set_status_note(selected.unwrap_or_default().into());
         ui.set_status_chars(SharedString::new());
         ui.set_status_ime(SharedString::new());
         ui.set_status_composing(false);
@@ -7629,12 +7676,38 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             writer_ui::format(&ui, shell, code);
             return;
         }
+        if shell.active_slides().is_some() {
+            slides_shapes::format(&ui, shell, code);
+            return;
+        }
         if let Some(format) = format_of_menu(code) {
             apply_format(&ui, shell, format);
         }
     }));
     // The same menu items on a workbook: bold, italic, underline and
     // strikethrough of the selected cells, as the toolbar does.
+    ui.on_colour_edited({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                colour_dialog::edited(&ui);
+            }
+        }
+    });
+    ui.on_colour_picked({
+        let weak = ui.as_weak();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                colour_dialog::picked(&ui, index);
+            }
+        }
+    });
+    ui.on_colour_accept(handler!(|ui, shell| {
+        colour_dialog::accept(&ui, shell);
+    }));
+    ui.on_colour_cancel(handler!(|ui, shell| {
+        colour_dialog::cancel(&ui, shell);
+    }));
     ui.on_slide_command(handler!(|ui, shell, item| {
         slides_ui::menu(&ui, shell, item);
     }));
@@ -7907,7 +7980,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             writer_ui::cut(&ui, shell);
             return;
         }
-        if slides_ui::edit(&ui, shell, slides_ui::Edit::Cut) {
+        if slides_clip::edit(&ui, shell, slides_clip::Edit::Cut) {
             return;
         }
         if let Some(tab) = shell.active_sheet() {
@@ -7932,7 +8005,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_edit_copy(handler!(|ui, shell| {
-        if slides_ui::edit(&ui, shell, slides_ui::Edit::Copy) {
+        if slides_clip::edit(&ui, shell, slides_clip::Edit::Copy) {
             return;
         }
         if shell.active_doc().is_some() {
@@ -7973,7 +8046,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             writer_ui::paste(&ui, shell);
             return;
         }
-        if slides_ui::edit(&ui, shell, slides_ui::Edit::Paste) {
+        if slides_clip::edit(&ui, shell, slides_clip::Edit::Paste) {
             return;
         }
         if shell.active_sheet().is_some() {
@@ -8008,7 +8081,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_edit_select_all(handler!(|ui, shell| {
-        if slides_ui::edit(&ui, shell, slides_ui::Edit::SelectAll) {
+        if slides_clip::edit(&ui, shell, slides_clip::Edit::SelectAll) {
             return;
         }
         if shell.active_doc().is_some() {
@@ -13814,6 +13887,7 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_shape_tests;
     mod toolbar_tests;
     mod writer_border_tests;
     mod writer_dialog_tests;

@@ -3191,6 +3191,17 @@ pub struct SlidesTab {
     pub record_cost: Arc<std::sync::atomic::AtomicU64>,
     /// What the file held when it was last read or saved.
     pub disk: Option<aster_storage::Fingerprint>,
+    /// Something the status bar says about the last command, until the
+    /// next one.
+    pub notice: Option<SlideNotice>,
+}
+
+/// What the status bar of a presentation says about a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlideNotice {
+    /// A paste left this many shapes out (they cannot be written in this
+    /// presentation).
+    PasteLeftOut(usize),
 }
 
 /// What a save of a presentation writes.
@@ -3241,6 +3252,7 @@ impl SlidesTab {
             recorded: None,
             record_cost: Arc::default(),
             disk,
+            notice: None,
         }
     }
 

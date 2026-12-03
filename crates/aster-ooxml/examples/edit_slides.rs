@@ -15,6 +15,9 @@
 //! - `copy S`: copy slide S to the end;
 //! - `delete S`: delete slide S;
 //! - `notes S TEXT`: give slide S these notes;
+//! - for the table edits below, `S N` may be `t t` (the first table of the
+//!   first slide that has one) or `S t` (the first table of slide S), to run
+//!   an edit over many files;
 //! - `cell S N ROW COL TEXT`: add TEXT at the end of a cell of table N (rows
 //!   and columns count from 1);
 //! - `row S N AT` and `col S N AT`: insert a row or column before row or
@@ -54,6 +57,40 @@ fn number(text: Option<&String>) -> usize {
         .filter(|n| *n >= 1)
         .unwrap_or_else(|| usage())
         - 1
+}
+
+/// The slide and shape a table edit names: `S N` as numbers, or `t t` for the
+/// first table of the first slide that has one (to run an edit over many
+/// files), or `S t` for the first table of slide S.
+fn locate(
+    presentation: &aster_slides::Presentation,
+    rest: &mut std::slice::Iter<String>,
+) -> (usize, usize) {
+    let (s, n) = (rest.next(), rest.next());
+    let tables = |s: usize| {
+        presentation.slides[s]
+            .shapes
+            .iter()
+            .position(|shape| !shape.inherited && shape.table.is_some())
+    };
+    let slide = match s.map(String::as_str) {
+        Some("t") => (0..presentation.slides.len())
+            .find(|s| tables(*s).is_some())
+            .expect("no table in the file"),
+        _ => number(s),
+    };
+    let shape = match n.map(String::as_str) {
+        Some("t") => tables(slide).expect("no table on the slide"),
+        _ => presentation.slides[slide]
+            .shapes
+            .iter()
+            .enumerate()
+            .filter(|(_, shape)| !shape.inherited)
+            .nth(number(n))
+            .map(|(i, _)| i)
+            .expect("no such shape"),
+    };
+    (slide, shape)
 }
 
 fn usage() -> ! {
@@ -171,10 +208,9 @@ fn main() {
                 presentation.slides[s].notes = Some(text);
             }
             "cell" => {
-                let (s, n) = (number(rest.next()), number(rest.next()));
+                let (s, i) = locate(&presentation, &mut rest);
                 let (r, c) = (number(rest.next()), number(rest.next()));
                 let text = rest.next().unwrap_or_else(|| usage()).replace("\\n", "\n");
-                let i = own(&mut presentation, s, n);
                 let table = presentation.slides[s].shapes[i]
                     .table
                     .as_mut()
@@ -186,12 +222,8 @@ fn main() {
                 body.insert(end, &text);
             }
             "row" | "col" | "delrow" | "delcol" => {
-                let (s, n, at) = (
-                    number(rest.next()),
-                    number(rest.next()),
-                    number(rest.next()),
-                );
-                let i = own(&mut presentation, s, n);
+                let (s, i) = locate(&presentation, &mut rest);
+                let at = number(rest.next());
                 let shape = &mut presentation.slides[s].shapes[i];
                 let table = shape.table.as_mut().expect("not a table");
                 let ok = match command.as_str() {
@@ -204,10 +236,9 @@ fn main() {
                 aster_slides::table::fit_frame(shape);
             }
             "merge" => {
-                let (s, n) = (number(rest.next()), number(rest.next()));
+                let (s, i) = locate(&presentation, &mut rest);
                 let first = (number(rest.next()), number(rest.next()));
                 let last = (number(rest.next()), number(rest.next()));
-                let i = own(&mut presentation, s, n);
                 let table = presentation.slides[s].shapes[i]
                     .table
                     .as_mut()
@@ -215,7 +246,7 @@ fn main() {
                 assert!(table.merge(aster_slides::CellRange::new(first, last)));
             }
             "cellfill" => {
-                let (s, n) = (number(rest.next()), number(rest.next()));
+                let (s, i) = locate(&presentation, &mut rest);
                 let at = (number(rest.next()), number(rest.next()));
                 let color = rest.next().unwrap_or_else(|| usage());
                 let fill = if color == "none" {
@@ -229,7 +260,6 @@ fn main() {
                         0xFF,
                     ])))
                 };
-                let i = own(&mut presentation, s, n);
                 let table = presentation.slides[s].shapes[i]
                     .table
                     .as_mut()

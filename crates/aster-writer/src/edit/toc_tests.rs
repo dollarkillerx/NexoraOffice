@@ -857,3 +857,147 @@ fn tab_stops_of_an_entry_show_the_right_tab_with_its_dotted_leader() {
         stops
     );
 }
+
+// --- bookmarks and deleted columns ----------------------------------------
+
+fn grid_doc(rows: usize, cols: usize) -> Document {
+    let table = Table {
+        columns: vec![1000; cols],
+        rows: (0..rows)
+            .map(|r| Row {
+                cells: (0..cols)
+                    .map(|c| Cell {
+                        blocks: vec![Block::paragraph(body_para(&format!("r{r}c{c}")))],
+                        ..Cell::default()
+                    })
+                    .collect(),
+                ..Row::default()
+            })
+            .collect(),
+        ..Table::default()
+    };
+    let mut doc = doc_of(vec![body_para("before")]);
+    doc.body.blocks.push(Block::table(table));
+    doc.body.blocks.push(Block::paragraph(body_para("after")));
+    doc
+}
+
+fn cell_at(row: usize, cell: usize, offset: usize) -> Pos {
+    Pos::new(Path::body(1).cell_block(row, cell, 0), offset)
+}
+
+/// Every bookmark is paired, in order, and no name is there twice.
+fn assert_bookmarks_sound(doc: &Document) {
+    use std::collections::HashSet;
+    let mut starts: Vec<(i64, String)> = Vec::new();
+    let mut ends: Vec<i64> = Vec::new();
+    for (_, p) in doc.paragraphs() {
+        for run in &p.runs {
+            match &run.annotation {
+                Some(Annotation::BookmarkStart { id, name }) => {
+                    assert!(!ends.contains(id), "bookmark {name} ends before it starts");
+                    starts.push((*id, name.to_string()));
+                }
+                Some(Annotation::BookmarkEnd(id)) => ends.push(*id),
+                _ => {}
+            }
+        }
+    }
+    let names: HashSet<_> = starts.iter().map(|(_, n)| n.to_lowercase()).collect();
+    assert_eq!(names.len(), starts.len(), "a name is there twice");
+    let ids: HashSet<_> = starts.iter().map(|(i, _)| *i).collect();
+    assert_eq!(ids.len(), starts.len(), "an id is there twice");
+    for (id, name) in &starts {
+        assert_eq!(
+            ends.iter().filter(|e| *e == id).count(),
+            1,
+            "{name} has no end"
+        );
+    }
+    assert_eq!(ends.len(), starts.len(), "an end without its start");
+}
+
+#[test]
+fn a_bookmark_over_a_deleted_column_stays_paired_for_every_way_of_taking_it_out() {
+    use crate::track::Reviewer;
+    let who = Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let build = || {
+        let mut doc = grid_doc(2, 3);
+        // Starts in the last column of row 0, ends in the column that goes.
+        add_bookmark(&mut doc, "Span", &cell_at(0, 2, 1), &cell_at(1, 1, 2)).unwrap();
+        // Starts in the column that goes, ends after the table.
+        add_bookmark(&mut doc, "Out", &cell_at(0, 1, 0), &at(2, 3)).unwrap();
+        // Both ends in it.
+        add_bookmark(&mut doc, "Inside", &cell_at(1, 1, 0), &cell_at(1, 1, 2)).unwrap();
+        assert_bookmarks_sound(&doc);
+        doc
+    };
+    let one_column = |d: &Document| d.body.blocks[1].as_table().unwrap().columns.len();
+    // Untracked.
+    let mut plain = build();
+    delete_columns(&mut plain, &cell_at(0, 1, 0), &cell_at(0, 1, 0));
+    assert_eq!(one_column(&plain), 2);
+    assert_bookmarks_sound(&plain);
+    assert_eq!(plain.bookmarks().len(), 3);
+    // Tracked: accept, reject.
+    let mut tracked = build();
+    record::delete_columns(
+        &mut tracked,
+        Some(&who),
+        &cell_at(0, 1, 0),
+        &cell_at(0, 1, 0),
+    );
+    assert_eq!(one_column(&tracked), 3);
+    assert_bookmarks_sound(&tracked);
+    let mut accepted = tracked.clone();
+    accept_all(&mut accepted);
+    assert_eq!(one_column(&accepted), 2);
+    assert_bookmarks_sound(&accepted);
+    assert_eq!(accepted.bookmarks().len(), 3);
+    let mut rejected = tracked.clone();
+    reject_all(&mut rejected);
+    assert!(same_content(&rejected, &build()));
+    assert_bookmarks_sound(&rejected);
+}
+
+#[test]
+fn a_toc_bookmark_of_a_heading_in_a_deleted_cell_does_not_break_the_update() {
+    let mut doc = grid_doc(2, 2);
+    doc.body
+        .blocks
+        .insert(0, Block::paragraph(body_para("Intro")));
+    let mut head = doc
+        .paragraph(&Path::body(2).cell_block(1, 1, 0))
+        .unwrap()
+        .clone();
+    head.props.outline_level = Some(0);
+    if let Some(p) = doc.paragraph_mut(&Path::body(2).cell_block(1, 1, 0)) {
+        *p = head;
+    }
+    let mut top = doc.paragraph(&Path::body(0)).unwrap().clone();
+    top.props.outline_level = Some(0);
+    *doc.paragraph_mut(&Path::body(0)).unwrap() = top;
+    let list = entries(&doc, DEFAULT_LEVELS);
+    assert_eq!(list.len(), 2);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    assert_bookmarks_sound(&doc);
+    let names_before = doc.bookmarks().len();
+    assert!(names_before >= 2);
+    // Delete the column of the heading in the table, which is after the
+    // table of contents now.
+    let table = doc
+        .body
+        .blocks
+        .iter()
+        .position(|b| b.as_table().is_some())
+        .unwrap();
+    let cell = |r: usize, c: usize| Pos::new(Path::body(table).cell_block(r, c, 0), 0);
+    delete_columns(&mut doc, &cell(1, 1), &cell(1, 1));
+    assert_bookmarks_sound(&doc);
+    let toc = doc.tocs().remove(0);
+    let fresh = entries(&doc, toc.levels.clone());
+    assert_eq!(fresh.len(), 1);
+    update_toc(&mut doc, &toc, &fresh).unwrap();
+    assert_bookmarks_sound(&doc);
+    assert_eq!(doc.tocs().len(), 1);
+}

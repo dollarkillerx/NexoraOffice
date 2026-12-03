@@ -309,3 +309,62 @@ fn a_link_to_a_bookmark_is_an_anchor_and_no_relationship() {
         .unwrap();
     assert_eq!(linked.target, "#Spot");
 }
+
+#[test]
+fn bookmarks_over_a_column_that_goes_are_paired_after_a_save_and_a_read() {
+    let cell = |inner: &str| format!("<w:tc><w:p>{inner}</w:p></w:tc>");
+    let run = |t: &str| format!("<w:r><w:t>{t}</w:t></w:r>");
+    let row0 = format!(
+        "<w:tr>{}{}{}</w:tr>",
+        cell(&run("a")),
+        cell(&run("b")),
+        cell(&format!(
+            "{}<w:bookmarkStart w:id=\"7\" w:name=\"Span\"/>{}",
+            run("c"),
+            run("d")
+        ))
+    );
+    let row1 = format!(
+        "<w:tr>{}{}{}</w:tr>",
+        cell(&run("e")),
+        cell(&format!("{}<w:bookmarkEnd w:id=\"7\"/>", run("f"))),
+        cell(&run("g"))
+    );
+    let body = format!(
+        "<w:p>{}</w:p><w:tbl><w:tblGrid><w:gridCol w:w=\"1000\"/><w:gridCol w:w=\"1000\"/><w:gridCol w:w=\"1000\"/></w:tblGrid>{row0}{row1}</w:tbl><w:p>{}</w:p>",
+        run("before"),
+        run("after")
+    );
+    let source = docx_doc::doc(&body).styles(STYLES).bytes();
+    let mut d = read(&source);
+    assert_eq!(d.bookmarks().len(), 1);
+    let at = Pos::new(Path::body(1).cell_block(0, 1, 0), 0);
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    record::delete_columns(&mut d, Some(&who), &at, &at);
+    accept_all(&mut d);
+    let out = save(source, &d).expect("saves");
+    let back = read(&out);
+    let all = back.bookmarks();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].name, "Span");
+    // The end is not before the start.
+    assert!(all[0].end >= all[0].start, "{all:?}");
+    let xml = String::from_utf8(
+        zip::ZipArchive::new(Cursor::new(&out))
+            .unwrap()
+            .by_name("word/document.xml")
+            .map(|mut f| {
+                let mut v = Vec::new();
+                f.read_to_end(&mut v).unwrap();
+                v
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(xml.matches("<w:bookmarkStart").count(), 1, "{xml}");
+    assert_eq!(xml.matches("<w:bookmarkEnd").count(), 1, "{xml}");
+    assert!(
+        xml.find("<w:bookmarkStart").unwrap() < xml.find("<w:bookmarkEnd").unwrap(),
+        "{xml}"
+    );
+}

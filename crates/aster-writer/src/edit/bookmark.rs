@@ -252,3 +252,47 @@ fn remove_named(doc: &mut Document, name: &str) -> bool {
     }
     !found.is_empty()
 }
+
+/// Put right a bookmark whose end has come to stand before its start (what
+/// moving the markers of removed cells to one place can do): the end moves
+/// to just after the start, so that the bookmark is empty there rather than
+/// unpaired. Bookmarks that are in order are not touched.
+pub(super) fn repair_order(doc: &mut Document) {
+    for story in story_ids(doc) {
+        let mut ends_seen: HashMap<i64, crate::Path> = HashMap::new();
+        let mut fixes: Vec<(i64, crate::Path, crate::Path)> = Vec::new();
+        for (path, p) in doc.paragraphs_in(story) {
+            for run in &p.runs {
+                match &run.annotation {
+                    Some(Annotation::BookmarkEnd(id)) => {
+                        ends_seen.insert(*id, path.clone());
+                    }
+                    Some(Annotation::BookmarkStart { id, .. }) => {
+                        if let Some(end) = ends_seen.remove(id) {
+                            fixes.push((*id, end, path.clone()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (id, end_path, start_path) in fixes {
+            let Some(end_run) = doc.paragraph_mut(&end_path).and_then(|p| {
+                let at = p
+                    .runs
+                    .iter()
+                    .position(|r| r.annotation == Some(Annotation::BookmarkEnd(id)))?;
+                Some(p.runs.remove(at))
+            }) else {
+                continue;
+            };
+            if let Some(p) = doc.paragraph_mut(&start_path)
+                && let Some(at) = p.runs.iter().position(|r| {
+                    matches!(&r.annotation, Some(Annotation::BookmarkStart { id: i, .. }) if *i == id)
+                })
+            {
+                p.runs.insert(at + 1, end_run);
+            }
+        }
+    }
+}

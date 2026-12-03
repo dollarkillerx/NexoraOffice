@@ -102,7 +102,7 @@ pub fn export_doc_pdf(
     document: &Document,
     info: &DocPdfInfo,
 ) -> Result<Vec<u8>, String> {
-    export(layout, document, info, true)
+    export(layout, document, info, true, None)
 }
 
 /// Lay `document` out afresh and export it: for a worker thread that has
@@ -119,12 +119,32 @@ pub fn export_document_with(
     info: &DocPdfInfo,
     show_markup: bool,
 ) -> Result<Vec<u8>, String> {
+    export_laid_out(document, info, show_markup, None)
+}
+
+/// The same, with the words charts write themselves (a series without a
+/// name, the note for parts that are not drawn) in the interface language.
+pub fn export_document_words(
+    document: &Document,
+    info: &DocPdfInfo,
+    show_markup: bool,
+    words: crate::sheet_view::ChartWords,
+) -> Result<Vec<u8>, String> {
+    export_laid_out(document, info, show_markup, Some(words))
+}
+
+fn export_laid_out(
+    document: &Document,
+    info: &DocPdfInfo,
+    show_markup: bool,
+    words: Option<crate::sheet_view::ChartWords>,
+) -> Result<Vec<u8>, String> {
     let mut shaper = aster_text::Shaper::new();
     shaper.set_han_fallbacks(&crate::text_surface::HAN_FALLBACK_FAMILIES);
     let mut layouter = aster_layout::Layouter::with_shaper(shaper);
     layouter.set_markup(show_markup);
     let layout = layouter.layout(document);
-    export_doc_pdf(&layout, document, info)
+    export(&layout, document, info, true, words)
 }
 
 /// Like [`export_doc_pdf`]; without compression the content streams, the
@@ -134,6 +154,7 @@ fn export(
     document: &Document,
     info: &DocPdfInfo,
     compress: bool,
+    words: Option<crate::sheet_view::ChartWords>,
 ) -> Result<Vec<u8>, String> {
     let settings = SerializeSettings {
         compress_content_streams: compress,
@@ -142,6 +163,9 @@ fn export(
     };
     let mut pdf = PdfDocument::new_with(settings);
     let mut writer = Writer::default();
+    if let Some(words) = words {
+        writer.charts.set_words(words);
+    }
     let mut links: Vec<Vec<LinkRect>> = vec![Vec::new(); layout.pages.len()];
     for link in layout.links(document) {
         if let Some(page) = links.get_mut(link.page) {

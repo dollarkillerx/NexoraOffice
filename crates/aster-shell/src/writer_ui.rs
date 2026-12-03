@@ -16,8 +16,8 @@ use aster_shell::recovery::{Candidate, RecordInfo};
 use aster_shell::review::Reviewer;
 use aster_shell::tabs::TabId;
 use aster_shell::writer_tab::{
-    BORDER_WIDTH, DocPdf, DocSave, DocTab, PictureProblem, Place, SHADES, ShownComment, TableEdit,
-    Written, find_position, read_picture,
+    BORDER_WIDTH, DocNotice, DocPdf, DocSave, DocTab, PictureProblem, Place, SHADES, ShownComment,
+    TableEdit, Written, find_position, read_picture,
 };
 use aster_storage::Contents;
 use aster_surface::doc_view::{
@@ -32,7 +32,7 @@ use slint::{ComponentHandle, SharedString, TimerMode};
 use super::{
     AfterSave, AppWindow, CommentItem, Content, OutlineItem, Prompt, Shell, deliver, files, host,
     i18n, model, present, refresh_chrome, refresh_sidebar, refresh_status, refresh_tabs,
-    refresh_toolbar, show_dialog, show_prompt, writer_dialogs,
+    refresh_toolbar, show_dialog, show_prompt, writer_dialogs, writer_marginal, writer_nav,
 };
 
 /// How deep outline rows are indented at most, as levels.
@@ -95,6 +95,7 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     ui.set_mark_talign_1(talign == 1);
     ui.set_mark_talign_2(talign == 2);
     ui.set_mark_fmarks(ui.get_doc_marks());
+    writer_marginal::sync_marks(ui);
     let wrap = ui.get_doc_wrap();
     ui.set_mark_wrap_0(wrap == 0);
     ui.set_mark_wrap_1(wrap == 1);
@@ -205,6 +206,8 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         ui.set_doc_borders(0);
         ui.set_doc_talign(-1);
         ui.set_doc_marks(false);
+        writer_marginal::clear(ui);
+        writer_nav::clear(ui);
         sync_menu_marks(ui, false);
         return;
     };
@@ -315,13 +318,19 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         .unwrap_or(-1),
     );
     ui.set_doc_marks(view.show_marks());
+    writer_marginal::sync(ui, tab);
+    writer_nav::sync(ui, tab);
     sync_menu_marks(ui, false);
     let boxed = view.selected_text_box().is_some();
-    let moved =
-        tab.shown_place != place || tab.shown_tracking != tracking || tab.shown_box != boxed;
+    let marginal = writer_marginal::shown_key(tab);
+    let moved = tab.shown_place != place
+        || tab.shown_tracking != tracking
+        || tab.shown_box != boxed
+        || tab.shown_marginal != marginal;
     tab.shown_place = place;
     tab.shown_tracking = tracking;
     tab.shown_box = boxed;
+    tab.shown_marginal = marginal;
     if moved {
         refresh_status(ui, shell);
     }
@@ -649,9 +658,18 @@ pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {
     let Some(url) = link else {
         return;
     };
-    // A link to a place in the document (`#name`) has no place to go to
-    // yet: bookmarks are kept in the file, not shown.
-    if url.starts_with('#') {
+    // A link to a place in the document (`#name`) goes to its bookmark; when
+    // the document has none of that name, the status bar says so.
+    if let Some(name) = url.strip_prefix('#') {
+        let Some(tab) = shell.active_doc() else {
+            return;
+        };
+        if tab.view.follow_internal_link(&url) {
+            after_move(ui, shell);
+        } else {
+            tab.notice = Some(DocNotice::BookmarkMissing(name.to_owned()));
+            refresh_status(ui, shell);
+        }
         return;
     }
     // The same links as in the Markdown preview: web pages and e-mail only.
@@ -877,10 +895,10 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
     ui.set_status_format(format.into());
     // Where the caret is, when it is not in the body, and that changes are
     // being tracked.
+    let marginal = writer_marginal::status_place(strings, tab);
     let place = match tab.place() {
         Place::Body => "",
-        Place::Header => strings.story_header,
-        Place::Footer => strings.story_footer,
+        Place::Header | Place::Footer => marginal.as_deref().unwrap_or_default(),
         Place::Footnote => strings.story_footnote,
         Place::Endnote => strings.story_endnote,
         Place::TextBox => strings.story_textbox,
@@ -899,17 +917,28 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
     ui.set_status_note(note.join(" · ").into());
     ui.set_status_notice(if tab.link_refused {
         strings.notice_link_refused.into()
+    } else if let Some(DocNotice::BookmarkMissing(name)) = &tab.notice {
+        i18n::fill(strings.notice_bookmark_missing, "name", name).into()
+    } else if writer_marginal::unlink_refused(tab) {
+        strings.notice_unlink_refused.into()
     } else if let Some(address) = &tab.hover_link {
         let key = if cfg!(target_os = "macos") {
             "Cmd"
         } else {
             "Ctrl"
         };
-        i18n::fill(
-            &i18n::fill(strings.link_follow, "key", key),
-            "address",
-            address,
-        )
+        match address.strip_prefix('#') {
+            Some(name) => i18n::fill(
+                &i18n::fill(strings.link_follow_bookmark, "key", key),
+                "name",
+                name,
+            ),
+            None => i18n::fill(
+                &i18n::fill(strings.link_follow, "key", key),
+                "address",
+                address,
+            ),
+        }
         .into()
     } else {
         SharedString::new()
@@ -1158,6 +1187,10 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
         14..=16 | 40..=43 | 50..=59 | 60..=64 => {
             return story_or_picture(ui, shell, code);
         }
+        110..=114 => return writer_marginal::command(ui, shell, code),
+        115..=117 => return writer_marginal::page_item(ui, shell, code),
+        118..=121 => return writer_nav::toc_command(ui, shell, code),
+        122 => return writer_nav::open_bookmarks(ui, shell),
         65 => return writer_dialogs::open_paragraph(ui, shell),
         66 => return writer_dialogs::open_font(ui, shell),
         67 => return writer_dialogs::toggle_marks(ui, shell),
@@ -1690,6 +1723,8 @@ fn page_form_of(ui: &AppWindow) -> PageForm {
         columns: ui.get_page_columns().to_string(),
         space: ui.get_page_space().to_string(),
         separator: ui.get_page_separator() == 1,
+        mirror: ui.get_page_mirror() == 1,
+        gutter_at_top: ui.get_page_gutter_top() == 1,
     }
 }
 
@@ -1706,6 +1741,8 @@ fn set_page_form(ui: &AppWindow, form: &PageForm) {
     ui.set_page_columns(form.columns.as_str().into());
     ui.set_page_space(form.space.as_str().into());
     ui.set_page_separator(i32::from(form.separator));
+    ui.set_page_mirror(i32::from(form.mirror));
+    ui.set_page_gutter_top(i32::from(form.gutter_at_top));
 }
 
 /// Open the page setup dialog on the setup of the section with the caret.
@@ -1811,7 +1848,8 @@ pub(crate) fn accept_page(ui: &AppWindow, shell: &mut Shell) {
     let setup = match page_form_of(ui).to_setup(&state.base) {
         Ok(setup) => setup,
         Err(error) => {
-            ui.set_page_problem(page_form::message(strings, error).into());
+            let mirror = ui.get_page_mirror() == 1;
+            ui.set_page_problem(page_form::message_mirrored(strings, error, mirror).into());
             return;
         }
     };
@@ -1861,7 +1899,14 @@ pub(crate) fn open_link_dialog(ui: &AppWindow, shell: &mut Shell) {
         return;
     }
     let info = tab.link_info();
+    let names: Vec<SharedString> = tab
+        .view
+        .bookmarks(false)
+        .into_iter()
+        .map(|bookmark| bookmark.name.into())
+        .collect();
     shell.doc_link_for = Some(id);
+    ui.set_link_bookmarks(model(names));
     ui.set_link_image(false);
     ui.set_link_label(info.text.into());
     ui.set_link_address(info.target.unwrap_or_default().into());

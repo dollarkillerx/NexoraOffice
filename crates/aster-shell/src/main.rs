@@ -82,6 +82,8 @@ mod docx_sample;
 mod agent;
 mod slides_ui;
 mod writer_dialogs;
+mod writer_marginal;
+mod writer_nav;
 mod writer_ui;
 
 #[cfg(target_os = "macos")]
@@ -307,6 +309,12 @@ struct Shell {
     /// The page setup dialog is open for this Word document: what it was
     /// shown from, and which sections it applies to.
     doc_page: Option<writer_ui::PageDialogState>,
+    /// The page number format dialog is open for this Word document.
+    doc_numbering: Option<writer_marginal::NumberState>,
+    /// The table of contents dialog is open for this Word document.
+    doc_toc: Option<writer_nav::TocState>,
+    /// The Bookmarks dialog is open for this Word document.
+    doc_bookmarks: Option<writer_nav::BookmarkState>,
     /// The paragraph, font, borders and shading, and row height and column
     /// width dialogs are open for a Word document, with what they were
     /// opened with.
@@ -396,6 +404,9 @@ impl Shell {
             doc_table_for: None,
             doc_split_for: None,
             doc_page: None,
+            doc_numbering: None,
+            doc_toc: None,
+            doc_bookmarks: None,
             doc_para: None,
             doc_font: None,
             doc_borders: None,
@@ -1812,6 +1823,68 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_valign_top(strings.valign_top.into());
     s.set_valign_center(strings.valign_center.into());
     s.set_valign_bottom(strings.valign_bottom.into());
+    s.set_link_follow_bookmark(strings.link_follow_bookmark.into());
+    s.set_link_bookmarks(strings.link_bookmarks.into());
+    s.set_menu_bookmarks(strings.menu_bookmarks.into());
+    s.set_bm_title(strings.bm_title.into());
+    s.set_bm_name(strings.bm_name.into());
+    s.set_bm_show_hidden(strings.bm_show_hidden.into());
+    s.set_bm_add(strings.bm_add.into());
+    s.set_bm_delete(strings.bm_delete.into());
+    s.set_bm_go(strings.bm_go.into());
+    s.set_bm_page(strings.bm_page.into());
+    s.set_bm_elsewhere(strings.bm_elsewhere.into());
+    s.set_bm_none(strings.bm_none.into());
+    s.set_bm_moved(strings.bm_moved.into());
+    s.set_bm_err_empty(strings.bm_err_empty.into());
+    s.set_bm_err_start(strings.bm_err_start.into());
+    s.set_bm_err_char(strings.bm_err_char.into());
+    s.set_bm_err_long(strings.bm_err_long.into());
+    s.set_bm_err_range(strings.bm_err_range.into());
+    s.set_notice_bookmark_missing(strings.notice_bookmark_missing.into());
+    s.set_toc_insert(strings.toc_insert.into());
+    s.set_toc_insert_levels(strings.toc_insert_levels.into());
+    s.set_toc_update(strings.toc_update.into());
+    s.set_toc_update_all(strings.toc_update_all.into());
+    s.set_toc_dialog_title(strings.toc_dialog_title.into());
+    s.set_toc_level_from(strings.toc_level_from.into());
+    s.set_toc_level_to(strings.toc_level_to.into());
+    s.set_toc_err_levels(strings.toc_err_levels.into());
+    s.set_toc_err_no_headings(strings.toc_err_no_headings.into());
+    s.set_toc_err_inside(strings.toc_err_inside.into());
+    s.set_toc_err_switch(strings.toc_err_switch.into());
+    s.set_toc_err_layout(strings.toc_err_layout.into());
+    s.set_toc_err_no_toc(strings.toc_err_no_toc.into());
+    s.set_toc_err_not_body(strings.toc_err_not_body.into());
+    s.set_page_mirror(strings.page_mirror.into());
+    s.set_page_gutter_top(strings.page_gutter_top.into());
+    s.set_page_whole_group(strings.page_whole_group.into());
+    s.set_page_inside(strings.page_inside.into());
+    s.set_page_outside(strings.page_outside.into());
+    s.set_pn_insert(strings.pn_insert.into());
+    s.set_pn_insert_count(strings.pn_insert_count.into());
+    s.set_pn_insert_section(strings.pn_insert_section.into());
+    s.set_pn_format(strings.pn_format.into());
+    s.set_pn_title(strings.pn_title.into());
+    s.set_pn_number_format(strings.pn_number_format.into());
+    s.set_pn_other_format(strings.pn_other_format.into());
+    s.set_pn_continue(strings.pn_continue.into());
+    s.set_pn_start_at(strings.pn_start_at.into());
+    s.set_pn_err_start(strings.pn_err_start.into());
+    s.set_pn_err_format(strings.pn_err_format.into());
+    s.set_menu_header_footer(strings.menu_header_footer.into());
+    s.set_hf_title_page(strings.hf_title_page.into());
+    s.set_hf_odd_even(strings.hf_odd_even.into());
+    s.set_hf_link_previous(strings.hf_link_previous.into());
+    s.set_hf_remove_header(strings.hf_remove_header.into());
+    s.set_hf_remove_footer(strings.hf_remove_footer.into());
+    s.set_notice_unlink_refused(strings.notice_unlink_refused.into());
+    s.set_story_header_first(strings.story_header_first.into());
+    s.set_story_header_even(strings.story_header_even.into());
+    s.set_story_footer_first(strings.story_footer_first.into());
+    s.set_story_footer_even(strings.story_footer_even.into());
+    s.set_story_in_section(strings.story_in_section.into());
+    s.set_story_same_as_previous(strings.story_same_as_previous.into());
     ui.set_heading_names(model(
         toolbar::heading_names(strings)
             .into_iter()
@@ -3076,6 +3149,7 @@ fn open_link_dialog(ui: &AppWindow, shell: &mut Shell, image: bool) {
     let version = editor.text_version();
     shell.link_edit = Some((id, range, version, image));
     ui.set_link_image(image);
+    ui.set_link_bookmarks(model(Vec::new()));
     ui.set_link_label(label.into());
     ui.set_link_address(address.into());
     ui.set_link_open(true);
@@ -6804,6 +6878,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     agent::Assistant::start(&ui, &mut shell.borrow_mut());
+    ui.on_link_bookmark_chosen(handler!(|ui, shell, index| {
+        writer_nav::link_bookmark_chosen(&ui, shell, index);
+    }));
     ui.on_link_accept(handler!(|ui, shell| {
         if writer_ui::accept_link(&ui, shell) {
             return;
@@ -6936,6 +7013,42 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         ui.set_page_open(false);
         shell.doc_page = None;
         ui.invoke_focus_document();
+    }));
+    ui.on_pn_format_chosen(handler!(|ui, shell, index| {
+        writer_marginal::number_format_chosen(&ui, shell, index);
+    }));
+    ui.on_pn_mode_chosen(handler!(|ui, shell, index| {
+        writer_marginal::number_mode_chosen(&ui, shell, index);
+    }));
+    ui.on_pn_accept(handler!(|ui, shell| {
+        writer_marginal::accept_number(&ui, shell);
+    }));
+    ui.on_pn_cancel(handler!(|ui, shell| {
+        writer_marginal::cancel_number(&ui, shell);
+    }));
+    ui.on_toc_accept(handler!(|ui, shell| {
+        writer_nav::accept_toc(&ui, shell);
+    }));
+    ui.on_toc_cancel(handler!(|ui, shell| {
+        writer_nav::cancel_toc(&ui, shell);
+    }));
+    ui.on_bm_row_chosen(handler!(|ui, shell, index| {
+        writer_nav::bookmark_row_chosen(&ui, shell, index);
+    }));
+    ui.on_bm_hidden_edited(handler!(|ui, shell| {
+        writer_nav::bookmark_hidden_edited(&ui, shell);
+    }));
+    ui.on_bm_add(handler!(|ui, shell| {
+        writer_nav::add_bookmark(&ui, shell);
+    }));
+    ui.on_bm_remove(handler!(|ui, shell| {
+        writer_nav::remove_bookmark(&ui, shell);
+    }));
+    ui.on_bm_go(handler!(|ui, shell| {
+        writer_nav::go_to_bookmark(&ui, shell);
+    }));
+    ui.on_bm_close(handler!(|ui, shell| {
+        writer_nav::close_bookmarks(&ui, shell);
     }));
     ui.on_encoding_accept(handler!(|ui, shell| {
         accept_encoding(&ui, shell);
@@ -13393,5 +13506,6 @@ mod ui_tests {
 
     mod toolbar_tests;
     mod writer_dialog_tests;
+    mod writer_nav_tests;
     mod writer_object_tests;
 }

@@ -435,6 +435,15 @@ impl DocView {
         }
     }
 
+    /// The words charts write themselves (a series without a name, the note
+    /// for parts that are not drawn), in the interface language. The pages
+    /// are painted again.
+    pub fn set_chart_words(&mut self, words: crate::sheet_view::ChartWords) {
+        self.painter.set_chart_words(words);
+        self.shots.clear();
+        self.touch();
+    }
+
     /// Something painted over the pages changed.
     fn touch(&mut self) {
         self.version += 1;

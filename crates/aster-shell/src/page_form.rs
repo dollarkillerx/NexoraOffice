@@ -132,6 +132,10 @@ pub struct PageForm {
     pub columns: String,
     pub space: String,
     pub separator: bool,
+    /// Mirror margins (left and right become inside and outside) and a
+    /// gutter at the top: settings of the whole document.
+    pub mirror: bool,
+    pub gutter_at_top: bool,
 }
 
 impl PageForm {
@@ -151,6 +155,8 @@ impl PageForm {
             columns: setup.columns.count.to_string(),
             space: cm_text(setup.columns.space),
             separator: setup.columns.separator,
+            mirror: setup.mirror,
+            gutter_at_top: setup.gutter_at_top,
         }
     }
 
@@ -212,6 +218,8 @@ impl PageForm {
         // Columns of widths of their own stay as they are unless the count
         // or the space was changed.
         setup.columns.equal = base.columns.equal || changed;
+        setup.mirror = self.mirror;
+        setup.gutter_at_top = self.gutter_at_top;
         Ok(setup)
     }
 }
@@ -231,6 +239,8 @@ pub fn turned(form: &PageForm, base: &PageSetup, landscape: bool) -> PageForm {
         next.columns = form.columns.clone();
         next.space = form.space.clone();
         next.separator = form.separator;
+        next.mirror = form.mirror;
+        next.gutter_at_top = form.gutter_at_top;
         return next;
     }
     // Something typed is not a number: only the paper's sides turn.
@@ -278,17 +288,35 @@ pub fn message(strings: &Strings, error: FormError) -> String {
     message_for(strings, error, None)
 }
 
+/// As [`message`] for a form with mirror margins on or off: with them on, the
+/// left and right margins are named as the dialog labels them, inside and
+/// outside.
+pub fn message_mirrored(strings: &Strings, error: FormError, mirror: bool) -> String {
+    message_with(strings, error, None, mirror)
+}
+
 /// As [`message`]; with the setup that was refused, a header or footer
 /// distance that is too large names the real upper limit for that page (the
 /// page height less the least body less the other distance), not the
 /// largest paper.
 pub fn message_for(strings: &Strings, error: FormError, setup: Option<&PageSetup>) -> String {
+    message_with(strings, error, setup, setup.is_some_and(|s| s.mirror))
+}
+
+fn message_with(
+    strings: &Strings,
+    error: FormError,
+    setup: Option<&PageSetup>,
+    mirror: bool,
+) -> String {
     let unit = strings.page_unit;
     let label = |field: Field| match field {
         Field::Width => strings.page_width,
         Field::Height => strings.page_height,
         Field::Top => strings.page_margin_top,
         Field::Bottom => strings.page_margin_bottom,
+        Field::Left if mirror => strings.page_inside,
+        Field::Right if mirror => strings.page_outside,
         Field::Left => strings.page_margin_left,
         Field::Right => strings.page_margin_right,
         Field::Header => strings.page_margin_header,
@@ -435,6 +463,31 @@ mod tests {
         assert_eq!(next.margins.top, 1_000);
         assert_eq!(next.width, 11_906);
         assert_eq!(next.margins.header, 708);
+    }
+
+    #[test]
+    fn the_document_wide_switches_go_through_the_form() {
+        let mut setup = a4();
+        let mut form = PageForm::of(&setup);
+        assert!(!form.mirror && !form.gutter_at_top);
+        form.mirror = true;
+        form.gutter_at_top = true;
+        setup = form.to_setup(&setup).unwrap();
+        assert!(setup.mirror && setup.gutter_at_top);
+        assert_eq!(PageForm::of(&setup), form);
+        // Turning the page keeps them.
+        let landscape = turned(&form, &setup, true);
+        assert!(landscape.mirror && landscape.gutter_at_top);
+        // With mirror margins the two margins are named inside and outside.
+        for language in Language::ALL {
+            let s = language.strings();
+            let left = message_mirrored(s, FormError::Number(Field::Left), true);
+            let right = message_mirrored(s, FormError::Number(Field::Right), true);
+            assert!(left.contains(s.page_inside), "{}", language.tag());
+            assert!(right.contains(s.page_outside), "{}", language.tag());
+            let plain = message_mirrored(s, FormError::Number(Field::Left), false);
+            assert!(plain.contains(s.page_margin_left), "{}", language.tag());
+        }
     }
 
     #[test]

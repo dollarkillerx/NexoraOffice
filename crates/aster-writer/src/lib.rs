@@ -55,6 +55,7 @@ pub mod direction;
 pub mod edit;
 pub mod fields;
 pub mod graphic;
+mod hidden;
 pub mod numbering;
 pub mod table_style;
 pub mod textbox;

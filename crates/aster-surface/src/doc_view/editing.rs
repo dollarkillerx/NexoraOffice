@@ -621,7 +621,7 @@ impl DocView {
     /// view does not scroll: see [`DocView::go_to_hit`]. Returns the number
     /// of matches.
     pub fn set_find(&mut self, query: DocQuery) -> usize {
-        let (matches, truncated) = search::search(&self.document, &query);
+        let (matches, truncated) = search::search_shown(&self.document, &query, self.show_marks());
         let pages: Vec<usize> = matches
             .iter()
             .map(|m| self.layout.page_of(&m.start).unwrap_or(0))

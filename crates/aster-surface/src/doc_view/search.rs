@@ -62,7 +62,19 @@ fn fold_pattern(pattern: &str) -> String {
 
 /// Every match of the query in the body, in reading order, and whether the
 /// search stopped at [`MAX_MATCHES`].
+#[cfg(test)]
 pub(crate) fn search(document: &Document, query: &DocQuery) -> (Vec<Match>, bool) {
+    search_shown(document, query, true)
+}
+
+/// [`search`] over what is shown: a match that shares a character with
+/// hidden text is not one unless `show_hidden` (hidden text is shown with
+/// the formatting marks; Word does not find it otherwise either).
+pub(crate) fn search_shown(
+    document: &Document,
+    query: &DocQuery,
+    show_hidden: bool,
+) -> (Vec<Match>, bool) {
     let mut found = Vec::new();
     if query.pattern.is_empty() {
         return (found, false);
@@ -91,6 +103,9 @@ pub(crate) fn search(document: &Document, query: &DocQuery) -> (Vec<Match>, bool
             for (at, hit) in folded.match_indices(pattern.as_str()) {
                 let (start, end) = (map[at], map[at + hit.len()]);
                 if query.whole_word && !is_whole_word(&text, start, end) {
+                    continue;
+                }
+                if !show_hidden && paragraph.touches_hidden(start, end) {
                     continue;
                 }
                 if found.len() >= MAX_MATCHES {

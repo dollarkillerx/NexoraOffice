@@ -7,8 +7,9 @@
 //! [`aster_writer::TextBoxId`]) its paragraphs are recorded as fragments
 //! with paths in the box's own story, so that hit testing, carets,
 //! selections, line ends and the arrow keys work in it like in a note, and
-//! pictures in it know which drawing they are. A box inside a box is drawn
-//! but not recorded.
+//! pictures in it know which drawing they are. A box inside a box has an id
+//! too (down to [`aster_writer::ID_DEPTH`] levels) and is recorded the same
+//! way; boxes deeper than that are drawn as frames only.
 //!
 //! The box keeps its size: text that does not fit is cut off by the frame,
 //! as before. A box that fits its text ([`TextBox::autofit`]) is as tall as
@@ -152,9 +153,7 @@ impl Cx<'_> {
             (base.x1 - r).max(base.x0 + l),
             (base.y1 - b).max(base.y0 + t),
         );
-        let story = source
-            .and_then(|(path, offset)| self.text_box_story(path, offset))
-            .filter(|_| ec.depth == 0);
+        let story = source.and_then(|(path, offset)| self.text_box_story(path, offset));
         if text_box.autofit
             && let Some(id) = story
         {

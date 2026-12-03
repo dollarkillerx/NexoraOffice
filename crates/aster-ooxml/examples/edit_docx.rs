@@ -421,7 +421,8 @@ fn objects(source: Vec<u8>, output: &str) {
     // The first shape, group and chart: moved (if they float) and made
     // larger; the shape also gets a fill. What reads back must be what the
     // model had after the edits.
-    let mut graphics: Vec<(usize, (i64, i64), Option<aster_writer::Float>, bool)> = Vec::new();
+    type Moved = (usize, (i64, i64), Option<aster_writer::Float>, bool);
+    let mut graphics: Vec<Moved> = Vec::new();
     let mut graphic_marks = [false; 3];
     let mut shape_filled = false;
     for (slot, wanted) in [GraphicKind::Shape, GraphicKind::Group, GraphicKind::Chart]

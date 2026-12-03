@@ -1597,8 +1597,9 @@ fn insert_runs(doc: &mut Document, at: &Pos, runs: &[Run]) -> Pos {
                     | Inline::Break(Break::Page | Break::Column)
             )
         })
-        // A text box has no text box in it that could be edited: it would
-        // also be a number the boxes after it in the story count by.
+        // No text box is pasted into a text box (boxes in boxes come from
+        // files): it would be a number the boxes after it in the story
+        // count by.
         .filter(|run| {
             !in_box
                 || !matches!(&run.kind, Inline::Drawing(d)

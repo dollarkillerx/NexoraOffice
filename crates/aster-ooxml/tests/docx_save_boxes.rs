@@ -338,3 +338,30 @@ fn a_box_deleted_while_tracking_is_taken_out_untracked_and_saves_and_reads_back(
     assert!(xml.contains("Alpha one"), "{xml}");
     assert!(!back.has_changes());
 }
+
+/// A box A that holds a box I of its own, in both copies of A.
+fn box_in_box() -> Vec<u8> {
+    let inner = || boxed("I", &paragraph("Inner"), &paragraph("Inner"));
+    let a_content = || format!("{}{}", paragraph("Outer"), host("holds ", &inner()));
+    let a = boxed("A", &a_content(), &a_content());
+    let body = format!("{}{}", host("first ", &a), paragraph("last"));
+    docx_doc::doc(&body).bytes()
+}
+
+#[test]
+fn a_box_in_a_box_is_a_story_and_an_edit_in_it_reaches_every_copy() {
+    let source = box_in_box();
+    let mut doc = read(&source);
+    let sites = doc.text_box_sites();
+    assert_eq!(sites.len(), 2, "{sites:?}");
+    let inner = sites[1].id;
+    assert_eq!(sites[1].host.story, sites[0].id);
+    type_at_end(&mut doc, inner, 0, " edited");
+    let (saved, back) = check(&source, &doc, &["word/document.xml"]);
+    let xml = part(&saved, "word/document.xml");
+    // The inner box is in both copies of the outer one, in two forms each.
+    assert_eq!(xml.matches("Inner edited").count(), 4, "{xml}");
+    assert_eq!(xml.matches("Outer").count(), 2);
+    let path = Path::in_story(box_id(&back, 1), 0);
+    assert_eq!(back.paragraph(&path).unwrap().text(), "Inner edited");
+}

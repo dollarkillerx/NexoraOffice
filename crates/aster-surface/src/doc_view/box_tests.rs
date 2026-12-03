@@ -285,6 +285,7 @@ fn formatting_lists_and_undo_work_in_a_box() {
     assert!(view.paste_text("!\nnext"));
     assert_eq!(box_texts(&view, story), ["alpha", "beta!", "next"]);
     assert!(view.paste_fragment(&[anchor("x", vec![pb("deep")], 0)]));
+    // A box is not pasted into a box (boxes in boxes come from files).
     assert!(view.document().text_box_sites_in(story).is_empty());
     assert!(view.undo());
     assert!(view.undo());
@@ -502,4 +503,58 @@ fn page_setup_breaks_and_endnotes_do_nothing_in_a_box_but_spacing_works() {
     assert!(!view.insert_break(Break::Column));
     assert!(!view.can_style_cells());
     assert_eq!(box_texts(&view, story), ["alpha", "beta"]);
+}
+
+/// A box (in the body) that holds a box of its own.
+fn nested_sample() -> Document {
+    let mut blocks = vec![
+        pb("first line"),
+        anchor(
+            "anchor",
+            vec![pb("outer text"), anchor("inner", vec![pb("deep one")], 20)],
+            5,
+        ),
+    ];
+    blocks.extend((0..5).map(|i| pb(&format!("tail {i}"))));
+    Document {
+        body: Story { blocks, part: None },
+        last_section: Arc::new(small()),
+        ..Document::default()
+    }
+}
+
+#[test]
+fn a_box_in_a_box_is_clicked_typed_in_formatted_and_undone() {
+    let mut view = view_of(nested_sample());
+    let inner = id(1);
+    assert_eq!(view.document().text_box_sites().len(), 2);
+    let point = at(&view, &in_box(inner, 0, 4));
+    click_at(&mut view, point, 1);
+    assert_eq!(view.in_text_box(), Some(inner));
+    assert_eq!(view.caret().unwrap(), &in_box(inner, 0, 4));
+    assert!(view.type_text("X"));
+    assert_eq!(box_texts(&view, inner), ["deepX one"]);
+    // The outer box has its own text, the box in it is one of its paragraphs.
+    assert_eq!(
+        view.document().text_box_texts(StoryId::Body)[0].text,
+        "outer text\ninner\u{fffc}"
+    );
+    view.select_all();
+    assert_eq!(view.selected_text(), "deepX one");
+    assert!(view.command(DocCommand::Bold));
+    assert!(
+        view.document().paragraphs_in(inner)[0]
+            .1
+            .runs
+            .iter()
+            .all(|r| r.look.bold)
+    );
+    assert!(view.undo());
+    assert!(view.undo());
+    assert_eq!(box_texts(&view, inner), ["deep one"]);
+    assert_eq!(view.in_text_box(), Some(inner));
+    // A click in the outer box's own text goes to the outer box.
+    let point = at(&view, &in_box(id(0), 0, 3));
+    click_at(&mut view, point, 1);
+    assert_eq!(view.in_text_box(), Some(id(0)));
 }

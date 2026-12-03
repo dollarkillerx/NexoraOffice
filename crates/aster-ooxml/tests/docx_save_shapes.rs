@@ -311,3 +311,24 @@ fn a_new_text_box_also_has_the_old_format_copy_with_the_same_values() {
     assert_eq!(back.text_box_sites().len(), 1);
     assert_eq!(back.text_box_texts(Path::body(0).story)[0].text, "Boxed");
 }
+
+#[test]
+fn a_new_text_box_that_is_moved_and_wrapped_afterwards_keeps_its_two_copies_in_step() {
+    let (source, mut d) = open(&shape_body(PROPS));
+    let at = Pos::new(Path::body(0), 0);
+    insert_text_box(&mut d, &at).unwrap();
+    let out = save(source, &d).unwrap();
+    // Read it back, move it, put the text on its left and send it behind.
+    let mut d = Docx.read(out.clone()).unwrap();
+    assert!(move_floating_drawing(&mut d, &at, (254_000, 0), (0, 0)));
+    assert!(set_wrap_side(&mut d, &at, aster_writer::WrapText::Left));
+    assert!(set_picture_layout(&mut d, &at, PictureLayout::BehindText));
+    let moved = save(out, &d).unwrap();
+    let xml = main_xml(&moved);
+    let fallback = &xml[xml.find("<mc:Fallback>").expect("a fallback")..];
+    assert!(fallback.contains("margin-left:20pt;"), "{fallback}");
+    assert!(fallback.contains("z-index:-251657216"), "{fallback}");
+    assert!(xml.contains("behindDoc=\"1\""));
+    let back = Docx.read(moved).unwrap();
+    assert_eq!(back.text_box_sites().len(), 1);
+}

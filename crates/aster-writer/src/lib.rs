@@ -48,7 +48,7 @@ pub mod track_table;
 
 pub use fields::{ParaFields, RunFields, StyleEdit};
 pub use graphic::Graphic;
-pub use textbox::{TextBoxSite, TextBoxText};
+pub use textbox::{ID_DEPTH, TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
 pub use track_table::{
     CellChangeKind, CellMerge, CellTrack, CellValues, CellWas, GridWas, RowExWas, RowTrack, RowWas,

@@ -38,7 +38,13 @@
 //! the main part's relationships, the endnotes part and, where it was made,
 //! `word/settings.xml` with nothing but the `endnotePr` element put in. The
 //! last line says what was done: `page sections=<n> endnote=<id or -> table=<yes or no>
-//! settings=<spliced, kept or none>`.
+//! settings=<spliced, kept or none> refused=<0 or 1> options=<letters>`. The
+//! last section also gets a different first page (`t`), page numbers in upper
+//! Roman numerals from 3 (`n`), a header of its own that is a copy of the one
+//! it showed with a mark typed in (`u`), and the document gets different odd
+//! and even pages (`e`); the letters of what changed something are listed
+//! (`-` for none), and the settings part may then differ by that element, and
+//! a header part may be new.
 //!
 //! With `--boxes` nothing but the end of the first paragraph of the first
 //! text box (of any story) is typed into, and the saved file is checked: it
@@ -75,6 +81,7 @@
 mod toc;
 
 use aster_ooxml::docx_save::{blank, save};
+use aster_writer::NumberFormat;
 use aster_writer::edit::{
     BorderLook, BorderPreset, BorderScope, ListKind, Orientation, PageScope, ParagraphFormat,
     PictureLayout, apply_run_patch, cell_look_in, delete_rows, ensure_marginal, insert_columns,
@@ -84,6 +91,10 @@ use aster_writer::edit::{
     set_cell_borders, set_cell_shading, set_link, set_list, set_page_break_before, set_page_setup,
     set_paragraph_format, set_picture_layout, set_row_height, set_space_before, set_table_align,
     split_cell, split_paragraph, table_align,
+};
+use aster_writer::edit::{
+    PageNumbering, different_odd_even, is_linked, page_numbering, set_different_odd_even,
+    set_page_numbering, set_title_page, title_page, unlink,
 };
 use aster_writer::{
     Block, Document, Inline, Link, MarginalKind, MarginalSlot, Path, Pos, RowHeight, RunPatch,
@@ -485,6 +496,8 @@ fn first_header(document: &Document) -> Option<usize> {
 }
 
 const NEW_HEADER_MARK: &str = "Header made with Aster Office";
+/// The text `--page` types into the header it unlinks.
+const OPTION_MARK: &str = " [own header]";
 const NEW_NOTE_MARK: &str = "Note made with Aster Office";
 
 /// The parts a save may change besides the edited story parts when headers
@@ -861,8 +874,71 @@ fn page(source: Vec<u8>, output: &str) {
         formatted = Some((from, to));
     }
 
+    // The options of headers and footers and the numbering of pages.
+    let mut options = String::new();
+    let section = document.sections().len() - 1;
+    if set_title_page(&mut document, section, true) {
+        options.push('t');
+    }
+    let numbering = PageNumbering {
+        format: NumberFormat::UpperRoman,
+        start: Some(3),
+    };
+    if matches!(
+        set_page_numbering(&mut document, section, &numbering),
+        Ok(true)
+    ) {
+        options.push('n');
+    }
+    if unlink(
+        &mut document,
+        section,
+        MarginalKind::Header,
+        MarginalSlot::Default,
+    ) && let Some(story) = ensure_marginal(
+        &mut document,
+        section,
+        MarginalKind::Header,
+        MarginalSlot::Default,
+    ) && let Some(at) = document.story_end(story)
+    {
+        insert_text(&mut document, &at, OPTION_MARK, None);
+        options.push('u');
+    }
+    if set_different_odd_even(&mut document, true) {
+        options.push('e');
+    }
+    if options.is_empty() {
+        options.push('-');
+    }
+
     let saved = save(source.clone(), &document).expect("the document saves");
     let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
+    if title_page(&back, section) != title_page(&document, section)
+        || page_numbering(&back, section) != page_numbering(&document, section)
+        || different_odd_even(&back) != different_odd_even(&document)
+        || is_linked(&back, section, MarginalKind::Header, MarginalSlot::Default)
+            != is_linked(
+                &document,
+                section,
+                MarginalKind::Header,
+                MarginalSlot::Default,
+            )
+    {
+        fail("the header and footer options do not read back");
+    }
+    if options.contains('u') {
+        let own = aster_writer::edit::existing_marginal(
+            &back,
+            section,
+            MarginalKind::Header,
+            MarginalSlot::Default,
+        )
+        .and_then(|story| back.paragraphs_in(story).last().map(|(_, p)| p.text()));
+        if !own.is_some_and(|t| t.ends_with(OPTION_MARK)) {
+            fail("the header of its own does not read back with the text");
+        }
+    }
     if let Some((from, to)) = &formatted
         && paragraph_format(&document, from, to) != paragraph_format(&back, from, to)
     {
@@ -897,7 +973,39 @@ fn page(source: Vec<u8>, output: &str) {
             fail("the borders of the whole table do not read back");
         }
     }
-    if !same_content(&document, &back) {
+    // Headers and footers come back in the order the sections name them, which
+    // is not always the order they were made in: with a header of its own the
+    // check goes by what every section shows.
+    let shown_texts = |d: &Document| -> Vec<Option<String>> {
+        let mut out = Vec::new();
+        for section in 0..d.sections().len() {
+            for kind in [MarginalKind::Header, MarginalKind::Footer] {
+                for slot in [
+                    MarginalSlot::Default,
+                    MarginalSlot::First,
+                    MarginalSlot::Even,
+                ] {
+                    out.push(
+                        aster_writer::edit::existing_marginal(d, section, kind, slot).map(
+                            |story| {
+                                d.paragraphs_in(story)
+                                    .into_iter()
+                                    .map(|(_, p)| p.text())
+                                    .collect()
+                            },
+                        ),
+                    );
+                }
+            }
+        }
+        out
+    };
+    let same_but_the_order = options.contains('u')
+        && aster_writer::edit::same_blocks(&document.body.blocks, &back.body.blocks)
+        && document.settings == back.settings
+        && document.marginals.len() == back.marginals.len()
+        && shown_texts(&document) == shown_texts(&back);
+    if !same_but_the_order && !same_content(&document, &back) {
         let which = if document.body.blocks.len() != back.body.blocks.len() {
             "block count"
         } else if document.plain_text() != back.plain_text() {
@@ -913,9 +1021,29 @@ fn page(source: Vec<u8>, output: &str) {
         } else {
             "properties"
         };
-        fail(&format!(
-            "the saved file does not read back as edited ({which})"
-        ));
+        fail(
+            &(format!(
+                "the saved file does not read back as edited ({which}; options {options}; body {} settings {} marginals {}/{} shown {})",
+                aster_writer::edit::same_blocks(&document.body.blocks, &back.body.blocks),
+                document.settings == back.settings,
+                document.marginals.len(),
+                back.marginals.len(),
+                shown_texts(&document) == shown_texts(&back)
+            ) + &format!(
+                " first difference at {:?}",
+                shown_texts(&document)
+                    .iter()
+                    .zip(shown_texts(&back).iter())
+                    .position(|(a, b)| a != b)
+                    .map(|i| (
+                        i / 6,
+                        (i % 6) / 3,
+                        i % 3,
+                        shown_texts(&document)[i].clone(),
+                        shown_texts(&back)[i].clone()
+                    ))
+            )),
+        );
     }
     for i in 0..document.sections().len() {
         if page_setup(&back, i) != page_setup(&document, i) {
@@ -989,16 +1117,57 @@ fn page(source: Vec<u8>, output: &str) {
             || name == "[Content_Types].xml"
             || name == aster_ooxml::package::rels_name(&main)
             || (lower.starts_with("word/") && lower.contains("endnotes"))
-            || (settings_part && note.is_some() && original.endnotes.part.is_none());
+            || (settings_part && note.is_some() && original.endnotes.part.is_none())
+            || (settings_part && options.contains('e'))
+            || (a.is_none()
+                && (lower.starts_with("word/header") || lower.starts_with("word/footer"))
+                && lower.ends_with(".xml"))
+            || (a.is_none() && lower.starts_with("word/media/") && options.contains('u'))
+            || (a.is_none() && lower.starts_with("word/_rels/header") && options.contains('u'))
+            || (a.is_none() && lower.starts_with("word/_rels/footer") && options.contains('u'));
         if !allowed {
             fail(&format!("{name} changed"));
         }
         if settings_part {
             // Nothing but the element that names the separator notes.
-            let (Some(a), Some(b)) = (a, b) else {
-                fail("the settings part appeared or went");
+            let (a, b) = match (a, b) {
+                (Some(a), Some(b)) => (a, b),
+                // A file with no settings part gets one for the odd and even
+                // pages.
+                (None, Some(b))
+                    if options.contains('e')
+                        && String::from_utf8_lossy(&b).contains("evenAndOddHeaders") =>
+                {
+                    settings = "made";
+                    continue;
+                }
+                _ => fail("the settings part appeared or went"),
             };
             let (a, b) = (String::from_utf8_lossy(&a), String::from_utf8_lossy(&b));
+            // What turning on different odd and even pages put in (or
+            // changed): without the element the parts are as they were.
+            let without = |text: &str| -> String {
+                let mut text = text.to_owned();
+                while let Some(end) = text.find("evenAndOddHeaders") {
+                    let Some(start) = text[..end].rfind('<') else {
+                        break;
+                    };
+                    let Some(close) = text[end..].find("/>") else {
+                        break;
+                    };
+                    text.replace_range(start..end + close + 2, "");
+                }
+                text
+            };
+            let (a, b) = if options.contains('e') {
+                (without(&a), without(&b))
+            } else {
+                (a.into_owned(), b.into_owned())
+            };
+            if b == a || b.replacen("></w:settings>", "/>", 1) == a {
+                settings = "spliced";
+                continue;
+            }
             let Some(open) = b.find("endnotePr>").and_then(|i| b[..i].rfind('<')) else {
                 fail("the settings have no endnotePr");
             };
@@ -1027,7 +1196,7 @@ fn page(source: Vec<u8>, output: &str) {
     }
     std::fs::write(output, saved).expect("the output file is written");
     println!(
-        "page sections={} endnote={} table={} settings={settings} refused={}",
+        "page sections={} endnote={} table={} settings={settings} refused={} options={options}",
         back.sections().len(),
         note.map_or("-".to_owned(), |id| id.to_string()),
         if table.is_some() { "yes" } else { "no" },

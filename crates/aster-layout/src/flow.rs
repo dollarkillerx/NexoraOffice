@@ -222,13 +222,20 @@ struct Geom {
     shape_width: f32,
 }
 
-fn geometry(sec: &Section) -> Geom {
+/// The geometry of an odd page (or of every page when the margins are not
+/// mirrored). The gutter is on the left, or on the top when `gutter_at_top`.
+fn geometry(sec: &Section, gutter_at_top: bool) -> Geom {
     let width = pt(sec.page.0).max(1.0);
     let height = pt(sec.page.1).max(1.0);
     let m = &sec.margins;
-    let left = pt(m.left + m.gutter).max(0.0).min(width - 1.0);
+    let (side_gutter, top_gutter) = if gutter_at_top {
+        (0, m.gutter)
+    } else {
+        (m.gutter, 0)
+    };
+    let left = pt(m.left + side_gutter).max(0.0).min(width - 1.0);
     let right = (width - pt(m.right).max(0.0)).max(left + 1.0);
-    let top = pt(m.top).max(0.0).min(height - 1.0);
+    let top = pt(m.top + top_gutter).max(0.0).min(height - 1.0);
     let bottom = (height - pt(m.bottom).max(0.0)).max(top + 1.0);
     let margin = Rect::new(left, top, right, bottom);
     let text = right - left;
@@ -260,6 +267,30 @@ fn geometry(sec: &Section) -> Geom {
         cols,
         separator: sec.columns.separator && n > 1,
         shape_width,
+    }
+}
+
+impl Geom {
+    /// The geometry of an even page when the margins are mirrored: the text
+    /// area has the same size, moved so that the left margin is the right
+    /// one and the gutter is on the right (on the inside of the page that
+    /// faces the odd one). A gutter at the top is not mirrored.
+    fn mirrored(&self, sec: &Section, gutter_at_top: bool) -> Geom {
+        let m = &sec.margins;
+        let side_gutter = if gutter_at_top { 0 } else { m.gutter };
+        let wanted = pt(m.right).max(0.0) - pt(m.left + side_gutter).max(0.0);
+        let dx = wanted.clamp(-self.margin.x0, self.width - self.margin.x1);
+        let mut out = self.clone();
+        out.margin = Rect::new(
+            self.margin.x0 + dx,
+            self.margin.y0,
+            self.margin.x1 + dx,
+            self.margin.y1,
+        );
+        for col in &mut out.cols {
+            col.0 += dx;
+        }
+        out
     }
 }
 
@@ -410,7 +441,7 @@ impl Layouter {
             .first()
             .map(|(_, s)| (*s).clone())
             .unwrap_or_default();
-        let geom = geometry(&first);
+        let geom = geometry(&first, document.settings.gutter_at_top);
         let first_section = first.clone();
         let section_breaks = if self.marks() {
             sections
@@ -485,7 +516,7 @@ impl Flow<'_, '_> {
             let balanced = next.is_some_and(|n| {
                 n.start == SectionStart::Continuous
                     && n.page == sec.page
-                    && geometry(sec).cols.len() > 1
+                    && geometry(sec, self.doc.settings.gutter_at_top).cols.len() > 1
             });
             let snapshot = balanced.then(|| self.snapshot());
             self.begin_section(index, sec);
@@ -674,7 +705,7 @@ impl Flow<'_, '_> {
         let first = self.pages.is_empty();
         self.section = index;
         self.sec = sec.clone();
-        self.geom = geometry(sec);
+        self.geom = geometry(sec, self.doc.settings.gutter_at_top);
         self.cx.grid = sec.grid.map(|g| pt(g.line_pitch)).filter(|p| *p > 0.0);
         self.cx.max_object = (self.geom.margin.height() * 0.95).max(1.0);
         self.sections_pages.push(0);
@@ -690,12 +721,12 @@ impl Flow<'_, '_> {
                     let region = self.region();
                     region.used_bottom.max(self.y)
                 };
-                let cols = self.geom.cols.clone();
-                let separator = self.geom.separator;
-                let margin = self.geom.margin;
+                let number = self.pages.last().map_or(1, |p| p.number);
+                let geom = self.page_geom(number);
                 let page = self.page();
-                page.margin = margin;
-                page.regions.push(Region::new(top, cols, separator));
+                page.margin = geom.margin;
+                page.regions
+                    .push(Region::new(top, geom.cols, geom.separator));
                 self.col = 0;
                 self.y = top;
                 self.col_empty = true;
@@ -728,12 +759,12 @@ impl Flow<'_, '_> {
 
     fn new_column_in_new_region(&mut self) {
         let top = self.region().used_bottom.max(self.y);
-        let cols = self.geom.cols.clone();
-        let separator = self.geom.separator;
-        let margin = self.geom.margin;
+        let number = self.pages.last().map_or(1, |p| p.number);
+        let geom = self.page_geom(number);
         let page = self.page();
-        page.margin = margin;
-        page.regions.push(Region::new(top, cols, separator));
+        page.margin = geom.margin;
+        page.regions
+            .push(Region::new(top, geom.cols, geom.separator));
         self.col = 0;
         self.y = top;
         self.col_empty = true;
@@ -787,11 +818,24 @@ impl Flow<'_, '_> {
         }
     }
 
+    /// The geometry of the page that shows `number`: with mirrored margins
+    /// the even pages have the left and right margins swapped (the parity is
+    /// that of the number shown, which the even headers go by too).
+    fn page_geom(&self, number: u32) -> Geom {
+        if self.doc.settings.mirror_margins && number.is_multiple_of(2) {
+            self.geom
+                .mirrored(&self.sec, self.doc.settings.gutter_at_top)
+        } else {
+            self.geom.clone()
+        }
+    }
+
     fn new_page(&mut self) {
         let number = self.pending_start.take().unwrap_or(self.next_number);
         self.next_number = number.wrapping_add(1).max(1);
         let sec = self.sec.clone();
-        let geom = &self.geom;
+        let geom = self.page_geom(number);
+        let geom = &geom;
         let page_in_section = {
             let section = self.section;
             self.pages.iter().filter(|p| p.section == section).count()
@@ -818,8 +862,8 @@ impl Flow<'_, '_> {
         // A page always has room for something.
         body_top = body_top.min(height * 0.8);
         body_bottom = body_bottom.max(body_top + 1.0);
-        let cols = self.geom.cols.clone();
-        let separator = self.geom.separator;
+        let cols = geom.cols.clone();
+        let separator = geom.separator;
         self.pages.push(PageState {
             width,
             height,

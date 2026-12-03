@@ -153,6 +153,13 @@ pub struct Settings {
     /// The same for endnotes: lower-case roman (i, ii, iii) unless the file
     /// says otherwise, as Word does.
     pub endnote_format: NumberFormat,
+    /// Mirror margins (`w:mirrorMargins`): on even pages the left and right
+    /// margins change places, so that the gutter stays on the inside. For
+    /// the whole document.
+    pub mirror_margins: bool,
+    /// The gutter is added to the top margin instead of the left one
+    /// (`w:gutterAtTop`). For the whole document.
+    pub gutter_at_top: bool,
 }
 
 impl Default for Settings {
@@ -167,6 +174,8 @@ impl Default for Settings {
             split_page_break_and_mark: false,
             footnote_format: NumberFormat::Decimal,
             endnote_format: NumberFormat::LowerRoman,
+            mirror_margins: false,
+            gutter_at_top: false,
         }
     }
 }

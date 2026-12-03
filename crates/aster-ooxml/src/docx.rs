@@ -227,6 +227,8 @@ fn read_settings(root: &Node<'_>) -> Head {
     }
     settings.even_and_odd_headers = root.toggle("evenAndOddHeaders").unwrap_or(false);
     settings.track_changes = root.toggle("trackRevisions").unwrap_or(false);
+    settings.mirror_margins = root.toggle("mirrorMargins").unwrap_or(false);
+    settings.gutter_at_top = root.toggle("gutterAtTop").unwrap_or(false);
     settings.compress_punctuation = root
         .child("characterSpacingControl")
         .and_then(Node::val)

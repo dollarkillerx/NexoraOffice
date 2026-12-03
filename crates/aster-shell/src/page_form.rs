@@ -378,6 +378,8 @@ mod tests {
                 separator: false,
                 equal: true,
             },
+            mirror: false,
+            gutter_at_top: false,
         }
     }
 

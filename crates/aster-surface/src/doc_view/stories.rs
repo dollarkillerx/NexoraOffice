@@ -31,7 +31,7 @@
 //! page the caret is on and asks the layout about places on it.
 
 use aster_layout::Caret;
-use aster_writer::edit::{self, Selection};
+use aster_writer::edit;
 use aster_writer::{MarginalKind, MarginalSlot, PageField, Pos, StoryId};
 use vello_cpu::kurbo::Rect;
 
@@ -159,7 +159,11 @@ impl DocView {
         let section = sections.get(new.section)?.1;
         let height = (self.document.styles.default_run.size * 1.2).max(8.0);
         let margins = &section.margins;
-        let x = margins.left.max(0) as f32 / 20.0;
+        // The left edge of the text on that page (mirrored margins move it).
+        let x = self
+            .layout
+            .page_info(new.page)
+            .map_or_else(|| margins.left.max(0) as f32 / 20.0, |info| info.margin.x0);
         let top = match new.kind {
             MarginalKind::Header => margins.header.max(0) as f32 / 20.0,
             MarginalKind::Footer => {
@@ -209,7 +213,12 @@ impl DocView {
     /// Put the caret in the header or footer of `page`: at `at` (a click)
     /// when there is one and it is in the story, else at its start. Where
     /// the page shows none, the caret is in the one the first edit makes.
-    fn enter_marginal(&mut self, page: usize, kind: MarginalKind, at: Option<(f32, f32)>) -> bool {
+    pub(super) fn enter_marginal(
+        &mut self,
+        page: usize,
+        kind: MarginalKind,
+        at: Option<(f32, f32)>,
+    ) -> bool {
         if self.compose.is_some() {
             return false;
         }
@@ -592,19 +601,8 @@ impl DocView {
     }
 
     /// A page-number field at the caret, in any story; the selection is
-    /// replaced.
+    /// replaced. The same as `insert_page_field(PageField::Page)`.
     pub fn insert_page_number(&mut self) -> bool {
-        if self.compose.is_some() {
-            return false;
-        }
-        let who = self.recorder();
-        self.apply(None, false, |document, selection| {
-            let at = Self::clear_range(document, selection, who.as_ref());
-            Some(Selection::caret(edit::insert_page_number(
-                document,
-                &at,
-                PageField::Page,
-            )))
-        })
+        self.insert_page_field(PageField::Page)
     }
 }

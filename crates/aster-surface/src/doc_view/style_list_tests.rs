@@ -431,7 +431,7 @@ fn list_and_numbering_changes_while_tracking_reject_to_the_old_list_and_accept_k
     let start: Vec<_> = (0..4)
         .map(|i| {
             (
-                paragraph(&view, i).props.list.clone(),
+                paragraph(&view, i).props.list,
                 paragraph(&view, i).label.clone(),
             )
         })
@@ -461,7 +461,7 @@ fn list_and_numbering_changes_while_tracking_reject_to_the_old_list_and_accept_k
     let back: Vec<_> = (0..4)
         .map(|i| {
             (
-                paragraph(&view, i).props.list.clone(),
+                paragraph(&view, i).props.list,
                 paragraph(&view, i).label.clone(),
             )
         })

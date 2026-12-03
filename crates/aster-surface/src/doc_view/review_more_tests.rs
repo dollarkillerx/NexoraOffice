@@ -462,9 +462,7 @@ fn grid(view: &DocView) -> Vec<i32> {
         .as_table()
         .unwrap()
         .columns
-        .iter()
-        .map(|w| *w as i32)
-        .collect()
+        .to_vec()
 }
 
 #[test]

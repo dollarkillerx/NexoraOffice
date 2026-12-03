@@ -284,14 +284,12 @@ fn drop_unique_markers(blocks: &mut [Block]) {
                 let paragraph = Arc::make_mut(paragraph);
                 paragraph.runs.retain(|run| !unique(run));
                 for run in &mut paragraph.runs {
-                    if let Inline::Drawing(drawing) = &mut run.kind {
-                        if matches!(drawing.content, DrawingContent::TextBox(_)) {
-                            if let DrawingContent::TextBox(text_box) =
-                                &mut Arc::make_mut(drawing).content
-                            {
-                                drop_unique_markers(&mut text_box.blocks);
-                            }
-                        }
+                    if let Inline::Drawing(drawing) = &mut run.kind
+                        && matches!(drawing.content, DrawingContent::TextBox(_))
+                        && let DrawingContent::TextBox(text_box) =
+                            &mut Arc::make_mut(drawing).content
+                    {
+                        drop_unique_markers(&mut text_box.blocks);
                     }
                 }
             }

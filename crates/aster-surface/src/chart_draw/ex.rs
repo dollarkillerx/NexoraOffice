@@ -857,14 +857,61 @@ fn sunburst(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
         let (lw, lh) = (f64::from(l.width()), f64::from(l.height()));
         let mid = start + sweep / 2.0;
         let r = (inner + outer) / 2.0;
-        // The segment must have room for the text.
-        if r * sweep >= lw + 4.0 * s && ring >= lh + 2.0 * s
-            || (a.depth == 0 && r * sweep >= lw * 0.6 && ring >= lh)
-        {
-            let at = Point::new(center.x + r * mid.cos(), center.y + r * mid.sin());
-            p.put(&l, at.x - lw / 2.0, at.y - lh / 2.0);
+        // The text goes in the middle of the segment, and only where all of
+        // it is inside the segment (as Word does): no label spills over the
+        // neighbours.
+        let at = Point::new(center.x + r * mid.cos(), center.y + r * mid.sin());
+        let text_box = Rect::new(
+            at.x - lw / 2.0,
+            at.y - lh / 2.0,
+            at.x + lw / 2.0,
+            at.y + lh / 2.0,
+        );
+        if label_fits(center, inner, outer, start, sweep, &text_box, 1.5 * s) {
+            p.put(&l, text_box.x0, text_box.y0);
         }
     }
+}
+
+/// Whether `text` lies inside the ring segment from `inner` to `outer` (radii
+/// from `center`) that starts at angle `start` and spans `sweep` (radians),
+/// with `pad` to spare: its corners and the middles of its sides are tested.
+fn label_fits(
+    center: Point,
+    inner: f64,
+    outer: f64,
+    start: f64,
+    sweep: f64,
+    text: &Rect,
+    pad: f64,
+) -> bool {
+    let (mx, my) = ((text.x0 + text.x1) / 2.0, (text.y0 + text.y1) / 2.0);
+    let points = [
+        (text.x0, text.y0),
+        (text.x1, text.y0),
+        (text.x1, text.y1),
+        (text.x0, text.y1),
+        (mx, text.y0),
+        (mx, text.y1),
+        (text.x0, my),
+        (text.x1, my),
+    ];
+    points.iter().all(|&(x, y)| {
+        let (dx, dy) = (x - center.x, y - center.y);
+        let radius = dx.hypot(dy);
+        let inside_radius = (inner <= 0.0 || radius >= inner + pad) && radius <= outer - pad;
+        if !inside_radius {
+            return false;
+        }
+        if sweep >= TAU - 1e-3 {
+            return true;
+        }
+        // The angle past the segment's start, with the room the pad takes at
+        // this radius.
+        let angle = (dy.atan2(dx) - start).rem_euclid(TAU);
+        let margin = pad / radius.max(pad);
+        angle >= margin && angle <= sweep - margin
+    })
 }
 
 #[cfg(test)]
@@ -1071,6 +1118,34 @@ mod tests {
         // The corners are background.
         let corner = (20 * 480 + 20) * 4;
         assert_eq!(&shot.0[corner..corner + 4], &[0xff; 4]);
+    }
+
+    #[test]
+    fn a_label_is_only_drawn_where_all_of_it_is_inside_its_segment() {
+        let center = Point::new(100.0, 100.0);
+        // A wide segment of the outer ring (a quarter of it, 20 to 80 out)
+        // takes a small label at its middle.
+        let mid = -FRAC_PI_2 + FRAC_PI_2 / 2.0;
+        let at = Point::new(100.0 + 50.0 * mid.cos(), 100.0 + 50.0 * mid.sin());
+        let small = Rect::new(at.x - 10.0, at.y - 4.0, at.x + 10.0, at.y + 4.0);
+        assert!(label_fits(
+            center, 20.0, 80.0, -FRAC_PI_2, FRAC_PI_2, &small, 1.0
+        ));
+        // The same label is too wide for a thin wedge of the inner ring.
+        let thin = 0.2;
+        let mid = -FRAC_PI_2 + thin / 2.0;
+        let at = Point::new(100.0 + 30.0 * mid.cos(), 100.0 + 30.0 * mid.sin());
+        let wide = Rect::new(at.x - 25.0, at.y - 4.0, at.x + 25.0, at.y + 4.0);
+        assert!(!label_fits(
+            center, 10.0, 50.0, -FRAC_PI_2, thin, &wide, 1.0
+        ));
+        // A label wider than the ring is thick does not fit at the side.
+        let at = Point::new(130.0, 100.0);
+        let across = Rect::new(at.x - 20.0, at.y - 4.0, at.x + 20.0, at.y + 4.0);
+        assert!(!label_fits(center, 20.0, 40.0, -0.5, 1.0, &across, 1.0));
+        // A whole disc takes what is inside it.
+        let inside = Rect::new(90.0, 95.0, 110.0, 105.0);
+        assert!(label_fits(center, 0.0, 50.0, 0.0, TAU, &inside, 1.0));
     }
 
     #[test]

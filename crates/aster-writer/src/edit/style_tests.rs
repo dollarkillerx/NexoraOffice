@@ -235,3 +235,48 @@ fn clearing_takes_direct_formatting_and_keeps_the_style() {
     assert!(p(&doc, 0).runs[0].look.bold);
     assert_eq!(p(&doc, 0).props.style.as_deref(), Some("Heading1"));
 }
+
+#[test]
+fn rejecting_a_tracked_formatting_change_after_a_style_change_gives_the_old_direct_formatting_on_the_new_style()
+ {
+    let who = crate::track::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let mut doc = heading_doc();
+    let (from, to) = (pos(0, 0), pos(0, 5));
+    let path = from.path.clone();
+    record::format(&mut doc, Some(&who), &from, &to, |d| {
+        let italic = RunPatch {
+            italic: Some(true),
+            ..RunPatch::default()
+        };
+        apply_run_patch(d, &from, &to, &italic);
+        d.paragraph_mut(&path).unwrap().props.align = crate::Align::Center;
+    });
+    let listed = doc.changes().len();
+    assert!(listed > 0);
+    // A style change is not a tracked change and must not touch the old
+    // formatting the records keep.
+    let patch = StylePatch {
+        size: Some(24.0),
+        space_after: Some(200),
+        ..StylePatch::default()
+    };
+    assert_eq!(style::modify_style(&mut doc, "Heading1", &patch), Ok(true));
+    assert!(doc.has_changes());
+    assert_eq!(doc.changes().len(), listed);
+    let mut accepted = doc.clone();
+    accept_all(&mut accepted);
+    assert!(p(&accepted, 0).runs[0].look.italic);
+    assert_eq!(p(&accepted, 0).runs[0].look.size, 24.0);
+    assert_eq!(p(&accepted, 0).props.align, crate::Align::Center);
+    reject_all(&mut doc);
+    let rejected = p(&doc, 0);
+    assert!(
+        !rejected.runs[0].look.italic,
+        "the direct formatting is back"
+    );
+    assert!(rejected.runs[0].look.bold, "the style's own bold stays");
+    assert_eq!(rejected.runs[0].look.size, 24.0, "the new style's size");
+    assert_eq!(rejected.props.align, crate::Align::Left);
+    assert_eq!(rejected.props.space_after, 200, "the new style's spacing");
+    assert!(!doc.has_changes());
+}

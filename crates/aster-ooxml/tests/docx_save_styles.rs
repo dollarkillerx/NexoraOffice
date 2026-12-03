@@ -621,3 +621,41 @@ fn a_numbering_part_with_an_empty_root_takes_the_new_list() {
         "{xml}"
     );
 }
+
+#[test]
+fn a_style_change_in_a_file_with_tracked_formatting_rejects_to_the_old_direct_formatting_on_the_new_style()
+ {
+    let who = r#"w:id="5" w:author="Ann" w:date="2024-05-01T09:30:00Z""#;
+    let body = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Body"/><w:jc w:val="center"/><w:pPrChange {who}><w:pPr><w:pStyle w:val="Body"/></w:pPr></w:pPrChange></w:pPr><w:r><w:rPr><w:b/><w:rPrChange w:id="6" w:author="Ann"><w:rPr/></w:rPrChange></w:rPr><w:t>tracked</w:t></w:r></w:p>"#
+    );
+    let source = doc(&body)
+        .styles(STYLES)
+        .settings("<w:zoom w:percent=\"100\"/><w:compat/>")
+        .bytes();
+    let mut d = read(&source);
+    assert!(d.has_changes());
+    let patch = StylePatch {
+        size: Some(12.0),
+        space_after: Some(120),
+        ..StylePatch::default()
+    };
+    assert_eq!(modify_style(&mut d, "Body", &patch), Ok(true));
+    let (out, back) = saved(&source, &d);
+    assert!(back.has_changes());
+    for mut document in [d.clone(), back.clone()] {
+        reject_all(&mut document);
+        let run = &p(&document, 0).runs[0];
+        assert!(!run.look.bold, "the bold set by hand is gone");
+        assert_eq!(run.look.size, 12.0, "the new size of the style");
+        assert_eq!(p(&document, 0).props.space_after, 120);
+        assert_eq!(p(&document, 0).props.align, Align::Left);
+        assert!(!document.has_changes());
+    }
+    // Accepting what was read back keeps the formatting set by hand.
+    let mut accepted = back;
+    accept_all(&mut accepted);
+    assert!(p(&accepted, 0).runs[0].look.bold);
+    assert_eq!(p(&accepted, 0).props.align, Align::Center);
+    assert!(part(&out, "word/styles.xml").contains("w:val=\"24\""));
+}

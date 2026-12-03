@@ -673,6 +673,36 @@ fn restyle_paragraph(p: &mut Paragraph, old: &StyleSheet, new: &StyleSheet) {
     );
     RunFields::copy(rchg, rn, &mut p.base);
 
+    // The formatting the tracked changes keep as it was: what the style gave
+    // it follows the style (a style change is not a tracked change), what
+    // was set by hand stays, so that rejecting gives the old direct
+    // formatting on the new style.
+    if let Some(was) = &p.changes.was {
+        let mut made = (**was).clone();
+        if let Some(props) = &mut made.props {
+            let direct = ParaFields::differing(props, po);
+            ParaFields::copy(pchg.without(direct), pn, props);
+        }
+        if let Some(mark) = &mut made.mark {
+            let direct = RunFields::differing(mark, &old_base);
+            RunFields::copy(rchg.without(direct).without(mark_owned), rn, mark);
+        }
+        p.changes.was = Some(Arc::new(made));
+    }
+    for run in &mut p.runs {
+        if let Some(was) = &run.was {
+            let owned = was
+                .style
+                .as_deref()
+                .and_then(|s| new.get(s))
+                .map_or(RunFields::NONE, |s| s.own_run);
+            let mut made = (**was).clone();
+            let direct = RunFields::differing(&made.look, &old_base);
+            RunFields::copy(rchg.without(direct).without(owned), rn, &mut made.look);
+            run.was = Some(Arc::new(made));
+        }
+    }
+
     // The sources.
     let mut renamed: HashMap<*const RunSource, Arc<RunSource>> = HashMap::new();
     let mut next_source = None;

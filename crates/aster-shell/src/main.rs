@@ -1921,6 +1921,8 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_style_color(strings.style_color.into());
     s.set_style_align(strings.style_align.into());
     s.set_align_left(strings.align_left.into());
+    s.set_unit_suffix(strings.unit_suffix.into());
+    s.set_unit_word(strings.unit_word.into());
     s.set_align_center(strings.align_center.into());
     s.set_align_right(strings.align_right.into());
     s.set_align_justify(strings.align_justify.into());

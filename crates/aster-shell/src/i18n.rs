@@ -1099,6 +1099,10 @@ strings! {
     style_default_base,
     style_east_font,
     style_size,
+    /// Appended to a label to say its field is in points: "（磅）", " (pt)".
+    unit_suffix,
+    /// The point unit on its own, for a number: "0.25 磅", "0.25 pt".
+    unit_word,
     style_color,
     style_align,
     align_left,
@@ -2159,6 +2163,8 @@ pub const ZH_HANS: Strings = Strings {
     style_apply: "应用",
     style_new: "新建样式…",
     style_update: "按所选内容更新",
+    unit_suffix: "（磅）",
+    unit_word: "磅",
     style_create: "创建",
     style_back: "返回",
     style_new_name: "新样式的名称",
@@ -3159,6 +3165,8 @@ pub const JA: Strings = Strings {
     style_new_name: "新しいスタイルの名前",
     style_from_caret: "カーソル位置の段落の書式にする",
     style_pick_hint: "左の一覧からスタイルを選んでください。",
+    unit_suffix: "（pt）",
+    unit_word: "pt",
     style_new_hint: "新しいスタイルは一覧で選んだスタイルが基準になります。",
     style_applied: "スタイル「{name}」を変更しました。",
     style_made: "新しいスタイル「{name}」を作りました。",
@@ -4159,6 +4167,8 @@ pub const EN: Strings = Strings {
     style_made: "Style “{name}” created.",
     style_updated: "Style “{name}” updated to match the selection.",
     style_unchanged: "Nothing to change.",
+    unit_suffix: " (pt)",
+    unit_word: "pt",
     style_err_empty: "Give the style a name.",
     style_err_long: "A style name is at most {max} characters.",
     style_err_taken: "A style named “{name}” already exists.",
@@ -5152,6 +5162,8 @@ pub const ZH_HANT: Strings = Strings {
     style_err_taken: "已經有名為「{name}」的樣式。",
     style_err_unknown: "文件裡沒有這個樣式，或它不是段落樣式。",
     style_err_no_paragraph: "游標不在段落裡，無法取這裡的格式。",
+    unit_suffix: "（點）",
+    unit_word: "點",
     style_err_next: "後續段落樣式必須是文件裡的段落樣式。",
     tabs_title: "定位點",
     tabs_list_head: "已設定的定位點",
@@ -6145,6 +6157,8 @@ pub const FR: Strings = Strings {
     tabs_list_head: "Taquets de tabulation",
     tabs_position: "Position (pt)",
     tabs_leader: "Points de suite",
+    unit_suffix: " (pt)",
+    unit_word: "pt",
     tabs_decimal: "Décimal",
     tabs_bar: "Barre",
     tabs_leader_dots: "Points",
@@ -7138,6 +7152,8 @@ pub const DE: Strings = Strings {
     tabs_leader_dots: "Punkte",
     tabs_leader_hyphens: "Bindestriche",
     tabs_leader_underscore: "Unterstriche",
+    unit_suffix: " (pt)",
+    unit_word: "pt",
     tabs_leader_middle: "Mittelpunkte",
     tabs_add: "Hinzufügen",
     tabs_remove: "Entfernen",
@@ -8131,6 +8147,8 @@ pub const ES: Strings = Strings {
     tabs_remove: "Quitar",
     tabs_clear: "Borrar todo",
     tabs_default: "Tabulaciones predeterminadas cada (pt)",
+    unit_suffix: " (pt)",
+    unit_word: "pt",
     tabs_none: "Sin tabulaciones.",
     tabs_mixed: "Los párrafos seleccionados tienen tabulaciones distintas; definirlas aquí las sustituye.",
     tabs_err_many: "Como máximo {max} tabulaciones.",
@@ -9124,6 +9142,8 @@ pub const KO: Strings = Strings {
     tabs_err_many: "탭은 최대 {max}개입니다.",
     tabs_err_close: "탭 위치는 {min}pt 이상 떨어져야 합니다.",
     status_change: "변경 내용: {author} · {what}",
+    unit_suffix: "(pt)",
+    unit_word: "pt",
     status_change_anonymous: "변경 내용: {what}",
     status_no_changes: "추적된 변경 내용이 없습니다",
     change_inserted: "텍스트를 삽입함",
@@ -9409,6 +9429,9 @@ mod tests {
                 if kind.planned_phase().is_some() {
                     assert!(plan.contains(kind.name()), "{language:?} {kind:?}: {plan}");
                 }
+            // The point unit is "pt" in most languages.
+            "unit_suffix",
+            "unit_word",
             }
         }
     }
@@ -9424,6 +9447,24 @@ mod tests {
             labels.sort_unstable();
             labels.dedup();
             assert_eq!(labels.len(), DocKind::ALL.len(), "{language:?} labels");
+    #[test]
+    fn the_point_unit_is_written_the_way_each_language_already_writes_it() {
+        for language in Language::ALL {
+            let strings = language.strings();
+            assert!(
+                strings.unit_suffix.contains(strings.unit_word),
+                "{language:?}"
+            );
+            // The labels that were translated whole end with the same suffix
+            // that Slint appends to the others.
+            for label in [strings.style_size, strings.tabs_position] {
+                assert!(label.ends_with(strings.unit_suffix), "{language:?} {label}");
+            }
+        }
+        assert_eq!(ZH_HANS.unit_suffix, "（磅）");
+        assert_eq!(ZH_HANS.unit_word, "磅");
+    }
+
             let mut stems: Vec<_> = DocKind::ALL
                 .into_iter()
                 .map(|kind| strings.untitled(kind))

@@ -283,8 +283,9 @@ pub fn tab_leader_name(strings: &Strings, leader: TabLeader) -> &'static str {
 /// there is none (`72 pt · Centred · Dots`).
 pub fn tab_row(strings: &Strings, stop: &TabStopDialog) -> String {
     let mut row = format!(
-        "{} pt · {}",
+        "{} {} · {}",
         points_text(stop.position),
+        strings.unit_word,
         tab_align_name(strings, stop.align)
     );
     if stop.leader != TabLeader::None {

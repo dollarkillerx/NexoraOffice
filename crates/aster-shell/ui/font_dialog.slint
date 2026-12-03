@@ -114,7 +114,7 @@ export component FontDialog inherits Rectangle {
                 HorizontalLayout {
                     spacing: Tokens.space-md;
                     spacing-input := LabeledInput {
-                        label: Strings.font-spacing + " (pt)";
+                        label: Strings.font-spacing + Strings.unit-suffix;
                         text <=> root.spacing;
                         accepted => {
                             root.confirmed();
@@ -122,7 +122,7 @@ export component FontDialog inherits Rectangle {
                     }
 
                     LabeledInput {
-                        label: Strings.font-raise + " (pt)";
+                        label: Strings.font-raise + Strings.unit-suffix;
                         text <=> root.raise;
                         accepted => {
                             root.confirmed();

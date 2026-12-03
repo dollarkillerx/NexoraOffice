@@ -324,12 +324,14 @@ fn the_line_value_field_is_wide_and_only_enabled_for_the_kinds_with_a_value() {
     assert_eq!(ui.get_para_line(), 5);
     assert_eq!(ui.get_para_line_value().as_str(), "1.08");
     let width = value_field().size().width;
-    let other =
-        ElementHandle::find_by_accessible_label(ui, &format!("{} (pt)", strings.spacing_before))
-            .next()
-            .expect("a number field")
-            .size()
-            .width;
+    let other = ElementHandle::find_by_accessible_label(
+        ui,
+        &format!("{}{}", strings.spacing_before, strings.unit_suffix),
+    )
+    .next()
+    .expect("a number field")
+    .size()
+    .width;
     assert!(width >= 110.0 && width >= other / 2.0, "{width} {other}");
     assert!(value_field().accessible_label().is_some());
     // The named kinds have no value: the field is emptied (and disabled).

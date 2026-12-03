@@ -258,8 +258,11 @@ fn tab_stops_are_set_listed_and_cleared_from_the_dialog() {
     assert_eq!(
         rows(ui.get_tstop_rows()),
         vec![
-            format!("36 pt · {}", zh.align_left),
-            format!("72 pt · {} · {}", zh.align_right, zh.tabs_leader_dots),
+            format!("36 {} · {}", zh.unit_word, zh.align_left),
+            format!(
+                "72 {} · {} · {}",
+                zh.unit_word, zh.align_right, zh.tabs_leader_dots
+            ),
         ]
     );
     // A stop at the same place is replaced.

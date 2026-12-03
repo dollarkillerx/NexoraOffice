@@ -1187,6 +1187,7 @@ fn the_sample_document_opens_reads_finds_and_paints() {
 }
 
 mod edit_tests;
+mod hidden_caret_tests;
 mod object_tests;
 mod pointer_tests;
 mod seam_border_style_tests;

@@ -108,13 +108,13 @@ fn lay(document: &Document, markup: bool) -> Layout {
     layouter.layout(document)
 }
 
-/// The tints (opacity 0x30) and the diagonal lines on the first page.
+/// The tints (opacity `TINT`) and the diagonal lines on the first page.
 fn marks(layout: &Layout) -> (usize, usize) {
     let mut tints = 0;
     let mut diagonals = 0;
     for item in &layout.pages[0].items {
         match item {
-            Item::Fill { color, .. } if color[3] == 0x30 => tints += 1,
+            Item::Fill { color, .. } if color[3] == crate::struck::TINT => tints += 1,
             Item::Rule { from, to, .. } if from.0 != to.0 && from.1 != to.1 => diagonals += 1,
             _ => {}
         }
@@ -154,4 +154,32 @@ fn a_live_box_next_to_a_deleted_one_keeps_its_story() {
     let layout = lay(&document, true);
     assert_eq!(layout.text_boxes(0).len(), 1);
     assert_eq!(marks(&layout), (1, 1));
+}
+
+/// The index of the last item of the first page that `pick` takes.
+fn last(layout: &Layout, pick: impl Fn(&Item) -> bool) -> Option<usize> {
+    layout.pages[0].items.iter().rposition(pick)
+}
+
+fn is_diagonal(item: &Item) -> bool {
+    matches!(item, Item::Rule { from, to, .. } if from.0 != to.0 && from.1 != to.1)
+}
+
+#[test]
+fn the_tint_and_the_line_are_drawn_over_the_drawing_in_front_of_the_text() {
+    let document = doc(vec![
+        Run::text("before", look()),
+        deletion(vec![text_box(Some(float()))]),
+    ]);
+    let layout = lay(&document, true);
+    let line = last(&layout, is_diagonal).expect("the diagonal");
+    let tint = last(
+        &layout,
+        |i| matches!(i, Item::Fill { color, .. } if color[3] == crate::struck::TINT),
+    )
+    .expect("the tint");
+    let frame = last(&layout, |i| matches!(i, Item::Frame(_))).expect("the box");
+    let text = last(&layout, |i| matches!(i, Item::Text(_))).expect("the text");
+    assert!(frame < tint && tint < line, "{frame} {tint} {line}");
+    assert!(text < tint, "the text of the box is under the tint");
 }

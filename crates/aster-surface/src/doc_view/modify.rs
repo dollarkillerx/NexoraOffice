@@ -9,6 +9,7 @@ use aster_writer::edit::{self, Selection, StepKind, record};
 use aster_writer::{Block, Break, Document, Path, Pos, Reviewer};
 
 use super::compose::with_paragraph;
+use super::hidden_caret::Clip;
 use super::text::{
     floor_boundary, next_cluster, previous_cluster, sanitized, word_after, word_before,
 };
@@ -293,14 +294,26 @@ impl DocView {
             Some(StepKind::Typing)
         };
         let who = self.recorder();
+        // With marks off, text typed next to hidden text is not hidden (the
+        // run it would continue may be one).
+        let marks = self.show_marks();
         self.apply(kind, false, |document, selection| {
             let at = Self::clear_range(document, selection, who.as_ref());
-            let look = pending.map(|patch| {
+            let continues_hidden = !marks
+                && document
+                    .paragraph(&at.path)
+                    .is_some_and(|p| p.look_at(at.offset).hidden);
+            let look = (pending.is_some() || continues_hidden).then(|| {
                 let mut look = document
                     .paragraph(&at.path)
                     .map(|p| p.look_at(at.offset).clone())
                     .unwrap_or_default();
-                patch.apply(&mut look);
+                if continues_hidden {
+                    look.hidden = false;
+                }
+                if let Some(patch) = &pending {
+                    patch.apply(&mut look);
+                }
                 look
             });
             let end = record::insert_text(document, who.as_ref(), &at, text, look.as_ref());
@@ -400,6 +413,21 @@ impl DocView {
                 _ => None,
             }
         };
+        // Hidden text (marks off) is not deleted by a key: the range stops
+        // at its edge, and next to it the caret only steps over it.
+        let target = match target {
+            Some(t) if sel.anchor == sel.focus => match self.clip_backward(&focus, t) {
+                Clip::To(t) => Some(t),
+                Clip::Skip(to) => {
+                    let moved = self.set_sel(
+                        Pos::new(focus.path.clone(), to),
+                        Pos::new(focus.path.clone(), to),
+                    );
+                    return self.reveal_caret() || moved;
+                }
+            },
+            other => other,
+        };
         let kind = (unit == Unit::Cluster && target.is_some()).then_some(StepKind::DeleteBackward);
         let who = self.recorder();
         self.apply(kind, false, |document, selection| {
@@ -461,6 +489,19 @@ impl DocView {
                     .map(|end| end.offset),
                 _ => None,
             }
+        };
+        let target = match target {
+            Some(t) if sel.anchor == sel.focus => match self.clip_forward(&focus, t) {
+                Clip::To(t) => Some(t),
+                Clip::Skip(to) => {
+                    let moved = self.set_sel(
+                        Pos::new(focus.path.clone(), to),
+                        Pos::new(focus.path.clone(), to),
+                    );
+                    return self.reveal_caret() || moved;
+                }
+            },
+            other => other,
         };
         let kind = (unit == Unit::Cluster && target.is_some()).then_some(StepKind::DeleteForward);
         let who = self.recorder();

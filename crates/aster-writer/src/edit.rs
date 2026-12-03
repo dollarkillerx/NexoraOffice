@@ -1409,7 +1409,9 @@ fn remove_from_list(doc: &mut Document, path: &Path) {
 
 /// Move list items `delta` levels deeper (negative for shallower), within
 /// the levels their list has. Paragraphs that are no list items stay as they
-/// are.
+/// are. Each of the left indent and the first-line indent follows the level
+/// unless the item has a value of its own (differing from its level's), which
+/// is kept: a level change and its reverse restore the paragraph.
 pub fn change_level(doc: &mut Document, from: &Pos, to: &Pos, delta: i32) {
     let Some((f, t)) = ends(doc, from, to) else {
         return;
@@ -1431,11 +1433,20 @@ pub fn change_level(doc: &mut Document, from: &Pos, to: &Pos, delta: i32) {
             list: list.list,
             level,
         };
+        let (was_left, was_first) = level_indents(doc, list);
         let (left, first) = level_indents(doc, wanted);
         if let Some(p) = doc.paragraph_mut(&path) {
             p.props.list = Some(wanted);
-            p.props.indent_left = left;
-            p.props.first_line = first;
+            // An indent the item has of its own (one that is not what its
+            // level gives, as `w:ind` on a paragraph is) stays: it wins over
+            // the list's in the file format too. So a level change followed
+            // by its reverse gives the paragraph back as it was.
+            if p.props.indent_left == was_left {
+                p.props.indent_left = left;
+            }
+            if p.props.first_line == was_first {
+                p.props.first_line = first;
+            }
         }
     }
     doc.renumber();

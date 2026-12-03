@@ -199,6 +199,7 @@ fn rect_shape(fill: Option<Rgba>, line: Option<Outline>) -> BoxShape {
         },
         xform: Xform::default(),
         fill_other: false,
+        text_color: None,
     }
 }
 
@@ -387,6 +388,7 @@ pub fn insert_shape(doc: &mut Document, at: &Pos, kind: ShapeKind) -> Option<Pos
         },
         xform: Xform::default(),
         fill_other: false,
+        text_color: None,
     };
     let drawing = Drawing {
         size: (SHAPE_SIZE, if kind.is_line() { 0 } else { SHAPE_SIZE }),

@@ -2,8 +2,7 @@
 //! is and what kind it is, in the interface language.
 
 use aster_surface::doc_view::DocView;
-use aster_writer::track::{Annotation, ChangeInfo, ChangeKind};
-use aster_writer::{Document, Inline};
+use aster_writer::track::{ChangeInfo, ChangeKind};
 
 use crate::i18n::{self, Strings};
 
@@ -33,59 +32,6 @@ pub fn kind_name(strings: &Strings, kind: ChangeKind) -> &'static str {
     }
 }
 
-/// Whether an insertion or a deletion is of objects only (a picture, text
-/// box, shape, group or chart), not of text. The view's [`ChangeInfo`] has the
-/// kind `Inserted` or `Deleted` for both, so the runs are looked at: an
-/// insertion is the runs between its ends, a deletion the runs its marker
-/// holds. Anything else, and a change that mixes text and objects, is text.
-pub fn is_object_change(doc: &Document, change: &ChangeInfo) -> bool {
-    let Some(paragraph) = doc.paragraph(&change.start.path) else {
-        return false;
-    };
-    match change.kind {
-        ChangeKind::Inserted => {
-            if change.start.path != change.end.path {
-                return false;
-            }
-            let (from, to) = (change.start.offset, change.end.offset);
-            let mut at = 0;
-            let mut objects = 0;
-            for run in &paragraph.runs {
-                let end = at + run.text.len();
-                if !run.text.is_empty() && at < to && end > from {
-                    if matches!(run.kind, Inline::Drawing(_)) {
-                        objects += 1;
-                    } else {
-                        return false;
-                    }
-                }
-                at = end;
-            }
-            objects > 0
-        }
-        ChangeKind::Deleted => {
-            let author = change.author.as_deref().unwrap_or("");
-            let mut at = 0;
-            for run in &paragraph.runs {
-                if at == change.start.offset
-                    && let Some(Annotation::Deleted(deleted)) = &run.annotation
-                    && &*deleted.change.author == author
-                    && !deleted.runs.is_empty()
-                    && deleted
-                        .runs
-                        .iter()
-                        .all(|r| matches!(r.kind, Inline::Drawing(_)))
-                {
-                    return true;
-                }
-                at += run.text.len();
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
 /// A date as the status bar shows it: the day and the time, from the file's
 /// `2024-05-01T09:30:00Z`; anything else the file has is kept as is.
 fn short_date(date: &str) -> String {
@@ -103,7 +49,8 @@ pub fn change_text(strings: &Strings, change: &ChangeInfo) -> String {
 }
 
 /// [`change_text`], with `object` saying that an insertion or deletion is of
-/// an object (see [`is_object_change`]).
+/// an object (a picture, text box, shape, group or chart: the view says,
+/// [`DocView::change_object`]).
 pub fn change_text_of(strings: &Strings, change: &ChangeInfo, object: bool) -> String {
     let what = match (change.kind, object) {
         (ChangeKind::Inserted, true) => strings.change_object_inserted,
@@ -134,7 +81,7 @@ pub fn change_text_of(strings: &Strings, change: &ChangeInfo, object: bool) -> S
 /// when there is none.
 pub fn at_caret(strings: &Strings, view: &DocView) -> Option<String> {
     view.change_at_caret().map(|change| {
-        let object = is_object_change(view.document(), &change);
+        let object = view.change_object(&change).is_some();
         change_text_of(strings, &change, object)
     })
 }

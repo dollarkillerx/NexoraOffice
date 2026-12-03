@@ -381,19 +381,23 @@ fn new_style(w: &str, document: &Document, style: &Style, edit: &StyleEdit) -> S
     if style.quick {
         out.push_str(&format!("<{w}qFormat/>"));
     }
-    if !edit.para.is_empty() && style.kind == StyleKind::Paragraph {
+    // What the style sets itself: the fields it was made with and every one
+    // set since (a style the reader made up has only the edit's).
+    let para = edit.para.union(style.own_para);
+    let run = edit.run.union(style.own_run);
+    if !para.is_empty() && style.kind == StyleKind::Paragraph {
         out.push_str(&ppr_for_style(
             w,
             None,
-            edit.para,
+            para,
             None,
             &style.para,
             &parent_tabs(document, style),
             true,
         ));
     }
-    if !edit.run.is_empty() {
-        out.push_str(&rpr_for_style(w, None, edit.run, None, &style.run));
+    if !run.is_empty() {
+        out.push_str(&rpr_for_style(w, None, run, None, &style.run));
     }
     out.push_str(&format!("</{w}style>"));
     out

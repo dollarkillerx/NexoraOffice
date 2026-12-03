@@ -320,6 +320,50 @@ fn the_character_page_names_its_kind_and_gives_the_highlight_field_room() {
 }
 
 #[test]
+fn none_is_checked_in_the_character_style_menu_only_when_no_text_has_a_style() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    type_text(ui, "plain words");
+    select(&app, paragraph_start(0), Pos::new(Path::body(0), 5));
+    choose(ui, 123);
+    ui.invoke_sty_kind_chosen(1);
+    if with_doc(&app, |tab| tab.view.character_styles().len()) > 0 {
+        ui.invoke_sty_new();
+    }
+    ui.set_sty_new_name("Loud".into());
+    ui.set_sty_from_caret(0);
+    ui.invoke_sty_create();
+    ui.invoke_sty_close();
+    let slot = rows(ui.get_doc_char_styles())
+        .iter()
+        .position(|n| n == "Loud")
+        .unwrap();
+    // Plain text: "none" is marked, no style is.
+    select(
+        &app,
+        Pos::new(Path::body(0), 6),
+        Pos::new(Path::body(0), 11),
+    );
+    ui.invoke_menu_marks();
+    assert!(ui.get_mark_cs_none());
+    // Styled text: the style is marked, "none" is not.
+    select(&app, paragraph_start(0), Pos::new(Path::body(0), 5));
+    choose(ui, 203 + slot as i32);
+    assert!(!ui.get_mark_cs_none());
+    assert_eq!(ui.get_doc_char_style(), slot as i32);
+    // Both in one selection: nothing is marked. A caret in plain text marks
+    // "none" again.
+    select(&app, paragraph_start(0), Pos::new(Path::body(0), 11));
+    ui.invoke_menu_marks();
+    assert!(!ui.get_mark_cs_none());
+    assert_eq!(ui.get_doc_char_style(), -2);
+    select(&app, Pos::new(Path::body(0), 8), Pos::new(Path::body(0), 8));
+    ui.invoke_menu_marks();
+    assert!(ui.get_mark_cs_none());
+}
+
+#[test]
 fn the_character_style_item_is_off_without_text_and_while_composing() {
     let app = app();
     let ui = &app.ui;

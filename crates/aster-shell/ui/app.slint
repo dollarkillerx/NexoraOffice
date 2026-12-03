@@ -483,8 +483,8 @@ export component AppWindow inherits Window {
     in property <bool> doc-can-styles;
     // The character style, multilevel list and table style items: the styles
     // to list in the submenus (at most 20 each; `doc-char-more` when there are
-    // more), the one in effect (-1 none; for tables -2 where the style is not
-    // listed), whether the commands can be used, and the table's look switches
+    // more), the one in effect (-1 none; -2 where it is not listed or the text has
+    // different ones), whether the commands can be used, and the table's look switches
     // (bit 0 header row, 1 total row, 2 first column, 3 last column, 4 banded
     // rows, 5 banded columns).
     in property <bool> doc-can-char-style;
@@ -621,6 +621,7 @@ export component AppWindow inherits Window {
     in-out property <bool> mark-list-11;
     in-out property <bool> mark-list-12;
     in-out property <bool> mark-list-13;
+    in-out property <bool> mark-cs-none;
     in-out property <bool> mark-cs-0;
     in-out property <bool> mark-cs-1;
     in-out property <bool> mark-cs-2;
@@ -2352,6 +2353,9 @@ export component AppWindow inherits Window {
 
                 MenuItem {
                     title: Strings.style-none-choice;
+                    checkable: true;
+                    checked <=> root.mark-cs-none;
+                    icon: root.menu-epoch;
                     enabled: root.doc-editing && root.doc-can-char-style;
                     activated => {
                         root.format(202);

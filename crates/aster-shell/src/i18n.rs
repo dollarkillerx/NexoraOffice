@@ -1217,6 +1217,9 @@ strings! {
     link_follow_place,
     link_follow_place_page,
     link_missing,
+    chart_increase,
+    chart_decrease,
+    chart_total,
 }
 
 impl Strings {
@@ -2214,6 +2217,9 @@ pub const ZH_HANS: Strings = Strings {
     link_follow_place: "{key}+单击跳到：{text}",
     link_follow_place_page: "{key}+单击跳到：{text}（第 {page} 页）",
     link_missing: "找不到书签：{name}",
+    chart_increase: "增加",
+    chart_decrease: "减少",
+    chart_total: "汇总",
 };
 
 pub const JA: Strings = Strings {
@@ -3155,6 +3161,9 @@ pub const JA: Strings = Strings {
     link_follow_place: "{key} を押しながらクリックで移動：{text}",
     link_follow_place_page: "{key} を押しながらクリックで移動：{text}（{page} ページ）",
     link_missing: "ブックマークが見つかりません：{name}",
+    chart_increase: "増加",
+    chart_decrease: "減少",
+    chart_total: "合計",
 };
 
 pub const EN: Strings = Strings {
@@ -4096,6 +4105,9 @@ pub const EN: Strings = Strings {
     link_follow_place: "{key}+click to go to: {text}",
     link_follow_place_page: "{key}+click to go to: {text} (page {page})",
     link_missing: "Bookmark not found: {name}",
+    chart_increase: "Increase",
+    chart_decrease: "Decrease",
+    chart_total: "Total",
 };
 
 pub const ZH_HANT: Strings = Strings {
@@ -5030,6 +5042,9 @@ pub const ZH_HANT: Strings = Strings {
     link_follow_place: "{key}+點按以跳到：{text}",
     link_follow_place_page: "{key}+點按以跳到：{text}（第 {page} 頁）",
     link_missing: "找不到書籤：{name}",
+    chart_increase: "增加",
+    chart_decrease: "減少",
+    chart_total: "總計",
 };
 
 pub const FR: Strings = Strings {
@@ -5964,6 +5979,9 @@ pub const FR: Strings = Strings {
     link_follow_place: "{key}+clic pour aller à : {text}",
     link_follow_place_page: "{key}+clic pour aller à : {text} (page {page})",
     link_missing: "Signet introuvable : {name}",
+    chart_increase: "Augmentation",
+    chart_decrease: "Diminution",
+    chart_total: "Total",
 };
 
 pub const DE: Strings = Strings {
@@ -6898,6 +6916,9 @@ pub const DE: Strings = Strings {
     link_follow_place: "{key}+Klick springt zu: {text}",
     link_follow_place_page: "{key}+Klick springt zu: {text} (Seite {page})",
     link_missing: "Textmarke nicht gefunden: {name}",
+    chart_increase: "Zunahme",
+    chart_decrease: "Abnahme",
+    chart_total: "Summe",
 };
 
 pub const ES: Strings = Strings {
@@ -7832,6 +7853,9 @@ pub const ES: Strings = Strings {
     link_follow_place: "{key}+clic para ir a: {text}",
     link_follow_place_page: "{key}+clic para ir a: {text} (página {page})",
     link_missing: "No se encuentra el marcador: {name}",
+    chart_increase: "Aumento",
+    chart_decrease: "Disminución",
+    chart_total: "Total",
 };
 
 pub const KO: Strings = Strings {
@@ -8766,6 +8790,9 @@ pub const KO: Strings = Strings {
     link_follow_place: "{key}+클릭하여 이동: {text}",
     link_follow_place_page: "{key}+클릭하여 이동: {text} ({page}쪽)",
     link_missing: "책갈피를 찾을 수 없습니다: {name}",
+    chart_increase: "증가",
+    chart_decrease: "감소",
+    chart_total: "합계",
 };
 
 #[cfg(test)]
@@ -8870,8 +8897,10 @@ mod tests {
             "pbd_double",
             // "Orange" is the same word in English, French and German.
             "color_orange",
-            // "Triangle" is the same word in French.
+            // "Triangle" is the same word in French; "Total" in French and
+            // Spanish.
             "shape_triangle",
+            "chart_total",
         ];
         let english = EN.fields();
         for language in Language::ALL {

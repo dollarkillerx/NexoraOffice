@@ -613,6 +613,8 @@ impl SheetSave {
 pub struct SheetTab {
     pub view: SheetView,
     pub path: Option<PathBuf>,
+    /// The words charts write, in the interface language last set.
+    pub chart_words: aster_surface::sheet_view::ChartWords,
     pub calc: Calc,
     pub worker: Option<CalcWorker>,
     /// Formulas in a circular reference at the last calculation.
@@ -701,6 +703,7 @@ impl SheetTab {
         Self {
             view,
             path,
+            chart_words: aster_surface::sheet_view::ChartWords::default(),
             calc: Calc::Done(0),
             worker: None,
             circular: Vec::new(),
@@ -741,13 +744,8 @@ impl SheetTab {
 
     /// The words charts write, in the interface language.
     pub fn set_words(&mut self, strings: &Strings) {
-        self.view
-            .set_chart_words(aster_surface::sheet_view::ChartWords {
-                series: strings.chart_series.to_owned(),
-                title: strings.chart_title.to_owned(),
-                not_shown: strings.chart_partial.to_owned(),
-                ..Default::default()
-            });
+        self.chart_words = crate::writer_tab::chart_words(strings);
+        self.view.set_chart_words(self.chart_words.clone());
     }
 
     pub fn is_modified(&self) -> bool {
@@ -3178,6 +3176,8 @@ fn this_year() -> i64 {
 pub struct SlidesTab {
     pub view: SlideView,
     pub path: Option<PathBuf>,
+    /// The words charts write, in the interface language last set.
+    pub chart_words: aster_surface::sheet_view::ChartWords,
     /// The file as first read (or the blank template): every save starts
     /// from it, comparing the presentation with what was read.
     pub source: Arc<Vec<u8>>,
@@ -3226,13 +3226,15 @@ impl SlidesTab {
     ) -> Self {
         let mut view = SlideView::new(Arc::new(presentation));
         view.set_style(slide_style(tokens, strings));
-        view.set_chart_words(crate::writer_tab::chart_words(strings));
+        let chart_words = crate::writer_tab::chart_words(strings);
+        view.set_chart_words(chart_words.clone());
         let disk = path
             .as_deref()
             .map(|path| aster_storage::Fingerprint::of(path, &source));
         Self {
             view,
             path,
+            chart_words,
             source,
             saving: false,
             record: None,
@@ -3273,8 +3275,8 @@ impl SlidesTab {
 
     pub fn restyle(&mut self, tokens: &theme::Tokens, strings: &Strings) {
         self.view.set_style(slide_style(tokens, strings));
-        self.view
-            .set_chart_words(crate::writer_tab::chart_words(strings));
+        self.chart_words = crate::writer_tab::chart_words(strings);
+        self.view.set_chart_words(self.chart_words.clone());
     }
 
     pub fn is_modified(&self) -> bool {

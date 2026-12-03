@@ -986,3 +986,47 @@ fn a_bookmark_between_blocks_has_its_own_refusal_in_every_language() {
         assert_ne!(said, strings.bm_err_range);
     }
 }
+
+#[test]
+fn a_language_switch_gives_workbooks_documents_and_presentations_the_chart_words() {
+    let app = app();
+    let ui = &app.ui;
+    ui.invoke_new_document(DocKind::Writer.index() as i32);
+    ui.invoke_new_document(DocKind::Sheets.index() as i32);
+    ui.invoke_new_document(DocKind::Slides.index() as i32);
+    let words = |app: &App| {
+        let shell = app.shell.borrow();
+        let mut found = vec![];
+        for content in shell.contents.values() {
+            match content {
+                Content::Doc(tab) => found.push(("doc", tab.chart_words.clone())),
+                Content::Sheet(tab) => found.push(("sheet", tab.chart_words.clone())),
+                Content::Slides(tab) => found.push(("slides", tab.chart_words.clone())),
+                _ => {}
+            }
+        }
+        found
+    };
+    for language in i18n::Language::ALL {
+        ui.invoke_set_language(language.index() as i32);
+        let strings = language.strings();
+        let now = words(&app);
+        assert!(now.iter().any(|(kind, _)| *kind == "doc"));
+        assert!(now.iter().any(|(kind, _)| *kind == "sheet"));
+        assert!(now.iter().any(|(kind, _)| *kind == "slides"));
+        for (kind, set) in now {
+            assert_eq!(set.series, strings.chart_series, "{kind} {language:?}");
+            assert_eq!(set.title, strings.chart_title, "{kind} {language:?}");
+            assert_eq!(set.not_shown, strings.chart_partial, "{kind} {language:?}");
+            assert_eq!(set.increase, strings.chart_increase, "{kind} {language:?}");
+            assert_eq!(set.decrease, strings.chart_decrease, "{kind} {language:?}");
+            assert_eq!(set.total, strings.chart_total, "{kind} {language:?}");
+        }
+    }
+    // Excel's own words for the Chinese waterfall.
+    let zh = i18n::Language::ZhHans.strings();
+    assert_eq!(
+        (zh.chart_increase, zh.chart_decrease, zh.chart_total),
+        ("增加", "减少", "汇总")
+    );
+}

@@ -22,6 +22,10 @@ const PAPER: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 const PLACEHOLDER_FILL: [u8; 4] = [0xee, 0xee, 0xee, 0xff];
 const PLACEHOLDER_LINE: [u8; 4] = [0x99, 0x99, 0x99, 0xff];
 
+/// Rules whose end points differ by more than this (points) in both
+/// directions are slanted.
+const DIAGONAL_EPSILON: f32 = 0.01;
+
 fn color(rgba: [u8; 4]) -> Color {
     Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3])
 }
@@ -259,6 +263,15 @@ impl Pen<'_> {
             self.x + f64::from(to.0) * self.s,
             self.y + f64::from(to.1) * self.s,
         );
+        // A rule that is neither horizontal nor vertical (the line through a
+        // deleted cell) is stroked as it is.
+        if (to.0 - from.0).abs() > DIAGONAL_EPSILON && (to.1 - from.1).abs() > DIAGONAL_EPSILON {
+            self.ctx.set_paint(color(rgba));
+            self.ctx.set_stroke(Stroke::new(w));
+            self.ctx
+                .stroke_path(&Line::new((x0, y0), (x1, y1)).to_path(0.1));
+            return;
+        }
         let horizontal = (y1 - y0).abs() < (x1 - x0).abs();
         // One thin bar at `at` across the line.
         let bar = |pen: &mut Self, offset: f64, thickness: f64, a: f64, b: f64| {

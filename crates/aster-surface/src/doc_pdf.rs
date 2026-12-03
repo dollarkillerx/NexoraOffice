@@ -512,6 +512,10 @@ fn line(
     surface.set_stroke(None);
 }
 
+/// Rules whose end points differ by more than this (points) in both
+/// directions are slanted.
+const DIAGONAL_EPSILON: f32 = 0.01;
+
 fn rule(
     surface: &mut Surface<'_>,
     from: (f32, f32),
@@ -523,6 +527,11 @@ fn rule(
     let w = f64::from(width).max(HAIRLINE);
     let (x0, y0) = (f64::from(from.0), f64::from(from.1));
     let (x1, y1) = (f64::from(to.0), f64::from(to.1));
+    // A slanted rule (the line through a deleted cell) is one stroke.
+    if (to.0 - from.0).abs() > DIAGONAL_EPSILON && (to.1 - from.1).abs() > DIAGONAL_EPSILON {
+        line(surface, (x0, y0), (x1, y1), w, color, None);
+        return;
+    }
     let horizontal = (y1 - y0).abs() < (x1 - x0).abs();
     let (a, b) = if horizontal {
         (x0.min(x1), x0.max(x1))

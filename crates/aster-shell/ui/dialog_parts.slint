@@ -44,6 +44,8 @@ export component Chips inherits HorizontalLayout {
 export component CheckLine inherits Rectangle {
     in property <string> label;
     in-out property <int> state;
+    // The user switched it (not set from outside).
+    callback edited();
     height: Tokens.control-height;
     accessible-role: checkbox;
     accessible-label: root.label;
@@ -51,6 +53,7 @@ export component CheckLine inherits Rectangle {
     accessible-checked: root.state == 1;
     accessible-action-default => {
         root.state = root.state == 1 ? 0 : 1;
+        root.edited();
     }
     HorizontalLayout {
         spacing: Tokens.space-sm;
@@ -100,6 +103,7 @@ export component CheckLine inherits Rectangle {
     TouchArea {
         clicked => {
             root.state = root.state == 1 ? 0 : 1;
+            root.edited();
         }
     }
 }

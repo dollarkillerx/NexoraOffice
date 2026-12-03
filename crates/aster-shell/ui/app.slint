@@ -20,7 +20,9 @@ import { SplitDialog } from "split_dialog.slint";
 import { CommentsPanel } from "comments.slint";
 import { PromptDialog } from "prompt_dialog.slint";
 import { ReviewerDialog } from "review_dialog.slint";
-import { SpacingDialog } from "spacing_dialog.slint";
+import { ParagraphDialog } from "paragraph_dialog.slint";
+import { FontDialog } from "font_dialog.slint";
+import { BordersDialog, SizeDialog } from "cell_dialogs.slint";
 import { PageDialog } from "page_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
@@ -123,15 +125,64 @@ export component AppWindow inherits Window {
     in-out property <string> reviewer-initials;
     callback reviewer-accept();
     callback reviewer-cancel();
-    // The paragraph spacing dialog of a Word document.
-    in property <bool> spacing-open;
-    in-out property <string> spacing-before;
-    in-out property <string> spacing-after;
-    in-out property <int> spacing-break;
-    in property <bool> spacing-break-allowed;
-    in property <string> spacing-problem;
-    callback spacing-accept();
-    callback spacing-cancel();
+    // The paragraph dialog of a Word document: open, the fields (see
+    // paragraph_dialog.slint), whether a page break before can be set (the
+    // body only), what is wrong.
+    in property <bool> para-open;
+    in-out property <string> para-left;
+    in-out property <string> para-right;
+    in-out property <int> para-special;
+    in-out property <string> para-by;
+    in-out property <string> para-before;
+    in-out property <string> para-after;
+    in-out property <int> para-line;
+    in-out property <string> para-line-value;
+    in-out property <int> para-keep-next;
+    in-out property <int> para-keep-lines;
+    in-out property <int> para-widow;
+    in-out property <int> para-break;
+    in property <bool> para-break-allowed;
+    in property <string> para-problem;
+    callback para-accept();
+    callback para-cancel();
+    // The font dialog of a Word document (see font_dialog.slint).
+    in property <bool> font-open;
+    in-out property <int> font-sup;
+    in-out property <int> font-sub;
+    in-out property <int> font-small;
+    in-out property <int> font-all;
+    in-out property <int> font-double;
+    in-out property <int> font-hidden;
+    in-out property <string> font-spacing;
+    in-out property <string> font-raise;
+    in property <string> font-problem;
+    callback font-accept();
+    callback font-cancel();
+    // The borders and shading dialog of the cells of a Word document (see
+    // cell_dialogs.slint): its scope is 0 the selected cells, 1 the table.
+    in property <bool> bs-open;
+    in property <int> bs-scope;
+    in-out property <int> bs-preset;
+    in-out property <string> bs-width;
+    in-out property <string> bs-color;
+    in-out property <int> bs-shading;
+    in-out property <string> bs-shading-color;
+    in property <[color]> bs-palette;
+    in property <string> bs-problem;
+    callback bs-scope-chosen(int);
+    callback bs-swatch(int, int);
+    callback bs-accept();
+    callback bs-cancel();
+    // The row height and column width dialog.
+    in property <bool> sz-open;
+    in property <int> sz-scope;
+    in-out property <string> sz-column;
+    in-out property <int> sz-rule;
+    in-out property <string> sz-height;
+    in property <string> sz-problem;
+    callback sz-scope-chosen(int);
+    callback sz-accept();
+    callback sz-cancel();
     // The page setup dialog of a Word document.
     in property <bool> page-open;
     in property <bool> page-sections;
@@ -145,6 +196,9 @@ export component AppWindow inherits Window {
     in-out property <string> page-bottom;
     in-out property <string> page-left;
     in-out property <string> page-right;
+    in-out property <string> page-header;
+    in-out property <string> page-footer;
+    in-out property <string> page-gutter;
     in-out property <string> page-columns;
     in-out property <string> page-space;
     in-out property <int> page-separator;
@@ -182,6 +236,14 @@ export component AppWindow inherits Window {
     in property <bool> doc-can-endnote;
     in property <bool> doc-can-cells;
     in property <int> doc-valign: -1;
+    // The cells' shading (-1 not the same or none of the menu's: else 0 none,
+    // 1 to 6 the menu's fills), the borders in place (bit 0 all, 1 none, 2
+    // outside, 3 inside), how the table sits (-1 outside tables, else left,
+    // centre, right), and whether formatting marks are shown.
+    in property <int> doc-shade: -1;
+    in property <int> doc-borders;
+    in property <int> doc-talign: -1;
+    in property <bool> doc-marks;
     // The Review menu: 0 show markup, 1 previous change, 2 next, 3 accept
     // this one, 4 reject it, 5 accept all, 6 reject all, 7 the comments panel,
     // 8 track changes, 9 a new comment, 10 the reviewer dialog.
@@ -210,6 +272,21 @@ export component AppWindow inherits Window {
     in-out property <bool> mark-valign-0;
     in-out property <bool> mark-valign-1;
     in-out property <bool> mark-valign-2;
+    in-out property <bool> mark-shade-0;
+    in-out property <bool> mark-shade-1;
+    in-out property <bool> mark-shade-2;
+    in-out property <bool> mark-shade-3;
+    in-out property <bool> mark-shade-4;
+    in-out property <bool> mark-shade-5;
+    in-out property <bool> mark-shade-6;
+    in-out property <bool> mark-border-0;
+    in-out property <bool> mark-border-1;
+    in-out property <bool> mark-border-2;
+    in-out property <bool> mark-border-3;
+    in-out property <bool> mark-talign-0;
+    in-out property <bool> mark-talign-1;
+    in-out property <bool> mark-talign-2;
+    in-out property <bool> mark-fmarks;
     in-out property <bool> mark-comments;
     in-out property <bool> mark-wrap-0;
     in-out property <bool> mark-wrap-1;
@@ -300,7 +377,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.spacing-open || root.page-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open;
     // Its source is on screen, so the Format menu can write into it.
     property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1151,6 +1228,23 @@ export component AppWindow inherits Window {
                     root.format(42);
                 }
             }
+
+            MenuSeparator { }
+
+            // Formatting marks of a Word document: one setting for the whole
+            // application, kept for every Word document.
+            MenuItem {
+                title: Strings.menu-show-marks;
+                shortcut: @keys(Control + "8");
+                checkable: true;
+                checked <=> root.mark-fmarks;
+                icon: root.menu-epoch;
+                enabled: root.doc-editing;
+                activated => {
+                    root.format(67);
+                    root.menu-marks();
+                }
+            }
         }
 
         // Tracked changes and comments of a Word document.
@@ -1507,7 +1601,15 @@ export component AppWindow inherits Window {
             }
 
             MenuItem {
-                title: Strings.menu-paragraph-spacing;
+                title: Strings.menu-font;
+                enabled: root.doc-editing;
+                activated => {
+                    root.format(66);
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-paragraph;
                 enabled: root.doc-editing;
                 activated => {
                     root.format(65);
@@ -1610,9 +1712,13 @@ export component AppWindow inherits Window {
 
                     MenuItem {
                         title: Strings.shade-none;
+                        checkable: true;
+                        checked <=> root.mark-shade-0;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(70);
+                            root.menu-marks();
                         }
                     }
 
@@ -1620,49 +1726,73 @@ export component AppWindow inherits Window {
 
                     MenuItem {
                         title: Strings.shade-light-gray;
+                        checkable: true;
+                        checked <=> root.mark-shade-1;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(71);
+                            root.menu-marks();
                         }
                     }
 
                     MenuItem {
                         title: Strings.shade-gray;
+                        checkable: true;
+                        checked <=> root.mark-shade-2;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(72);
+                            root.menu-marks();
                         }
                     }
 
                     MenuItem {
                         title: Strings.shade-orange;
+                        checkable: true;
+                        checked <=> root.mark-shade-3;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(73);
+                            root.menu-marks();
                         }
                     }
 
                     MenuItem {
                         title: Strings.shade-yellow;
+                        checkable: true;
+                        checked <=> root.mark-shade-4;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(74);
+                            root.menu-marks();
                         }
                     }
 
                     MenuItem {
                         title: Strings.shade-green;
+                        checkable: true;
+                        checked <=> root.mark-shade-5;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(75);
+                            root.menu-marks();
                         }
                     }
 
                     MenuItem {
                         title: Strings.shade-blue;
+                        checkable: true;
+                        checked <=> root.mark-shade-6;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(76);
+                            root.menu-marks();
                         }
                     }
                 }
@@ -1672,33 +1802,49 @@ export component AppWindow inherits Window {
 
                     MenuItem {
                         title: Strings.border-all;
+                        checkable: true;
+                        checked <=> root.mark-border-0;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(80);
+                            root.menu-marks();
                         }
                     }
 
                     MenuItem {
                         title: Strings.border-none;
+                        checkable: true;
+                        checked <=> root.mark-border-1;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(81);
+                            root.menu-marks();
                         }
                     }
 
                     MenuItem {
                         title: Strings.border-outside;
+                        checkable: true;
+                        checked <=> root.mark-border-2;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(82);
+                            root.menu-marks();
                         }
                     }
 
                     MenuItem {
                         title: Strings.border-inside;
+                        checkable: true;
+                        checked <=> root.mark-border-3;
+                        icon: root.menu-epoch;
                         enabled: root.doc-editing && root.doc-can-cells;
                         activated => {
                             root.format(83);
+                            root.menu-marks();
                         }
                     }
                 }
@@ -1740,6 +1886,79 @@ export component AppWindow inherits Window {
                             root.format(92);
                             root.menu-marks();
                         }
+                    }
+                }
+
+                // How a Word document's table sits between the margins.
+                Menu {
+                    title: Strings.table-align-menu;
+
+                    MenuItem {
+                        title: Strings.tbl-left;
+                        checkable: true;
+                        checked <=> root.mark-talign-0;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(100);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.tbl-center;
+                        checkable: true;
+                        checked <=> root.mark-talign-1;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(101);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.tbl-right;
+                        checkable: true;
+                        checked <=> root.mark-talign-2;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-can-cells;
+                        activated => {
+                            root.format(102);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-distribute-columns;
+                    enabled: root.doc-editing && root.doc-can-cells;
+                    activated => {
+                        root.format(103);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-distribute-rows;
+                    enabled: root.doc-editing && root.doc-can-cells;
+                    activated => {
+                        root.format(104);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-borders-shading;
+                    enabled: root.doc-editing && root.doc-can-cells;
+                    activated => {
+                        root.format(105);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.table-size;
+                    enabled: root.doc-editing && root.doc-can-cells;
+                    activated => {
+                        root.format(106);
                     }
                 }
 
@@ -2926,17 +3145,84 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.spacing-open: SpacingDialog {
-        before <=> root.spacing-before;
-        after <=> root.spacing-after;
-        page-break <=> root.spacing-break;
-        page-break-allowed: root.spacing-break-allowed;
-        problem: root.spacing-problem;
+    if root.para-open: ParagraphDialog {
+        left-indent <=> root.para-left;
+        right-indent <=> root.para-right;
+        special <=> root.para-special;
+        special-by <=> root.para-by;
+        before <=> root.para-before;
+        after <=> root.para-after;
+        line <=> root.para-line;
+        line-value <=> root.para-line-value;
+        keep-next <=> root.para-keep-next;
+        keep-lines <=> root.para-keep-lines;
+        widow <=> root.para-widow;
+        page-break <=> root.para-break;
+        page-break-allowed: root.para-break-allowed;
+        problem: root.para-problem;
         confirmed => {
-            root.spacing-accept();
+            root.para-accept();
         }
         dismissed => {
-            root.spacing-cancel();
+            root.para-cancel();
+        }
+    }
+
+    if root.font-open: FontDialog {
+        superscript <=> root.font-sup;
+        subscript <=> root.font-sub;
+        small-caps <=> root.font-small;
+        all-caps <=> root.font-all;
+        double-strike <=> root.font-double;
+        hidden <=> root.font-hidden;
+        spacing <=> root.font-spacing;
+        raise <=> root.font-raise;
+        problem: root.font-problem;
+        confirmed => {
+            root.font-accept();
+        }
+        dismissed => {
+            root.font-cancel();
+        }
+    }
+
+    if root.bs-open: BordersDialog {
+        scope: root.bs-scope;
+        preset <=> root.bs-preset;
+        line-width <=> root.bs-width;
+        line-color <=> root.bs-color;
+        shading <=> root.bs-shading;
+        shading-color <=> root.bs-shading-color;
+        palette: root.bs-palette;
+        problem: root.bs-problem;
+        scope-chosen(index) => {
+            root.bs-scope-chosen(index);
+        }
+        swatch-picked(target, index) => {
+            root.bs-swatch(target, index);
+        }
+        confirmed => {
+            root.bs-accept();
+        }
+        dismissed => {
+            root.bs-cancel();
+        }
+    }
+
+    if root.sz-open: SizeDialog {
+        scope: root.sz-scope;
+        column <=> root.sz-column;
+        rule <=> root.sz-rule;
+        row-height <=> root.sz-height;
+        problem: root.sz-problem;
+        scope-chosen(index) => {
+            root.sz-scope-chosen(index);
+        }
+        confirmed => {
+            root.sz-accept();
+        }
+        dismissed => {
+            root.sz-cancel();
         }
     }
 
@@ -2952,6 +3238,9 @@ export component AppWindow inherits Window {
         margin-bottom <=> root.page-bottom;
         margin-left <=> root.page-left;
         margin-right <=> root.page-right;
+        margin-header <=> root.page-header;
+        margin-footer <=> root.page-footer;
+        margin-gutter <=> root.page-gutter;
         columns <=> root.page-columns;
         column-space <=> root.page-space;
         separator <=> root.page-separator;

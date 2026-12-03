@@ -101,6 +101,9 @@ pub enum Field {
     Bottom,
     Left,
     Right,
+    Header,
+    Footer,
+    Gutter,
     Columns,
     Space,
 }
@@ -123,6 +126,9 @@ pub struct PageForm {
     pub bottom: String,
     pub left: String,
     pub right: String,
+    pub header: String,
+    pub footer: String,
+    pub gutter: String,
     pub columns: String,
     pub space: String,
     pub separator: bool,
@@ -139,6 +145,9 @@ impl PageForm {
             bottom: cm_text(m.bottom),
             left: cm_text(m.left),
             right: cm_text(m.right),
+            header: cm_text(m.header),
+            footer: cm_text(m.footer),
+            gutter: cm_text(m.gutter),
             columns: setup.columns.count.to_string(),
             space: cm_text(setup.columns.space),
             separator: setup.columns.separator,
@@ -148,8 +157,7 @@ impl PageForm {
     /// The setup the form says, the one `base` was shown from changed where
     /// the form differs from what was shown of it: a field that still reads
     /// as `base` did keeps `base`'s exact twips (centimetres with two
-    /// decimals cannot say every length), and the distances of the header
-    /// and footer and the gutter, which the dialog does not show, stay.
+    /// decimals cannot say every length).
     pub fn to_setup(&self, base: &PageSetup) -> Result<PageSetup, FormError> {
         let shown = Self::of(base);
         let length =
@@ -173,11 +181,24 @@ impl PageForm {
         )?;
         m.left = length(Field::Left, &self.left, &shown.left, base.margins.left)?;
         m.right = length(Field::Right, &self.right, &shown.right, base.margins.right)?;
-        // Not the form's to say, and a file may have odd values: kept in
-        // limits so that they never stand in the way.
-        m.header = m.header.clamp(0, MAX_PAPER);
-        m.footer = m.footer.clamp(0, MAX_PAPER);
-        m.gutter = m.gutter.clamp(0, MAX_PAPER);
+        m.header = length(
+            Field::Header,
+            &self.header,
+            &shown.header,
+            base.margins.header,
+        )?;
+        m.footer = length(
+            Field::Footer,
+            &self.footer,
+            &shown.footer,
+            base.margins.footer,
+        )?;
+        m.gutter = length(
+            Field::Gutter,
+            &self.gutter,
+            &shown.gutter,
+            base.margins.gutter,
+        )?;
         let count = self
             .columns
             .trim()
@@ -262,6 +283,9 @@ pub fn message(strings: &Strings, error: FormError) -> String {
         Field::Bottom => strings.page_margin_bottom,
         Field::Left => strings.page_margin_left,
         Field::Right => strings.page_margin_right,
+        Field::Header => strings.page_margin_header,
+        Field::Footer => strings.page_margin_footer,
+        Field::Gutter => strings.page_margin_gutter,
         Field::Columns => strings.page_columns,
         Field::Space => strings.page_column_space,
     };
@@ -294,6 +318,9 @@ pub fn message(strings: &Strings, error: FormError) -> String {
                     MarginSide::Top => Field::Top,
                     MarginSide::Bottom => Field::Bottom,
                     MarginSide::Left => Field::Left,
+                    MarginSide::Header => Field::Header,
+                    MarginSide::Footer => Field::Footer,
+                    MarginSide::Gutter => Field::Gutter,
                     _ => Field::Right,
                 };
                 range(field, 0, MAX_PAPER)

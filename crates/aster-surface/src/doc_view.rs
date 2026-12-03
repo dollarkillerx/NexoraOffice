@@ -32,6 +32,9 @@
 #[cfg(test)]
 mod box_tests;
 mod compose;
+mod dialog_format;
+#[cfg(test)]
+mod dialog_tests;
 mod editing;
 mod format;
 mod marks;
@@ -75,16 +78,21 @@ pub use crate::pdf_view::{LINE_STEP, ZOOM_MAX, ZOOM_MIN, Zoom};
 pub use aster_writer::edit::{
     BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MAX_COLUMNS,
     MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide, Orientation, PageScope,
-    PageSetup, PageSetupError, PictureLayout, SectionBreak,
+    PageSetup, PageSetupError, ParagraphField, ParagraphFormatError, PictureLayout, SectionBreak,
 };
 pub use aster_writer::{Align, Break, LineSpacing};
+pub use dialog_format::{
+    CharacterDialog, CharacterField, CharacterFormatError, CharacterPatch, LineRule,
+    MAX_CHAR_SPACING, MAX_RAISE, ParagraphDialog,
+};
 pub use editing::Move;
 pub use format::{DocCommand, FormatState, Tri};
 pub use modify::Unit;
 pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
 pub use review::CommentInfo;
 pub use search::{DocQuery, MAX_MATCHES, Match};
-pub use table_look::ParagraphSpacing;
+pub use stories::CountScope;
+pub use table_look::{CellSizes, ParagraphSpacing, RowRule};
 pub use text::text_between;
 
 /// Around and between pages, logical pixels.

@@ -88,13 +88,13 @@ pub struct CellLook {
 }
 
 /// The block of cells a command acts on.
-struct Block4 {
-    table: Path,
-    rows: (usize, usize),
-    columns: (usize, usize),
+pub(super) struct Block4 {
+    pub(super) table: Path,
+    pub(super) rows: (usize, usize),
+    pub(super) columns: (usize, usize),
 }
 
-fn target(doc: &Document, from: &Pos, to: &Pos, scope: BorderScope) -> Option<Block4> {
+pub(super) fn target(doc: &Document, from: &Pos, to: &Pos, scope: BorderScope) -> Option<Block4> {
     match scope {
         BorderScope::Table => {
             let cp = cell_at(doc, from)?;
@@ -190,7 +190,20 @@ fn line(look: &BorderLook) -> Border {
 /// Shade the selected cells with `fill` (`None` takes the shading away).
 /// Returns whether anything changed.
 pub fn set_cell_shading(doc: &mut Document, from: &Pos, to: &Pos, fill: Option<Rgba>) -> bool {
-    let Some(b) = target(doc, from, to, BorderScope::Cells) else {
+    set_shading(doc, from, to, BorderScope::Cells, fill)
+}
+
+/// Shade the cells of `scope` (the selected cells, or every cell of the
+/// table the first position is in) with `fill` (`None` takes the shading
+/// away). Returns whether anything changed.
+pub fn set_shading(
+    doc: &mut Document,
+    from: &Pos,
+    to: &Pos,
+    scope: BorderScope,
+    fill: Option<Rgba>,
+) -> bool {
+    let Some(b) = target(doc, from, to, scope) else {
         return false;
     };
     let Some(table) = table_of(doc, &b.table) else {
@@ -376,7 +389,13 @@ pub fn border_state(
 
 /// What the selected cells look like, for the check marks of a menu.
 pub fn cell_look(doc: &Document, from: &Pos, to: &Pos) -> Option<CellLook> {
-    let b = target(doc, from, to, BorderScope::Cells)?;
+    cell_look_in(doc, from, to, BorderScope::Cells)
+}
+
+/// The same for the cells of `scope`: the whole table with
+/// [`BorderScope::Table`].
+pub fn cell_look_in(doc: &Document, from: &Pos, to: &Pos, scope: BorderScope) -> Option<CellLook> {
+    let b = target(doc, from, to, scope)?;
     let table = table_of(doc, &b.table)?;
     let cells = inside_cells(table, &b);
     let first = cells.first().map(|(r, i, _)| &table.rows[*r].cells[*i])?;
@@ -385,7 +404,7 @@ pub fn cell_look(doc: &Document, from: &Pos, to: &Pos) -> Option<CellLook> {
     Some(CellLook {
         shading: same(&|c| c.shading == first.shading).then_some(first.shading),
         align: same(&|c| c.align == first.align).then_some(first.align),
-        borders: border_state(doc, from, to, BorderScope::Cells)?,
+        borders: border_state(doc, from, to, scope)?,
     })
 }
 

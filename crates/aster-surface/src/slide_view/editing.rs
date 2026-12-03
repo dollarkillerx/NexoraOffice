@@ -23,10 +23,13 @@ mod body;
 mod find;
 mod formats;
 #[cfg(test)]
+mod tests_cross;
+#[cfg(test)]
 mod text_tests;
 
 pub(crate) use find::SearchState;
 pub use find::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub(in crate::slide_view) use tables::origins as tables_origins;
 
 use aster_slides::edit::{LINE_BREAK, TextPos};
 use aster_slides::{
@@ -1257,6 +1260,9 @@ impl SlideView {
             | Drag::Resize { before, .. }
             | Drag::Rotate { before, .. } => {
                 let index = self.current;
+                // A body that shrinks its text on overflow is fitted to the
+                // new frame.
+                self.fit_changed(index, &before);
                 let after = self.presentation.slides[index].clone();
                 if after == *before {
                     return false;

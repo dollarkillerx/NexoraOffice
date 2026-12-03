@@ -175,7 +175,7 @@ fn cell_in(table: &Table, (xs, ys): &(Vec<f64>, Vec<f64>), rel: (f64, f64)) -> C
 
 /// The cells of `range` that show something (not those a merged cell
 /// covers), row by row.
-fn origins(table: &Table, range: CellRange) -> Vec<Cell> {
+pub(in crate::slide_view) fn origins(table: &Table, range: CellRange) -> Vec<Cell> {
     let mut out = Vec::new();
     for r in range.first.0..=range.last.0 {
         for c in range.first.1..=range.last.1 {
@@ -705,6 +705,27 @@ impl SlideView {
         }
         self.select_cell_text(shape, cell, false);
         true
+    }
+
+    /// The cells a look command (fill, anchor) acts on in the selection:
+    /// the cell with the caret or the range; with whole tables selected (one
+    /// shape, or several) all the cells of each.
+    pub(in crate::slide_view) fn cell_ranges(&self) -> Vec<(usize, CellRange)> {
+        if let Some(found) = self.target() {
+            return vec![found];
+        }
+        self.selection
+            .shapes()
+            .into_iter()
+            .filter_map(|shape| {
+                let table = self.table_of(shape)?;
+                let last = (
+                    table.rows.len().checked_sub(1)?,
+                    table.columns.len().checked_sub(1)?,
+                );
+                Some((shape, CellRange::new((0, 0), last)))
+            })
+            .collect()
     }
 
     /// The cells commands act on: the cell with the caret, or the range.

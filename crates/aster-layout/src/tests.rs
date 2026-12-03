@@ -3224,3 +3224,252 @@ fn the_mark_after_a_page_break_stays_unless_the_file_moves_it() {
     let c = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
     assert!(c.top > 30.0 && c.page == 0);
 }
+
+// ---------------------------------------------------------------------------
+// Number formats of notes
+// ---------------------------------------------------------------------------
+
+/// A document of paragraphs that refer to notes, each of the kinds in
+/// order, with the notes as they are made in the editor: the reference mark
+/// and a body.
+fn with_notes(kinds: &[(bool, i32)]) -> Document {
+    let mut blocks = Vec::new();
+    let mut foot = Vec::new();
+    let mut end = Vec::new();
+    for (endnote, id) in kinds {
+        let mark = if *endnote {
+            Inline::Endnote(*id)
+        } else {
+            Inline::Footnote(*id)
+        };
+        let mut p = paragraph("");
+        p.runs = vec![Run::text("text", look()), Run::object(mark.clone(), look())];
+        blocks.push(Block::paragraph(p));
+        let mut body = paragraph("");
+        body.runs = vec![
+            Run::object(mark, look()),
+            Run::text(format!(" body{id}"), look()),
+        ];
+        let note = Note {
+            id: *id,
+            blocks: vec![Block::paragraph(body)],
+        };
+        if *endnote {
+            end.push(note);
+        } else {
+            foot.push(note);
+        }
+    }
+    let mut document = doc(blocks);
+    document.footnotes = Notes {
+        notes: foot,
+        part: None,
+    };
+    document.endnotes = Notes {
+        notes: end,
+        part: None,
+    };
+    document
+}
+
+/// Every paragraph text on every page.
+fn all_text(layout: &Layout) -> Vec<String> {
+    layout.pages.iter().flat_map(page_texts).collect()
+}
+
+#[test]
+fn endnotes_are_numbered_in_lower_roman_and_footnotes_in_decimal() {
+    let document = with_notes(&[(true, 1), (false, 2), (true, 3), (false, 4)]);
+    let all = all_text(&lay(&document));
+    // The marks in the text, then the marks in front of the notes.
+    for expected in [
+        "texti", "text1", "textii", "text2", "i body1", "ii body3", "1 body2", "2 body4",
+    ] {
+        assert!(
+            all.iter().any(|t| t.contains(expected)),
+            "{expected}: {all:?}"
+        );
+    }
+}
+
+#[test]
+fn the_settings_and_the_section_decide_the_format_of_the_notes() {
+    let kinds = [(true, 1), (true, 2), (false, 3), (false, 4)];
+    let mut document = with_notes(&kinds);
+    document.settings.endnote_format = NumberFormat::UpperRoman;
+    document.settings.footnote_format = NumberFormat::LowerLetter;
+    let all = all_text(&lay(&document));
+    for expected in ["textII", "II body2", "texta", "b body4"] {
+        assert!(
+            all.iter().any(|t| t.contains(expected)),
+            "{expected}: {all:?}"
+        );
+    }
+    // A section that says its own format wins over the settings.
+    let mut section = small();
+    section.endnote_format = Some(NumberFormat::UpperLetter);
+    section.footnote_format = Some(NumberFormat::Decimal);
+    document.last_section = Arc::new(section);
+    let all = all_text(&lay(&document));
+    for expected in ["textB", "B body2", "text1", "2 body4"] {
+        assert!(
+            all.iter().any(|t| t.contains(expected)),
+            "{expected}: {all:?}"
+        );
+    }
+}
+
+#[test]
+fn each_section_numbers_its_own_references_in_its_own_format() {
+    let mut first = small();
+    first.endnote_format = Some(NumberFormat::UpperLetter);
+    let mut document = with_notes(&[(true, 1), (true, 2)]);
+    // The first reference is in the first section.
+    if let Block::Paragraph(p) = &mut document.body.blocks[0] {
+        Arc::make_mut(p).section = Some(Arc::new(first));
+    }
+    let all = all_text(&lay(&document));
+    assert!(all.iter().any(|t| t.contains("textA")), "{all:?}");
+    assert!(all.iter().any(|t| t.contains("textii")), "{all:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Floating drawings anchored after a page break
+// ---------------------------------------------------------------------------
+
+const BOX_FILL: [u8; 4] = [255, 255, 0, 255];
+
+fn boxed_float(x_from: FloatFrom, y_from: FloatFrom, wrap: Wrap) -> Run {
+    let float = Float {
+        x: FloatAxis {
+            from: x_from,
+            at: FloatAt::Offset(0),
+        },
+        y: FloatAxis {
+            from: y_from,
+            at: FloatAt::Offset(10 * 12_700),
+        },
+        wrap,
+        wrap_text: aster_writer::WrapText::BothSides,
+        behind: false,
+        distance: [0; 4],
+    };
+    Run::object(
+        Inline::Drawing(Arc::new(Drawing {
+            size: (60 * 12_700, 40 * 12_700),
+            content: DrawingContent::TextBox(TextBox {
+                blocks: vec![pb("boxed")],
+                fill: Some(BOX_FILL),
+                line: None,
+                insets: [0; 4],
+            }),
+            float: Some(float),
+            alt: None,
+        })),
+        look(),
+    )
+}
+
+/// The place of the yellow frames, page by page.
+fn frames(layout: &Layout) -> Vec<Vec<crate::Rect>> {
+    layout
+        .pages
+        .iter()
+        .map(|page| {
+            page.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Frame(f) if f.fill == Some(BOX_FILL) => Some(f.rect),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A paragraph: a page break, then the floats, then `tail` if it is not
+/// empty; after a paragraph before it and one after.
+fn anchored_after_break(floats: Vec<Run>, tail: &str, split: bool) -> Document {
+    let mut p = paragraph("");
+    p.runs = vec![Run::object(Inline::Break(Break::Page), look())];
+    p.runs.extend(floats);
+    if !tail.is_empty() {
+        p.runs.push(Run::text(tail, look()));
+    }
+    let mut document = doc(vec![pb("first"), Block::paragraph(p), pb("after")]);
+    document.settings.split_page_break_and_mark = split;
+    document
+}
+
+#[test]
+fn drawings_anchored_after_a_page_break_are_on_the_next_page_with_or_without_text() {
+    for split in [false, true] {
+        for (x, y) in [
+            (FloatFrom::Page, FloatFrom::Page),
+            (FloatFrom::Column, FloatFrom::Paragraph),
+            (FloatFrom::Margin, FloatFrom::Margin),
+        ] {
+            let float = || boxed_float(x, y, Wrap::None);
+            let empty = frames(&lay(&anchored_after_break(vec![float()], "", split)));
+            let typed = frames(&lay(&anchored_after_break(vec![float()], "x", split)));
+            assert_eq!(empty.len(), 2, "{split} {x:?} {y:?}");
+            assert!(empty[0].is_empty(), "page 1 {split} {x:?} {y:?}: {empty:?}");
+            assert_eq!(empty[1].len(), 1, "{split} {x:?} {y:?}: {empty:?}");
+            assert_eq!(typed[1].len(), 1, "{split} {x:?} {y:?}: {typed:?}");
+            // And in the same place, not only on the same page.
+            let (a, b) = (empty[1][0], typed[1][0]);
+            if !split {
+                assert!(
+                    (a.x0 - b.x0).abs() < 0.01 && (a.y0 - b.y0).abs() < 0.01,
+                    "{split} {x:?} {y:?}: {a:?} against {b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_drawing_anchored_before_the_page_break_stays_on_its_page() {
+    let mut p = paragraph("");
+    p.runs = vec![
+        boxed_float(FloatFrom::Page, FloatFrom::Page, Wrap::None),
+        Run::object(Inline::Break(Break::Page), look()),
+    ];
+    let document = doc(vec![pb("first"), Block::paragraph(p), pb("after")]);
+    let found = frames(&lay(&document));
+    assert_eq!(found[0].len(), 1, "{found:?}");
+    assert!(found[1].is_empty(), "{found:?}");
+}
+
+#[test]
+fn text_beside_a_drawing_after_the_break_keeps_clear_of_it_on_the_next_page() {
+    let document = anchored_after_break(
+        vec![boxed_float(
+            FloatFrom::Margin,
+            FloatFrom::Margin,
+            Wrap::Square,
+        )],
+        "",
+        false,
+    );
+    let layout = lay(&document);
+    assert_eq!(layout.pages.len(), 2);
+    let c = layout.caret(&Pos::new(Path::body(2), 0)).unwrap();
+    assert_eq!(c.page, 1);
+    // The drawing is 60 points wide at the margin (20) and 10 points down:
+    // the text starts to its right or below it.
+    assert!(c.x > 79.0 || c.top > 69.0, "{c:?}");
+}
+
+#[test]
+fn the_caret_in_the_empty_anchor_paragraph_is_where_the_mark_is() {
+    let document = anchored_after_break(
+        vec![boxed_float(FloatFrom::Page, FloatFrom::Page, Wrap::None)],
+        "",
+        false,
+    );
+    let layout = lay(&document);
+    // The mark stays on the page of the break, as before.
+    let caret = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
+    assert_eq!(caret.page, 0);
+}

@@ -276,6 +276,37 @@ fn a_split_cell_grows_the_cells_over_it_and_keeps_their_properties() {
     assert!(xml.contains("<w:tblW w:w=\"6000\" w:type=\"dxa\"/>"));
 }
 
+/// The widths of the cells of `row`, from the grid.
+fn cell_widths(t: &aster_writer::Table, row: usize) -> Vec<i32> {
+    let r = &t.rows[row];
+    let mut at = r.grid_before as usize;
+    r.cells
+        .iter()
+        .map(|c| {
+            let w = t.columns[at..at + c.span as usize].iter().sum::<i32>();
+            at += c.span as usize;
+            w
+        })
+        .collect()
+}
+
+#[test]
+fn a_merged_cell_split_into_three_is_three_equal_cells_after_saving() {
+    // Two columns of 2000 merged, cut into three: 1333, 1333, 1334.
+    let bytes = crafted();
+    let mut doc = read(&bytes);
+    merge_cells(&mut doc, &cell_pos(1, 0), &cell_pos(1, 1));
+    split_cell(&mut doc, &cell_pos(1, 0), 3, 1);
+    assert_eq!(cell_widths(table(&doc), 1), vec![1333, 1333, 1334, 2000]);
+    let (_, xml) = saved(&bytes, &doc);
+    let back = read(&save(bytes.clone(), &doc).unwrap());
+    assert_eq!(cell_widths(table(&back), 1), vec![1333, 1333, 1334, 2000]);
+    // The other rows look as they did.
+    assert_eq!(cell_widths(table(&back), 0), vec![2000, 2000, 2000]);
+    assert_eq!(cell_widths(table(&back), 2), vec![2000, 2000, 2000]);
+    assert!(xml.contains("<w:tblW w:w=\"6000\" w:type=\"dxa\"/>"));
+}
+
 #[test]
 fn a_cell_unmerged_gets_its_cells_back() {
     let bytes = crafted();

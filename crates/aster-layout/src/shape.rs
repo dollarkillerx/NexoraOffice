@@ -16,10 +16,11 @@ use aster_text::{
     Above, Align as TextAlign, Band, Decor, Extra, Flow, InlineObject, LineRule, MORE_STRETCHES,
     Natural, Rules, Scaling, Shaper, Slot, Spacing, Span, Spec, Stroke, Style, TabAlign, TabStop,
 };
+use aster_writer::numbering::format_number;
 use aster_writer::{
-    Align, Annotation, Break, Drawing, Inline, LineSpacing, PageField, Paragraph, RunLook,
-    Settings, Suffix, TWIPS_PER_POINT, TabAlign as WTabAlign, TabLeader, Underline, UnderlineStyle,
-    VertAlign,
+    Align, Annotation, Break, Drawing, Inline, LineSpacing, NumberFormat, PageField, Paragraph,
+    RunLook, Settings, Suffix, TWIPS_PER_POINT, TabAlign as WTabAlign, TabLeader, Underline,
+    UnderlineStyle, VertAlign,
 };
 
 use crate::display::Rect;
@@ -41,6 +42,10 @@ pub(crate) fn emu_pt(emu: i64) -> f32 {
 pub(crate) struct NoteNumbers {
     pub foot: HashMap<i32, u32>,
     pub end: HashMap<i32, u32>,
+    /// How each note's number is written (the format of the section that
+    /// refers to it, or the document's).
+    pub foot_format: HashMap<i32, NumberFormat>,
+    pub end_format: HashMap<i32, NumberFormat>,
 }
 
 /// The page-number fields' values where there is a page to ask.
@@ -229,18 +234,20 @@ impl Shaped {
 /// What a run that is a field or a note reference shows, if it is one.
 fn replacement(run: &aster_writer::Run, env: &Env<'_>) -> Option<String> {
     match &run.kind {
-        Inline::Footnote(id) => Some(
-            env.notes
-                .foot
-                .get(id)
-                .map_or_else(|| "?".to_owned(), |n| n.to_string()),
-        ),
-        Inline::Endnote(id) => Some(
-            env.notes
-                .end
-                .get(id)
-                .map_or_else(|| "?".to_owned(), |n| n.to_string()),
-        ),
+        Inline::Footnote(id) => Some(env.notes.foot.get(id).map_or_else(
+            || "?".to_owned(),
+            |n| match env.notes.foot_format.get(id) {
+                Some(format) => format_number(*n, format),
+                None => n.to_string(),
+            },
+        )),
+        Inline::Endnote(id) => Some(env.notes.end.get(id).map_or_else(
+            || "?".to_owned(),
+            |n| match env.notes.end_format.get(id) {
+                Some(format) => format_number(*n, format),
+                None => n.to_string(),
+            },
+        )),
         Inline::PageNumber(field) => env.page.map(|values| {
             match field {
                 PageField::Page => &values.page,

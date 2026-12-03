@@ -20,8 +20,8 @@
 //! share its width, the cells of the other rows over that column grow by the
 //! same number of grid columns; the other cells of the row become merged
 //! downwards over the `rows` rows it now takes. A merged cell is cut the same
-//! way into any number of columns and rows, the grid reused where the count
-//! allows (see `merged.rs`, and [`split_extent`] for what a cell covers).
+//! way into any number of columns and rows, the pieces equal in width and
+//! the grid refined where a line is needed (see `merged.rs`, and [`split_extent`] for what a cell covers).
 //!
 //! **Sizes.** The grid decides every cell's width, so widths are set on the
 //! grid. [`move_column_border`] moves the line between two columns and the
@@ -63,7 +63,7 @@ pub(super) struct Rect {
 }
 
 /// The cell of `row` that starts at grid column `column`.
-fn cell_starting(row: &Row, column: usize) -> Option<(usize, &Cell)> {
+pub(super) fn cell_starting(row: &Row, column: usize) -> Option<(usize, &Cell)> {
     let mut at = row.grid_before as usize;
     for (i, cell) in row.cells.iter().enumerate() {
         if at == column {
@@ -80,7 +80,7 @@ fn cell_starting(row: &Row, column: usize) -> Option<(usize, &Cell)> {
 /// The first and last row of the vertical merge the cell starting at grid
 /// column `column` of row `r` is in (`r` twice for a cell that is not
 /// merged).
-fn merge_rows(table: &Table, r: usize, column: usize) -> (usize, usize) {
+pub(super) fn merge_rows(table: &Table, r: usize, column: usize) -> (usize, usize) {
     let merge_at = |r: usize| {
         table
             .rows

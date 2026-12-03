@@ -336,3 +336,58 @@ fn the_look_of_the_selected_cells_is_asked_for_the_menu() {
     assert!(cell_look(&doc, &outside, &outside).is_none());
     assert_valid(&doc);
 }
+
+/// The 3 by 3 table with every line set.
+fn lined() -> Document {
+    let mut doc = doc3x3();
+    let at = cpos(1, 0, 0, 0);
+    assert!(set_cell_borders(
+        &mut doc,
+        &at,
+        &at,
+        BorderScope::Table,
+        BorderPreset::All,
+        &BorderLook::default(),
+    ));
+    doc
+}
+
+#[test]
+fn a_neighbour_merged_downwards_is_given_the_edge_in_its_first_cell_too() {
+    use crate::edit::table::shape::merge_cells;
+    // The cell beside (row 1, column 0) is r0c1 + r1c1 merged: the layout
+    // draws its left edge from its first cell.
+    let mut doc = lined();
+    merge_cells(&mut doc, &cpos(1, 0, 1, 0), &cpos(1, 1, 1, 0));
+    assert!(set_cell_borders(
+        &mut doc,
+        &cpos(1, 1, 0, 0),
+        &cpos(1, 1, 0, 0),
+        BorderScope::Cells,
+        BorderPreset::None,
+        &BorderLook::default(),
+    ));
+    let table = t(&doc);
+    assert_eq!(table.rows[1].cells[0].borders, [None; 4]);
+    assert_eq!(table.rows[1].cells[1].borders[0], None, "continuing cell");
+    assert_eq!(table.rows[0].cells[1].borders[0], None, "first cell");
+    // The cell above (row 0, column 0) is not the block's: its right line
+    // stays.
+    assert!(table.rows[0].cells[0].borders[2].is_some());
+    // The cell above row 2 is a continuing cell: both its own bottom and the
+    // first cell's say nil.
+    let mut doc = lined();
+    merge_cells(&mut doc, &cpos(1, 0, 1, 0), &cpos(1, 1, 1, 0));
+    assert!(set_cell_borders(
+        &mut doc,
+        &cpos(1, 2, 1, 0),
+        &cpos(1, 2, 1, 0),
+        BorderScope::Cells,
+        BorderPreset::None,
+        &BorderLook::default(),
+    ));
+    let table = t(&doc);
+    assert_eq!(table.rows[1].cells[1].borders[3], None);
+    assert_eq!(table.rows[0].cells[1].borders[3], None);
+    assert_eq!(table.rows[2].cells[1].borders[1], None);
+}

@@ -550,9 +550,10 @@ fn a_merged_cell_split_in_two_reads_back_as_two_cells() {
     let (out, back) = saved(&source, &d);
     let table = t(&back, 0);
     assert_eq!(table.rows[0].cells.len(), 2);
+    // Two equal halves of 6300: the middle grid column is cut in two.
     assert_eq!(table.rows[0].cells[0].span, 2);
-    assert_eq!(table.rows[0].cells[1].span, 1);
-    assert_eq!(table.columns, vec![2000, 2100, 2200]);
+    assert_eq!(table.rows[0].cells[1].span, 2);
+    assert_eq!(table.columns, vec![2000, 1150, 950, 2200]);
     assert_well_formed(&out);
 }
 
@@ -587,4 +588,111 @@ fn spacing_and_the_page_break_before_are_written_in_the_paragraph_properties() {
     let back2 = read(&out2);
     assert!(!p(&back2, 2).props.page_break_before);
     assert_eq!(p(&back2, 1).props.space_after, 0);
+}
+
+/// Every edge two cells of `table` share is the same line on both sides.
+fn assert_shared_edges_agree(table: &aster_writer::Table) {
+    let cells = |r: usize| &table.rows[r].cells;
+    for r in 0..table.rows.len() {
+        for c in 0..cells(r).len() {
+            if c + 1 < cells(r).len() && cells(r)[c].span == 1 && cells(r)[c + 1].span == 1 {
+                assert_eq!(
+                    cells(r)[c].borders[2],
+                    cells(r)[c + 1].borders[0],
+                    "right of {r},{c}"
+                );
+            }
+            if r + 1 < table.rows.len()
+                && cells(r).len() == cells(r + 1).len()
+                && cells(r)[c].span == 1
+                && cells(r + 1)[c].span == 1
+            {
+                assert_eq!(
+                    cells(r)[c].borders[3],
+                    cells(r + 1)[c].borders[1],
+                    "bottom of {r},{c}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_border_preset_is_the_same_on_both_sides_of_every_shared_edge_after_saving() {
+    let source = table_doc();
+    for preset in [
+        BorderPreset::None,
+        BorderPreset::All,
+        BorderPreset::Outside,
+        BorderPreset::Inside,
+    ] {
+        let mut d = read(&source);
+        assert!(
+            set_cell_borders(
+                &mut d,
+                &cpos(0, 0),
+                &cpos(0, 0),
+                BorderScope::Cells,
+                preset,
+                &BorderLook {
+                    width: 2.0,
+                    color: Some([9, 9, 9, 255]),
+                },
+            ) || preset == BorderPreset::Inside
+        );
+        let (out, back) = saved(&source, &d);
+        let table = t(&back, 0);
+        assert_shared_edges_agree(table);
+        // What was written is what was edited: the cell and its neighbours
+        // read back with the same lines the model had.
+        for (r, c) in [(0, 0), (0, 1), (1, 0)] {
+            assert_eq!(
+                table.rows[r].cells[c].borders,
+                t(&d, 0).rows[r].cells[c].borders,
+                "{preset:?} {r},{c}\n{}",
+                part(&out, "word/document.xml")
+            );
+        }
+    }
+    // None: the table's white lines do not come back in a cell that says nil,
+    // and the neighbours' facing lines say nil too.
+    let mut d = read(&source);
+    set_cell_borders(
+        &mut d,
+        &cpos(0, 0),
+        &cpos(0, 0),
+        BorderScope::Cells,
+        BorderPreset::None,
+        &BorderLook::default(),
+    );
+    let (_, back) = saved(&source, &d);
+    let table = t(&back, 0);
+    assert!(table.rows[0].cells[0].borders.iter().all(Option::is_none));
+    assert_eq!(table.rows[0].cells[1].borders[0], None);
+    assert_eq!(table.rows[1].cells[0].borders[1], None);
+    assert!(table.rows[0].cells[1].borders[2].is_some());
+    assert!(table.rows[1].cells[0].borders[3].is_some());
+}
+
+#[test]
+fn no_borders_next_to_a_cell_merged_downwards_reads_back_the_same_on_both_sides() {
+    let source = table_doc();
+    let mut d = read(&source);
+    // Merge the cells r0c1 and r1c1, then take the borders off r1c0.
+    merge_cells(&mut d, &cpos(0, 1), &cpos(1, 1));
+    set_cell_borders(
+        &mut d,
+        &cpos(1, 0),
+        &cpos(1, 0),
+        BorderScope::Cells,
+        BorderPreset::None,
+        &BorderLook::default(),
+    );
+    let (_, back) = saved(&source, &d);
+    let table = t(&back, 0);
+    // The first cell of the merge and the one that goes on both say nil on
+    // the side facing r1c0.
+    assert_eq!(table.rows[1].cells[1].borders[0], None);
+    assert_eq!(table.rows[0].cells[1].borders[0], None);
+    assert!(table.rows[1].cells[0].borders[2].is_none());
 }

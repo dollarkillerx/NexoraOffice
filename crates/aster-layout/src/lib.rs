@@ -35,6 +35,8 @@ pub use display::{
 pub use query::{Caret, GridRow, Layout, LinkRect, OutlineEntry, PageInfo, TableBorder, TableGrid};
 
 #[cfg(test)]
+mod border_tests;
+#[cfg(test)]
 mod grid_tests;
 #[cfg(test)]
 mod markup_tests;

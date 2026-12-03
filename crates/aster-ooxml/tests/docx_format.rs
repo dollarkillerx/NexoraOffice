@@ -927,3 +927,27 @@ fn the_paragraph_mark_after_a_page_break_setting_is_read() {
     assert!(!none.settings.split_page_break_and_mark);
     assert!(!doc("<w:p/>").read().settings.split_page_break_and_mark);
 }
+
+#[test]
+fn the_number_formats_of_notes_come_from_the_settings_and_the_sections() {
+    // Nothing said: footnotes in decimal, endnotes in lower roman.
+    let none = doc("<w:p/>").read();
+    assert_eq!(none.settings.footnote_format, NumberFormat::Decimal);
+    assert_eq!(none.settings.endnote_format, NumberFormat::LowerRoman);
+    assert_eq!(none.last_section.footnote_format, None);
+    // In the settings.
+    let settings = doc("<w:p/>")
+        .settings(r#"<w:footnotePr><w:numFmt w:val="upperLetter"/></w:footnotePr><w:endnotePr><w:numFmt w:val="decimal"/></w:endnotePr>"#)
+        .read();
+    assert_eq!(settings.settings.footnote_format, NumberFormat::UpperLetter);
+    assert_eq!(settings.settings.endnote_format, NumberFormat::Decimal);
+    // In a section, beside the settings.
+    let sect = doc(
+        r#"<w:p><w:pPr><w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/></w:footnotePr><w:endnotePr><w:numFmt w:val="upperRoman"/></w:endnotePr></w:sectPr></w:pPr></w:p><w:p/>"#,
+    )
+    .read();
+    let first = p(&sect, 0).section.as_ref().expect("a section");
+    assert_eq!(first.footnote_format, Some(NumberFormat::LowerRoman));
+    assert_eq!(first.endnote_format, Some(NumberFormat::UpperRoman));
+    assert_eq!(sect.last_section.endnote_format, None);
+}

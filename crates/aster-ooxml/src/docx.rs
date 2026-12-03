@@ -209,6 +209,14 @@ struct Head {
     lang: Option<String>,
 }
 
+/// The number format a `footnotePr` or `endnotePr` child of `node` names.
+pub(crate) fn note_format(node: &Node<'_>, element: &str) -> Option<aster_writer::NumberFormat> {
+    node.child(element)
+        .and_then(|n| n.child("numFmt"))
+        .and_then(Node::val)
+        .map(|v| numbering::number_format(v.trim()))
+}
+
 fn read_settings(root: &Node<'_>) -> Head {
     let mut settings = Settings::default();
     if let Some(tab) = root.child("defaultTabStop").and_then(|n| n.int("val"))
@@ -226,6 +234,12 @@ fn read_settings(root: &Node<'_>) -> Head {
         .child("compat")
         .and_then(|compat| compat.toggle("splitPgBreakAndParaMark"))
         .unwrap_or(false);
+    if let Some(fmt) = note_format(root, "footnotePr") {
+        settings.footnote_format = fmt;
+    }
+    if let Some(fmt) = note_format(root, "endnotePr") {
+        settings.endnote_format = fmt;
+    }
     let lang = root.child("themeFontLang");
     Head {
         settings,

@@ -56,6 +56,17 @@
 //!   style, the list and the mark's `rPr`; its runs have an `rPr` with what
 //!   differs from the paragraph's base look.
 //!
+//! - a table row that is written again (cells merged, split, inserted) keeps
+//!   the bookmark markers the file had between its cells and rows: those
+//!   between rows stay in the bytes between the rows; those between cells
+//!   are written before the cell they stood before, or after the last cell
+//!   when that one is gone. The markers are not in the model's cells (they
+//!   are `Paragraph::lead`); the saver never writes `lead`.
+//! - a removed header or footer takes the parts only it used with it
+//!   (pictures, charts of both kinds with their workbooks, styles, colours and
+//!   drawings, the parts of diagrams); a part something that stays still
+//!   relates to stays.
+//!
 //! **Tracked changes and comments** (`track.rs`). Inserted text still in its
 //! `w:ins` stays in the wrapper the file had (the bytes between runs are
 //! copied); a run made here that belongs to an insertion (typed into it,

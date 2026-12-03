@@ -371,3 +371,94 @@ fn the_chapter_preset_numbers_the_headings_and_links_their_styles() {
         Err(ListLevelError::NoHeadingStyles)
     );
 }
+
+fn make_heading(d: &mut Document, i: usize) {
+    let heading = d.styles.paragraph_look(Some("Heading1"));
+    let mut para = d.body.blocks[i].as_paragraph().unwrap().clone();
+    para.props = heading.0.clone();
+    para.props.outline_level = Some(0);
+    para.base = heading.1.clone();
+    para.mark = heading.1.clone();
+    para.runs[0].look = heading.1.clone();
+    d.body.blocks[i] = Block::paragraph(read(para));
+}
+
+#[test]
+fn chapter_numbers_show_in_the_contents_and_an_update_keeps_them_and_the_bookmarks_right() {
+    let mut d = doc();
+    make_heading(&mut d, 1);
+    make_heading(&mut d, 3);
+    assert_eq!(
+        lv::apply_preset(&mut d, &pos(1, 0), &pos(1, 0), MultilevelPreset::Chapter),
+        Ok(true)
+    );
+    assert_eq!(labels(&d), ["", "1", "", "2"]);
+    // The entries carry the numbers the headings show.
+    let entries = toc_entries(&d, 1..=3);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| e.label.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("1"), Some("2")]
+    );
+    let toc = insert_toc(&mut d, &pos(0, 0), 1..=3, &entries).unwrap();
+    let toc_names = |d: &Document| -> Vec<String> {
+        d.bookmarks()
+            .into_iter()
+            .map(|b| b.name)
+            .filter(|n| n.starts_with("_Toc"))
+            .collect()
+    };
+    assert_eq!(toc_names(&d).len(), 2);
+    // The contents lines start with the numbers; the headings keep theirs.
+    let lines: Vec<String> = d
+        .paragraphs()
+        .iter()
+        .filter(|(path, _)| toc.contains(path))
+        .map(|(_, p)| p.text())
+        .filter(|t| !t.is_empty())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[0].starts_with('1') && lines[1].starts_with('2'),
+        "{lines:?}"
+    );
+    // A heading is added in front, the numbers move up, the contents are
+    // updated: three lines numbered 1 to 3, and a bookmark for each heading.
+    let first_heading = d
+        .body
+        .blocks
+        .iter()
+        .position(|b| b.as_paragraph().is_some_and(|p| p.text() == "two"))
+        .unwrap();
+    let mut extra = d.body.blocks[first_heading].as_paragraph().unwrap().clone();
+    extra.runs[0].text = "zero".to_owned();
+    d.body
+        .blocks
+        .insert(first_heading, Block::paragraph(read(extra)));
+    d.renumber();
+    let entries = toc_entries(&d, 1..=3);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| e.label.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("1"), Some("2"), Some("3")]
+    );
+    let toc = d.tocs().pop().unwrap();
+    update_toc(&mut d, &toc, &entries).unwrap();
+    assert_eq!(toc_names(&d).len(), 3, "{:?}", d.bookmarks());
+    let toc = d.tocs().pop().unwrap();
+    let lines: Vec<String> = d
+        .paragraphs()
+        .iter()
+        .filter(|(path, _)| toc.contains(path))
+        .map(|(_, p)| p.text())
+        .filter(|t| !t.is_empty())
+        .collect();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    for (i, line) in lines.iter().enumerate() {
+        assert!(line.starts_with(char::from(b'1' + i as u8)), "{lines:?}");
+    }
+}

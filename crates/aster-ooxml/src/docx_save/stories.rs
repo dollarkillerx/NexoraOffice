@@ -386,6 +386,7 @@ pub(super) fn dropped_marginals<'a>(original: &'a Document, document: &Document)
 const OWNED_KINDS: &[&str] = &[
     "image",
     "chart",
+    "chartEx",
     "chartUserShapes",
     "userShapes",
     "themeOverride",

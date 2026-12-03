@@ -661,11 +661,34 @@ impl<'a> Saver<'a> {
         let (start, end) = self.row_frame(row, orow, columns, columns_changed);
         let mut out = start;
         let mut column = row.grid_before as usize;
+        // Bookmarks the file has between the cells of this row are not in
+        // the model's cells: they stay before the cell they stood before,
+        // or at the end of the cells when that cell is gone.
+        let mut markers = orow
+            .map_or_else(Vec::new, |o| self.row_markers(o))
+            .into_iter();
+        let mut pending = markers.next();
         for cell in &row.cells {
             let span = cell.span.max(1) as usize;
             let width: i32 = columns.iter().skip(column).take(span).sum();
             column += span;
+            let own = orow.and_then(|o| {
+                o.cells
+                    .iter()
+                    .position(|c| c.source.is_some() && c.source == cell.source)
+            });
+            while let (Some(index), Some((before, text))) = (own, pending.as_ref()) {
+                if *before > index {
+                    break;
+                }
+                out.push_str(text);
+                pending = markers.next();
+            }
             out.push_str(&self.cell_xml(cell, width, columns_changed));
+        }
+        while let Some((_, text)) = pending {
+            out.push_str(&text);
+            pending = markers.next();
         }
         // The cells a tracked merge or split replaced follow, marked
         // deleted; they lie beyond the grid.
@@ -681,6 +704,41 @@ impl<'a> Saver<'a> {
             }
         }
         out.push_str(&end);
+        out
+    }
+
+    /// The bookmark markers a row read from the file has among its cells,
+    /// each with the number of the original cell (in the model's list) it
+    /// stood before, in the file's order. Those inside a cell are the
+    /// cell's own.
+    fn row_markers(&self, orow: &aster_writer::Row) -> Vec<(usize, String)> {
+        let Some(range) = orow.source.as_ref() else {
+            return Vec::new();
+        };
+        let Some(element) = self.slice(range) else {
+            return Vec::new();
+        };
+        let mut seen = 0;
+        let mut out = Vec::new();
+        for kid in children(element) {
+            let (from, to) = (range.start + kid.start, range.start + kid.end);
+            match kid.name.as_str() {
+                "bookmarkStart" | "bookmarkEnd" => {
+                    if let Some(text) = self.text.get(from..to) {
+                        out.push((seen, text.to_owned()));
+                    }
+                }
+                "tc" if orow.cells.iter().any(|c| {
+                    c.source
+                        .as_ref()
+                        .is_some_and(|s| s.start == from && s.end == to)
+                }) =>
+                {
+                    seen += 1;
+                }
+                _ => {}
+            }
+        }
         out
     }
 

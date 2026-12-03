@@ -366,6 +366,31 @@ fn the_default_tab_is_set_in_points() {
 }
 
 #[test]
+fn tab_stops_and_the_default_distance_set_together_are_one_undo_step() {
+    let mut view = view_with(vec![para("one", "Normal")]);
+    let stop = TabStopDialog {
+        position: 72.0,
+        align: aster_writer::TabAlign::Left,
+        leader: aster_writer::TabLeader::None,
+    };
+    // A bad default distance changes nothing, the stops included.
+    assert_eq!(
+        view.set_tabs(Some(&[stop]), Some(0.0)),
+        Err(TabError::DefaultOutOfRange)
+    );
+    assert_eq!(view.tab_stops(), Some(Vec::new()));
+    assert_eq!(view.set_tabs(Some(&[stop]), Some(18.0)), Ok(true));
+    assert_eq!(view.tab_stops(), Some(vec![stop]));
+    assert_eq!(view.default_tab(), 18.0);
+    assert_eq!(view.set_tabs(Some(&[stop]), Some(18.0)), Ok(false));
+    assert_eq!(view.set_tabs(None, None), Ok(false));
+    assert!(view.undo());
+    assert_eq!(view.tab_stops(), Some(Vec::new()));
+    assert_eq!(view.default_tab(), 36.0);
+    assert!(!view.undo());
+}
+
+#[test]
 fn formatting_is_cleared_from_a_selection_a_word_and_what_is_pending() {
     let mut view = view_with(vec![para("one two three", "Body")]);
     view.set_selection(pos(0, 0), pos(0, 13));

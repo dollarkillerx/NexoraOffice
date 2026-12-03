@@ -793,8 +793,8 @@ pub(crate) fn tab_clear(ui: &AppWindow, shell: &mut Shell) {
 
 /// OK: the stops and the default distance are set on the paragraphs (the
 /// stops only when the list was changed, or where the paragraphs differed
-/// and it was). Both are checked before either is set; each is one step of
-/// undo.
+/// and it was). Both are checked before either is set, and together they are
+/// one step of undo.
 pub(crate) fn tab_accept(ui: &AppWindow, shell: &mut Shell) {
     let strings = shell.language.strings();
     let Some(state) = shell.doc_tabs.as_ref() else {
@@ -825,28 +825,16 @@ pub(crate) fn tab_accept(ui: &AppWindow, shell: &mut Shell) {
         shell.doc_tabs = None;
         return;
     };
-    let mut changed = false;
-    if touched {
-        match tab.view.set_tab_stops(&list) {
-            Ok(done) => changed |= done,
-            Err(error) => {
-                ui.set_tstop_problem(text(&tab_message(strings, error)));
-                return;
-            }
+    let changed = match tab
+        .view
+        .set_tabs(touched.then_some(list.as_slice()), default)
+    {
+        Ok(done) => done,
+        Err(error) => {
+            ui.set_tstop_problem(text(&tab_message(strings, error)));
+            return;
         }
-    }
-    if let Some(value) = default {
-        match tab.view.set_default_tab(value) {
-            Ok(done) => changed |= done,
-            Err(error) => {
-                ui.set_tstop_problem(text(&tab_message(strings, error)));
-                if changed {
-                    after_edit(ui, shell);
-                }
-                return;
-            }
-        }
-    }
+    };
     ui.set_tstop_open(false);
     shell.doc_tabs = None;
     if changed {

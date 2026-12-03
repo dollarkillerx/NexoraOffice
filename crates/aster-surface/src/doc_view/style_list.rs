@@ -343,6 +343,61 @@ impl DocView {
         }))
     }
 
+    /// Both of the above at once, for a dialog that changes the stops of the
+    /// selection and the default distance together: one step of undo. Both
+    /// are checked before either is set, so an `Err` changes nothing.
+    /// `None` leaves that one as it is.
+    pub fn set_tabs(
+        &mut self,
+        stops: Option<&[TabStopDialog]>,
+        default: Option<f32>,
+    ) -> Result<bool, TabError> {
+        let model: Option<Vec<TabStop>> = stops.map(|stops| {
+            stops
+                .iter()
+                .map(|s| TabStop {
+                    position: if s.position.is_finite() {
+                        twips(s.position)
+                    } else {
+                        i32::MAX
+                    },
+                    align: s.align,
+                    leader: s.leader,
+                })
+                .collect()
+        });
+        if let Some(model) = &model {
+            edit::validate_stops(model)?;
+        }
+        let default = match default {
+            Some(points) => {
+                let value = if points.is_finite() { twips(points) } else { 0 };
+                if !(1..=edit::MAX_TAB_POSITION).contains(&value) {
+                    return Err(TabError::DefaultOutOfRange);
+                }
+                Some(value)
+            }
+            None => None,
+        };
+        if self.compose.is_some() {
+            return Ok(false);
+        }
+        let who = self.recorder();
+        Ok(self.apply(None, true, |document, selection| {
+            let (from, to) = selection.ordered();
+            let mut changed = false;
+            if let Some(model) = &model {
+                record::format(document, who.as_ref(), &from, &to, |d| {
+                    changed = matches!(edit::set_tab_stops(d, &from, &to, model), Ok(true));
+                });
+            }
+            if let Some(value) = default {
+                changed |= matches!(edit::set_default_tab(document, value), Ok(true));
+            }
+            changed.then(|| selection.clone())
+        }))
+    }
+
     // --- Clear formatting ---
 
     /// Clear formatting: the direct character formatting of the selection

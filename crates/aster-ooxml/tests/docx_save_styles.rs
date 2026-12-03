@@ -659,3 +659,32 @@ fn a_style_change_in_a_file_with_tracked_formatting_rejects_to_the_old_direct_fo
     assert_eq!(p(&accepted, 0).props.align, Align::Center);
     assert!(part(&out, "word/styles.xml").contains("w:val=\"24\""));
 }
+
+#[test]
+fn a_list_made_while_tracking_and_rejected_leaves_a_valid_numbering_part() {
+    let source =
+        doc(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p>"#).bytes();
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    for accept in [false, true] {
+        let mut d = read(&source);
+        let (from, to) = (pos(0, 0), pos(1, 0));
+        record::format(&mut d, Some(&who), &from, &to, |d| {
+            assert!(list::set_list_kind(d, &from, &to, ListKind::LowerRoman));
+        });
+        assert!(d.has_changes());
+        if accept {
+            accept_all(&mut d);
+        } else {
+            reject_all(&mut d);
+        }
+        let (out, back) = saved(&source, &d);
+        assert!(!back.has_changes());
+        let listed = list::list_kind_at(&back, &pos(0, 0), &pos(1, 0));
+        assert_eq!(listed.is_some(), accept);
+        if parts(&out).contains_key("word/numbering.xml") {
+            // Part and its relationship are there together and well formed
+            // (`saved` checked that).
+            assert!(part(&out, "[Content_Types].xml").contains("/word/numbering.xml"));
+        }
+    }
+}

@@ -16,9 +16,11 @@
 //!
 //! - Inside a turned block nothing is turned again: a cell or box in it
 //!   runs horizontally in the block.
-//! - There are no floating drawings and no formatting marks in a turned
-//!   block (inline drawings are there, upright), tab leaders are not drawn,
-//!   and a text box inside one is drawn but not recorded for the queries.
+//! - A floating drawing in a turned block is drawn upright where its offsets
+//!   (counted in the block's own directions) put it, kept inside the block;
+//!   text does not move for it. There are no formatting marks (inline
+//!   drawings are there, upright), tab leaders are not drawn, and a text
+//!   box inside one is drawn but not recorded for the queries.
 //! - Tables in a turned block cannot be dragged (no grid lines recorded).
 //! - Change bars and comment marks are put beside the page's margin at the
 //!   height of the block, one for each colour, not one for each line.
@@ -75,10 +77,12 @@ impl Cx<'_> {
         upright: bool,
         origin: (f32, f32),
         line_len: f32,
+        depth: f32,
         ec: &EmitCtx,
         out: &mut Out<'_>,
     ) {
         let outer = std::mem::replace(&mut self.turned, true);
+        let outer_depth = std::mem::replace(&mut self.turn_depth, depth.max(stack.height));
         let marks_from = self.turn_marks.len();
         let inner = EmitCtx {
             bounds: None,
@@ -105,6 +109,7 @@ impl Cx<'_> {
             );
         }
         self.turned = outer;
+        self.turn_depth = outer_depth;
         let marks = self.turn_marks.split_off(marks_from);
 
         put(nested.shade, turn, upright, origin, &mut out.layers.shade);

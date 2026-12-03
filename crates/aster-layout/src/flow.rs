@@ -464,6 +464,7 @@ impl Layouter {
             boxes: None,
             section_breaks,
             turned: false,
+            turn_depth: 0.0,
             turn_marks: Vec::new(),
         };
         let mut flow = Flow {

@@ -311,9 +311,12 @@ pub(crate) struct Cx<'a> {
     /// (by the address of its properties).
     pub section_breaks: Vec<(usize, aster_writer::SectionStart)>,
     /// A turned block is being laid out or put on the page (`turned.rs`):
-    /// what is in it is not turned again, it has no floating drawings and
-    /// no formatting marks.
+    /// what is in it is not turned again, its floating drawings do not move
+    /// text and it has no formatting marks.
     pub turned: bool,
+    /// How deep the turned block being put on the page is (across its
+    /// lines): the floating drawings in it are kept inside.
+    pub turn_depth: f32,
     /// The change bars and comment marks the paragraphs of the turned
     /// block being emitted ask for: the colour and whether it is a comment.
     pub turn_marks: Vec<(Rgba, bool)>,
@@ -602,6 +605,43 @@ impl Cx<'_> {
         Rect::new(x, y, x + w, y + h)
     }
 
+    /// Where a floating drawing is in a turned block, in the block's own
+    /// coordinates: its offsets count from the start of the block's lines
+    /// and of its first paragraph (from the anchor for a drawing placed
+    /// relative to the text), `Center` and `End` use the block's size, and
+    /// the rectangle is kept inside the block. Text does not move for it.
+    fn turned_float_rect(
+        &self,
+        drawing: &Drawing,
+        float: &Float,
+        ec: &EmitCtx,
+        anchor: (f32, f32),
+        para_top: f32,
+    ) -> Rect {
+        let (w, h) = (
+            emu_pt(drawing.size.0).max(0.0),
+            emu_pt(drawing.size.1).max(0.0),
+        );
+        let (length, depth) = (ec.column.x1, self.turn_depth);
+        let place = |from: FloatFrom, at: FloatAt, size: f32, start: f32, end: f32, text: f32| {
+            let base = match from {
+                FloatFrom::Text => text,
+                _ => start,
+            };
+            match at {
+                FloatAt::Offset(emu) => base + emu_pt(emu),
+                FloatAt::Start => start,
+                FloatAt::Center => (start + end - size) / 2.0,
+                FloatAt::End => end - size,
+            }
+        };
+        let x = place(float.x.from, float.x.at, w, 0.0, length, anchor.0);
+        let y = place(float.y.from, float.y.at, h, para_top, depth, anchor.1);
+        let x = x.min(length - w).max(0.0);
+        let y = y.min(depth - h).max(0.0);
+        Rect::new(x, y, x + w, y + h)
+    }
+
     /// Put a drawing in a rectangle.
     pub fn emit_drawing(
         &mut self,
@@ -769,7 +809,7 @@ impl Cx<'_> {
         }
         let mut keep_clear = Vec::new();
         for (n, (offset, drawing, at)) in shaped.floats.iter().enumerate() {
-            if entry.deferred.contains(&n) || self.turned {
+            if entry.deferred.contains(&n) {
                 continue;
             }
             let (line_index, caret_x) = paragraph.caret(*offset);
@@ -781,6 +821,13 @@ impl Cx<'_> {
             };
             let line = &all[line_index];
             let rect = match entry.floats.iter().find(|(i, _)| *i == n) {
+                _ if self.turned => self.turned_float_rect(
+                    drawing,
+                    &float,
+                    ec,
+                    (x + caret_x, y + line.top),
+                    y + first.top,
+                ),
                 Some((_, rect)) => *rect,
                 None => self.float_rect(
                     drawing,

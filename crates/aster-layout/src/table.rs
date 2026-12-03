@@ -641,6 +641,7 @@ impl Cx<'_> {
                         upright,
                         origin,
                         cell.line_len,
+                        content.x1 - content.x0,
                         &cell_ec,
                         out,
                     );

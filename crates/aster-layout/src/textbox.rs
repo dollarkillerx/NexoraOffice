@@ -235,6 +235,7 @@ impl Cx<'_> {
                     upright,
                     origin_in(turn, inner, 0.0),
                     inner.height(),
+                    inner.width(),
                     &inner_ec,
                     &mut sub,
                 );

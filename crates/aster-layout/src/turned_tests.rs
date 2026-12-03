@@ -447,3 +447,106 @@ fn a_box_that_is_not_turned_is_laid_out_as_before() {
     let layout = lay(&box_doc(TextDir::Horizontal, false, "hello", 100, 60));
     assert!(turned(&layout).is_empty());
 }
+
+fn picture(width: f64, height: f64, float: Option<Float>) -> Run {
+    Run::object(
+        Inline::Drawing(Arc::new(Drawing {
+            size: ((width * 12_700.0) as i64, (height * 12_700.0) as i64),
+            content: DrawingContent::Picture(Picture {
+                image: Arc::from(vec![0u8; 4]),
+                crop: [0.0; 4],
+            }),
+            float,
+            alt: None,
+            vml: false,
+        })),
+        look(),
+    )
+}
+
+fn pictures(layout: &Layout) -> Vec<crate::Rect> {
+    layout.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Picture(p) => Some(p.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A paragraph with text, an inline picture and a floating picture placed
+/// at `x`, `y` from the margin and the paragraph.
+fn with_pictures(direction: TextDir, x: i64, y: i64) -> Document {
+    let float = Float {
+        x: FloatAxis {
+            from: FloatFrom::Margin,
+            at: FloatAt::Offset(x * 12_700),
+        },
+        y: FloatAxis {
+            from: FloatFrom::Paragraph,
+            at: FloatAt::Offset(y * 12_700),
+        },
+        wrap: Wrap::Square,
+        wrap_text: WrapText::BothSides,
+        behind: false,
+        distance: [0; 4],
+        polygon: None,
+    };
+    let paragraph = Paragraph {
+        runs: vec![
+            Run::text("abc ", look()),
+            picture(20.0, 20.0, None),
+            Run::text(" def", look()),
+            picture(30.0, 30.0, Some(float)),
+        ],
+        base: look(),
+        mark: look(),
+        ..Paragraph::default()
+    };
+    cell_doc(
+        direction,
+        vec![Block::paragraph(paragraph)],
+        RowHeight::Exactly(2_000),
+    )
+}
+
+#[test]
+fn pictures_in_a_turned_cell_stay_inside_it_and_the_text_is_found() {
+    for direction in [TextDir::Down, TextDir::DownUpright, TextDir::Up] {
+        // Far outside to the right and below, far outside to the left and
+        // above, and in the middle.
+        for (x, y) in [(900, 900), (-900, -900), (10, 10)] {
+            let document = with_pictures(direction, x, y);
+            let layout = lay(&document);
+            let grid = layout.table_grids(0).next().expect("a table");
+            let (left, right) = (grid.columns[0], grid.columns[1]);
+            let (top, bottom) = (grid.rows[0].top, grid.rows[0].bottom);
+            let found = pictures(&layout);
+            assert_eq!(found.len(), 2, "{direction:?} {x} {y}: {found:?}");
+            for r in found {
+                assert!(
+                    r.x0 >= left - 0.01 && r.x1 <= right + 0.01,
+                    "{direction:?} {x} {y}: {r:?} in {left}..{right}"
+                );
+                assert!(
+                    r.y0 >= top - 0.01 && r.y1 <= bottom + 0.01,
+                    "{direction:?} {x} {y}: {r:?} in {top}..{bottom}"
+                );
+            }
+            // Every place of the paragraph has a caret.
+            let Block::Table(table) = &document.body.blocks[0] else {
+                unreachable!()
+            };
+            let Block::Paragraph(p) = &table.rows[0].cells[0].blocks[0] else {
+                unreachable!()
+            };
+            for offset in 0..=p.text().len() {
+                assert!(
+                    layout.caret(&at(cell_path(0), offset)).is_some(),
+                    "{direction:?} offset {offset}"
+                );
+            }
+        }
+    }
+}

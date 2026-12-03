@@ -975,6 +975,30 @@ impl Flow<'_, '_> {
 
     /// The lines of a paragraph that a page or column break is asked for
     /// at.
+    /// The floating drawings (by index in `Shaped::floats`) anchored after
+    /// the page break that ends the paragraph, when the paragraph mark does
+    /// not get a line of its own after it: the text after the break is on the
+    /// next page, and so is what is anchored there, though no line of the
+    /// paragraph is.
+    fn late_floats(shaped: &crate::shape::Shaped) -> Vec<usize> {
+        let Some(&(at, Break::Page)) = shaped.breaks.last() else {
+            return Vec::new();
+        };
+        let lines = shaped.paragraph.lines().len();
+        if lines == 0 || shaped.paragraph.line_of(at) + 1 != lines {
+            return Vec::new();
+        }
+        shaped
+            .floats
+            .iter()
+            .enumerate()
+            .filter(|(_, (offset, _, _))| {
+                *offset > at && shaped.paragraph.caret(*offset).0 + 1 == lines
+            })
+            .map(|(n, _)| n)
+            .collect()
+    }
+
     fn break_lines_of(shaped: &crate::shape::Shaped) -> Vec<(usize, Break)> {
         shaped
             .breaks
@@ -1096,6 +1120,7 @@ impl Flow<'_, '_> {
         };
         let next_joined = has_box && next_para.is_some_and(|n| same(para, n));
         let mut break_lines = Self::break_lines_of(&shaped);
+        let late = Self::late_floats(&plain);
         // Where floating drawings go, worked out once where the paragraph
         // starts; text keeps clear of them.
         let mut fixed: Vec<(usize, Rect)> = Vec::new();
@@ -1147,6 +1172,9 @@ impl Flow<'_, '_> {
                     let origin_y = y0 - plain.lines()[0].top;
                     let origin_x = col_x + pt(props.indent_left);
                     for (n, (offset, drawing, _)) in plain.floats.iter().enumerate() {
+                        if late.contains(&n) {
+                            continue;
+                        }
                         let Some(float) = drawing.float else {
                             continue;
                         };
@@ -1389,6 +1417,7 @@ impl Flow<'_, '_> {
                 top: 0.0,
                 bx,
                 floats: if line == 0 { fixed.clone() } else { Vec::new() },
+                deferred: late.clone(),
             };
             let ec = self.ec(path.is_some());
             let end_line = line + k;
@@ -1452,6 +1481,9 @@ impl Flow<'_, '_> {
                 // of several columns; a column break to the next column.
                 if kind == Break::Page {
                     self.advance_page();
+                    if line >= nlines && !late.is_empty() {
+                        self.place_late_floats(&entry, pt(props.indent_left));
+                    }
                 } else {
                     self.advance(true);
                 }
@@ -1470,6 +1502,33 @@ impl Flow<'_, '_> {
         }
         if nlines == 0 {
             self.prev = Some(para.clone());
+        }
+    }
+
+    /// The drawings anchored after the page break that ended a paragraph,
+    /// at the top of the page that has just been started.
+    fn place_late_floats(&mut self, entry: &ParaEntry, indent: f32) {
+        if self.pages.is_empty() {
+            return;
+        }
+        let (col_x, _) = self.col_rect();
+        let ec = self.ec(entry.path.is_some());
+        let mut layers = std::mem::take(&mut self.pages.last_mut().expect("page").layers);
+        let clear = {
+            let mut out = Out {
+                layers: &mut layers,
+                frags: &mut self.frags,
+                grids: &mut self.grids,
+            };
+            self.cx
+                .emit_late_floats(entry, col_x + indent, self.y, &ec, &mut out)
+        };
+        let column = self.col_rect();
+        let page = self.pages.last_mut().expect("page");
+        page.layers = layers;
+        page.used = true;
+        for (rect, wrap, side) in clear {
+            page.keep_clear(rect, wrap, side, column);
         }
     }
 

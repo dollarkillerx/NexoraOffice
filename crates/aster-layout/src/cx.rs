@@ -113,6 +113,11 @@ pub(crate) struct ParaEntry {
     /// Where the floating drawings anchored in it go (by index in
     /// `Shaped::floats`), where the flow has already worked that out.
     pub floats: Vec<(usize, Rect)>,
+    /// Floating drawings (by index in `Shaped::floats`) that are not drawn
+    /// with the lines: they are anchored after the page break that ends the
+    /// paragraph, so they belong to the page after it
+    /// ([`Cx::emit_late_floats`]).
+    pub deferred: Vec<usize>,
 }
 
 pub(crate) enum Entry {
@@ -452,6 +457,7 @@ impl Cx<'_> {
                         path,
                         bx,
                         floats: Vec::new(),
+                        deferred: Vec::new(),
                     }));
                     prev = Some(para.clone());
                 }
@@ -670,6 +676,9 @@ impl Cx<'_> {
         }
         let mut keep_clear = Vec::new();
         for (n, (offset, drawing, at)) in shaped.floats.iter().enumerate() {
+            if entry.deferred.contains(&n) {
+                continue;
+            }
             let (line_index, caret_x) = paragraph.caret(*offset);
             if !lines.contains(&line_index) {
                 continue;
@@ -685,26 +694,13 @@ impl Cx<'_> {
                     &float,
                     ec,
                     (x + caret_x, y + line.top, y + line.top + line.height),
-                    y,
+                    // On a page the paragraph continues on, "the paragraph"
+                    // starts at the first line there.
+                    y + first.top,
                     y + paragraph.height(),
                 ),
             };
-            let layer = if float.behind {
-                Layer::Behind
-            } else {
-                Layer::Front
-            };
-            let drawing = drawing.clone();
-            let source = entry.path.as_ref().map(|path| (path, *at));
-            self.emit_drawing(&drawing, source, rect, layer, ec, out);
-            if float.wrap != Wrap::None {
-                let [dl, dt, dr, db] = float.distance.map(emu_pt);
-                keep_clear.push((
-                    Rect::new(rect.x0 - dl, rect.y0 - dt, rect.x1 + dr, rect.y1 + db),
-                    float.wrap,
-                    float.wrap_text,
-                ));
-            }
+            keep_clear.extend(self.emit_float(drawing, *at, &float, rect, entry, ec, out));
         }
         if ec.record
             && let Some(path) = &entry.path
@@ -730,6 +726,62 @@ impl Cx<'_> {
                 repeat: ec.repeat,
                 clip: ec.clip,
             });
+        }
+        keep_clear
+    }
+
+    /// Draw a floating drawing at `rect`. Returns the rectangle text must
+    /// keep clear of, if the drawing has text wrapped around it.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_float(
+        &mut self,
+        drawing: &Arc<Drawing>,
+        at: usize,
+        float: &Float,
+        rect: Rect,
+        entry: &ParaEntry,
+        ec: &EmitCtx,
+        out: &mut Out<'_>,
+    ) -> Option<(Rect, Wrap, WrapText)> {
+        let layer = if float.behind {
+            Layer::Behind
+        } else {
+            Layer::Front
+        };
+        let source = entry.path.as_ref().map(|path| (path, at));
+        self.emit_drawing(drawing, source, rect, layer, ec, out);
+        (float.wrap != Wrap::None).then(|| {
+            let [dl, dt, dr, db] = float.distance.map(emu_pt);
+            (
+                Rect::new(rect.x0 - dl, rect.y0 - dt, rect.x1 + dr, rect.y1 + db),
+                float.wrap,
+                float.wrap_text,
+            )
+        })
+    }
+
+    /// Draw the floating drawings of `entry` that were left out of its
+    /// lines ([`ParaEntry::deferred`]) at the top of the page they belong to:
+    /// as if an empty line stood there, its left edge at `x` and its top at
+    /// `y`. Returns the rectangles text must keep clear of.
+    pub fn emit_late_floats(
+        &mut self,
+        entry: &ParaEntry,
+        x: f32,
+        y: f32,
+        ec: &EmitCtx,
+        out: &mut Out<'_>,
+    ) -> Vec<(Rect, Wrap, WrapText)> {
+        let mut keep_clear = Vec::new();
+        for n in &entry.deferred {
+            let Some((_, drawing, at)) = entry.shaped.floats.get(*n) else {
+                continue;
+            };
+            let Some(float) = drawing.float else {
+                continue;
+            };
+            let rect = self.float_rect(drawing, &float, ec, (x, y, y), y, y);
+            keep_clear.extend(self.emit_float(drawing, *at, &float, rect, entry, ec, out));
         }
         keep_clear
     }

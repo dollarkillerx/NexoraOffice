@@ -17,8 +17,10 @@
 //! is not rewritten. A box that was not edited is not looked at: its run's
 //! bytes are copied.
 //!
-//! **A box made here** (or pasted from another file) is written from the
-//! model: an `mc:AlternateContent` whose `mc:Choice Requires="wps"` holds a
+//! **A box made here** (or pasted from another file; the shell prepares such
+//! a paste with `aster_writer::edit::for_other_document`, which leaves out
+//! what this saver cannot write, so that nothing pasted is dropped on
+//! saving) is written from the model: an `mc:AlternateContent` whose `mc:Choice Requires="wps"` holds a
 //! `w:drawing` with a `wp:anchor` (or a `wp:inline` when it sits in the
 //! line) and a `wps:wsp`, and whose `mc:Fallback` holds the same box in the
 //! old VML form (`w:pict`, `v:rect`, `v:textbox`) with its size, place,

@@ -11963,7 +11963,7 @@ mod ui_tests {
             format!("{} · {}", strings.story_header, strings.status_tracking)
         );
         ui.invoke_format(42);
-        // The assistant is told its own edits are not recorded.
+        // The assistant is told its own edits are recorded too.
         let read = with_doc(&app, |tab| {
             aster_shell::doc_tools::run(tab, "read_word", &serde_json::json!({}))
                 .unwrap()
@@ -11974,7 +11974,7 @@ mod ui_tests {
             value["tracking"]
                 .as_str()
                 .unwrap()
-                .contains("not recorded as tracked changes")
+                .contains("are recorded as tracked changes")
         );
         // Off again: the mark, the note, and no more changes.
         let recorded = changes.len();

@@ -104,3 +104,36 @@ fn upright_east_asian_characters_are_turned_back_one_by_one() {
     let lying = content(&document(TextDir::DownUpright, "abcd"));
     assert!(lying.matches(" 1 0 0 -1 ").count() == 0, "{lying}");
 }
+
+/// The text of a vertical section is real text under a rotation matrix too,
+/// and the page keeps its size.
+#[test]
+fn a_vertical_section_is_turned_text_in_the_pdf() {
+    let paragraph = Paragraph {
+        runs: vec![Run::text("ABCDEF", look())],
+        base: look(),
+        mark: look(),
+        ..Paragraph::default()
+    };
+    let section = Section {
+        page: (6_000, 4_000),
+        vertical_text: true,
+        direction: TextDir::Down,
+        ..Section::default()
+    };
+    let document = Document {
+        body: Story {
+            blocks: vec![Block::paragraph(paragraph)],
+            part: None,
+        },
+        last_section: Arc::new(section),
+        ..Document::default()
+    };
+    let text = content(&document);
+    assert!(text.contains(" 0 -1 -1 0 "), "{text}");
+    let layout = Layouter::new().layout(&document);
+    assert_eq!(
+        (layout.pages[0].width, layout.pages[0].height),
+        (300.0, 200.0)
+    );
+}

@@ -96,6 +96,22 @@ pub(crate) struct EmitCtx {
     /// The paragraph being put on the page is the last of a table cell: its
     /// end is the cell's (for formatting marks).
     pub cell_end: bool,
+    /// On a page of a vertical section: where that page really is.
+    pub real: Option<RealPage>,
+}
+
+/// A page of a vertical section is laid out as a horizontal page whose
+/// width is the height of the real page's text area and whose height is its
+/// width, and turned onto the real page when the layout is finished
+/// (`flow.rs`). This is what it takes to get back to the real page.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RealPage {
+    pub turn: Turn,
+    pub upright: bool,
+    /// Where the laid-out page's origin is on the real page.
+    pub origin: (f32, f32),
+    pub page: Rect,
+    pub margin: Rect,
 }
 
 /// The box around paragraphs with borders or shading.
@@ -314,6 +330,10 @@ pub(crate) struct Cx<'a> {
     /// what is in it is not turned again, its floating drawings do not move
     /// text and it has no formatting marks.
     pub turned: bool,
+    /// The blocks being laid out are in a vertical section (`flow.rs`): a
+    /// cell or box in them runs horizontally in the laid-out page, which is
+    /// turned as a whole.
+    pub vsection: bool,
     /// How deep the turned block being put on the page is (across its
     /// lines): the floating drawings in it are kept inside.
     pub turn_depth: f32,
@@ -579,6 +599,34 @@ impl Cx<'_> {
             emu_pt(drawing.size.1).max(0.0),
         );
         let (anchor_x, line_top, line_bottom) = anchor;
+        if let Some(real) = ec.real {
+            // A page of a vertical section: the drawing is where the file
+            // puts it on the real page, upright. Its rectangle is given in
+            // the page as laid out, such that turning the page puts it
+            // there.
+            let at = real.turn.map(real.origin, (anchor_x, line_top));
+            let real_ec = EmitCtx {
+                page_rect: real.page,
+                margin: real.margin,
+                column: real.margin,
+                real: None,
+                ..*ec
+            };
+            let rect = self.float_rect(
+                drawing,
+                float,
+                &real_ec,
+                (at.0, at.1, at.1 + (line_bottom - line_top)),
+                at.1,
+                at.1,
+            );
+            let (cx, cy) = real.turn.unmap(
+                real.origin,
+                ((rect.x0 + rect.x1) / 2.0, (rect.y0 + rect.y1) / 2.0),
+            );
+            let (hw, hh) = (rect.width() / 2.0, rect.height() / 2.0);
+            return Rect::new(cx - hw, cy - hh, cx + hw, cy + hh);
+        }
         let place = |from: FloatFrom, at: FloatAt, size: f32, horizontal: bool| -> f32 {
             let (start, end) = match (from, horizontal) {
                 (FloatFrom::Page, true) => (ec.page_rect.x0, ec.page_rect.x1),

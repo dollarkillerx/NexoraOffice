@@ -300,7 +300,7 @@ impl Cx<'_> {
                     // A cell whose text runs down or up the page is laid out
                     // once the rows have their heights; nothing is turned
                     // inside what is turned already.
-                    let direction = if self.turned {
+                    let direction = if self.turned || self.vsection {
                         TextDir::Horizontal
                     } else {
                         cell.direction

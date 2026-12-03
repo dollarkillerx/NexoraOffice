@@ -312,6 +312,7 @@ impl Cx<'_> {
             depth: ec.depth + 1,
             bounds: None,
             clip: None,
+            real: None,
             ..*ec
         };
         let mut nested = Layers::default();

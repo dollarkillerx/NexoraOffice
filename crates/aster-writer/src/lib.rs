@@ -1788,9 +1788,15 @@ pub struct Section {
     pub grid: Option<DocGrid>,
     /// Where the text sits on a page it does not fill.
     pub vertical_align: CellAlign,
-    /// Text runs top to bottom in columns from the right. Not laid out in
-    /// this version: shown horizontally.
+    /// The file asks for text that runs down or up (`w:textDirection` of
+    /// the section, any value but the horizontal ones).
     pub vertical_text: bool,
+    /// The way the lines of the section run: for `tbRl` and `tbRlV` down
+    /// the page and stacked from the right to the left, for `btLr` up the
+    /// page and stacked from the left to the right. Horizontal for
+    /// sections whose text runs left to right (`lrTb`, `lrTbV`) or that say
+    /// nothing; `tbLrV` is read as up, the nearest the layout has.
+    pub direction: TextDir,
     /// How the footnotes referred to in this section are numbered
     /// (`footnotePr` of the section); `None`: as
     /// [`Settings::footnote_format`] says.
@@ -1820,6 +1826,7 @@ impl Default for Section {
             grid: None,
             vertical_align: CellAlign::Top,
             vertical_text: false,
+            direction: TextDir::Horizontal,
             footnote_format: None,
             endnote_format: None,
             was: None,

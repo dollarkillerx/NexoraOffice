@@ -97,7 +97,7 @@ impl Cx<'_> {
             }
             // A box whose lines run down the page grows across them, not
             // along them.
-            if text_box.direction.is_vertical() && !self.turned {
+            if text_box.direction.is_vertical() && !self.turned && !self.vsection {
                 let width = self.fitting_width(drawing.size.1, text_box);
                 if width != drawing.size.0 {
                     Arc::make_mut(drawing).size.0 = width;
@@ -178,7 +178,7 @@ impl Cx<'_> {
             .filter(|_| ec.depth == 0);
         // Text that runs down or up the page: a turned block (`turned.rs`);
         // inside one, nothing is turned again.
-        let (turn, upright) = if self.turned {
+        let (turn, upright) = if self.turned || self.vsection {
             (Turn::None, false)
         } else {
             turn_of(text_box.direction)
@@ -205,6 +205,7 @@ impl Cx<'_> {
             bounds: None,
             column: if record { inner } else { ec.column },
             clip: record.then_some(rect),
+            real: None,
             ..*ec
         };
         // The box's content has layers of its own so that it stays together

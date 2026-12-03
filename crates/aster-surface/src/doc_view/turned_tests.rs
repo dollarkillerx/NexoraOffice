@@ -181,3 +181,60 @@ fn a_selection_in_turned_text_has_rectangles_and_is_not_moved_by_horizontal_keys
     assert_eq!(rects.len(), 1);
     assert!(rects[0].1.height() > rects[0].1.width() * 0.4);
 }
+
+fn vertical_section(direction: TextDir, texts: &[&str]) -> DocView {
+    let section = Section {
+        page: (6_000, 4_000),
+        margins: Margins {
+            top: 400,
+            right: 400,
+            bottom: 400,
+            left: 400,
+            header: 200,
+            footer: 200,
+            gutter: 0,
+        },
+        vertical_text: true,
+        direction,
+        ..Section::default()
+    };
+    let document = Document {
+        body: Story {
+            blocks: texts.iter().map(|t| pb(t)).collect(),
+            part: None,
+        },
+        last_section: Arc::new(section),
+        ..Document::default()
+    };
+    let mut view = DocView::new(document);
+    view.resize(600, 500, 1.0);
+    view.set_zoom(Zoom::Percent(100.0));
+    view
+}
+
+fn body_at(block: usize, offset: usize) -> Pos {
+    Pos::new(Path::body(block), offset)
+}
+
+#[test]
+fn clicks_and_keys_work_in_a_vertical_section() {
+    let mut view = vertical_section(TextDir::DownUpright, &["hello world", "second"]);
+    for (block, len) in [(0, 11), (1, 6)] {
+        for offset in [1, len / 2, len] {
+            click(&mut view, &body_at(block, offset));
+            assert_eq!(
+                view.caret(),
+                Some(&body_at(block, offset)),
+                "{block} {offset}"
+            );
+        }
+    }
+    // Down goes on along the line, left goes to the next line.
+    click(&mut view, &body_at(0, 2));
+    assert!(view.move_caret(Move::Down, false));
+    assert_eq!(view.caret(), Some(&body_at(0, 3)));
+    assert!(view.move_caret(Move::Left, false));
+    assert_eq!(view.caret().unwrap().path, body_at(1, 0).path);
+    assert!(view.move_caret(Move::Right, false));
+    assert_eq!(view.caret().unwrap().path, body_at(0, 0).path);
+}

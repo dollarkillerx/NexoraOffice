@@ -27,7 +27,7 @@
 
 use aster_writer::TextDir;
 
-use crate::cx::{Cx, EmitCtx, Layers, Out, Paths, Stack};
+use crate::cx::{Cx, EmitCtx, Frag, Layers, Out, Paths, RealPage, Stack};
 use crate::display::{Item, Rect, Rgba, RuleStyle, Turn};
 
 /// The quarter turn a direction asks for, and whether East Asian characters
@@ -87,6 +87,7 @@ impl Cx<'_> {
         let inner = EmitCtx {
             bounds: None,
             column: Rect::new(0.0, 0.0, line_len, 0.0),
+            real: None,
             ..*ec
         };
         let mut nested = Layers::default();
@@ -164,7 +165,13 @@ impl Cx<'_> {
 }
 
 /// Move the items of a block onto the page.
-fn put(items: Vec<Item>, turn: Turn, upright: bool, origin: (f32, f32), into: &mut Vec<Item>) {
+pub(crate) fn put(
+    items: Vec<Item>,
+    turn: Turn,
+    upright: bool,
+    origin: (f32, f32),
+    into: &mut Vec<Item>,
+) {
     let page = |r: &Rect| turn.rect(origin, [r.x0, r.y0, r.x1, r.y1]);
     // The rectangle of something that stays upright: the same size about
     // the turned middle.
@@ -229,4 +236,31 @@ fn put(items: Vec<Item>, turn: Turn, upright: bool, origin: (f32, f32), into: &m
             Item::Leader(_) | Item::Mark(_) => {}
         }
     }
+}
+
+/// The layers of a laid-out page of a vertical section turned onto the real
+/// page.
+pub(crate) fn turn_layers(layers: Layers, real: &RealPage) -> Layers {
+    let mut out = Layers::default();
+    let (turn, upright, origin) = (real.turn, real.upright, real.origin);
+    put(layers.shade, turn, upright, origin, &mut out.shade);
+    put(layers.behind, turn, upright, origin, &mut out.behind);
+    put(layers.body, turn, upright, origin, &mut out.body);
+    put(layers.rules, turn, upright, origin, &mut out.rules);
+    put(layers.front, turn, upright, origin, &mut out.front);
+    out
+}
+
+/// A fragment of a laid-out page of a vertical section, moved onto the real
+/// page.
+pub(crate) fn turn_frag(frag: &mut Frag, turn: Turn, origin: (f32, f32)) {
+    let at = turn.map(origin, (frag.x, frag.y));
+    frag.x = at.0;
+    frag.y = at.1;
+    let b = frag.bounds;
+    frag.bounds = turn.rect(origin, [b.x0, b.y0, b.x1, b.y1]);
+    frag.clip = frag
+        .clip
+        .map(|c| turn.rect(origin, [c.x0, c.y0, c.x1, c.y1]));
+    frag.turn = turn;
 }

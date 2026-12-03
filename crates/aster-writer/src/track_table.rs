@@ -233,6 +233,7 @@ pub struct SectionWas {
     pub grid: Option<DocGrid>,
     pub vertical_align: CellAlign,
     pub vertical_text: bool,
+    pub direction: crate::TextDir,
     pub footnote_format: Option<NumberFormat>,
     pub endnote_format: Option<NumberFormat>,
     pub rejected: bool,
@@ -254,6 +255,7 @@ impl SectionWas {
             grid: section.grid,
             vertical_align: section.vertical_align,
             vertical_text: section.vertical_text,
+            direction: section.direction,
             footnote_format: section.footnote_format.clone(),
             endnote_format: section.endnote_format.clone(),
             rejected: false,
@@ -272,6 +274,7 @@ impl SectionWas {
             && self.grid == section.grid
             && self.vertical_align == section.vertical_align
             && self.vertical_text == section.vertical_text
+            && self.direction == section.direction
             && self.footnote_format == section.footnote_format
             && self.endnote_format == section.endnote_format
     }
@@ -288,6 +291,7 @@ impl SectionWas {
         section.grid = self.grid;
         section.vertical_align = self.vertical_align;
         section.vertical_text = self.vertical_text;
+        section.direction = self.direction;
         section.footnote_format = self.footnote_format.clone();
         section.endnote_format = self.endnote_format.clone();
     }

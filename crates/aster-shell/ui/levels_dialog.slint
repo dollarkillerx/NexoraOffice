@@ -207,7 +207,7 @@ export component LevelsDialog inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: Tokens.space-md;
                                     LabeledInput {
-                                        label: Strings.ll-position + " (pt)";
+                                        label: Strings.ll-position + Strings.unit-suffix;
                                         text <=> root.number-position;
                                         accepted => {
                                             root.apply();
@@ -215,7 +215,7 @@ export component LevelsDialog inherits Rectangle {
                                     }
 
                                     LabeledInput {
-                                        label: Strings.ll-indent + " (pt)";
+                                        label: Strings.ll-indent + Strings.unit-suffix;
                                         text <=> root.text-indent;
                                         accepted => {
                                             root.apply();

@@ -59,7 +59,10 @@ fn forget_no_changes(ui: &AppWindow, shell: &mut Shell) {
             .take_if(|n| {
                 matches!(
                     n,
-                    DocNotice::NoChanges | DocNotice::Refused(_) | DocNotice::PasteLeftOut(_)
+                    DocNotice::NoChanges
+                        | DocNotice::Refused(_)
+                        | DocNotice::PasteLeftOut(_)
+                        | DocNotice::BookmarkMissing(_)
                 )
             })
             .is_some()
@@ -521,6 +524,15 @@ pub(crate) fn after_edit(ui: &AppWindow, shell: &mut Shell) {
     present(ui, shell);
 }
 
+/// Undo and redo are single steps, not typing: the words are counted at once
+/// instead of after the pause, so that the status bar never shows the numbers
+/// of the text before the step.
+pub(crate) fn count_now(ui: &AppWindow, shell: &mut Shell) {
+    if shell.active_doc().is_some_and(|tab| tab.recount()) {
+        refresh_status(ui, shell);
+    }
+}
+
 /// Count the words again once typing has paused.
 fn schedule_count(ui: &AppWindow, shell: &mut Shell) {
     let Some(tab) = shell.active_doc() else {
@@ -788,13 +800,24 @@ pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
         None => 0,
     };
     let hint_changed = tab.hover_link != link;
+    // What a click on a link left in the status bar goes when the pointer
+    // is over another link, or over none: the hint of the link under the
+    // pointer replaces it.
+    let mut stale = false;
+    if let Some(DocNotice::BookmarkMissing(name)) = &tab.notice
+        && link.as_deref().and_then(|l| l.strip_prefix('#')) != Some(name.as_str())
+    {
+        tab.notice = None;
+        stale = true;
+    }
     if hint_changed {
+        stale |= std::mem::take(&mut tab.link_refused);
         tab.hover_link = link;
     }
     if cursor != ui.get_resize_cursor() {
         ui.set_resize_cursor(cursor);
     }
-    if hint_changed {
+    if hint_changed || stale {
         refresh_status(ui, shell);
     }
 }
@@ -812,6 +835,20 @@ pub(crate) fn open_address(url: &str) -> Result<(), aster_platform::links::OpenE
 /// The wheel or trackpad, in physical pixels.
 pub(crate) fn scrolled(ui: &AppWindow, shell: &mut Shell, dx: f64, dy: f64) {
     if shell.active_doc().is_some_and(|tab| tab.view.wheel(dx, dy)) {
+        // The page moved under the pointer: what a click on a link said is
+        // about a place that is no longer under it.
+        if let Some(tab) = shell.active_doc() {
+            let had = tab
+                .notice
+                .take_if(|n| matches!(n, DocNotice::BookmarkMissing(_)));
+            let refused = std::mem::take(&mut tab.link_refused);
+            // The link the hint was for is not necessarily under the pointer
+            // now; the next move says.
+            let hinted = tab.hover_link.take().is_some();
+            if had.is_some() || refused || hinted {
+                refresh_status(ui, shell);
+            }
+        }
         present(ui, shell);
     }
 }
@@ -1518,8 +1555,14 @@ pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
         5 => (view.accept_all_changes(), true),
         6 => (view.reject_all_changes(), true),
         8 => {
+            // Switching the recording on or off is an edit of the settings
+            // only, and the view shows the caret after every edit: the page
+            // stays where the reader has it.
             let on = !view.is_tracking();
-            (view.set_tracking(on), true)
+            let (offset, _) = view.scroll_range();
+            let done = view.set_tracking(on);
+            view.set_scroll(offset);
+            (done, true)
         }
         _ => return,
     };

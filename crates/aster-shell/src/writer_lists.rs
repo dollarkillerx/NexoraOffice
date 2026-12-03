@@ -58,6 +58,26 @@ fn put(
     }
 }
 
+/// No text of the selection has a character style (a caret: the text it is in
+/// has none). `DocView::character_style` is `None` for that and for different
+/// styles alike, so this looks at the runs.
+fn selection_has_no_character_style(view: &aster_surface::doc_view::DocView) -> bool {
+    match view.selection() {
+        None => true,
+        Some((from, to)) => {
+            let blocks = aster_writer::edit::fragment(view.document(), from, to);
+            aster_writer::paragraphs_of(&blocks)
+                .iter()
+                .all(|(_, paragraph)| {
+                    paragraph
+                        .runs
+                        .iter()
+                        .all(|run| run.text.is_empty() || run.style.is_none())
+                })
+        }
+    }
+}
+
 /// Tell the menus what the commands of this module may do.
 pub(crate) fn sync(ui: &AppWindow, strings: &Strings, tab: &DocTab) {
     let view = &tab.view;
@@ -78,16 +98,17 @@ pub(crate) fn sync(ui: &AppWindow, strings: &Strings, tab: &DocTab) {
     } else {
         view.character_style()
     };
-    ui.set_doc_char_style(
-        current
-            .and_then(|id| {
-                styles
-                    .iter()
-                    .take(SLOTS)
-                    .position(|(other, _)| *other == id)
-            })
-            .map_or(-1, |i| i as i32),
-    );
+    ui.set_doc_char_style(match current {
+        Some(id) => styles
+            .iter()
+            .take(SLOTS)
+            .position(|(other, _)| *other == id)
+            .map_or(-2, |i| i as i32),
+        // The view says "none" for no style and for different ones; only
+        // the first is marked.
+        None if !composing && selection_has_no_character_style(view) => -1,
+        None => -2,
+    });
     // Multilevel lists.
     ui.set_doc_can_ml(!composing && view.can_edit_styles());
     ui.set_doc_can_level_in(view.can_change_list_level(1));
@@ -138,6 +159,7 @@ pub(crate) fn clear(ui: &AppWindow) {
 /// The check marks the submenus are bound to.
 pub(crate) fn sync_marks(ui: &AppWindow) {
     let v = ui.get_doc_char_style();
+    ui.set_mark_cs_none(v == -1);
     ui.set_mark_cs_0(v == 0);
     ui.set_mark_cs_1(v == 1);
     ui.set_mark_cs_2(v == 2);
@@ -286,9 +308,16 @@ pub(crate) fn open_levels(ui: &AppWindow, shell: &mut Shell) {
     if tab.view.is_composing() || tab.view.list_levels().is_none() {
         return;
     }
+    // The dialog opens on the level of the item the caret is in.
+    let level = tab
+        .view
+        .caret()
+        .and_then(|at| tab.view.document().paragraph(&at.path))
+        .and_then(|paragraph| paragraph.props.list)
+        .map_or(0, |list| usize::from(list.level).min(8));
     shell.doc_levels = Some(LevelsState {
         tab: id,
-        selected: 0,
+        selected: level,
         shown: LevelForm::of(&LevelDialog {
             level: 0,
             format: NumberFormat::Decimal,
@@ -307,7 +336,7 @@ pub(crate) fn open_levels(ui: &AppWindow, shell: &mut Shell) {
     });
     ui.set_ll_problem(SharedString::new());
     ui.set_ll_info(SharedString::new());
-    load_level(ui, shell, 0);
+    load_level(ui, shell, level);
     ui.set_ll_open(true);
 }
 

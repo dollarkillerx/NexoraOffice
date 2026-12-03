@@ -132,7 +132,7 @@ export component BordersDialog inherits Rectangle {
                     width-input := LabeledInput {
                         horizontal-stretch: 0;
                         width: 140px;
-                        label: Strings.bs-width + " (pt)";
+                        label: Strings.bs-width + Strings.unit-suffix;
                         text <=> root.line-width;
                         accepted => {
                             root.confirmed();
@@ -305,7 +305,7 @@ export component SizeDialog inherits Rectangle {
                 }
 
                 column-input := LabeledInput {
-                    label: Strings.sz-column + " (pt)";
+                    label: Strings.sz-column + Strings.unit-suffix;
                     text <=> root.column;
                     accepted => {
                         root.confirmed();
@@ -330,7 +330,7 @@ export component SizeDialog inherits Rectangle {
                 }
 
                 LabeledInput {
-                    label: Strings.sz-height + " (pt)";
+                    label: Strings.sz-height + Strings.unit-suffix;
                     text <=> root.row-height;
                     accepted => {
                         root.confirmed();

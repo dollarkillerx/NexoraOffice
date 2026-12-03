@@ -483,8 +483,8 @@ export component AppWindow inherits Window {
     in property <bool> doc-can-styles;
     // The character style, multilevel list and table style items: the styles
     // to list in the submenus (at most 20 each; `doc-char-more` when there are
-    // more), the one in effect (-1 none; for tables -2 where the style is not
-    // listed), whether the commands can be used, and the table's look switches
+    // more), the one in effect (-1 none; -2 where it is not listed or the text has
+    // different ones), whether the commands can be used, and the table's look switches
     // (bit 0 header row, 1 total row, 2 first column, 3 last column, 4 banded
     // rows, 5 banded columns).
     in property <bool> doc-can-char-style;
@@ -621,6 +621,7 @@ export component AppWindow inherits Window {
     in-out property <bool> mark-list-11;
     in-out property <bool> mark-list-12;
     in-out property <bool> mark-list-13;
+    in-out property <bool> mark-cs-none;
     in-out property <bool> mark-cs-0;
     in-out property <bool> mark-cs-1;
     in-out property <bool> mark-cs-2;
@@ -2352,9 +2353,13 @@ export component AppWindow inherits Window {
 
                 MenuItem {
                     title: Strings.style-none-choice;
+                    checkable: true;
+                    checked <=> root.mark-cs-none;
+                    icon: root.menu-epoch;
                     enabled: root.doc-editing && root.doc-can-char-style;
                     activated => {
                         root.format(202);
+                        root.menu-marks();
                     }
                 }
 
@@ -4185,7 +4190,7 @@ export component AppWindow inherits Window {
                     title: Strings.shape-line-width;
 
                     MenuItem {
-                        title: "0.25 pt";
+                        title: "0.25 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-0;
                         icon: root.menu-epoch;
@@ -4197,7 +4202,7 @@ export component AppWindow inherits Window {
                     }
 
                     MenuItem {
-                        title: "0.5 pt";
+                        title: "0.5 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-1;
                         icon: root.menu-epoch;
@@ -4209,7 +4214,7 @@ export component AppWindow inherits Window {
                     }
 
                     MenuItem {
-                        title: "0.75 pt";
+                        title: "0.75 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-2;
                         icon: root.menu-epoch;
@@ -4221,7 +4226,7 @@ export component AppWindow inherits Window {
                     }
 
                     MenuItem {
-                        title: "1 pt";
+                        title: "1 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-3;
                         icon: root.menu-epoch;
@@ -4233,7 +4238,7 @@ export component AppWindow inherits Window {
                     }
 
                     MenuItem {
-                        title: "1.5 pt";
+                        title: "1.5 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-4;
                         icon: root.menu-epoch;
@@ -4245,7 +4250,7 @@ export component AppWindow inherits Window {
                     }
 
                     MenuItem {
-                        title: "2.25 pt";
+                        title: "2.25 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-5;
                         icon: root.menu-epoch;
@@ -4257,7 +4262,7 @@ export component AppWindow inherits Window {
                     }
 
                     MenuItem {
-                        title: "3 pt";
+                        title: "3 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-6;
                         icon: root.menu-epoch;
@@ -4269,7 +4274,7 @@ export component AppWindow inherits Window {
                     }
 
                     MenuItem {
-                        title: "4.5 pt";
+                        title: "4.5 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-7;
                         icon: root.menu-epoch;
@@ -4281,7 +4286,7 @@ export component AppWindow inherits Window {
                     }
 
                     MenuItem {
-                        title: "6 pt";
+                        title: "6 " + Strings.unit-word;
                         checkable: true;
                         checked <=> root.mark-lwidth-8;
                         icon: root.menu-epoch;

@@ -85,6 +85,10 @@ component CommentRow inherits Rectangle {
         x: Tokens.space-md + 3px + Tokens.space-sm;
         y: Tokens.space-sm;
         width: root.available - self.x - Tokens.space-md;
+        // Inside the card, with the same padding below as above: without a
+        // height the layout is as tall as the whole row and, starting below
+        // the top padding, ends below the card.
+        height: root.height - 2 * Tokens.space-sm;
         spacing: 2px;
         HorizontalLayout {
             spacing: Tokens.space-sm;

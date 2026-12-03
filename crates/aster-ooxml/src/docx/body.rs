@@ -187,10 +187,40 @@ impl Reader<'_> {
                         out.push(Block::table(table));
                     }
                 }
+                b"bookmarkStart" | b"bookmarkEnd" => self.wait_for_paragraph(item.node),
                 _ => {}
             }
         }
         out
+    }
+
+    /// The most bookmark markers kept waiting for a paragraph.
+    const MAX_LEAD: usize = 1024;
+
+    /// A bookmark marker that stands between blocks waits for the next
+    /// paragraph, which holds it as its [`Paragraph::lead`].
+    pub(super) fn wait_for_paragraph(&mut self, node: &Node<'_>) {
+        if self.pending_lead.len() >= Self::MAX_LEAD {
+            return;
+        }
+        if let Some(marker) = self.lead_marker(node) {
+            self.pending_lead.push(marker);
+        }
+    }
+
+    /// The marker a `w:bookmarkStart` or `w:bookmarkEnd` stands for; `None`
+    /// for one with no name.
+    pub(super) fn lead_marker(&self, node: &Node<'_>) -> Option<Annotation> {
+        let id = node.int("id").unwrap_or(-1);
+        if node.is("bookmarkStart") {
+            let name = node.attr("name").filter(|name| !name.is_empty())?;
+            Some(Annotation::BookmarkStart {
+                id,
+                name: self.env.intern(&name),
+            })
+        } else {
+            Some(Annotation::BookmarkEnd(id))
+        }
     }
 
     /// What paragraphs of style `style` in the current table cell start
@@ -257,6 +287,7 @@ impl Reader<'_> {
     }
 
     pub(super) fn paragraph(&mut self, node: &Node<'_>, part: &mut PartState) -> Paragraph {
+        let lead = std::mem::take(&mut self.pending_lead);
         let ppr = node.child("pPr").map(|n| parse_ppr(n, &self.env));
         let direct = ppr.as_ref().map(|p| p.props.clone()).unwrap_or_default();
         let base = self.para_base(direct.style.as_deref(), part);
@@ -329,6 +360,7 @@ impl Reader<'_> {
             section,
             source: Some(Arc::new(source)),
             changes,
+            lead,
         }
     }
 

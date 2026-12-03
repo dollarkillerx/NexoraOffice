@@ -1001,3 +1001,55 @@ fn a_toc_bookmark_of_a_heading_in_a_deleted_cell_does_not_break_the_update() {
     assert_bookmarks_sound(&doc);
     assert_eq!(doc.tocs().len(), 1);
 }
+
+/// The text of the entries a rebuilt table of contents has.
+fn rebuilt_texts(code: &str) -> Vec<String> {
+    let mut doc = doc_with_file_toc(code);
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &list).unwrap();
+    texts(&doc)[..2].to_vec()
+}
+
+#[test]
+fn the_n_switch_leaves_page_numbers_out_for_all_or_some_levels() {
+    // `\n` alone: no page numbers.
+    assert_eq!(
+        rebuilt_texts(" TOC \\o \"1-2\" \\h \\n "),
+        ["Alpha", "Beta"]
+    );
+    // For levels: the others keep theirs (the entries' pages are 1 and 2).
+    assert_eq!(
+        rebuilt_texts(" TOC \\o \"1-2\" \\h \\n 2-2 "),
+        ["Alpha\t1", "Beta"]
+    );
+    assert_eq!(
+        rebuilt_texts(" TOC \\o \"1-2\" \\h \\n \"1-1\" "),
+        ["Alpha", "Beta\t2"]
+    );
+    // The argument written against the switch, and the switch in capitals.
+    assert_eq!(
+        rebuilt_texts(" TOC \\o\"1-2\" \\h \\n1-1 "),
+        ["Alpha", "Beta\t2"]
+    );
+    assert_eq!(rebuilt_texts(" TOC \\O \"1-2\" \\N "), ["Alpha", "Beta"]);
+    // A switch after it is not taken for its argument.
+    assert_eq!(
+        rebuilt_texts(" TOC \\o \"1-2\" \\n \\h "),
+        ["Alpha", "Beta"]
+    );
+}
+
+#[test]
+fn a_table_without_page_numbers_has_no_page_fields_and_keeps_its_links() {
+    let mut doc = doc_with_file_toc(" TOC \\o \"1-2\" \\h \\n ");
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &list).unwrap();
+    let first = doc.paragraph(&Path::body(0)).unwrap();
+    assert!(first.runs.iter().any(|r| r.link.is_some()));
+    assert!(first.runs.iter().all(|r| {
+        !matches!(&r.annotation, Some(Annotation::FieldCode(c)) if c.contains("PAGEREF"))
+    }));
+    assert!(first.runs.iter().all(|r| r.kind != Inline::Tab));
+}

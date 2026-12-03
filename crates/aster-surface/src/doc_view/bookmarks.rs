@@ -26,6 +26,10 @@ pub struct BookmarkInfo {
     /// in a header, footer or note that is not on a page of its own, or not
     /// laid out.
     pub page: Option<usize>,
+    /// It stands between blocks of the file (see
+    /// [`aster_writer::edit::bookmark`]): it can be listed and gone to but
+    /// not removed or moved.
+    pub between_blocks: bool,
 }
 
 impl DocView {
@@ -40,6 +44,7 @@ impl DocView {
             .map(|bookmark| BookmarkInfo {
                 page: self.layout.page_of(&bookmark.start),
                 empty: bookmark.start == bookmark.end,
+                between_blocks: bookmark.between_blocks,
                 hidden: bookmark.hidden,
                 name: bookmark.name,
                 range: (bookmark.start, bookmark.end),

@@ -746,6 +746,14 @@ pub struct Paragraph {
     /// deleted, or its formatting changed (its text's changes are on the
     /// runs).
     pub changes: ParaChanges,
+    /// Bookmark markers ([`Annotation::BookmarkStart`] and
+    /// [`Annotation::BookmarkEnd`]) the file has between blocks or between
+    /// the rows and cells of a table, just before this paragraph (the first
+    /// one of the block that follows them). They are outside the paragraph's
+    /// element: the model lists them (`Document::bookmarks`, at the start of
+    /// this paragraph) but no edit changes them and the saver leaves them in
+    /// the file as they are.
+    pub lead: Vec<Annotation>,
 }
 
 impl Paragraph {
@@ -825,6 +833,7 @@ impl Paragraph {
         copy.source = None;
         copy.section = None;
         copy.changes = ParaChanges::default();
+        copy.lead.clear();
         copy.runs.retain(|run| !matches!(run.kind, Inline::Marker));
         for run in &mut copy.runs {
             run.source = None;

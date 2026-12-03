@@ -158,6 +158,8 @@ struct RawCell<'n, 'a> {
     merge: VMerge,
     width: Option<Twips>,
     col: usize,
+    /// Bookmark markers between the rows or cells before this one.
+    lead: Vec<&'n Node<'a>>,
 }
 
 struct RawRow<'n, 'a> {
@@ -194,7 +196,17 @@ impl Reader<'_> {
         let mut items = Vec::new();
         flatten(&node.children, &is_container, &mut items);
         let mut rows: Vec<RawRow<'_, '_>> = Vec::new();
-        for item in items.iter().filter(|i| i.node.is("tr")) {
+        // Bookmark markers between rows, then between cells, wait for the
+        // next cell.
+        let mut waiting: Vec<&Node<'_>> = Vec::new();
+        for item in &items {
+            if matches!(item.node.local(), b"bookmarkStart" | b"bookmarkEnd") {
+                waiting.push(item.node);
+                continue;
+            }
+            if !item.node.is("tr") {
+                continue;
+            }
             let tr = item.node;
             let mut row = RawRow {
                 node: tr,
@@ -217,7 +229,16 @@ impl Reader<'_> {
             let mut cells = Vec::new();
             flatten(&tr.children, &is_container, &mut cells);
             let mut col = row.before as usize;
-            for cell in cells.iter().filter(|c| c.node.is("tc")).take(MAX_COLUMNS) {
+            for cell in &cells {
+                if matches!(cell.node.local(), b"bookmarkStart" | b"bookmarkEnd") {
+                    if waiting.len() < 1024 {
+                        waiting.push(cell.node);
+                    }
+                    continue;
+                }
+                if !cell.node.is("tc") || row.cells.len() >= MAX_COLUMNS {
+                    continue;
+                }
                 let tc = cell.node;
                 let pr = tc.child("tcPr");
                 let span = pr
@@ -245,6 +266,7 @@ impl Reader<'_> {
                     merge,
                     width,
                     col,
+                    lead: std::mem::take(&mut waiting),
                 });
                 col += span as usize;
             }
@@ -453,6 +475,9 @@ impl Reader<'_> {
                 }
 
                 let previous = std::mem::replace(&mut part.cell, format.clone());
+                for node in &cell.lead {
+                    self.wait_for_paragraph(node);
+                }
                 let mut blocks = self.blocks(&cell.node.children, part);
                 part.cell = previous;
                 if blocks.is_empty() {

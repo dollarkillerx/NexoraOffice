@@ -144,6 +144,9 @@ struct Reader<'p> {
     marginal_index: HashMap<String, usize>,
     /// The headers and footers the last section had.
     inherited: (Marginals, Marginals),
+    /// Bookmark markers read between blocks, waiting for the paragraph
+    /// that follows them ([`aster_writer::Paragraph::lead`]).
+    pending_lead: Vec<aster_writer::Annotation>,
     cell_formats: HashMap<(usize, u16), Arc<CondFormat>>,
     cell_layers: HashMap<(usize, u16), Arc<aster_writer::CellLayer>>,
     bases: HashMap<(usize, usize), Arc<ParaBase>>,
@@ -302,6 +305,7 @@ pub fn read_package(package: &mut Package) -> Result<Document> {
         marginals: Vec::new(),
         marginal_index: HashMap::new(),
         inherited: (Marginals::default(), Marginals::default()),
+        pending_lead: Vec::new(),
         cell_formats: HashMap::new(),
         cell_layers: HashMap::new(),
         bases: HashMap::new(),
@@ -415,6 +419,8 @@ impl Reader<'_> {
     }
 
     fn part_state(&mut self, name: &str) -> PartState {
+        // Markers left over from the end of another part are not this one's.
+        self.pending_lead.clear();
         PartState::new(read_rels(self.package, name))
     }
 

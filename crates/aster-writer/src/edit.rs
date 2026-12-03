@@ -45,7 +45,7 @@ use crate::{
     Numbering, ParaProps, Paragraph, Path, Pos, Run, RunLook, RunPatch, StoryId, Suffix, Twips,
 };
 
-pub use bookmark::{Bookmark, BookmarkError, add_bookmark, remove_bookmark};
+pub use bookmark::{Bookmark, BookmarkError, add_bookmark, remove_bookmark, remove_covered};
 pub use clear::clear_formatting;
 pub use comment::{
     add_comment, can_comment, can_edit_comment, can_reply_comment, delete_comment, reply_comment,
@@ -600,6 +600,8 @@ fn split_raw(doc: &mut Document, at: &Pos, next_style: bool) -> Pos {
             p.changes.was = marks.was.take();
             marks
         },
+        // The markers between blocks stay before the first half.
+        lead: Vec::new(),
     };
     if at_end
         && next_style
@@ -2019,6 +2021,8 @@ pub mod toc;
 mod track;
 mod track_table;
 
+#[cfg(test)]
+mod bookmark_lead_tests;
 #[cfg(test)]
 mod bookmark_tests;
 #[cfg(test)]

@@ -120,6 +120,30 @@ pub(crate) fn draw_mark(ctx: &mut RenderContext, mark: &MarkItem, ox: f64, oy: f
     }
 }
 
+/// An anchor: a ring on top of a shaft, a cross bar, and two curved flukes
+/// at the bottom, with its foot on `base` and `x` its left edge; `f` is its
+/// height in pixels.
+pub(crate) fn draw_anchor(ctx: &mut RenderContext, x: f64, base: f64, f: f64) {
+    let line = (f * 0.07).max(1.0);
+    let cx = x + f * 0.35;
+    let top = base - f * 0.9;
+    let r = f * 0.1;
+    let mut path = Circle::new((cx, top + r), r).to_path(0.1);
+    // The shaft and the cross bar.
+    path.move_to((cx, top + 2.0 * r));
+    path.line_to((cx, base - f * 0.05));
+    path.move_to((cx - f * 0.14, top + f * 0.32));
+    path.line_to((cx + f * 0.14, top + f * 0.32));
+    // The flukes: an arc from each side up to the shaft's foot.
+    path.move_to((cx - f * 0.34, base - f * 0.3));
+    path.quad_to((cx - f * 0.3, base - f * 0.02), (cx, base - f * 0.05));
+    path.quad_to(
+        (cx + f * 0.3, base - f * 0.02),
+        (cx + f * 0.34, base - f * 0.3),
+    );
+    stroke(ctx, &path, line);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dotted(
     ctx: &mut RenderContext,

@@ -212,7 +212,8 @@ pub(crate) fn bookmark_message(strings: &Strings, error: &BookmarkError) -> Stri
             "max",
             &aster_writer::edit::bookmark::MAX_NAME.to_string(),
         ),
-        BookmarkError::NoRange => strings.bm_err_range.to_owned(),
+        // A bookmark between blocks cannot be replaced; the window agent words it.
+        BookmarkError::NoRange | BookmarkError::BetweenBlocks => strings.bm_err_range.to_owned(),
     }
 }
 

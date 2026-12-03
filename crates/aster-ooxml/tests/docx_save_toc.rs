@@ -112,8 +112,10 @@ fn a_file_with_bookmarks_and_a_toc_is_read_and_saved_unchanged() {
     let names: Vec<String> = doc.bookmarks().into_iter().map(|b| b.name).collect();
     assert!(names.contains(&"Spot".to_owned()), "{names:?}");
     assert!(names.contains(&"_Toc100000001".to_owned()));
-    // The bookmark between paragraphs is not in the model.
-    assert!(!names.contains(&"_GoBack".to_owned()));
+    // A bookmark between paragraphs is in the model too, as one that cannot
+    // be changed from a selection.
+    let go_back = doc.bookmark("_GoBack").unwrap();
+    assert!(go_back.between_blocks && go_back.hidden);
     let spot = doc.bookmark("spot").unwrap();
     assert_eq!(doc.paragraph(&spot.start.path).unwrap().text(), "a spot");
     assert_eq!((spot.start.offset, spot.end.offset), (2, 6));

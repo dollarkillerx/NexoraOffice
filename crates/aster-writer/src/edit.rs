@@ -45,7 +45,10 @@ use crate::{
     Numbering, ParaProps, Paragraph, Path, Pos, Run, RunLook, RunPatch, StoryId, Suffix, Twips,
 };
 
-pub use comment::{add_comment, can_comment, can_edit_comment, delete_comment, set_comment_text};
+pub use comment::{
+    add_comment, can_comment, can_edit_comment, can_reply_comment, delete_comment, reply_comment,
+    set_comment_resolved, set_comment_text,
+};
 pub use link::{insert_link, link_range, set_link};
 pub use page::{
     ColumnSetup, MAX_COLUMNS, MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide,
@@ -1570,6 +1573,8 @@ pub fn same_content(a: &Document, b: &Document) -> bool {
             .all(|(x, y)| Arc::ptr_eq(x, y) || same_blocks(&x.blocks, &y.blocks))
         && same_notes(&a.footnotes.notes, &b.footnotes.notes)
         && same_notes(&a.endnotes.notes, &b.endnotes.notes)
+        && a.comments == b.comments
+        && a.threads == b.threads
 }
 
 fn same_notes(a: &[crate::Note], b: &[crate::Note]) -> bool {
@@ -1614,6 +1619,8 @@ fn same_block(a: &Block, b: &Block) -> bool {
                         && r.cant_split == s.cant_split
                         && r.grid_before == s.grid_before
                         && r.grid_after == s.grid_after
+                        && r.inserted == s.inserted
+                        && r.deleted == s.deleted
                         && r.cells.len() == s.cells.len()
                         && r.cells.iter().zip(&s.cells).all(|(c, d)| {
                             c.span == d.span
@@ -1883,12 +1890,20 @@ mod page;
 mod para;
 mod picture;
 pub mod record;
+mod record_format;
+mod record_table;
 mod story;
 mod table;
 mod track;
 
 #[cfg(test)]
+mod comment_thread_tests;
+#[cfg(test)]
 mod page_tests;
+#[cfg(test)]
+mod record_format_tests;
+#[cfg(test)]
+mod record_table_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]

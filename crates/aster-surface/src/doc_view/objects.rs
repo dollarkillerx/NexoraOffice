@@ -44,7 +44,7 @@
 use std::sync::Arc;
 
 use aster_layout::{Item, Rect as PageRect};
-use aster_writer::edit::{self, PictureError, PictureLayout, Selection};
+use aster_writer::edit::{self, PictureError, PictureLayout, Selection, record};
 use aster_writer::{
     Document, Drawing, DrawingContent, FloatFrom, Inline, Link, OBJECT, Path, Pos, StoryId,
     paragraphs_of,
@@ -229,7 +229,10 @@ impl DocView {
     /// Rows above or below the selection (one for a caret, as many as the
     /// selection covers otherwise).
     pub fn insert_rows(&mut self, above: bool) -> bool {
-        self.table_edit(|document, from, to| edit::insert_rows(document, from, to, above))
+        let who = self.recorder();
+        self.table_edit(move |document, from, to| {
+            record::insert_rows(document, who.as_ref(), from, to, above)
+        })
     }
 
     /// Columns to the left or right of the selection. The table is scaled
@@ -247,7 +250,10 @@ impl DocView {
     /// Take out the rows the selection covers (the whole table when it
     /// covers them all).
     pub fn delete_rows(&mut self) -> bool {
-        self.table_edit(edit::delete_rows)
+        let who = self.recorder();
+        self.table_edit(move |document, from, to| {
+            record::delete_rows(document, who.as_ref(), from, to)
+        })
     }
 
     pub fn delete_columns(&mut self) -> bool {
@@ -270,9 +276,14 @@ impl DocView {
         let Some(last) = self.last_cell_start(&table) else {
             return false;
         };
+        let who = self.recorder();
         self.apply(None, false, |document, _| {
-            Some(Selection::caret(edit::insert_rows(
-                document, &last, &last, false,
+            Some(Selection::caret(record::insert_rows(
+                document,
+                who.as_ref(),
+                &last,
+                &last,
+                false,
             )))
         })
     }
@@ -469,7 +480,7 @@ impl DocView {
                 h = (h as f64 * room as f64 / w as f64).round().max(1.0) as i64;
                 w = room;
             }
-            match edit::insert_picture(document, &at, image, (w, h), alt) {
+            match record::insert_picture(document, who.as_ref(), &at, image, (w, h), alt) {
                 Ok(end) => Some(Selection::caret(end)),
                 Err(error) => {
                     failed = Some(error);

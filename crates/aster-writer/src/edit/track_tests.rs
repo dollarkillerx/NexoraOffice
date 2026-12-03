@@ -550,6 +550,7 @@ fn rejecting_formatting_puts_back_the_old_look_props_and_mark() {
     run.was = Some(Arc::new(RunWas {
         look: old_look.clone(),
         style: None,
+        change: None,
     }));
     let old_props = crate::ParaProps::default();
     let new_props = crate::ParaProps {
@@ -565,6 +566,8 @@ fn rejecting_formatting_puts_back_the_old_look_props_and_mark() {
             was: Some(Arc::new(ParaWas {
                 props: Some(old_props.clone()),
                 mark: Some(old_look.clone()),
+                change: None,
+                mark_change: None,
             })),
             ..ParaChanges::default()
         },

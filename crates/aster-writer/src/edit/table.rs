@@ -112,15 +112,15 @@ pub fn cell_at(doc: &Document, pos: &Pos) -> Option<CellPos> {
 
 /// What a selection covers of one table: rows `rows.0..=rows.1` and grid
 /// columns `columns.0..columns.1`.
-struct Covered {
-    table: Path,
-    rows: (usize, usize),
+pub(super) struct Covered {
+    pub(super) table: Path,
+    pub(super) rows: (usize, usize),
     columns: (usize, usize),
     /// The cell of the first position (its row and cell index).
     first: (usize, usize),
 }
 
-fn covered(doc: &Document, from: &Pos, to: &Pos) -> Option<Covered> {
+pub(super) fn covered(doc: &Document, from: &Pos, to: &Pos) -> Option<Covered> {
     let a = cells_around(doc, from);
     let b = cells_around(doc, to);
     let (a, b) = if a.is_empty() {
@@ -632,6 +632,9 @@ pub fn insert_rows(doc: &mut Document, from: &Pos, to: &Pos, above: bool) -> Pos
         cells: Vec::with_capacity(model.cells.len()),
         header: false,
         source: None,
+        // A row that was tracked as inserted or deleted does not pass that on.
+        inserted: None,
+        deleted: None,
         ..model.clone()
     };
     let mut column = model.grid_before as usize;

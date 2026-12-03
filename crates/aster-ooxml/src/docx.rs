@@ -36,8 +36,9 @@ mod table;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use aster_writer::track::Thread;
 use aster_writer::{
-    Document, Marginals, Note, Notes, PageField, RunLook, Section, Settings, Story, Twips,
+    Comment, Document, Marginals, Note, Notes, PageField, RunLook, Section, Settings, Story, Twips,
 };
 
 use self::dom::{Node, flatten};
@@ -333,9 +334,10 @@ pub fn read_package(package: &mut Package) -> Result<Document> {
         None => Notes::default(),
     };
 
-    let comments = match related(&part.rels, "comments").map(str::to_owned) {
-        Some(name) => reader.comments(&name),
-        None => Vec::new(),
+    let extended = related(&part.rels, "commentsExtended").map(str::to_owned);
+    let (comments, threads) = match related(&part.rels, "comments").map(str::to_owned) {
+        Some(name) => reader.comments(&name, extended.as_deref()),
+        None => (Vec::new(), Vec::new()),
     };
 
     if let Some(error) = reader.error.take() {
@@ -354,6 +356,7 @@ pub fn read_package(package: &mut Package) -> Result<Document> {
         numbering: Arc::new(reader.lists.numbering),
         settings,
         comments,
+        threads,
     };
     document.renumber();
     Ok(document)
@@ -438,16 +441,20 @@ impl Reader<'_> {
         })
     }
 
-    /// `word/comments.xml`: who said what and when. A part that is missing
-    /// or cannot be read gives no comments; the markers in the text stay.
-    fn comments(&mut self, name: &str) -> Vec<Arc<aster_writer::Comment>> {
+    /// `word/comments.xml`: who said what and when, with the replies and
+    /// resolved threads `word/commentsExtended.xml` gives. A part that is
+    /// missing or cannot be read gives no comments; the markers in the text
+    /// stay.
+    fn comments(&mut self, name: &str, extended: Option<&str>) -> (Vec<Arc<Comment>>, Vec<Thread>) {
         let Some(bytes) = optional(self.package, Some(name)) else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let Ok(root) = dom::parse(&bytes, name) else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
-        root.each("comment")
+        let mut para_ids: Vec<Option<String>> = Vec::new();
+        let comments: Vec<Arc<Comment>> = root
+            .each("comment")
             .filter_map(|node| {
                 let id = node.int("id")?;
                 let paragraphs = node
@@ -458,7 +465,8 @@ impl Reader<'_> {
                         text
                     })
                     .collect();
-                Some(Arc::new(aster_writer::Comment {
+                para_ids.push(node.each("p").last().and_then(|p| p.attr("paraId")));
+                Some(Arc::new(Comment {
                     id,
                     author: node.attr("author").unwrap_or_default(),
                     initials: node.attr("initials").unwrap_or_default(),
@@ -467,7 +475,81 @@ impl Reader<'_> {
                     rich: node.children.iter().any(|p| rich_content(p)),
                 }))
             })
-            .collect()
+            .collect();
+        let threads = self.threads(&comments, &para_ids, extended);
+        (comments, threads)
+    }
+
+    /// The replies and resolved threads: `commentsExtended.xml` names each
+    /// comment's last paragraph (`w15:paraId`), the paragraph of the comment
+    /// it answers (`w15:paraIdParent`) and whether it is resolved
+    /// (`w15:done`). A reply to a reply is a reply in the thread of the
+    /// first comment.
+    fn threads(
+        &mut self,
+        comments: &[Arc<Comment>],
+        para_ids: &[Option<String>],
+        extended: Option<&str>,
+    ) -> Vec<Thread> {
+        let Some(bytes) = optional(self.package, extended) else {
+            return Vec::new();
+        };
+        let Ok(root) = dom::parse(&bytes, extended.unwrap_or_default()) else {
+            return Vec::new();
+        };
+        // paraId -> (parent paraId, done)
+        let mut entries: HashMap<String, (Option<String>, bool)> = HashMap::new();
+        for entry in root.each("commentEx") {
+            let Some(id) = entry.attr("paraId") else {
+                continue;
+            };
+            let done = entry
+                .attr("done")
+                .is_some_and(|d| matches!(d.trim(), "1" | "true" | "on"));
+            entries.insert(id, (entry.attr("paraIdParent"), done));
+        }
+        let by_para: HashMap<&str, usize> = para_ids
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| Some((id.as_deref()?, i)))
+            .collect();
+        let mut out = Vec::new();
+        for (i, comment) in comments.iter().enumerate() {
+            let Some(own) = para_ids[i].as_deref() else {
+                continue;
+            };
+            // Up to the first comment of the thread (a chain that loops or
+            // is very long stops where it is).
+            let mut top = i;
+            for _ in 0..64 {
+                let Some(parent) = para_ids[top]
+                    .as_deref()
+                    .and_then(|id| entries.get(id))
+                    .and_then(|(parent, _)| parent.as_deref())
+                    .and_then(|id| by_para.get(id).copied())
+                else {
+                    break;
+                };
+                if parent == i {
+                    break;
+                }
+                top = parent;
+            }
+            let done = entries.get(own).is_some_and(|(_, d)| *d)
+                || para_ids[top]
+                    .as_deref()
+                    .and_then(|id| entries.get(id))
+                    .is_some_and(|(_, d)| *d);
+            let parent = (top != i).then(|| comments[top].id);
+            if parent.is_some() || done {
+                out.push(Thread {
+                    id: comment.id,
+                    parent,
+                    resolved: done,
+                });
+            }
+        }
+        out
     }
 
     fn notes(&mut self, name: &str, endnotes: bool) -> Notes {

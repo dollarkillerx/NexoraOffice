@@ -463,6 +463,12 @@ struct Rels {
 
 impl Rels {
     fn add(&mut self, kind: &str, target: &str, external: bool) -> String {
+        self.add_typed(&format!("{REL_BASE}/{kind}"), target, external)
+    }
+
+    /// A relationship whose type is given in full (the extension parts of
+    /// Word have types outside the standard's namespace).
+    fn add_typed(&mut self, kind: &str, target: &str, external: bool) -> String {
         let id = format!("rId{}", free_rel_number(&self.text));
         let mode = if external {
             " TargetMode=\"External\""
@@ -470,7 +476,7 @@ impl Rels {
             ""
         };
         let item = format!(
-            "<Relationship Id=\"{id}\" Type=\"{REL_BASE}/{kind}\" Target=\"{}\"{mode}/>",
+            "<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{}\"{mode}/>",
             escape_attribute(target)
         );
         self.text =
@@ -1101,6 +1107,7 @@ impl<'a> Saver<'a> {
         // Records of tracked changes the paragraph has lost (accepted) or
         // gained (a split paragraph's mark).
         let ppr = track::edit_marks(&self.w, &ppr, &osrc.changes, &model.changes);
+        let ppr = self.with_para_records(ppr, model);
 
         let mut gaps: Vec<Range<usize>> = Vec::with_capacity(units.len() + 1);
         let mut from = range.start + content_start;
@@ -1334,6 +1341,7 @@ impl<'a> Saver<'a> {
         .unwrap_or_default();
         let w = self.w.clone();
         let ppr = track::edit_marks(&w, &ppr, &aster_writer::ParaChanges::default(), &p.changes);
+        let ppr = self.with_para_records(ppr, p);
         let mut out = format!("<{w}p>{ppr}");
         let mut i = 0;
         while i < p.runs.len() {
@@ -1390,6 +1398,72 @@ impl<'a> Saver<'a> {
     }
 
     // -- runs -------------------------------------------------------------
+
+    /// `rpr`, a run's properties, with the record of the run's tracked
+    /// formatting change: what the run looked like before.
+    fn with_run_record(&self, rpr: String, run: &aster_writer::Run, base: &RunLook) -> String {
+        let Some(was) = run.was.as_deref() else {
+            return rpr;
+        };
+        let Some(change) = was.change.as_deref() else {
+            return rpr;
+        };
+        let src = self.styled(base, &was.style);
+        let before = rpr_patch(&self.w, None, &src, &None, &was.look, &was.style, base);
+        track::with_run_record(&self.w, &rpr, change, &before)
+    }
+
+    /// `ppr`, a paragraph's properties (or nothing), with the records of its
+    /// tracked formatting change: the properties and the mark's look it had.
+    fn with_para_records(&self, ppr: String, p: &Paragraph) -> String {
+        let Some(was) = p.changes.was.as_deref() else {
+            return ppr;
+        };
+        let w = &self.w;
+        let props = was
+            .props
+            .as_ref()
+            .zip(was.change.as_deref())
+            .map(|(old, change)| {
+                let mut style = self
+                    .document
+                    .styles
+                    .paragraph_look(old.style.as_deref())
+                    .0
+                    .clone();
+                style.style = None;
+                let xml = ppr_patch(
+                    w,
+                    None,
+                    &style,
+                    old,
+                    None,
+                    &p.base,
+                    &p.base,
+                    &p.base,
+                    SectionEdit::Keep,
+                    self.in_cell > 0,
+                )
+                .unwrap_or_else(|| format!("<{w}pPr/>"));
+                (change, xml)
+            });
+        let mark = was
+            .mark
+            .as_ref()
+            .zip(was.mark_change.as_deref())
+            .map(|(old, change)| {
+                (
+                    change,
+                    rpr_patch(w, None, &p.base, &None, old, &None, &p.base),
+                )
+            });
+        track::with_para_records(
+            w,
+            &ppr,
+            props.as_ref().map(|(c, xml)| (*c, xml.as_str())),
+            mark.as_ref().map(|(c, xml)| (*c, xml.as_str())),
+        )
+    }
 
     /// The opening tag of a hyperlink element for `link`.
     fn hyperlink_open(&mut self, link: &Link) -> String {
@@ -1531,6 +1605,7 @@ impl<'a> Saver<'a> {
                 base,
             )
         };
+        let rpr = self.with_run_record(rpr, run, base);
         let content = if run.is_text() {
             self.text_element(&run.text)
         } else if let Some((then, now)) = self.drawing_change(run, origin) {
@@ -1700,19 +1775,28 @@ impl<'a> Saver<'a> {
         let w = &self.w;
         let src = self.styled(base, &run.style);
         let rpr = rpr_patch(w, None, &src, &None, &run.look, &run.style, base);
+        let rpr = self.with_run_record(rpr, run, base);
         format!("<{w}r>{rpr}{content}</{w}r>")
     }
 
     /// A marker made here: a tracked deletion with its text, or an end of a
     /// comment's range, or the reference to the comment. Nothing else is
     /// made here.
-    fn marker_xml(&self, run: &aster_writer::Run, base: &RunLook) -> Option<String> {
+    fn marker_xml(&mut self, run: &aster_writer::Run, base: &RunLook) -> Option<String> {
         let w = self.w.clone();
         let w = &w;
         match run.annotation.as_ref()? {
             Annotation::Deleted(deleted) => {
                 let mut content = String::new();
                 for part in deleted.shown(base) {
+                    // A picture is written as the run it is, from the
+                    // bytes it was read from or from the model.
+                    if matches!(part.kind, Inline::Drawing(_)) {
+                        if let Some(bytes) = self.run_xml(&part, base) {
+                            content.push_str(&bytes);
+                        }
+                        continue;
+                    }
                     let element = match part.kind {
                         Inline::Text => format!(
                             "<{w}delText xml:space=\"preserve\">{}</{w}delText>",
@@ -1975,6 +2059,8 @@ fn row_props_equal(row: &Row, orow: &Row) -> bool {
         && row.cant_split == orow.cant_split
         && row.grid_before == orow.grid_before
         && row.grid_after == orow.grid_after
+        && row.inserted == orow.inserted
+        && row.deleted == orow.deleted
 }
 
 fn same_row(row: &Row, orow: &Row) -> bool {

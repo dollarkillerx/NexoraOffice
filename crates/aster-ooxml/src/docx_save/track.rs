@@ -211,6 +211,117 @@ fn add_to_mark(w: &str, ppr: &str, records: &str) -> String {
     out
 }
 
+/// The `w:id` of the first-level child of `props` named `name`.
+fn record_id(w: &str, props: &str, name: &str) -> Option<i64> {
+    let span = children(props).into_iter().find(|c| c.name == name)?;
+    crate::xml_edit::attribute(&props[span.start..span.end], &format!("{w}id"))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// `props` (a `pPr` or `rPr` element, or nothing) with `element` as its
+/// last child; an empty element is opened up and nothing is made into one.
+fn push_child(w: &str, props: &str, name: &str, element: &str) -> String {
+    let trimmed = props.trim();
+    if trimmed.is_empty() {
+        return format!("<{w}{name}>{element}</{w}{name}>");
+    }
+    if trimmed.ends_with("/>") {
+        let qualified = crate::xml_edit::qualified_name(trimmed).to_owned();
+        let end = trimmed.len() - 2;
+        return format!("{}>{element}</{qualified}>", &trimmed[..end]);
+    }
+    let (_, close) = crate::xml_edit::inner(props);
+    format!("{}{element}{}", &props[..close], &props[close..])
+}
+
+/// A record of a formatting change (`w:rPrChange`, `w:pPrChange`) holding
+/// the properties element the formatting was before.
+fn format_record(w: &str, name: &str, change: &Change, before: &str) -> String {
+    format!("<{w}{name}{}>{before}</{w}{name}>", attributes(w, change))
+}
+
+/// A run's `rPr` (or nothing) with the record of the formatting change
+/// `change` as its last child, holding `before` (the `rPr` the run had, or
+/// nothing for no properties); a record of another change goes. Nothing
+/// happens when the record is there already.
+pub fn with_run_record(w: &str, rpr: &str, change: &Change, before: &str) -> String {
+    if record_id(w, rpr, "rPrChange") == Some(change.id) {
+        return rpr.to_owned();
+    }
+    let kept = without_children(rpr, &["rPrChange"]);
+    let before = if before.is_empty() {
+        format!("<{w}rPr/>")
+    } else {
+        before.to_owned()
+    };
+    push_child(
+        w,
+        &kept,
+        "rPr",
+        &format_record(w, "rPrChange", change, &before),
+    )
+}
+
+/// A paragraph's `pPr` (or nothing) with the records of a tracked formatting
+/// change: `pPrChange` as the last child holding `props` (the `pPr` the
+/// paragraph had) and the record of the mark's look as the last child of the
+/// mark's `rPr` holding `mark` (that `rPr`, or nothing for none). Records
+/// that are there already are left; those of another change are replaced.
+pub fn with_para_records(
+    w: &str,
+    ppr: &str,
+    props: Option<(&Change, &str)>,
+    mark: Option<(&Change, &str)>,
+) -> String {
+    let mut out = ppr.to_owned();
+    if let Some((change, before)) = mark {
+        let span = children(&out).into_iter().find(|c| c.name == "rPr");
+        let current = span
+            .as_ref()
+            .and_then(|c| record_id(w, &out[c.start..c.end], "rPrChange"));
+        if current != Some(change.id) {
+            let before = if before.is_empty() {
+                format!("<{w}rPr/>")
+            } else {
+                before.to_owned()
+            };
+            let record = format_record(w, "rPrChange", change, &before);
+            match span {
+                Some(c) => {
+                    let kept = without_children(&out[c.start..c.end], &["rPrChange"]);
+                    let rebuilt = push_child(w, &kept, "rPr", &record);
+                    out.replace_range(c.start..c.end, &rebuilt);
+                }
+                None => {
+                    // Before the section break and the record of the change
+                    // of the properties, after everything else.
+                    let element = format!("<{w}rPr>{record}</{w}rPr>");
+                    if out.trim().is_empty() || out.trim_end().ends_with("/>") {
+                        out = push_child(w, &out, "pPr", &element);
+                    } else {
+                        let at = children(&out)
+                            .into_iter()
+                            .find(|c| matches!(c.name.as_str(), "sectPr" | "pPrChange"))
+                            .map(|c| c.start)
+                            .unwrap_or_else(|| out.rfind("</").unwrap_or(out.len()));
+                        out.insert_str(at, &element);
+                    }
+                }
+            }
+        }
+    }
+    if let Some((change, before)) = props
+        && record_id(w, &out, "pPrChange") != Some(change.id)
+    {
+        let kept = without_children(&out, &["pPrChange"]);
+        let record = format_record(w, "pPrChange", change, before);
+        out = push_child(w, &kept, "pPr", &record);
+    }
+    out
+}
+
 /// `out` without insertion wrappers, and hyperlinks, that nothing is left in
 /// (the runs were rejected or moved out).
 pub fn without_empty_wrappers(w: &str, out: &str) -> String {

@@ -475,9 +475,12 @@ impl DocView {
                 .is_some_and(|p| p.props.list.is_some());
         if at_start_of_item {
             let delta = if shift { -1 } else { 1 };
+            let who = self.recorder();
             return self.apply(None, true, |document, selection| {
                 let (from, to) = selection.ordered();
-                edit::change_level(document, &from, &to, delta);
+                record::format(document, who.as_ref(), &from, &to, |d| {
+                    edit::change_level(d, &from, &to, delta)
+                });
                 Some(selection.clone())
             });
         }

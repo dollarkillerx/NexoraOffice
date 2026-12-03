@@ -511,70 +511,25 @@ fn vml_copy(
     id: u32,
     w: &str,
 ) -> String {
-    use aster_writer::{FloatAt, FloatFrom, Wrap};
     let Names { v, w10, .. } = names;
     let mut style = String::new();
     let mut wrap = String::new();
     if let Some(float) = &drawing.float {
         style.push_str("position:absolute;");
-        let axis = |at: FloatAt, start: &str, end: &str, margin: &str| -> String {
-            match at {
-                FloatAt::Offset(emu) => format!("{margin}:{};", pt(emu)),
-                FloatAt::Start => format!("mso-position-{}:{start};", margin_axis(margin)),
-                FloatAt::Center => format!("mso-position-{}:center;", margin_axis(margin)),
-                FloatAt::End => format!("mso-position-{}:{end};", margin_axis(margin)),
-            }
-        };
-        style.push_str(&axis(float.x.at, "left", "right", "margin-left"));
-        style.push_str(&axis(float.y.at, "top", "bottom", "margin-top"));
+        let (left, left_from) = vml_position(&float.x, true);
+        let (top, top_from) = vml_position(&float.y, false);
+        style.push_str(&left);
+        style.push_str(&top);
         style.push_str(&format!(
-            "width:{};height:{};z-index:{};",
+            "width:{};height:{};{}",
             pt(drawing.size.0),
             pt(drawing.size.1),
-            if float.behind {
-                -251_657_216
-            } else {
-                251_659_264
-            }
+            vml_z_index(float.behind)
         ));
-        let [left, top, right, bottom] = float.distance;
-        style.push_str(&format!(
-            "mso-wrap-distance-left:{};mso-wrap-distance-top:{};mso-wrap-distance-right:{};mso-wrap-distance-bottom:{};",
-            pt(left),
-            pt(top),
-            pt(right),
-            pt(bottom)
-        ));
-        let horizontal = match float.x.from {
-            FloatFrom::Page => "page",
-            FloatFrom::Margin => "margin",
-            FloatFrom::Text => "char",
-            FloatFrom::Column | FloatFrom::Paragraph => "text",
-        };
-        let vertical = match float.y.from {
-            FloatFrom::Page => "page",
-            FloatFrom::Margin | FloatFrom::Column => "margin",
-            FloatFrom::Text => "line",
-            FloatFrom::Paragraph => "text",
-        };
-        style.push_str(&format!(
-            "mso-position-horizontal-relative:{horizontal};mso-position-vertical-relative:{vertical};"
-        ));
-        let side = match float.wrap_text {
-            aster_writer::WrapText::BothSides => String::new(),
-            aster_writer::WrapText::Left => " side=\"left\"".to_owned(),
-            aster_writer::WrapText::Right => " side=\"right\"".to_owned(),
-            aster_writer::WrapText::Largest => " side=\"largest\"".to_owned(),
-        };
-        let kind = match float.wrap {
-            Wrap::None => None,
-            Wrap::Square => Some("square"),
-            Wrap::Tight => Some("tight"),
-            Wrap::TopAndBottom => Some("topAndBottom"),
-        };
-        if let Some(kind) = kind {
-            wrap = format!("<{w10}wrap type=\"{kind}\"{side}/>");
-        }
+        style.push_str(&vml_distance(&float.distance));
+        style.push_str(&left_from);
+        style.push_str(&top_from);
+        wrap = vml_wrap(w10, float).unwrap_or_default();
     } else {
         style.push_str(&format!(
             "width:{};height:{};",
@@ -612,6 +567,79 @@ fn vml_copy(
         pt(right),
         pt(bottom)
     )
+}
+
+/// The `style` declarations (each ending in `;`) that put a floating
+/// drawing on one axis in the old format: where, and what from.
+pub(super) fn vml_position(axis: &aster_writer::FloatAxis, horizontal: bool) -> (String, String) {
+    use aster_writer::{FloatAt, FloatFrom};
+    let (margin, start, end) = if horizontal {
+        ("margin-left", "left", "right")
+    } else {
+        ("margin-top", "top", "bottom")
+    };
+    let place = match axis.at {
+        FloatAt::Offset(emu) => format!("{margin}:{};", pt(emu)),
+        FloatAt::Start => format!("mso-position-{}:{start};", margin_axis(margin)),
+        FloatAt::Center => format!("mso-position-{}:center;", margin_axis(margin)),
+        FloatAt::End => format!("mso-position-{}:{end};", margin_axis(margin)),
+    };
+    let from = if horizontal {
+        match axis.from {
+            FloatFrom::Page => "page",
+            FloatFrom::Margin => "margin",
+            FloatFrom::Text => "char",
+            FloatFrom::Column | FloatFrom::Paragraph => "text",
+        }
+    } else {
+        match axis.from {
+            FloatFrom::Page => "page",
+            FloatFrom::Margin | FloatFrom::Column => "margin",
+            FloatFrom::Text => "line",
+            FloatFrom::Paragraph => "text",
+        }
+    };
+    let relative = format!("mso-position-{}-relative:{from};", margin_axis(margin));
+    (place, relative)
+}
+
+/// The `z-index` declaration: under the text or over it.
+pub(super) fn vml_z_index(behind: bool) -> String {
+    format!(
+        "z-index:{};",
+        if behind { -251_657_216 } else { 251_659_264 }
+    )
+}
+
+/// The four wrap distances as `style` declarations.
+pub(super) fn vml_distance(distance: &[i64; 4]) -> String {
+    let [left, top, right, bottom] = *distance;
+    format!(
+        "mso-wrap-distance-left:{};mso-wrap-distance-top:{};mso-wrap-distance-right:{};mso-wrap-distance-bottom:{};",
+        pt(left),
+        pt(top),
+        pt(right),
+        pt(bottom)
+    )
+}
+
+/// The `w10:wrap` element (with the prefix `w10`, such as `w10:`) for a
+/// float's wrap; `None` when text does not wrap around it.
+pub(super) fn vml_wrap(w10: &str, float: &aster_writer::Float) -> Option<String> {
+    use aster_writer::{Wrap, WrapText};
+    let side = match float.wrap_text {
+        WrapText::BothSides => "",
+        WrapText::Left => " side=\"left\"",
+        WrapText::Right => " side=\"right\"",
+        WrapText::Largest => " side=\"largest\"",
+    };
+    let kind = match float.wrap {
+        Wrap::None => return None,
+        Wrap::Square => "square",
+        Wrap::Tight => "tight",
+        Wrap::TopAndBottom => "topAndBottom",
+    };
+    Some(format!("<{w10}wrap type=\"{kind}\"{side}/>"))
 }
 
 /// `horizontal` or `vertical` for `margin-left` and `margin-top`.

@@ -422,3 +422,52 @@ fn a_header_story_id_stays_valid_after_a_story_before_it_goes() {
     let (_, back) = saved(&source, &d);
     assert_eq!(story_text(&back, 0, F, DEF).as_deref(), Some("foot"));
 }
+
+/// The header with a bookmark around a word and a page-number field.
+fn bookmarked_header() -> Vec<u8> {
+    let first = format!(
+        "<w:p><w:pPr>{}</w:pPr><w:r><w:t>a</w:t></w:r></w:p>",
+        sect(r#"<w:headerReference w:type="default" r:id="rIdH"/>"#, "")
+    );
+    doc(&format!("{first}{}{}", paragraph("b"), sect("", "")))
+        .marginal(
+            "rIdH",
+            "header",
+            "header1.xml",
+            r#"<w:p><w:bookmarkStart w:id="3" w:name="Spot"/><w:r><w:t>word</w:t></w:r><w:bookmarkEnd w:id="3"/><w:r><w:t xml:space="preserve"> page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        )
+        .bytes()
+}
+
+fn has_page_number(d: &Document, section: usize) -> bool {
+    let id = existing_marginal(d, section, H, DEF).unwrap();
+    d.paragraphs_in(id).iter().any(|(_, p)| {
+        p.runs
+            .iter()
+            .any(|r| matches!(r.kind, aster_writer::Inline::PageNumber(_)))
+    })
+}
+
+#[test]
+fn an_unlinked_copy_of_a_header_has_no_second_bookmark_and_keeps_its_page_number() {
+    let source = bookmarked_header();
+    let mut d = read(&source);
+    assert_eq!(d.bookmarks().len(), 1);
+    assert!(has_page_number(&d, 0));
+    assert!(unlink(&mut d, 1, H, DEF));
+    let (out, back) = saved(&source, &d);
+    let named: Vec<_> = back
+        .bookmarks()
+        .into_iter()
+        .filter(|b| b.name == "Spot")
+        .collect();
+    assert_eq!(named.len(), 1, "one bookmark of that name");
+    assert_eq!(named[0].story, StoryId::Marginal(0));
+    assert!(!part(&out, "word/header2.xml").contains("bookmark"));
+    assert!(has_page_number(&back, 0) && has_page_number(&back, 1));
+    assert!(!is_linked(&back, 1, H, DEF));
+    // What was read back is what the model was: a second save is the same.
+    let again = save(out.clone(), &back).unwrap();
+    assert_eq!(again, out);
+    assert_eq!(story_text(&back, 1, H, DEF), story_text(&d, 1, H, DEF));
+}

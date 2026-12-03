@@ -31,6 +31,7 @@
 use std::sync::Arc;
 
 use super::story::{empty_marginal, section_mut};
+use crate::track::Annotation;
 use crate::{Block, Document, DrawingContent, Inline, MarginalKind, MarginalSlot, Story};
 
 /// The index of the story the section shows for the slot: `None` when there
@@ -241,16 +242,68 @@ pub fn unlink(doc: &mut Document, section: usize, kind: MarginalKind, slot: Marg
         return false;
     };
     let story = match old.and_then(|i| doc.marginals.get(i)) {
-        Some(found) => Story {
-            blocks: found.blocks.clone(),
-            part: None,
-        },
+        Some(found) => {
+            let mut blocks = found.blocks.clone();
+            drop_unique_markers(&mut blocks);
+            Story { blocks, part: None }
+        }
         None => empty_marginal(doc, kind),
     };
     let index = doc.marginals.len();
     doc.marginals.push(Arc::new(story));
     follow(doc, section, kind, slot, old, Some(index));
     true
+}
+
+/// Take out of a copied story what must exist once in a document: the
+/// markers of bookmarks (a second bookmark of the same name and id) and
+/// the markers of comments. Fields, tracked changes and everything else are
+/// kept whole. Tables and text boxes are searched too.
+fn drop_unique_markers(blocks: &mut [Block]) {
+    fn unique(run: &crate::Run) -> bool {
+        matches!(
+            run.annotation,
+            Some(
+                Annotation::BookmarkStart { .. }
+                    | Annotation::BookmarkEnd(_)
+                    | Annotation::CommentStart(_)
+                    | Annotation::CommentEnd(_)
+                    | Annotation::CommentReference(_)
+            )
+        )
+    }
+    for block in blocks {
+        match block {
+            Block::Paragraph(paragraph) => {
+                let has_box = paragraph.runs.iter().any(|r| {
+                    matches!(&r.kind, Inline::Drawing(d) if matches!(d.content, DrawingContent::TextBox(_)))
+                });
+                if !has_box && !paragraph.runs.iter().any(unique) {
+                    continue;
+                }
+                let paragraph = Arc::make_mut(paragraph);
+                paragraph.runs.retain(|run| !unique(run));
+                for run in &mut paragraph.runs {
+                    if let Inline::Drawing(drawing) = &mut run.kind {
+                        if matches!(drawing.content, DrawingContent::TextBox(_)) {
+                            if let DrawingContent::TextBox(text_box) =
+                                &mut Arc::make_mut(drawing).content
+                            {
+                                drop_unique_markers(&mut text_box.blocks);
+                            }
+                        }
+                    }
+                }
+            }
+            Block::Table(table) => {
+                for row in &mut Arc::make_mut(table).rows {
+                    for cell in &mut row.cells {
+                        drop_unique_markers(&mut cell.blocks);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Whether [`unlink`] would change anything. It is refused when the story

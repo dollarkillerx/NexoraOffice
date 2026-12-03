@@ -359,3 +359,53 @@ fn a_header_with_a_graphic_a_copy_would_lose_is_not_unlinked() {
         assert_eq!(is_linked(&doc, 1, H, DEF), !copied);
     }
 }
+
+#[test]
+fn a_copied_header_takes_no_second_bookmark_or_comment_marker_but_keeps_its_fields() {
+    use crate::track::Annotation;
+    let mut doc = three();
+    let mark = |a| {
+        let mut run = Run::object(Inline::Marker, RunLook::default());
+        run.annotation = Some(a);
+        run
+    };
+    {
+        let id = existing_marginal(&doc, 0, H, DEF).unwrap();
+        let p = doc.paragraph_mut(&Path::in_story(id, 0)).unwrap();
+        let tail = vec![
+            mark(Annotation::BookmarkStart {
+                id: 4,
+                name: "Spot".into(),
+            }),
+            mark(Annotation::CommentStart(9)),
+            mark(Annotation::FieldBegin),
+            mark(Annotation::FieldCode(" PAGEREF Spot ".into())),
+            mark(Annotation::FieldSeparate),
+            Run::text("1", RunLook::default()),
+            mark(Annotation::FieldEnd),
+            mark(Annotation::CommentEnd(9)),
+            mark(Annotation::CommentReference(9)),
+            mark(Annotation::BookmarkEnd(4)),
+        ];
+        p.runs.extend(tail);
+    }
+    assert!(unlink(&mut doc, 2, H, DEF));
+    let notes = |section| -> Vec<Annotation> {
+        let id = existing_marginal(&doc, section, H, DEF).unwrap();
+        doc.paragraphs_in(id)
+            .iter()
+            .flat_map(|(_, p)| p.runs.iter().filter_map(|r| r.annotation.clone()))
+            .collect()
+    };
+    assert_eq!(doc.bookmarks().len(), 1);
+    assert_eq!(
+        notes(2),
+        vec![
+            Annotation::FieldBegin,
+            Annotation::FieldCode(" PAGEREF Spot ".into()),
+            Annotation::FieldSeparate,
+            Annotation::FieldEnd,
+        ]
+    );
+    assert_eq!(notes(0).len(), 9);
+}

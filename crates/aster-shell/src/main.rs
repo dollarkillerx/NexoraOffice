@@ -11712,6 +11712,55 @@ mod ui_tests {
     }
 
     #[test]
+    fn the_cell_items_follow_the_views_queries_while_tracking() {
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        ui.invoke_format(10);
+        ui.set_table_rows("2".into());
+        ui.set_table_columns("2".into());
+        ui.invoke_table_accept();
+        with_doc(&app, |tab| tab.view.set_tracking(true));
+        let table_index = with_doc(&app, |tab| {
+            tab.view
+                .document()
+                .body
+                .blocks
+                .iter()
+                .position(|b| b.as_table().is_some())
+                .expect("a table")
+        });
+        for (from, to) in [((0, 0), (0, 0)), ((0, 0), (0, 1)), ((0, 0), (1, 1))] {
+            let at = |(row, column): (usize, usize)| {
+                aster_writer::Pos::new(
+                    aster_writer::Path::body(table_index).cell_block(row, column, 0),
+                    0,
+                )
+            };
+            with_doc(&app, |tab| tab.view.set_selection(at(from), at(to)));
+            writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+            let (merge, split, unmerge) = with_doc(&app, |tab| {
+                (
+                    tab.view.can_merge_cells(),
+                    tab.view.can_split_cell(2, 1) || tab.view.can_split_cell(1, 2),
+                    tab.view.can_unmerge_cell(),
+                )
+            });
+            assert_eq!(ui.get_doc_can_merge(), merge, "{from:?} {to:?}");
+            assert_eq!(ui.get_doc_can_split(), split, "{from:?} {to:?}");
+            assert_eq!(ui.get_doc_can_unmerge(), unmerge, "{from:?} {to:?}");
+            // What the view refuses does nothing.
+            let before = with_doc(&app, |tab| tab.view.revision());
+            for (code, allowed) in [(44, merge), (46, unmerge)] {
+                if !allowed {
+                    ui.invoke_format(code);
+                    assert_eq!(with_doc(&app, |tab| tab.view.revision()), before);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_wrap_menu_follows_the_selected_picture_and_changes_how_it_sits() {
         use aster_surface::doc_view::PictureLayout;
         let app = app();

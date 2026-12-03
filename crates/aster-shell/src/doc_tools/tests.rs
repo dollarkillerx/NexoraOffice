@@ -1977,23 +1977,32 @@ fn table_cells_and_rows_are_recorded() {
 }
 
 #[test]
-fn columns_and_new_tables_are_plain_edits_with_tracking_on() {
+fn columns_and_new_tables_are_recorded_with_tracking_on() {
     for args in [
         json!({ "action": "insert_column", "block": 5, "row": 1, "cell": 1 }),
         json!({ "action": "delete_column", "block": 5, "row": 1, "cell": 2 }),
         json!({ "action": "insert", "block": 2, "cells": [["a", "b"]] }),
+        json!({ "action": "insert", "block": 2, "after": true, "cells": [["a", "b"]] }),
     ] {
-        let mut tab = tracking_sample();
-        let before = tab.view.document().clone();
-        let answer = ok(&mut tab, "edit_table", args.clone());
+        let answer = is_recorded_in_text("edit_table", args.clone());
         assert_eq!(answer["changed"], true, "{args}");
-        assert!(
-            !tab.view.document().has_changes(),
-            "{args}: should not be recorded"
-        );
-        assert!(tab.view.undo());
-        assert!(*tab.view.document() == before);
     }
+}
+
+#[test]
+fn a_table_made_while_tracking_is_one_tracked_insertion_by_the_reviewer() {
+    let mut tab = tracking_sample();
+    ok(
+        &mut tab,
+        "edit_table",
+        json!({ "action": "insert", "block": 2, "cells": [["a", "b"]] }),
+    );
+    assert!(tab.view.document().has_changes());
+    let authors = tab.view.document().authors();
+    assert_eq!(
+        authors.iter().map(|a| &**a).collect::<Vec<_>>(),
+        ["Ann Lee"]
+    );
 }
 
 #[test]

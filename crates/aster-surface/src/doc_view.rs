@@ -26,6 +26,23 @@
 //! they can be merged and split. See `objects` and `tables`; [`Handle`] tells
 //! what dragging at a point would do, for the pointer's shape.
 //!
+//! Simplifications of the parts that meet here (writer batch 7):
+//!
+//! - A drawing in a tracked deletion has no place in the paragraph's text (the
+//!   layout gives it the offset `usize::MAX`): it cannot be pressed or
+//!   selected, and the pointer passes over it.
+//! - A click in a table cell goes to the paragraph of the cell whose lines are
+//!   nearest (the paragraphs of a cell all have the cell's rectangle as their
+//!   bounds).
+//! - [`DocView::link_at`] works in text that runs down or up the page (the
+//!   characters of a column lie between two carets, one above the other) and
+//!   in table cells; it does not look into text boxes.
+//! - A shape, group or chart inside a text box is not selected as an object;
+//!   only the box is.
+//! - A table style is applied without a record while changes are tracked
+//!   (Word records a table property change); rejecting all changes leaves it.
+//! - Fill and line of a shape are never recorded.
+//!
 //! Building a view lays the document out, which for a large document takes a
 //! few hundred milliseconds: do it on a worker thread, [`DocView`] is `Send`.
 

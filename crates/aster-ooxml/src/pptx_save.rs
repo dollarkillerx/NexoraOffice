@@ -13,6 +13,11 @@
 //!   keeps its properties element with only the changed attributes and
 //!   colour replaced. Shapes not changed keep their bytes, wherever they
 //!   move in the drawing order;
+//!   A chart is a shape like another: untouched, its graphic frame and its
+//!   parts keep their bytes; moved or resized, only its `off` and `ext`
+//!   change (a chart that is shown as the picture of an `mc:AlternateContent`
+//!   moves in its chart element; the fallback picture, which only a program
+//!   that does not know the chart reads, keeps the frame it had);
 //! - new shapes, slides, notes and pictures become new elements and parts
 //!   with their relationships and content types; a copied slide is a copy
 //!   of its part with its own notes;

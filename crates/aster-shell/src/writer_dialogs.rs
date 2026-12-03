@@ -645,8 +645,10 @@ pub(crate) fn toggle_marks(ui: &AppWindow, shell: &mut Shell) {
     ui.invoke_focus_document();
 }
 
-/// Tell a tab the application's marks setting and the words for its breaks.
+/// Tell a tab the application's marks setting, the words for its breaks and
+/// the words its charts write.
 pub(crate) fn apply_marks_to(tab: &mut DocTab, on: bool, strings: &aster_shell::i18n::Strings) {
     tab.view.set_mark_labels(mark_labels(strings));
+    tab.set_chart_words(strings);
     tab.view.set_show_marks(on);
 }

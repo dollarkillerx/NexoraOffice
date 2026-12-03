@@ -914,3 +914,40 @@ fn a_command_click_on_a_link_to_a_bookmark_goes_there_and_the_status_bar_says_ho
         i18n::fill(zh.notice_bookmark_missing, "name", "gone")
     );
 }
+
+#[test]
+fn word_documents_get_the_chart_words_of_the_interface_language() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    open_document(&app);
+    let words = |app: &App| {
+        app.shell
+            .borrow()
+            .contents
+            .values()
+            .filter_map(|content| match content {
+                Content::Doc(tab) => Some(tab.chart_words.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let zh = i18n::Language::ZhHans.strings();
+    let now = words(&app);
+    assert_eq!(now.len(), 2);
+    for set in &now {
+        assert_eq!(set.series, zh.chart_series);
+        assert_eq!(set.not_shown, zh.chart_partial);
+    }
+    ui.invoke_set_language(i18n::Language::En.index() as i32);
+    let en = i18n::Language::En.strings();
+    for set in words(&app) {
+        assert_eq!(set.series, en.chart_series);
+        assert_eq!(set.not_shown, en.chart_partial);
+    }
+    // A document made later has them, and the PDF export takes them.
+    new_writer(&app);
+    assert!(words(&app).iter().all(|set| set.series == en.chart_series));
+    let pdf = with_doc(&app, |tab| tab.pdf_job("t").bytes());
+    assert!(pdf.is_ok_and(|bytes| bytes.starts_with(b"%PDF")));
+}

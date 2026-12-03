@@ -12,11 +12,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use aster_surface::Action;
-use aster_surface::doc_pdf::{DocPdfInfo, export_document_with};
+use aster_surface::doc_pdf::{DocPdfInfo, export_document_words};
 use aster_surface::doc_view::{
     Align, CountScope, DocCommand, DocQuery, DocStyle, DocView, FormatState, LineSpacing, LinkInfo,
     MarginalPlace, MarkLabels, Move, Tri, Unit, Zoom,
 };
+use aster_surface::sheet_view::ChartWords;
 use aster_writer::edit::Selection;
 use aster_writer::{Break, Document, MarginalKind, StoryId};
 
@@ -45,6 +46,8 @@ pub struct DocTab {
     pub link_refused: bool,
     /// What the last click on a link inside the document said.
     pub notice: Option<DocNotice>,
+    /// The words charts were last told to write.
+    pub chart_words: ChartWords,
     /// The heading of the outline the sidebar marks as the one the caret is
     /// under, as it was last shown.
     pub outline_shown: Option<usize>,
@@ -196,12 +199,19 @@ pub struct DocPdf {
     /// Tracked changes and comments are drawn as on the screen: the export
     /// follows the Review menu's switch.
     pub show_markup: bool,
+    /// The words charts write themselves, in the interface language.
+    words: ChartWords,
 }
 
 impl DocPdf {
     /// The PDF file's bytes.
     pub fn bytes(&self) -> Result<Vec<u8>, String> {
-        export_document_with(&self.document, &self.info, self.show_markup)
+        export_document_words(
+            &self.document,
+            &self.info,
+            self.show_markup,
+            self.words.clone(),
+        )
     }
 }
 
@@ -372,6 +382,7 @@ impl DocTab {
             press: None,
             link_refused: false,
             notice: None,
+            chart_words: ChartWords::default(),
             outline_shown: None,
             outline_rows: Vec::new(),
             saving: false,
@@ -416,6 +427,16 @@ impl DocTab {
 
     pub fn restyle(&mut self, tokens: &theme::Tokens) {
         self.view.set_style(doc_style(tokens));
+    }
+
+    /// The words charts write themselves, in the interface language: for the
+    /// pages on the screen and for a PDF export.
+    pub fn set_chart_words(&mut self, strings: &Strings) {
+        let words = chart_words(strings);
+        if words != self.chart_words {
+            self.view.set_chart_words(words.clone());
+            self.chart_words = words;
+        }
     }
 
     pub fn is_modified(&self) -> bool {
@@ -506,6 +527,7 @@ impl DocTab {
                 language: self.view.document().settings.language.clone(),
             },
             show_markup: self.view.show_markup(),
+            words: self.chart_words.clone(),
         }
     }
 
@@ -894,6 +916,15 @@ impl DocTab {
 /// headers and footers): objects (pictures, note references) are not counted.
 pub fn count(view: &DocView) -> TextStats {
     TextStats::of(&view.counted_text(CountScope::All))
+}
+
+/// The words charts write themselves, in the interface language: the same
+/// the workbook's view gets.
+pub fn chart_words(strings: &Strings) -> ChartWords {
+    ChartWords {
+        series: strings.chart_series.to_owned(),
+        not_shown: strings.chart_partial.to_owned(),
+    }
 }
 
 /// The words on the dotted lines of breaks that formatting marks show, in

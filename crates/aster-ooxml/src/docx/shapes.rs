@@ -166,6 +166,27 @@ impl Reader<'_> {
         Paint::Absent
     }
 
+    /// The shape properties give a fill that is not one solid colour or
+    /// none: a gradient, a pattern or a picture.
+    fn fill_is_other(&self, props: Option<&Node<'_>>) -> bool {
+        props.is_some_and(|p| {
+            p.children
+                .iter()
+                .find(|c| {
+                    matches!(
+                        c.local(),
+                        b"noFill"
+                            | b"solidFill"
+                            | b"gradFill"
+                            | b"blipFill"
+                            | b"pattFill"
+                            | b"grpFill"
+                    )
+                })
+                .is_some_and(|c| matches!(c.local(), b"gradFill" | b"blipFill" | b"pattFill"))
+        })
+    }
+
     /// The fill of a shape.
     fn shape_fill(&self, props: Option<&Node<'_>>, style: Option<&Node<'_>>) -> Option<Rgba> {
         match props.map_or(Paint::Absent, |p| self.paint(p, None)) {
@@ -501,7 +522,12 @@ impl Reader<'_> {
         match node.local() {
             b"wsp" => {
                 let (look, xform, _) = self.shape_look(node.child("spPr"), node.child("style"))?;
-                Some(Graphic::Shape(Arc::new(BoxShape { look, xform })))
+                let fill_other = self.fill_is_other(node.child("spPr"));
+                Some(Graphic::Shape(Arc::new(BoxShape {
+                    look,
+                    xform,
+                    fill_other,
+                })))
             }
             b"wgp" | b"lockedCanvas" | b"wpc" => {
                 let props = node.child("grpSpPr");
@@ -648,8 +674,14 @@ impl Reader<'_> {
             .line
             .as_ref()
             .is_none_or(|l| l.dash == Dash::Solid && l.head.is_none() && l.tail.is_none());
-        (!(plain_geometry && plain_line && xform.is_identity()))
-            .then(|| Arc::new(BoxShape { look, xform }))
+        let fill_other = self.fill_is_other(props);
+        (!(plain_geometry && plain_line && xform.is_identity() && !fill_other)).then(|| {
+            Arc::new(BoxShape {
+                look,
+                xform,
+                fill_other,
+            })
+        })
     }
 }
 

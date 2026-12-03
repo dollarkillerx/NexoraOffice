@@ -170,17 +170,22 @@ pub fn drawing_at<'a>(doc: &'a Document, at: &Pos) -> Option<&'a Drawing> {
 /// Whether the size, the place, the wrap and the crop of a drawing can be
 /// changed: not for one read from the old VML form of a file
 /// ([`Drawing::vml`]), whose changes the saver would not write, and not for
-/// a shape, group or chart ([`DrawingContent::Graphic`]), which the saver
-/// writes from the bytes it was read from.
+/// one the model does not hold ([`DrawingContent::Other`]). A shape, group
+/// or chart ([`DrawingContent::Graphic`]) can: the saver patches the extent,
+/// the place and the wrap into the bytes it was read from.
 pub fn drawing_editable(drawing: &Drawing) -> bool {
-    !drawing.vml && !matches!(drawing.content, crate::DrawingContent::Graphic(_))
+    !drawing.vml && !matches!(drawing.content, crate::DrawingContent::Other(_))
 }
 
 /// `f` on the drawing that starts at `at`; whether `f` said it changed
 /// something. A drawing shared with other copies of the document is only
 /// copied when it really changes. Nothing happens to a drawing that is not
 /// [`drawing_editable`].
-fn with_drawing(doc: &mut Document, at: &Pos, f: impl FnOnce(&mut Drawing) -> bool) -> bool {
+pub(super) fn with_drawing(
+    doc: &mut Document,
+    at: &Pos,
+    f: impl FnOnce(&mut Drawing) -> bool,
+) -> bool {
     let Some(p) = doc.paragraph_mut(&at.path) else {
         return false;
     };

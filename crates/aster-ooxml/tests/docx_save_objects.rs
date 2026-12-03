@@ -134,8 +134,50 @@ fn a_box_that_is_moved_and_resized_changes_only_its_numbers() {
             "cx=\"2400000\" cy=\"900000\"",
             "cx=\"3000000\" cy=\"1000000\"",
         )
-        .replace("width:189pt;height:70.9pt", "width:236.22pt;height:78.74pt");
+        .replace(
+            "margin-left:94.5pt;margin-top:3.9pt;width:189pt;height:70.9pt",
+            "margin-left:102.36pt;margin-top:2.36pt;width:236.22pt;height:78.74pt",
+        );
     assert_eq!(xml, expected);
+}
+
+/// The old-format copy follows the place and the wrap of the box, and only
+/// the declarations that changed are written again.
+#[test]
+fn the_old_format_copy_follows_the_place_and_the_wrap_of_a_moved_box() {
+    let source = box_file("<a:noAutofit/>");
+    let mut doc = read(&source);
+    assert!(move_floating_drawing(
+        &mut doc,
+        &box_at(),
+        (0, 100_000),
+        (0, 0)
+    ));
+    let (bytes, xml) = saved(&source, &doc);
+    // 50000 + 100000 EMU = 11.81pt; the left side stays as it was.
+    assert!(xml.contains("margin-left:94.5pt;margin-top:11.81pt;width:189pt"));
+    assert!(xml.contains("<wp:posOffset>150000</wp:posOffset>"));
+    // Behind the text: the order against the text is in the copy too.
+    let mut doc = read(&bytes);
+    assert!(set_picture_layout(
+        &mut doc,
+        &box_at(),
+        PictureLayout::BehindText
+    ));
+    let (bytes, xml) = saved(&bytes, &doc);
+    assert!(xml.contains("behindDoc=\"1\""));
+    assert!(xml.contains("z-index:-251657216"));
+    // Into the line: the copy loses its position.
+    let mut doc = read(&bytes);
+    assert!(set_picture_layout(
+        &mut doc,
+        &box_at(),
+        PictureLayout::Inline
+    ));
+    let (_, xml) = saved(&bytes, &doc);
+    let fallback = &xml[xml.find("<mc:Fallback>").unwrap()..];
+    assert!(!fallback.contains("position:absolute") && !fallback.contains("margin-left"));
+    assert!(fallback.contains("width:189pt;height:70.9pt"));
 }
 
 #[test]
@@ -387,7 +429,8 @@ fn a_new_text_box_survives_editing_saving_and_reopening() {
         (0, 0)
     ));
     let (second, xml) = saved(&first, &doc);
-    assert_eq!(xml.matches("Typed here").count(), 1);
+    // In the DrawingML choice and in the old-format copy.
+    assert_eq!(xml.matches("Typed here").count(), 2);
     assert!(xml.contains("<wp:posOffset>500000</wp:posOffset>"));
     assert_eq!(xml.matches("<wp:docPr id=").count(), 1);
     let back = read(&second);

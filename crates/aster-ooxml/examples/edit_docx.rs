@@ -54,7 +54,10 @@
 //! same bytes, no part but the one that holds the box differs from the file
 //! that was opened, and saving the result again changes nothing. The last
 //! line says what was done: `boxes <story> copies=<n or ?> of <boxes in the
-//! story>`, or `boxes none` for a file without a text box.
+//! story>`, or `boxes none` for a file without a text box. Where the file has
+//! a text box inside a text box, the first of those is typed into instead (the
+//! copies counted are those of the box that holds it, and the line says
+//! `boxes nested <story> ...`).
 //!
 //! With `--objects` the first text box of the body is moved and made larger,
 //! the first floating object with a square or tight wrap gets the other side
@@ -165,10 +168,17 @@ fn boxes(source: Vec<u8>, output: &str) {
         std::process::exit(1);
     };
     let sites = document.text_box_sites();
-    let Some(site) = sites.first().cloned() else {
+    // The first box that is in a box, if there is one; else the first box.
+    let Some(site) = sites
+        .iter()
+        .find(|s| s.host.story.is_text_box())
+        .or(sites.first())
+        .cloned()
+    else {
         println!("boxes none");
         return;
     };
+    let nested = site.host.story.is_text_box();
     let Some((path, paragraph)) = document.paragraphs_in(site.id).first().cloned() else {
         println!("boxes empty");
         return;
@@ -187,7 +197,7 @@ fn boxes(source: Vec<u8>, output: &str) {
         Some(p) if p.text().ends_with(BOX_MARK) => {}
         _ => fail("the box does not read back with the edit"),
     }
-    for other in &sites[1..] {
+    for other in sites.iter().filter(|o| o.id != site.id) {
         if back.text_box_texts(other.id.enclosing())
             != document.text_box_texts(other.id.enclosing())
         {
@@ -233,7 +243,25 @@ fn boxes(source: Vec<u8>, output: &str) {
         String::from_utf8_lossy(&after.read(&part).expect("the part")).into_owned(),
     );
     let (old_copies, new_copies) = (txbx_copies(&old), txbx_copies(&new));
-    let in_host = sites.iter().filter(|s| s.id.enclosing() == host).count();
+    // The boxes anchored in the host's own paragraphs: the copies of box
+    // text the part holds are theirs (a box in a box is inside its copy).
+    let tops: Vec<StoryId> = sites
+        .iter()
+        .filter(|s| s.host.story == host)
+        .map(|s| s.id)
+        .collect();
+    let in_host = tops.len();
+    // The one of them the edit is in.
+    let mut top = site.id;
+    while let Some(up) = document
+        .text_box_site(top)
+        .filter(|s| s.host.story.is_text_box())
+    {
+        top = up.host.story;
+    }
+    let Some(top_index) = tops.iter().position(|id| *id == top) else {
+        fail("the box's outermost box is not found");
+    };
     let per_box = match host {
         StoryId::Body | StoryId::Marginal(_)
             if in_host > 0 && old_copies.len() % in_host == 0 && old_copies.len() >= in_host =>
@@ -242,15 +270,15 @@ fn boxes(source: Vec<u8>, output: &str) {
         }
         _ => None,
     };
-    let StoryId::TextBox(which) = site.id else {
+    if !site.id.is_text_box() {
         fail("not a text box");
-    };
+    }
     match per_box {
         Some(copies) => {
             if new_copies.len() != old_copies.len() {
                 fail("the number of copies of box text changed");
             }
-            let mine = which.nth as usize * copies..(which.nth as usize + 1) * copies;
+            let mine = top_index * copies..(top_index + 1) * copies;
             for (k, (a, b)) in old_copies.iter().zip(&new_copies).enumerate() {
                 let (was, now) = (&old[a.0..a.1], &new[b.0..b.1]);
                 if mine.contains(&k) {
@@ -274,7 +302,8 @@ fn boxes(source: Vec<u8>, output: &str) {
     }
     std::fs::write(output, saved).expect("the output file is written");
     println!(
-        "boxes {} copies={} of {in_host}",
+        "boxes {}{} copies={} of {in_host}",
+        if nested { "nested " } else { "" },
         match host {
             StoryId::Body => "body",
             StoryId::Marginal(_) => "marginal",
@@ -308,8 +337,30 @@ fn body_drawings(document: &Document) -> Vec<(Pos, aster_writer::Drawing)> {
     out
 }
 
-/// Move, resize, choose a wrap side, crop and add a text box; save and check.
+/// The colour `--objects` gives the first shape.
+const SHAPE_FILL: aster_writer::Rgba = [0xc0, 0x39, 0x2b, 0xff];
+
+/// Two places are the same but for the wrap side (it may have been set on
+/// the same drawing afterwards).
+fn same_float(a: &Option<aster_writer::Float>, b: &Option<aster_writer::Float>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            aster_writer::Float {
+                wrap_text: b.wrap_text,
+                ..*a
+            } == *b
+        }
+        (a, b) => a == b,
+    }
+}
+
+/// Move, resize, choose a wrap side, crop, restyle shapes and add a text box
+/// and a rectangle; save and check.
 fn objects(source: Vec<u8>, output: &str) {
+    use aster_writer::edit::{
+        FillState, GraphicKind, SHAPE_SIZE, ShapeKind, can_insert_shape, graphic_kind,
+        insert_shape, set_shape_fill, shape_fill,
+    };
     use aster_writer::edit::{drawing_at, set_picture_crop, set_wrap_side, wrap_side};
     use aster_writer::{DrawingContent, WrapText};
     let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");
@@ -372,24 +423,79 @@ fn objects(source: Vec<u8>, output: &str) {
             cropped = Some((k, crop, drawing_at(&document, at).expect("drawing").size));
         }
     }
-    // The new box last: it renumbers boxes and shifts offsets in its paragraph.
+    // The first shape, group and chart: moved (if they float) and made
+    // larger; the shape also gets a fill. What reads back must be what the
+    // model had after the edits.
+    type Moved = (usize, (i64, i64), Option<aster_writer::Float>, bool);
+    let mut graphics: Vec<Moved> = Vec::new();
+    let mut graphic_marks = [false; 3];
+    let mut shape_filled = false;
+    for (slot, wanted) in [GraphicKind::Shape, GraphicKind::Group, GraphicKind::Chart]
+        .into_iter()
+        .enumerate()
+    {
+        let Some(k) = before
+            .iter()
+            .position(|(_, d)| !d.vml && graphic_kind(d) == Some(wanted))
+        else {
+            continue;
+        };
+        let (at, d) = &before[k];
+        let size = (d.size.0 + d.size.0 / 10, d.size.1 + d.size.1 / 10);
+        if d.float.is_some() {
+            move_floating_drawing(&mut document, at, (91_440, 45_720), (0, 0));
+        }
+        resize_drawing(&mut document, at, size);
+        let mut filled = false;
+        if wanted == GraphicKind::Shape {
+            filled = set_shape_fill(&mut document, at, Some(SHAPE_FILL));
+            shape_filled = filled;
+        }
+        let now = drawing_at(&document, at).expect("the drawing");
+        graphics.push((k, now.size, now.float, filled));
+        graphic_marks[slot] = true;
+    }
+    // The new box and rectangle last: they renumber boxes and shift offsets
+    // in their paragraph.
     let first = document.paragraphs().into_iter().find_map(|(path, _)| {
         let at = Pos::new(path, 0);
         aster_writer::edit::can_insert_text_box(&document, &at).then_some(at)
     });
     let mut made = false;
-    if let Some(at) = first
-        && let Some(story) = insert_text_box(&mut document, &at)
+    if let Some(at) = &first
+        && let Some(story) = insert_text_box(&mut document, at)
         && let Some(start) = document.story_start(story)
     {
         insert_text(&mut document, &start, NEW_BOX_WORD, None);
         made = true;
     }
+    let mut rect = false;
+    if let Some(at) = &first
+        && can_insert_shape(&document, at)
+        && insert_shape(&mut document, at, ShapeKind::Rectangle).is_some()
+    {
+        rect = true;
+    }
     let saved = save(source.clone(), &document).expect("the document saves");
     let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
     let mut after = body_drawings(&back);
-    if after.len() != before.len() + usize::from(made) {
+    if after.len() != before.len() + usize::from(made) + usize::from(rect) {
         fail("the number of drawings changed");
+    }
+    if rect {
+        let is_rect = |d: &aster_writer::Drawing| match &d.content {
+            DrawingContent::Graphic(aster_writer::Graphic::Shape(s)) => {
+                d.float.is_some()
+                    && d.size == (SHAPE_SIZE, SHAPE_SIZE)
+                    && matches!(&s.look.geometry,
+                        aster_writer::graphic::Geometry::Preset { name, .. } if name == "rect")
+            }
+            _ => false,
+        };
+        let Some(at) = after.iter().position(|(_, d)| is_rect(d)) else {
+            fail("the new rectangle is not in the saved file");
+        };
+        after.remove(at);
     }
     // The new box is the one that holds only the word; take it out, so that
     // the others are where they were.
@@ -422,17 +528,6 @@ fn objects(source: Vec<u8>, output: &str) {
     let shift = 0;
     if let Some((k, size, float)) = &moved {
         let d = &after[k + shift].1;
-        // The wrap side may have been set on the same drawing afterwards.
-        let same_float =
-            |a: &Option<aster_writer::Float>, b: &Option<aster_writer::Float>| match (a, b) {
-                (Some(a), Some(b)) => {
-                    aster_writer::Float {
-                        wrap_text: b.wrap_text,
-                        ..*a
-                    } == *b
-                }
-                (a, b) => a == b,
-            };
         if d.size != *size || !same_float(float, &d.float) {
             eprintln!(
                 "expected {size:?} {float:?}\n   found {:?} {:?}",
@@ -458,6 +553,19 @@ fn objects(source: Vec<u8>, output: &str) {
                 pic.crop, d.size
             );
             fail("the crop reads back differently");
+        }
+    }
+    for (k, size, float, filled) in &graphics {
+        let d = &after[k + shift].1;
+        if d.size != *size || !same_float(float, &d.float) {
+            eprintln!(
+                "expected {size:?} {float:?}\n   found {:?} {:?}",
+                d.size, d.float
+            );
+            fail("a moved or resized shape, group or chart reads back differently");
+        }
+        if *filled && shape_fill(d) != Some(FillState::Solid(SHAPE_FILL)) {
+            fail("the shape's fill reads back differently");
         }
     }
     let strip = |d: &Document| d.plain_text().replace('\u{fffc}', "");
@@ -487,10 +595,15 @@ fn objects(source: Vec<u8>, output: &str) {
     }
     std::fs::write(output, saved).expect("the output file is written");
     println!(
-        "objects box={box_state} side={} crop={} new={}",
+        "objects box={box_state} side={} crop={} new={} shape={} group={} chart={} fill={} rect={}",
         if sided.is_some() { "set" } else { "none" },
         if cropped.is_some() { "set" } else { "none" },
         if made { "made" } else { "refused" },
+        if graphic_marks[0] { "moved" } else { "none" },
+        if graphic_marks[1] { "moved" } else { "none" },
+        if graphic_marks[2] { "moved" } else { "none" },
+        if shape_filled { "set" } else { "none" },
+        if rect { "made" } else { "refused" },
     );
 }
 

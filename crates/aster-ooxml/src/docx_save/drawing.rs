@@ -11,13 +11,15 @@
 //! A crop is the `a:srcRect` of the picture's `blipFill`: written again, put
 //! in after the `a:blip`, or taken out, when the crop changed. A text box
 //! that stops fitting its text has its `a:spAutoFit` replaced by
-//! `a:noAutofit`. The size of a drawing that has a VML copy (`mc:Fallback`)
-//! is written in the copy's `style` as well.
+//! `a:noAutofit`. The size, the position, the wrap and the order against
+//! the text of a drawing that has a VML copy (`mc:Fallback`) are written in
+//! the copy's `style` and `w10:wrap` as well.
 
 use aster_writer::{
     Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapPolygon, WrapText,
 };
 
+use super::shapes;
 use crate::xml_edit::{
     Span, attribute, children, find_all, inner, prefix_of, qualified_name, remove_attribute,
     set_attribute,
@@ -32,7 +34,9 @@ pub(super) fn changed<'d>(
     (then.size != now.size
         || then.float != now.float
         || crop_of(then) != crop_of(now)
-        || autofit_of(then) != autofit_of(now))
+        || autofit_of(then) != autofit_of(now)
+        || shapes::paint_of(then) != shapes::paint_of(now)
+        || shapes::text_added(then, now))
     .then_some((then, now))
 }
 
@@ -54,16 +58,35 @@ fn autofit_of(drawing: &Drawing) -> Option<bool> {
 /// element written for `now`, which is `then` changed in size or place.
 /// Content without such an element (an old VML shape) is returned as it
 /// is.
-pub(super) fn patch_drawing(content: &str, then: &Drawing, now: &Drawing) -> String {
+///
+/// `text` is the `wps:txbx` of a shape that now has text (see
+/// [`shapes::text_added`]).
+pub(super) fn patch_drawing(
+    content: &str,
+    then: &Drawing,
+    now: &Drawing,
+    text: Option<&str>,
+) -> String {
     let Some(span) = holder(content) else {
         return content.to_owned();
     };
     let element = &content[span.start..span.end];
-    let mut element = if then.size != now.size {
-        super::patch_extent(element, then.size, now.size)
-    } else {
+    let mut element = if then.size == now.size {
         element.to_owned()
+    } else if let DrawingContent::Graphic(graphic) = &now.content {
+        shapes::patch_size(element, graphic, now.size)
+    } else {
+        super::patch_extent(element, then.size, now.size)
     };
+    let paint = (shapes::paint_of(then), shapes::paint_of(now));
+    if let (Some(a), Some(b)) = &paint
+        && a != b
+    {
+        element = shapes::patch_look(&element, a, b);
+    }
+    if let Some(txbx) = text {
+        element = shapes::put_text(&element, txbx);
+    }
     if let (Some(a), Some(b)) = (crop_of(then), crop_of(now))
         && a != b
     {
@@ -86,10 +109,19 @@ pub(super) fn patch_drawing(content: &str, then: &Drawing, now: &Drawing) -> Str
         &content[..span.start],
         &content[span.end..]
     );
-    if then.size != now.size {
-        patch_vml_size(&out, then.size, now.size)
+    // A shape, group or chart, and a text box whose look or text is new,
+    // loses the old-format copy, which would not show it.
+    let in_fallback = find_all(content, "Fallback")
+        .into_iter()
+        .next()
+        .is_some_and(|f| f.start <= span.start && span.end <= f.end);
+    let look_changed = paint.0 != paint.1 || text.is_some();
+    let graphic = matches!(now.content, DrawingContent::Graphic(_));
+    let text_box = matches!(now.content, DrawingContent::TextBox(_));
+    if graphic || (text_box && look_changed) {
+        shapes::without_fallback(&out, in_fallback)
     } else {
-        out
+        patch_vml(&out, then, now)
     }
 }
 
@@ -176,13 +208,32 @@ fn patch_autofit(element: &str, fit: bool) -> String {
 /// `mc:Fallback` (the old-format copy of a DrawingML shape) set to `size`
 /// (EMU) from `then`: the declarations in their `style` of the sides that
 /// changed.
-fn patch_vml_size(content: &str, then: (i64, i64), size: (i64, i64)) -> String {
+///
+/// The place and the wrap follow too: where the horizontal or vertical
+/// position, the side of the text, the wrap distances or the order against
+/// the text changed, the declarations of the shape's `style` that say so
+/// are written again (and the others kept), and the `w10:wrap` element is
+/// written again (put in, where the shape had none and the file uses the
+/// prefix, or taken out).
+fn patch_vml(content: &str, then: &Drawing, now: &Drawing) -> String {
+    let (size_then, size) = (then.size, now.size);
+    let place = place_edit(then.float.as_ref(), now.float.as_ref());
+    if size_then == size && place.is_none() {
+        return content.to_owned();
+    }
     let Some(fallback) = find_all(content, "Fallback").into_iter().next() else {
         return content.to_owned();
     };
     let region = &content[fallback.start..fallback.end];
+    let new_wrap = |prefix: &str| {
+        now.float
+            .as_ref()
+            .and_then(|f| super::boxes::vml_wrap(prefix, f))
+    };
     let mut out = String::with_capacity(region.len());
     let mut at = 0;
+    // A shape that was opened and has had no `w10:wrap` yet.
+    let mut waiting = false;
     while let Some(i) = region[at..].find('<') {
         let start = at + i;
         let Some(len) = region[start..].find('>') else {
@@ -193,18 +244,44 @@ fn patch_vml_size(content: &str, then: (i64, i64), size: (i64, i64)) -> String {
         let name = qualified_name(tag);
         let local = name.rsplit(':').next().unwrap_or(name);
         let vml = name.contains(':') && matches!(local, "shape" | "rect" | "roundrect" | "oval");
-        match attribute(tag, "style").filter(|style| vml && has_size(style)) {
-            Some(style) => {
-                let mut style = style;
-                if then.0 != size.0 {
-                    style = set_declaration(&style, "width", size.0);
-                }
-                if then.1 != size.1 {
-                    style = set_declaration(&style, "height", size.1);
-                }
-                out.push_str(&set_attribute(tag, "style", &style));
+        if let Some(edit) = &place
+            && edit.wrap
+            && name.contains(':')
+            && local == "wrap"
+        {
+            waiting = false;
+            let prefix = &name[..name.len() - local.len()];
+            out.push_str(&new_wrap(prefix).unwrap_or_default());
+        } else if let Some(edit) = &place
+            && edit.wrap
+            && waiting
+            && tag.starts_with("</")
+            && name.contains(':')
+            && matches!(local, "shape" | "rect" | "roundrect" | "oval")
+        {
+            waiting = false;
+            if region.contains("w10:") {
+                out.push_str(&new_wrap("w10:").unwrap_or_default());
             }
-            None => out.push_str(tag),
+            out.push_str(tag);
+        } else {
+            match attribute(tag, "style").filter(|style| vml && has_size(style)) {
+                Some(style) => {
+                    let mut style = style;
+                    if size_then.0 != size.0 {
+                        style = set_declaration(&style, "width", size.0);
+                    }
+                    if size_then.1 != size.1 {
+                        style = set_declaration(&style, "height", size.1);
+                    }
+                    if let Some(edit) = &place {
+                        style = edit.apply(&style);
+                        waiting = edit.wrap && !tag.ends_with("/>");
+                    }
+                    out.push_str(&set_attribute(tag, "style", &style));
+                }
+                None => out.push_str(tag),
+            }
         }
         at = start + len + 1;
     }
@@ -214,6 +291,144 @@ fn patch_vml_size(content: &str, then: (i64, i64), size: (i64, i64)) -> String {
         &content[..fallback.start],
         &content[fallback.end..]
     )
+}
+
+/// What a change of place does to the `style` of a VML shape.
+struct PlaceEdit {
+    /// Declarations taken out.
+    remove: Vec<&'static str>,
+    /// Declarations put in (name, value).
+    add: Vec<(String, String)>,
+    /// The `w10:wrap` element changes.
+    wrap: bool,
+}
+
+impl PlaceEdit {
+    fn apply(&self, style: &str) -> String {
+        if self.remove.is_empty() && self.add.is_empty() {
+            return style.to_owned();
+        }
+        // A declaration that is put in again stays where it was.
+        let mut used = vec![false; self.add.len()];
+        let mut out: Vec<String> = Vec::new();
+        for declaration in style.split(';').filter(|d| !d.trim().is_empty()) {
+            let Some((key, _)) = declaration.split_once(':') else {
+                out.push(declaration.to_owned());
+                continue;
+            };
+            let key = key.trim();
+            if let Some(i) = self.add.iter().position(|(k, _)| k == key) {
+                if !used[i] {
+                    used[i] = true;
+                    out.push(format!("{key}:{}", self.add[i].1));
+                }
+            } else if !self.remove.contains(&key) {
+                out.push(declaration.to_owned());
+            }
+        }
+        for (i, (k, v)) in self.add.iter().enumerate() {
+            if !used[i] {
+                out.push(format!("{k}:{v}"));
+            }
+        }
+        out.join(";")
+    }
+}
+
+const HORIZONTAL: [&str; 3] = [
+    "margin-left",
+    "mso-position-horizontal",
+    "mso-position-horizontal-relative",
+];
+const VERTICAL: [&str; 3] = [
+    "margin-top",
+    "mso-position-vertical",
+    "mso-position-vertical-relative",
+];
+const DISTANCES: [&str; 4] = [
+    "mso-wrap-distance-left",
+    "mso-wrap-distance-top",
+    "mso-wrap-distance-right",
+    "mso-wrap-distance-bottom",
+];
+
+/// The edit of a VML shape's style for a drawing that went from `then` to
+/// `now`; `None` when nothing about the place or the wrap changed.
+fn place_edit(then: Option<&Float>, now: Option<&Float>) -> Option<PlaceEdit> {
+    use super::boxes::{vml_distance, vml_position, vml_z_index};
+    let declarations = |text: &str| -> Vec<(String, String)> {
+        text.split(';')
+            .filter_map(|d| d.split_once(':'))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect()
+    };
+    if then == now {
+        return None;
+    }
+    let mut edit = PlaceEdit {
+        remove: Vec::new(),
+        add: Vec::new(),
+        wrap: false,
+    };
+    let wrap_of = |f: Option<&Float>| f.map(|f| (f.wrap, f.wrap_text));
+    edit.wrap = wrap_of(then) != wrap_of(now);
+    match (then, now) {
+        (_, None) => {
+            edit.remove.push("position");
+            for names in [
+                &HORIZONTAL[..],
+                &VERTICAL[..],
+                &["z-index"][..],
+                &DISTANCES[..],
+            ] {
+                edit.remove.extend_from_slice(names);
+            }
+        }
+        (None, Some(f)) => {
+            edit.remove.push("position");
+            for names in [
+                &HORIZONTAL[..],
+                &VERTICAL[..],
+                &["z-index"][..],
+                &DISTANCES[..],
+            ] {
+                edit.remove.extend_from_slice(names);
+            }
+            edit.add.push(("position".into(), "absolute".into()));
+            for (axis, horizontal) in [(&f.x, true), (&f.y, false)] {
+                let (place, from) = vml_position(axis, horizontal);
+                edit.add.extend(declarations(&place));
+                edit.add.extend(declarations(&from));
+            }
+            edit.add.extend(declarations(&vml_z_index(f.behind)));
+            edit.add.extend(declarations(&vml_distance(&f.distance)));
+        }
+        (Some(a), Some(b)) => {
+            for (was, is, names, horizontal) in [
+                (&a.x, &b.x, &HORIZONTAL, true),
+                (&a.y, &b.y, &VERTICAL, false),
+            ] {
+                let (place, from) = vml_position(is, horizontal);
+                if was.at != is.at {
+                    edit.remove.extend_from_slice(&names[..2]);
+                    edit.add.extend(declarations(&place));
+                }
+                if was.from != is.from {
+                    edit.remove.push(names[2]);
+                    edit.add.extend(declarations(&from));
+                }
+            }
+            if a.behind != b.behind {
+                edit.remove.push("z-index");
+                edit.add.extend(declarations(&vml_z_index(b.behind)));
+            }
+            if a.distance != b.distance {
+                edit.remove.extend_from_slice(&DISTANCES);
+                edit.add.extend(declarations(&vml_distance(&b.distance)));
+            }
+        }
+    }
+    (!edit.remove.is_empty() || edit.wrap).then_some(edit)
 }
 
 fn has_size(style: &str) -> bool {

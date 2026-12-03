@@ -677,14 +677,19 @@ fn a_shape_in_a_deleted_cell_and_in_a_removed_header_goes_cleanly_and_comes_back
 }
 
 #[test]
-fn a_shape_is_not_resized_because_the_saver_would_not_write_it() {
+fn a_shape_is_resized_and_the_saver_writes_only_the_size() {
     let body = format!(r#"<w:p><w:r><w:t>keep </w:t></w:r>{SHAPE_RUN}</w:p>"#);
     let source = doc(&body).bytes();
     let mut d = doc(&body).read();
     let at = Pos::new(Path::body(0), 4);
     let before = aster_writer::edit::drawing_at(&d, &at).unwrap().clone();
-    assert!(!aster_writer::edit::drawing_editable(&before));
+    assert!(aster_writer::edit::drawing_editable(&before));
     aster_writer::edit::resize_drawing(&mut d, &at, (1_000_000, 500_000));
-    assert_eq!(aster_writer::edit::drawing_at(&d, &at).unwrap(), &before);
-    assert_eq!(save(source.clone(), &d).unwrap(), source);
+    assert_ne!(aster_writer::edit::drawing_at(&d, &at).unwrap(), &before);
+    let saved = saved_xml(&source, &d);
+    assert!(
+        saved.contains(r#"<wp:extent cx="1000000" cy="500000"/>"#),
+        "{saved}"
+    );
+    assert!(saved.contains(r#"<a:prstGeom prst="ellipse"/>"#));
 }

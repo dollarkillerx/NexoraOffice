@@ -11,8 +11,13 @@
 //! the edit operations, undo. A selection lives in one story, so it never
 //! goes from inside a text box to outside.
 //!
-//! A text box inside a text box has no id: its text can be read
-//! ([`Document::text_box_texts`]) but not addressed, so it is read-only.
+//! A text box inside a text box has an id too, down to [`ID_DEPTH`] levels
+//! (a box in the body, one in that box, one in that): it is the next number
+//! after the box that holds it, so the boxes of a story are numbered in
+//! pre-order (a box, the boxes in it, then the next box). A [`Path`] into it
+//! has the story of the box that holds it as the story of the paragraph that
+//! anchors it ([`TextBoxSite::host`]). Boxes deeper than that are drawn and
+//! their text can be read ([`Document::text_box_texts`]) but not addressed.
 //! Looking a box up walks the paragraphs of its host story up to the box.
 
 use crate::{Block, Document, DrawingContent, Inline, Path, StoryId, TextBox, TextBoxHost};
@@ -35,7 +40,7 @@ pub struct TextBoxSite {
 /// The text of one text box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextBoxText {
-    /// The story of the box, `None` for a box inside another text box.
+    /// The story of the box, `None` for a box deeper than [`ID_DEPTH`].
     pub id: Option<StoryId>,
     /// 0 for a box anchored in a story of the document, 1 for one inside
     /// that, and so on.
@@ -46,6 +51,86 @@ pub struct TextBoxText {
 
 /// How deep [`Document::text_box_texts`] goes into boxes in boxes.
 const MAX_DEPTH: u8 = 4;
+
+/// How many levels of text boxes have ids and are stories: a box anchored
+/// in a story of the document, a box in that, and a box in that.
+pub const ID_DEPTH: u8 = 3;
+
+/// A text box found by [`walk`].
+struct Found<'a, 's> {
+    /// The story the paragraph that anchors it is in: a story of the
+    /// document, or the box that holds it.
+    story: StoryId,
+    steps: &'s [u32],
+    run: usize,
+    offset: usize,
+    /// `None` for a box deeper than [`ID_DEPTH`].
+    id: Option<TextBoxId>,
+    /// 0 for a box anchored in a story of the document.
+    depth: u8,
+    text_box: &'a TextBox,
+}
+
+/// Every text box under `blocks` (the blocks of `story`, whose host is
+/// `host`), in pre-order: a box, those in it down to `limit` levels, then
+/// the next box. `counter` numbers the boxes that have ids. Returns false
+/// when `visit` stopped it.
+fn walk<'a>(
+    blocks: &'a [Block],
+    story: StoryId,
+    host: TextBoxHost,
+    counter: &mut u32,
+    depth: u8,
+    limit: u8,
+    visit: &mut dyn FnMut(&Found<'a, '_>) -> bool,
+) -> bool {
+    let mut level = Vec::new();
+    scan(
+        blocks,
+        &mut Vec::new(),
+        &mut |steps, run, offset, text_box| {
+            level.push((steps.to_vec(), run, offset, text_box));
+            true
+        },
+    );
+    for (steps, run, offset, text_box) in level {
+        let id = (depth < ID_DEPTH).then(|| {
+            let id = TextBoxId {
+                host,
+                nth: *counter,
+            };
+            *counter += 1;
+            id
+        });
+        let found = Found {
+            story,
+            steps: &steps,
+            run,
+            offset,
+            id,
+            depth,
+            text_box,
+        };
+        if !visit(&found) {
+            return false;
+        }
+        if depth + 1 < limit {
+            let inner = id.map_or(story, StoryId::TextBox);
+            if !walk(
+                &text_box.blocks,
+                inner,
+                host,
+                counter,
+                depth + 1,
+                limit,
+                visit,
+            ) {
+                return false;
+            }
+        }
+    }
+    true
+}
 
 /// What `visit` is given for each text box: the steps of the paragraph that
 /// holds it, the index and the byte offset of the run, the box. `visit`
@@ -107,42 +192,56 @@ fn text_of(blocks: &[Block]) -> String {
 }
 
 impl Document {
-    /// The text boxes anchored in `story`, in reading order. Empty for a
-    /// text box (boxes inside boxes have no ids) and for a story that does
-    /// not exist.
+    /// The text boxes anchored in the paragraphs of `story` (a story of the
+    /// document or a text box), in reading order, tables included; not
+    /// those inside the boxes. Empty for a story that does not exist.
     pub fn text_box_sites_in(&self, story: StoryId) -> Vec<TextBoxSite> {
-        let Some(host) = TextBoxHost::of(story) else {
-            return Vec::new();
+        let host = match story {
+            StoryId::TextBox(id) => id.host,
+            other => match TextBoxHost::of(other) {
+                Some(host) => host,
+                None => return Vec::new(),
+            },
         };
+        self.sites_of_host(host)
+            .into_iter()
+            .filter(|site| site.host.story == story)
+            .collect()
+    }
+
+    /// Every text box that has an id in the story `host`, those in boxes
+    /// included, in numbering order.
+    fn sites_of_host(&self, host: TextBoxHost) -> Vec<TextBoxSite> {
+        let story = host.story();
         let Some(blocks) = self.story_blocks(story) else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        scan(blocks, &mut Vec::new(), &mut |steps, run, offset, _| {
-            out.push(TextBoxSite {
-                id: StoryId::TextBox(TextBoxId {
-                    host,
-                    nth: out.len() as u32,
-                }),
-                host: Path {
-                    story,
-                    steps: steps.to_vec(),
-                },
-                run,
-                offset,
-            });
+        walk(blocks, story, host, &mut 0, 0, ID_DEPTH, &mut |found| {
+            if let Some(id) = found.id {
+                out.push(TextBoxSite {
+                    id: StoryId::TextBox(id),
+                    host: Path {
+                        story: found.story,
+                        steps: found.steps.to_vec(),
+                    },
+                    run: found.run,
+                    offset: found.offset,
+                });
+            }
             true
         });
         out
     }
 
-    /// Every text box of the document that has an id: those of the body,
-    /// then of each header and footer, footnote and endnote, in the order of
-    /// [`Document::all_stories`].
+    /// Every text box of the document that has an id: those of the body
+    /// (and those in them), then of each header and footer, footnote and
+    /// endnote, in the order of [`Document::all_stories`].
     pub fn text_box_sites(&self) -> Vec<TextBoxSite> {
         self.host_stories()
             .into_iter()
-            .flat_map(|story| self.text_box_sites_in(story))
+            .filter_map(TextBoxHost::of)
+            .flat_map(|host| self.sites_of_host(host))
             .collect()
     }
 
@@ -171,24 +270,30 @@ impl Document {
         };
         let story = which.host.story();
         let blocks = self.story_blocks(story)?;
-        let mut seen = 0u32;
         let mut found = None;
-        scan(blocks, &mut Vec::new(), &mut |steps, run, offset, _| {
-            if seen == which.nth {
-                found = Some(TextBoxSite {
-                    id,
-                    host: Path {
-                        story,
-                        steps: steps.to_vec(),
-                    },
-                    run,
-                    offset,
-                });
-                return false;
-            }
-            seen += 1;
-            true
-        });
+        walk(
+            blocks,
+            story,
+            which.host,
+            &mut 0,
+            0,
+            ID_DEPTH,
+            &mut |at| match at.id {
+                Some(this) if this == which => {
+                    found = Some(TextBoxSite {
+                        id,
+                        host: Path {
+                            story: at.story,
+                            steps: at.steps.to_vec(),
+                        },
+                        run: at.run,
+                        offset: at.offset,
+                    });
+                    false
+                }
+                _ => true,
+            },
+        );
         found
     }
 
@@ -223,46 +328,57 @@ impl Document {
     /// The text of the text boxes anchored in `story`, in reading order: for
     /// each box its paragraphs, one per line, and then, if it holds boxes
     /// itself, theirs. `story` may be a text box, which lists the boxes in
-    /// it. What the assistant reads of a document's text boxes.
+    /// it (their depth counted from it). What the assistant reads of a
+    /// document's text boxes.
     pub fn text_box_texts(&self, story: StoryId) -> Vec<TextBoxText> {
+        let host = match story {
+            StoryId::TextBox(id) => id.host,
+            other => match TextBoxHost::of(other) {
+                Some(host) => host,
+                None => return Vec::new(),
+            },
+        };
+        let Some(blocks) = self.story_blocks(host.story()) else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
-        if let Some(blocks) = self.story_blocks(story) {
-            let top = TextBoxHost::of(story).is_some();
-            self.collect_texts(blocks, story, top, 0, &mut out);
-        }
+        // For a box: its depth, once it is found; what is listed is what
+        // comes after it and is deeper.
+        let mut inside: Option<u8> = None;
+        let whole = !story.is_text_box();
+        walk(
+            blocks,
+            host.story(),
+            host,
+            &mut 0,
+            0,
+            MAX_DEPTH,
+            &mut |found| {
+                let this = found.id.map(StoryId::TextBox);
+                if !whole {
+                    match inside {
+                        None => {
+                            if this == Some(story) {
+                                inside = Some(found.depth);
+                            }
+                            return true;
+                        }
+                        Some(depth) if found.depth <= depth => {
+                            inside = None;
+                            return true;
+                        }
+                        Some(_) => {}
+                    }
+                }
+                out.push(TextBoxText {
+                    id: this,
+                    depth: found.depth - inside.map_or(0, |d| d + 1),
+                    text: text_of(&found.text_box.blocks),
+                });
+                true
+            },
+        );
         out
-    }
-
-    fn collect_texts(
-        &self,
-        blocks: &[Block],
-        story: StoryId,
-        addressable: bool,
-        depth: u8,
-        out: &mut Vec<TextBoxText>,
-    ) {
-        let host = TextBoxHost::of(story);
-        let mut boxes: Vec<&TextBox> = Vec::new();
-        scan(blocks, &mut Vec::new(), &mut |_, _, _, text_box| {
-            boxes.push(text_box);
-            true
-        });
-        for (nth, text_box) in boxes.into_iter().enumerate() {
-            let id = host.filter(|_| addressable).map(|host| {
-                StoryId::TextBox(TextBoxId {
-                    host,
-                    nth: nth as u32,
-                })
-            });
-            out.push(TextBoxText {
-                id,
-                depth,
-                text: text_of(&text_box.blocks),
-            });
-            if depth + 1 < MAX_DEPTH {
-                self.collect_texts(&text_box.blocks, story, false, depth + 1, out);
-            }
-        }
     }
 }
 

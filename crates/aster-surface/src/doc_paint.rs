@@ -204,6 +204,7 @@ impl Pen<'_> {
                 self.ctx.push_clip_layer(&rect.to_path(0.1));
                 self.clips += 1;
             }
+            Item::Object(_) => {}
             Item::PopClip => {
                 if self.clips > 1 {
                     self.ctx.pop_layer();
@@ -670,6 +671,7 @@ mod tests {
                     }),
                 },
                 xform: Xform::default(),
+                fill_other: false,
             }))
         };
         let page = page_of(shape(Dash::Solid), (100 * 12_700, 60 * 12_700));

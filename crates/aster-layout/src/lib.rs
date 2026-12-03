@@ -35,8 +35,8 @@ mod textbox;
 
 pub use cx::Layouter;
 pub use display::{
-    ChartItem, FrameItem, Item, LeaderItem, MARK_COLOR, MarkItem, MarkKind, Page, PictureItem,
-    PictureSource, Rect, Rgba, RuleStyle, ShapeItem, StrokeItem, TextItem,
+    ChartItem, FrameItem, Item, LeaderItem, MARK_COLOR, MarkItem, MarkKind, ObjectItem, Page,
+    PictureItem, PictureSource, Rect, Rgba, RuleStyle, ShapeItem, StrokeItem, TextItem,
 };
 pub use marks::MarkLabels;
 pub use query::{Caret, GridRow, Layout, LinkRect, OutlineEntry, PageInfo, TableBorder, TableGrid};

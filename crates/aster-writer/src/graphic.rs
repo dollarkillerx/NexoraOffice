@@ -1,8 +1,11 @@
 //! Graphics that are drawn rather than shown as a grey frame: shapes,
 //! groups, canvases, charts and diagrams.
 //!
-//! These are read from a file and drawn; they are not edited, and the
-//! saver keeps the bytes of the drawing as they were. A [`Graphic`] sits in
+//! These are read from a file and drawn. They can be selected, moved,
+//! resized, wrapped and given another fill and line like a picture
+//! ([`crate::edit::drawing_editable`]), but the saver keeps the bytes of the
+//! drawing as they were and patches only the extent, the place, the wrap
+//! and the fill and line of the shape. A [`Graphic`] sits in
 //! a [`crate::Drawing`] as [`crate::DrawingContent::Graphic`]. Lengths are
 //! EMU, angles degrees, line widths points.
 //!
@@ -91,6 +94,10 @@ pub struct ShapeLook {
 pub struct BoxShape {
     pub look: ShapeLook,
     pub xform: Xform,
+    /// The fill the file gives is not one solid colour (a gradient, a
+    /// pattern or a picture): `look.fill` is then only its first colour,
+    /// and a fill query says "other" until the user chooses a colour.
+    pub fill_other: bool,
 }
 
 /// Where text sits in a shape that is taller than it.

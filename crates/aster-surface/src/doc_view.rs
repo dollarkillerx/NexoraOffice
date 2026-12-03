@@ -47,6 +47,9 @@ mod dialog_format;
 mod dialog_tests;
 mod editing;
 mod format;
+#[cfg(test)]
+mod graphic_tests;
+mod graphics;
 mod header_footer;
 #[cfg(test)]
 mod header_footer_tests;
@@ -1229,6 +1232,7 @@ fn crop_page(page: &Page, area: [f64; 4]) -> Page {
             // Clips stay, balanced: they are cheap.
             Item::PushClip(rect) => items.push(Item::PushClip(moved(rect))),
             Item::PopClip => items.push(Item::PopClip),
+            Item::Object(_) => {}
         }
     }
     Page {
@@ -1335,6 +1339,7 @@ fn page_print(page: &Page) -> (u64, Vec<Arc<aster_text::Paragraph>>) {
                 rect(&mut hasher, r);
             }
             Item::PopClip => 9u8.hash(&mut hasher),
+            Item::Object(_) => {}
             Item::Mark(mark) => {
                 10u8.hash(&mut hasher);
                 mark.kind.code().hash(&mut hasher);

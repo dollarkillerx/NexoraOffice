@@ -59,6 +59,7 @@ pub use super::record_shape::{
     can_merge_cells, can_split_cell, can_unmerge_cell, merge_cells, split_cell, unmerge_cell,
 };
 pub use super::record_table::{delete_blocks, delete_rows, insert_rows};
+pub use super::shapes::insert_shape_recorded as insert_shape;
 
 /// Hands out change ids above every one the document has.
 pub(super) struct Tracker<'a> {

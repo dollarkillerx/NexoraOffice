@@ -547,6 +547,9 @@ pub struct Paragraph {
     /// The width of the widest line.
     width: f32,
     scale: f32,
+    /// Font size of the paragraph mark, unscaled: the mark run's own size
+    /// when [`Extra::mark`] is given, else the base style's.
+    mark_size: f32,
 }
 
 /// Shapes and lays out paragraphs. Owns its fonts, so it can live on a
@@ -956,6 +959,10 @@ impl Shaper {
             height: 0.0,
             width: 0.0,
             scale,
+            mark_size: extra
+                .mark
+                .as_ref()
+                .map_or(spec.base.size, |mark| mark.style.size),
         };
         let snap = extra.snap;
         let round = |value: f32| if snap { value.round() } else { value };
@@ -1842,15 +1849,9 @@ impl Paragraph {
             }
             if n == last {
                 let (_, x) = self.caret(self.text.len());
-                let size = line
-                    .placed
-                    .iter()
-                    .rev()
-                    .find(|placed| !self.clusters[placed.index].newline)
-                    .map_or(self.styles[0].size, |placed| {
-                        self.styles[self.looks[placed.index].style].size
-                    })
-                    * self.scale;
+                // The mark has the paragraph mark's size, not that of the
+                // last run: a superscript there must not shrink it.
+                let size = self.mark_size * self.scale;
                 out.push(FormatMark {
                     kind: FormatMarkKind::End,
                     offset: self.text.len(),

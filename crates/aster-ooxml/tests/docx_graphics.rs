@@ -487,3 +487,128 @@ fn a_hostile_group_does_not_hang_or_panic() {
     let s = shape(&read_inner(&odd));
     assert!(s.look.line.unwrap().width <= 1_000.0);
 }
+
+// --- shapes in tracked content ----------------------------------------------
+
+const SHAPE_RUN: &str = r#"<w:r><w:drawing><wp:inline><wp:extent cx="2000000" cy="1000000"/><wp:docPr id="1" name="x"/><a:graphic><a:graphicData uri="x"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:prstGeom prst="ellipse"/></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#;
+
+fn has_shape(d: &Document) -> bool {
+    d.paragraphs().iter().any(|(_, p)| {
+        p.runs.iter().any(|r| {
+            matches!(&r.kind, Inline::Drawing(d) if matches!(d.content, DrawingContent::Graphic(_)))
+        })
+    })
+}
+
+fn saved_xml(source: &[u8], d: &Document) -> String {
+    use std::io::Read;
+    let out = save(source.to_vec(), d).expect("saves");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
+    let mut text = String::new();
+    archive
+        .by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+#[test]
+fn a_shape_in_a_tracked_insertion_goes_on_reject_and_stays_on_accept() {
+    let who = r#"w:id="5" w:author="Ann" w:date="2024-05-01T09:30:00Z""#;
+    let body = format!(
+        r#"<w:p><w:r><w:t>keep </w:t></w:r><w:ins {who}>{SHAPE_RUN}</w:ins></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"#
+    );
+    let source = doc(&body).bytes();
+    let d = doc(&body).read();
+    assert!(has_shape(&d) && d.has_changes());
+    // Saved without edits: the same bytes.
+    assert_eq!(save(source.clone(), &d).unwrap(), source);
+    let mut accepted = d.clone();
+    aster_writer::edit::accept_all(&mut accepted);
+    assert!(has_shape(&accepted) && !accepted.has_changes());
+    let xml = saved_xml(&source, &accepted);
+    assert_eq!(xml.matches("<wps:wsp>").count(), 1, "{xml}");
+    assert!(!xml.contains("<w:ins "), "{xml}");
+    let back = read_saved(&source, &accepted);
+    assert!(has_shape(&back));
+    let mut rejected = d.clone();
+    aster_writer::edit::reject_all(&mut rejected);
+    assert!(!has_shape(&rejected) && !rejected.has_changes());
+    let xml = saved_xml(&source, &rejected);
+    assert!(
+        !xml.contains("wps:wsp") && !xml.contains("<w:ins "),
+        "{xml}"
+    );
+    assert!(!has_shape(&read_saved(&source, &rejected)));
+}
+
+fn read_saved(source: &[u8], d: &Document) -> Document {
+    Docx.read(save(source.to_vec(), d).unwrap()).unwrap()
+}
+
+#[test]
+fn a_shape_in_a_tracked_deletion_is_kept_in_the_file_until_accept() {
+    let who = r#"w:id="5" w:author="Ann" w:date="2024-05-01T09:30:00Z""#;
+    let body = format!(
+        r#"<w:p><w:r><w:t>keep </w:t></w:r><w:del {who}>{SHAPE_RUN}</w:del></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"#
+    );
+    let source = doc(&body).bytes();
+    let d = doc(&body).read();
+    assert!(d.has_changes());
+    assert_eq!(save(source.clone(), &d).unwrap(), source);
+    // Accepting the deletion takes the shape out of the file.
+    let mut accepted = d.clone();
+    aster_writer::edit::accept_all(&mut accepted);
+    assert!(!accepted.has_changes());
+    let xml = saved_xml(&source, &accepted);
+    assert!(
+        !xml.contains("wps:wsp") && !xml.contains("<w:del "),
+        "{xml}"
+    );
+    // Rejecting brings it back, as the same bytes.
+    let mut rejected = d.clone();
+    aster_writer::edit::reject_all(&mut rejected);
+    assert!(!rejected.has_changes());
+    let xml = saved_xml(&source, &rejected);
+    assert_eq!(
+        xml.matches("<wps:wsp>").count(),
+        1,
+        "the shape was lost: {xml}"
+    );
+    assert!(!xml.contains("<w:del "), "{xml}");
+    assert!(has_shape(&read_saved(&source, &rejected)));
+}
+
+#[test]
+fn deleting_a_shape_while_tracking_is_a_tracked_deletion_that_reject_undoes() {
+    let body = format!(
+        r#"<w:p><w:r><w:t>keep </w:t></w:r>{SHAPE_RUN}</w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"#
+    );
+    let source = doc(&body).bytes();
+    let mut d = doc(&body).read();
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let host = Path::body(0);
+    let object = aster_writer::OBJECT.len();
+    aster_writer::edit::record::delete(
+        &mut d,
+        Some(&who),
+        &Pos::new(host.clone(), 5),
+        &Pos::new(host, 5 + object),
+    );
+    assert!(d.has_changes());
+    let xml = saved_xml(&source, &d);
+    assert_eq!(xml.matches("<w:del ").count(), 1, "{xml}");
+    assert_eq!(xml.matches("<wps:wsp>").count(), 1, "{xml}");
+    let out = save(source.clone(), &d).unwrap();
+    let back = Docx.read(out.clone()).unwrap();
+    assert!(back.has_changes());
+    let mut rejected = back.clone();
+    aster_writer::edit::reject_all(&mut rejected);
+    assert!(has_shape(&rejected));
+    assert_eq!(saved_xml(&out, &rejected).matches("<wps:wsp>").count(), 1);
+    let mut accepted = back;
+    aster_writer::edit::accept_all(&mut accepted);
+    assert!(!has_shape(&accepted));
+    assert!(!saved_xml(&out, &accepted).contains("wps:wsp"));
+}

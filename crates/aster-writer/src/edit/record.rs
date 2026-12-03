@@ -325,11 +325,14 @@ struct Group {
 }
 
 /// A run that can be shown and brought back in a deletion: text, tabs and
-/// line breaks, and pictures.
+/// line breaks, and pictures, shapes, groups and charts.
 fn keepable(run: &Run) -> bool {
     match &run.kind {
         Inline::Text | Inline::Tab | Inline::Break(Break::Line) => true,
-        Inline::Drawing(drawing) => matches!(drawing.content, crate::DrawingContent::Picture(_)),
+        Inline::Drawing(drawing) => matches!(
+            drawing.content,
+            crate::DrawingContent::Picture(_) | crate::DrawingContent::Graphic(_)
+        ),
         _ => false,
     }
 }

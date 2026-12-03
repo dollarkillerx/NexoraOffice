@@ -681,6 +681,19 @@ fn index_blocks<'a>(blocks: &'a [Block], index: &mut Index<'a>) {
                         if let (Some(source), Inline::Drawing(drawing)) = (&run.source, &run.kind) {
                             index.drawings.insert(run_key(source), drawing);
                         }
+                        // A drawing in a tracked deletion is written from its
+                        // bytes when the deletion is rejected.
+                        if let Some(aster_writer::Annotation::Deleted(deleted)) = &run.annotation {
+                            for kept in &deleted.runs {
+                                if let (Some(source), Inline::Drawing(drawing)) =
+                                    (&kept.source, &kept.kind)
+                                {
+                                    index.runs.insert(run_key(source), source);
+                                    index.bases.insert(run_key(source), &p.base);
+                                    index.drawings.insert(run_key(source), drawing);
+                                }
+                            }
+                        }
                         // The paragraphs of a text box are read from the file
                         // too, and are spliced when the box was edited.
                         if let Inline::Drawing(drawing) = &run.kind

@@ -417,6 +417,7 @@ fn vml_float(style: &str, node: &Node<'_>) -> Float {
             .map_or(WrapText::BothSides, |side| wrap_text_of(&side)),
         behind,
         distance: [0; 4],
+        polygon: None,
     }
 }
 
@@ -429,6 +430,35 @@ fn wrap_text_of(word: &str) -> WrapText {
         "largest" => WrapText::Largest,
         _ => WrapText::BothSides,
     }
+}
+
+/// The `wp:wrapPolygon` of a `wp:wrapTight` or `wp:wrapThrough`: its start
+/// and `lineTo` points. `None` when it has none, a point without both
+/// numbers, or too few or too many points.
+fn wrap_polygon(wrap: &Node<'_>) -> Option<aster_writer::WrapPolygon> {
+    let polygon = wrap.child("wrapPolygon")?;
+    let mut points = Vec::new();
+    for point in &polygon.children {
+        if !matches!(point.local(), b"start" | b"lineTo") {
+            continue;
+        }
+        if points.len() > aster_writer::WRAP_POLYGON_POINTS {
+            return None;
+        }
+        points.push((point.int("x")?, point.int("y")?));
+    }
+    // The outline is closed by itself: a last point equal to the first is
+    // the same point twice.
+    if points.len() > 3 && points.first() == points.last() {
+        points.pop();
+    }
+    // The frame of the drawing is no outline: the rectangle says the same
+    // (and is what a tight wrap made here writes).
+    let frame = |v: i64| v == 0 || v == 21_600;
+    if points.len() == 4 && points.iter().all(|&(x, y)| frame(x) && frame(y)) {
+        return None;
+    }
+    aster_writer::WrapPolygon::new(&points)
 }
 
 /// The position of a `wp:anchor`.
@@ -481,6 +511,15 @@ fn float_of(anchor: &Node<'_>) -> Float {
         .find(|c| matches!(c.local(), b"wrapSquare" | b"wrapTight" | b"wrapThrough"))
         .and_then(|c| c.attr("wrapText"))
         .map_or(WrapText::BothSides, |side| wrap_text_of(&side));
+    let polygon = if wrap == Wrap::Tight {
+        anchor
+            .children
+            .iter()
+            .find(|c| matches!(c.local(), b"wrapTight" | b"wrapThrough"))
+            .and_then(wrap_polygon)
+    } else {
+        None
+    };
     Float {
         x: axis("positionH", true),
         y: axis("positionV", false),
@@ -490,6 +529,7 @@ fn float_of(anchor: &Node<'_>) -> Float {
             .attr("behindDoc")
             .is_some_and(|v| matches!(v.trim(), "1" | "true" | "on")),
         distance,
+        polygon,
     }
 }
 

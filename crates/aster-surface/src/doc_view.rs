@@ -35,8 +35,12 @@ mod box_objects;
 #[cfg(test)]
 mod box_tests;
 mod compose;
+mod dialog_format;
+#[cfg(test)]
+mod dialog_tests;
 mod editing;
 mod format;
+mod marks;
 mod modify;
 mod objects;
 mod page;
@@ -77,16 +81,21 @@ pub use crate::pdf_view::{LINE_STEP, ZOOM_MAX, ZOOM_MIN, Zoom};
 pub use aster_writer::edit::{
     BorderLook, BorderPreset, BorderScope, BorderState, CellLook, ColumnSetup, MAX_COLUMNS,
     MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide, Orientation, PageScope,
-    PageSetup, PageSetupError, PictureLayout, SectionBreak,
+    PageSetup, PageSetupError, ParagraphField, ParagraphFormatError, PictureLayout, SectionBreak,
 };
 pub use aster_writer::{Align, Break, LineSpacing};
+pub use dialog_format::{
+    CharacterDialog, CharacterField, CharacterFormatError, CharacterPatch, LineRule,
+    MAX_CHAR_SPACING, MAX_RAISE, ParagraphDialog,
+};
 pub use editing::Move;
 pub use format::{DocCommand, FormatState, Tri};
 pub use modify::Unit;
 pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
 pub use review::CommentInfo;
 pub use search::{DocQuery, MAX_MATCHES, Match};
-pub use table_look::ParagraphSpacing;
+pub use stories::CountScope;
+pub use table_look::{CellSizes, ParagraphSpacing, RowRule};
 pub use text::text_between;
 
 /// Around and between pages, logical pixels.
@@ -1135,6 +1144,20 @@ fn crop_page(page: &Page, area: [f64; 4]) -> Page {
                     });
                 }
             }
+            Item::Mark(mark) => {
+                let (top, bottom) = mark.span();
+                let reach = mark.width + pad;
+                if !(outside(top, bottom) || mark.x + reach < x0 || mark.x - pad > x1) {
+                    let mut mark = mark.clone();
+                    mark.x -= dx;
+                    mark.baseline -= dy;
+                    if let Some(label) = &mut mark.label {
+                        label.x -= dx;
+                        label.y -= dy;
+                    }
+                    items.push(Item::Mark(mark));
+                }
+            }
             // Clips stay, balanced: they are cheap.
             Item::PushClip(rect) => items.push(Item::PushClip(moved(rect))),
             Item::PopClip => items.push(Item::PopClip),
@@ -1228,6 +1251,18 @@ fn page_print(page: &Page) -> (u64, Vec<Arc<aster_text::Paragraph>>) {
                 rect(&mut hasher, r);
             }
             Item::PopClip => 9u8.hash(&mut hasher),
+            Item::Mark(mark) => {
+                10u8.hash(&mut hasher);
+                mark.kind.code().hash(&mut hasher);
+                for v in [mark.x, mark.baseline, mark.width, mark.size] {
+                    v.to_bits().hash(&mut hasher);
+                }
+                if let Some(label) = &mark.label {
+                    (Arc::as_ptr(&label.paragraph) as usize).hash(&mut hasher);
+                    label.x.to_bits().hash(&mut hasher);
+                    held.push(label.paragraph.clone());
+                }
+            }
         }
     }
     (hasher.finish(), held)

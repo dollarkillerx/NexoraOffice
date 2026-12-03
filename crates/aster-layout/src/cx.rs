@@ -9,13 +9,15 @@ use std::sync::Arc;
 use aster_text::Shaper;
 use aster_writer::{
     Block, Border, BorderStyle, Document, Drawing, DrawingContent, Float, FloatAt, FloatFrom,
-    Paragraph, Path, StoryId, Wrap, WrapText,
+    Paragraph, Path, StoryId,
 };
 
 use crate::display::{
     Item, LeaderItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem,
 };
 use crate::fonts::Families;
+use crate::marks::MarkLabels;
+use crate::outline::Clearance;
 use crate::query::TableGrid;
 use crate::shape::{
     Env, Markup, NoteNumbers, Obstacle, PageValues, Shaped, context, emu_pt, fully_hidden, pt,
@@ -87,6 +89,9 @@ pub(crate) struct EmitCtx {
     pub depth: u8,
     /// Inside a text box that is recorded: its frame.
     pub clip: Option<Rect>,
+    /// The paragraph being put on the page is the last of a table cell: its
+    /// end is the cell's (for formatting marks).
+    pub cell_end: bool,
 }
 
 /// The box around paragraphs with borders or shading.
@@ -186,6 +191,10 @@ pub struct Layouter {
     /// The heights, in points, text boxes that fit their text were drawn
     /// with in the layout being made.
     pub(crate) fitted: Vec<(StoryId, f32)>,
+    /// Formatting marks are put in the display list, with these labels.
+    pub(crate) marks: bool,
+    pub(crate) mark_labels: MarkLabels,
+    pub(crate) mark_cache: HashMap<(String, u32), Arc<aster_text::Paragraph>>,
 }
 
 impl Default for Layouter {
@@ -215,6 +224,9 @@ impl Layouter {
             markup: true,
             fits: HashMap::new(),
             fitted: Vec::new(),
+            marks: false,
+            mark_labels: MarkLabels::default(),
+            mark_cache: HashMap::new(),
         }
     }
 
@@ -227,6 +239,30 @@ impl Layouter {
 
     pub fn markup(&self) -> bool {
         self.markup
+    }
+
+    /// Put formatting marks in the display list (spaces, tabs, paragraph
+    /// ends, breaks); off by default. They change nothing about where
+    /// text, lines or pages are.
+    pub fn set_marks(&mut self, on: bool) {
+        self.marks = on;
+    }
+
+    pub fn marks(&self) -> bool {
+        self.marks
+    }
+
+    /// The words on the dotted lines of breaks. The layout has none of its
+    /// own; empty labels give a dotted line without text.
+    pub fn set_mark_labels(&mut self, labels: MarkLabels) {
+        if self.mark_labels != labels {
+            self.mark_cache.clear();
+            self.mark_labels = labels;
+        }
+    }
+
+    pub fn mark_labels(&self) -> &MarkLabels {
+        &self.mark_labels
     }
 
     /// How many paragraphs have been shaped (not found in the cache) since
@@ -267,6 +303,9 @@ pub(crate) struct Cx<'a> {
     pub markup: Option<Markup>,
     /// Which text box is anchored where; made when the first one is drawn.
     pub boxes: Option<HashMap<(Path, usize), StoryId>>,
+    /// With formatting marks: how the section a paragraph ends is followed
+    /// (by the address of its properties).
+    pub section_breaks: Vec<(usize, aster_writer::SectionStart)>,
 }
 
 /// Space a paragraph's borders take above and below the text.
@@ -600,7 +639,13 @@ impl Cx<'_> {
         y: f32,
         ec: &EmitCtx,
         out: &mut Out<'_>,
-    ) -> Vec<(Rect, Wrap, WrapText)> {
+    ) -> Vec<Clearance> {
+        let cell_end = ec.cell_end;
+        let cleared = EmitCtx {
+            cell_end: false,
+            ..*ec
+        };
+        let ec = &cleared;
         let shaped = &entry.shaped;
         let paragraph = &shaped.paragraph;
         let all = paragraph.lines();
@@ -621,6 +666,15 @@ impl Cx<'_> {
             lines: lines.clone(),
         }));
         self.emit_markup(entry, &lines, y, ec, out);
+        self.emit_marks(
+            entry,
+            &lines,
+            x,
+            y,
+            cell_end && lines.end == all.len(),
+            ec,
+            out,
+        );
         for (range, color) in &shaped.backs {
             for r in paragraph.text_rects_in(range.clone(), lines.clone()) {
                 out.layers.shade.push(Item::Fill {
@@ -761,7 +815,7 @@ impl Cx<'_> {
         entry: &ParaEntry,
         ec: &EmitCtx,
         out: &mut Out<'_>,
-    ) -> Option<(Rect, Wrap, WrapText)> {
+    ) -> Option<Clearance> {
         let layer = if float.behind {
             Layer::Behind
         } else {
@@ -769,14 +823,7 @@ impl Cx<'_> {
         };
         let source = entry.path.as_ref().map(|path| (path, at));
         self.emit_drawing(drawing, source, rect, layer, ec, out);
-        (float.wrap != Wrap::None).then(|| {
-            let [dl, dt, dr, db] = float.distance.map(emu_pt);
-            (
-                Rect::new(rect.x0 - dl, rect.y0 - dt, rect.x1 + dr, rect.y1 + db),
-                float.wrap,
-                float.wrap_text,
-            )
-        })
+        Clearance::new(rect, float)
     }
 
     /// Draw the floating drawings of `entry` that were left out of its
@@ -790,7 +837,7 @@ impl Cx<'_> {
         y: f32,
         ec: &EmitCtx,
         out: &mut Out<'_>,
-    ) -> Vec<(Rect, Wrap, WrapText)> {
+    ) -> Vec<Clearance> {
         let mut keep_clear = Vec::new();
         for n in &entry.deferred {
             let Some((_, drawing, at)) = entry.shaped.floats.get(*n) else {
@@ -971,10 +1018,16 @@ impl Cx<'_> {
         s1: f32,
         ec: &EmitCtx,
         out: &mut Out<'_>,
-    ) -> Vec<(Rect, Wrap, WrapText)> {
+    ) -> Vec<Clearance> {
         let shift = if s0.is_finite() { s0 } else { 0.0 };
         let mut clear = Vec::new();
-        for entry in &stack.entries {
+        let last = stack.entries.len().saturating_sub(1);
+        for (n, entry) in stack.entries.iter().enumerate() {
+            // Only the last paragraph of a cell ends it.
+            let ec = &EmitCtx {
+                cell_end: ec.cell_end && n == last,
+                ..*ec
+            };
             match entry {
                 Entry::Para(p) => {
                     let lines = p.shaped.paragraph.lines();

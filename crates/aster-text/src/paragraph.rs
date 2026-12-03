@@ -402,6 +402,39 @@ pub struct TabGap {
     pub color: Rgba,
 }
 
+/// What a formatting mark stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatMarkKind {
+    /// An ordinary space.
+    Space,
+    /// A no-break space.
+    NoBreakSpace,
+    Tab,
+    /// A line break (any newline in the text: the caller tells page and
+    /// column breaks apart by their offsets).
+    LineBreak,
+    /// The end of the paragraph.
+    End,
+}
+
+/// A place where the formatting marks of a paragraph (spaces, tabs, line
+/// breaks, the paragraph's end) go, in paragraph coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FormatMark {
+    pub kind: FormatMarkKind,
+    /// Byte offset of the character in the paragraph's text (its length for
+    /// the end).
+    pub offset: usize,
+    pub line: usize,
+    /// Left edge of the character's box.
+    pub x: f32,
+    /// Width of its box (a tab's gap, a space's advance; 0 for the end).
+    pub width: f32,
+    pub baseline: f32,
+    /// Font size of the text it is in.
+    pub size: f32,
+}
+
 /// A font at a size, as one run of the shaped text used it.
 #[derive(Clone, Debug)]
 pub struct Face {
@@ -1767,6 +1800,65 @@ impl Paragraph {
                     y: line.baseline - height,
                     width,
                     height,
+                });
+            }
+        }
+        out
+    }
+
+    /// The places of formatting marks on lines `lines`: every space,
+    /// no-break space, tab and line break, and the end of the paragraph if
+    /// the last line is among them. In reading order.
+    pub fn format_marks(&self, lines: Range<usize>) -> Vec<FormatMark> {
+        let mut out = Vec::new();
+        let last = self.lines.len().saturating_sub(1);
+        for (n, line) in self.lines.iter().enumerate() {
+            if !lines.contains(&n) {
+                continue;
+            }
+            for placed in &line.placed {
+                let cluster = &self.clusters[placed.index];
+                let kind = if cluster.newline {
+                    FormatMarkKind::LineBreak
+                } else if cluster.tab {
+                    FormatMarkKind::Tab
+                } else {
+                    match self.text[cluster.text.clone()].chars().next() {
+                        Some(' ') => FormatMarkKind::Space,
+                        Some('\u{a0}') => FormatMarkKind::NoBreakSpace,
+                        _ => continue,
+                    }
+                };
+                let size = self.styles[self.looks[placed.index].style].size * self.scale;
+                out.push(FormatMark {
+                    kind,
+                    offset: cluster.text.start,
+                    line: n,
+                    x: line.left + from_fx(placed.x),
+                    width: from_fx(placed.advance),
+                    baseline: line.baseline,
+                    size,
+                });
+            }
+            if n == last {
+                let (_, x) = self.caret(self.text.len());
+                let size = line
+                    .placed
+                    .iter()
+                    .rev()
+                    .find(|placed| !self.clusters[placed.index].newline)
+                    .map_or(self.styles[0].size, |placed| {
+                        self.styles[self.looks[placed.index].style].size
+                    })
+                    * self.scale;
+                out.push(FormatMark {
+                    kind: FormatMarkKind::End,
+                    offset: self.text.len(),
+                    line: n,
+                    x,
+                    width: 0.0,
+                    baseline: line.baseline,
+                    size,
                 });
             }
         }

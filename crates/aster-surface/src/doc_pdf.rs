@@ -271,7 +271,8 @@ impl Writer {
             Item::Picture(picture) => self.picture(surface, picture),
             Item::Frame(frame) => frame_of(surface, frame),
             Item::Placeholder { rect, .. } => placeholder(surface, &rect_of(rect)),
-            Item::PushClip(_) | Item::PopClip => {}
+            // Formatting marks are for the screen.
+            Item::Mark(_) | Item::PushClip(_) | Item::PopClip => {}
         }
     }
 

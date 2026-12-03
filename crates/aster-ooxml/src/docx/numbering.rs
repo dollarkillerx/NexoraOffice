@@ -143,6 +143,7 @@ fn parse_level(node: &Node<'_>, env: &Env, size: f32) -> LevelDef {
             color: p.color,
             highlight: p.highlight,
             position: p.position,
+            ..RunPatch::default()
         };
     }
     if level.format == NumberFormat::Bullet

@@ -23,6 +23,8 @@ mod cx;
 mod display;
 mod flow;
 pub mod fonts;
+mod marks;
+mod outline;
 mod query;
 mod shape;
 mod table;
@@ -30,8 +32,10 @@ mod textbox;
 
 pub use cx::Layouter;
 pub use display::{
-    FrameItem, Item, LeaderItem, Page, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem,
+    FrameItem, Item, LeaderItem, MARK_COLOR, MarkItem, MarkKind, Page, PictureItem, PictureSource,
+    Rect, Rgba, RuleStyle, TextItem,
 };
+pub use marks::MarkLabels;
 pub use query::{Caret, GridRow, Layout, LinkRect, OutlineEntry, PageInfo, TableBorder, TableGrid};
 
 #[cfg(test)]

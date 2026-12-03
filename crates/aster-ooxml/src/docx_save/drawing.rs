@@ -14,7 +14,9 @@
 //! `a:noAutofit`. The size of a drawing that has a VML copy (`mc:Fallback`)
 //! is written in the copy's `style` as well.
 
-use aster_writer::{Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapText};
+use aster_writer::{
+    Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Wrap, WrapPolygon, WrapText,
+};
 
 use crate::xml_edit::{
     Span, attribute, children, find_all, inner, prefix_of, qualified_name, remove_attribute,
@@ -289,18 +291,35 @@ fn axis_xml(wp: &str, axis: &FloatAxis, horizontal: bool) -> String {
     )
 }
 
-/// The wrap element, with the polygon a tight wrap needs: the frame.
-pub(super) fn wrap_xml(wp: &str, wrap: Wrap, side: WrapText) -> String {
+/// The wrap element. A tight wrap needs an outline: `polygon` if the model
+/// has one, the frame otherwise.
+pub(super) fn wrap_xml(
+    wp: &str,
+    wrap: Wrap,
+    side: WrapText,
+    polygon: Option<&WrapPolygon>,
+) -> String {
     let side = wrap_text_word(side);
     match wrap {
         Wrap::None => format!("<{wp}wrapNone/>"),
         Wrap::Square => format!("<{wp}wrapSquare wrapText=\"{side}\"/>"),
         Wrap::TopAndBottom => format!("<{wp}wrapTopAndBottom/>"),
-        Wrap::Tight => format!(
-            "<{wp}wrapTight wrapText=\"{side}\"><{wp}wrapPolygon edited=\"0\">\
-<{wp}start x=\"0\" y=\"0\"/><{wp}lineTo x=\"0\" y=\"21600\"/><{wp}lineTo x=\"21600\" y=\"21600\"/>\
-<{wp}lineTo x=\"21600\" y=\"0\"/><{wp}lineTo x=\"0\" y=\"0\"/></{wp}wrapPolygon></{wp}wrapTight>"
-        ),
+        Wrap::Tight => {
+            let frame = [(0, 0), (0, 21600), (21600, 21600), (21600, 0)];
+            let points: Vec<(u16, u16)> =
+                polygon.map_or_else(|| frame.to_vec(), |p| p.points().to_vec());
+            let mut out =
+                format!("<{wp}wrapTight wrapText=\"{side}\"><{wp}wrapPolygon edited=\"0\">");
+            for (i, (x, y)) in points.iter().enumerate() {
+                let tag = if i == 0 { "start" } else { "lineTo" };
+                out.push_str(&format!("<{wp}{tag} x=\"{x}\" y=\"{y}\"/>"));
+            }
+            // Closed: back to the first point.
+            let (x, y) = points[0];
+            out.push_str(&format!("<{wp}lineTo x=\"{x}\" y=\"{y}\"/>"));
+            out.push_str(&format!("</{wp}wrapPolygon></{wp}wrapTight>"));
+            out
+        }
     }
 }
 
@@ -342,7 +361,7 @@ pub(super) fn anchor_xml(wp: &str, float: &Float, extent: &str, tail: &str) -> S
         anchor_open(wp, float, ""),
         axis_xml(wp, &float.x, true),
         axis_xml(wp, &float.y, false),
-        wrap_xml(wp, float.wrap, float.wrap_text)
+        wrap_xml(wp, float.wrap, float.wrap_text, float.polygon.as_ref())
     )
 }
 
@@ -393,7 +412,7 @@ fn inline_to_anchor(element: &str, float: &Float) -> String {
         anchor_open(&wp, float, &attrs),
         axis_xml(&wp, &float.x, true),
         axis_xml(&wp, &float.y, false),
-        wrap_xml(&wp, float.wrap, float.wrap_text)
+        wrap_xml(&wp, float.wrap, float.wrap_text, float.polygon.as_ref())
     )
 }
 
@@ -454,8 +473,8 @@ fn patch_anchor(element: &str, then: Option<&Float>, now: &Float) -> String {
     if then.is_none_or(|t| t.y != now.y) {
         out = replace_axis(&out, &wp, &now.y, false, then.map(|t| t.y.from));
     }
-    if then.is_none_or(|t| t.wrap != now.wrap) {
-        out = replace_wrap(&out, &wp, now.wrap, now.wrap_text);
+    if then.is_none_or(|t| t.wrap != now.wrap || t.polygon != now.polygon) {
+        out = replace_wrap(&out, &wp, now.wrap, now.wrap_text, now.polygon.as_ref());
     } else if then.is_some_and(|t| t.wrap_text != now.wrap_text) {
         out = set_wrap_side(&out, now.wrap_text);
     }
@@ -520,14 +539,20 @@ fn set_wrap_side(element: &str, side: WrapText) -> String {
     format!("{}{changed}{}", &element[..old.start], &element[old.end..])
 }
 
-fn replace_wrap(element: &str, wp: &str, wrap: Wrap, side: WrapText) -> String {
+fn replace_wrap(
+    element: &str,
+    wp: &str,
+    wrap: Wrap,
+    side: WrapText,
+    polygon: Option<&WrapPolygon>,
+) -> String {
     let found = children(element)
         .into_iter()
         .find(|c| WRAPS.contains(&c.name.as_str()));
     put(
         element,
         found,
-        &wrap_xml(wp, wrap, side),
+        &wrap_xml(wp, wrap, side, polygon),
         &["docPr", "cNvGraphicFramePr", "graphic"],
     )
 }
@@ -572,7 +597,7 @@ mod wrap_side_tests {
         );
         assert!(out.contains(r#"<wp:wrapSquare wrapText="left"/>"#), "{out}");
         assert_eq!(
-            wrap_xml("wp:", Wrap::Square, WrapText::Largest),
+            wrap_xml("wp:", Wrap::Square, WrapText::Largest, None),
             r#"<wp:wrapSquare wrapText="largest"/>"#
         );
     }

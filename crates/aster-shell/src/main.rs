@@ -12270,6 +12270,7 @@ mod ui_tests {
                 wrap: Wrap::None,
                 behind: false,
                 distance: [0; 4],
+                polygon: None,
             }),
             alt: None,
             vml: false,

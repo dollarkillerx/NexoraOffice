@@ -26,10 +26,13 @@
 //! what was done: `stories header=<part or -> footnote=<id or ->`.
 //!
 //! With `--page` the last section gets another paper size, landscape and two
-//! columns, a continuous section break is made in the last paragraph, an
+//! columns (and header and footer distances and a gutter), a continuous section break is made in the last paragraph, an
 //! endnote at the end of the body (typed into), the first table's first
-//! cell is shaded and given a box of lines, and the first two paragraphs
-//! get space before and a page break before; the file is saved, read back,
+//! cell is shaded and given a box of lines (the whole table gets an outside
+//! border and is centred), and the first two paragraphs
+//! get space before and a page break before (the first also gets indents, line
+//! spacing, keep options and a small-caps, double-strike, subscript, spaced and
+//! lowered look); the file is saved, read back,
 //! and checked: the values read back, the text of the body, and that no part
 //! differs from the file that was opened but the main part, the content types,
 //! the main part's relationships, the endnotes part and, where it was made,
@@ -66,13 +69,14 @@
 
 use aster_ooxml::docx_save::{blank, save};
 use aster_writer::edit::{
-    BorderLook, BorderPreset, BorderScope, ListKind, Orientation, PageScope, PictureLayout,
-    apply_run_patch, delete_rows, ensure_marginal, insert_columns, insert_endnote, insert_footnote,
-    insert_picture, insert_rows, insert_section_break, insert_table, insert_text, insert_text_box,
-    merge_cells, move_column_border, move_floating_drawing, page_setup, resize_drawing,
-    same_content, set_cell_borders, set_cell_shading, set_link, set_list, set_page_break_before,
-    set_page_setup, set_picture_layout, set_row_height, set_space_before, split_cell,
-    split_paragraph,
+    BorderLook, BorderPreset, BorderScope, ListKind, Orientation, PageScope, ParagraphFormat,
+    PictureLayout, apply_run_patch, cell_look_in, delete_rows, ensure_marginal, insert_columns,
+    insert_endnote, insert_footnote, insert_picture, insert_rows, insert_section_break,
+    insert_table, insert_text, insert_text_box, merge_cells, move_column_border,
+    move_floating_drawing, page_setup, paragraph_format, resize_drawing, same_content,
+    set_cell_borders, set_cell_shading, set_link, set_list, set_page_break_before, set_page_setup,
+    set_paragraph_format, set_picture_layout, set_row_height, set_space_before, set_table_align,
+    split_cell, split_paragraph, table_align,
 };
 use aster_writer::{
     Block, Document, Inline, Link, MarginalKind, MarginalSlot, Path, Pos, RowHeight, RunPatch,
@@ -673,12 +677,19 @@ fn page(source: Vec<u8>, output: &str) {
     setup.columns.count = 2;
     setup.columns.space = 360;
     setup.columns.equal = true;
+    // The distances of the header and footer and a gutter.
+    (
+        setup.margins.header,
+        setup.margins.footer,
+        setup.margins.gutter,
+    ) = (500, 600, 200);
     let mut refused = false;
     let mut result = set_page_setup(&mut document, PageScope::Section(last), &setup);
     if result.is_err() {
         // Margins a strange file has: the ordinary ones.
         let m = &mut setup.margins;
-        (m.top, m.bottom, m.left, m.right, m.gutter) = (1_440, 1_440, 1_440, 1_440, 0);
+        (m.top, m.bottom, m.left, m.right, m.gutter) = (1_440, 1_440, 1_440, 1_440, 200);
+        (m.header, m.footer) = (500, 600);
         result = set_page_setup(&mut document, PageScope::Section(last), &setup);
         refused = true;
     }
@@ -735,9 +746,23 @@ fn page(source: Vec<u8>, output: &str) {
         .iter()
         .position(|b| matches!(b, Block::Table(_)));
     let shade = [255, 200, 0, 255];
+    let mut whole = false;
     if let Some(table) = table
         && let Some(at) = in_table(&document, table, 0, 0)
     {
+        // The whole table: a box of lines and the middle of the page.
+        whole = set_cell_borders(
+            &mut document,
+            &at,
+            &at,
+            BorderScope::Table,
+            BorderPreset::Outside,
+            &BorderLook {
+                width: 2.25,
+                color: Some([0, 128, 0, 255]),
+            },
+        );
+        set_table_align(&mut document, &at, aster_writer::Align::Center);
         set_cell_shading(&mut document, &at, &at, Some(shade));
         set_cell_borders(
             &mut document,
@@ -763,8 +788,76 @@ fn page(source: Vec<u8>, output: &str) {
         set_page_break_before(&mut document, &at, &at, true);
     }
 
+    // The paragraph dialog and the font dialog on the first paragraph.
+    let mut formatted = None;
+    if let Some(first) = paragraphs.first() {
+        let len = document.paragraph(first).map_or(0, |p| p.len());
+        let (from, to) = (Pos::new(first.clone(), 0), Pos::new(first.clone(), len));
+        let patch = ParagraphFormat {
+            left_indent: Some(360),
+            right_indent: Some(120),
+            first_line: Some(-180),
+            line: Some(aster_writer::LineSpacing::Multiple(1.5)),
+            keep_with_next: Some(true),
+            keep_lines_together: Some(true),
+            widow_control: Some(false),
+            ..ParagraphFormat::default()
+        };
+        if set_paragraph_format(&mut document, &from, &to, &patch).is_err() {
+            fail("the paragraph format was refused");
+        }
+        apply_run_patch(
+            &mut document,
+            &from,
+            &to,
+            &RunPatch {
+                small_caps: Some(true),
+                double_strike: Some(true),
+                subscript: Some(true),
+                spacing: Some(20),
+                raise: Some(-1.5),
+                ..RunPatch::default()
+            },
+        );
+        formatted = Some((from, to));
+    }
+
     let saved = save(source.clone(), &document).expect("the document saves");
     let back = aster_ooxml::docx::read(saved.clone()).expect("the saved file reads");
+    if let Some((from, to)) = &formatted
+        && paragraph_format(&document, from, to) != paragraph_format(&back, from, to)
+    {
+        fail("the paragraph format does not read back");
+    }
+    if let Some((from, _)) = &formatted {
+        let looks = |d: &Document| {
+            d.paragraph(&from.path)
+                .and_then(|p| p.runs.iter().find(|r| !r.text.is_empty()))
+                .map(|r| r.look.clone())
+        };
+        if let (Some(mine), Some(read)) = (looks(&document), looks(&back))
+            && (mine.small_caps != read.small_caps
+                || mine.double_strike != read.double_strike
+                || mine.position != read.position
+                || mine.spacing != read.spacing
+                || mine.raise != read.raise)
+        {
+            fail("the character format does not read back");
+        }
+    }
+    if let Some(table) = table
+        && let Some(at) = in_table(&document, table, 0, 0)
+    {
+        if table_align(&document, &at) != table_align(&back, &at) {
+            fail("the table alignment does not read back");
+        }
+        if whole
+            && cell_look_in(&document, &at, &at, BorderScope::Table).map(|l| l.borders)
+                != cell_look_in(&back, &at, &at, BorderScope::Table).map(|l| l.borders)
+        {
+            fail("the borders of the whole table do not read back");
+        }
+    }
     if !same_content(&document, &back) {
         let which = if document.body.blocks.len() != back.body.blocks.len() {
             "block count"

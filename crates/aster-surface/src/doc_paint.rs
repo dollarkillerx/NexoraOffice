@@ -138,6 +138,12 @@ impl Pen<'_> {
             } => self.rule(*from, *to, *width, *color, *style),
             Item::Text(text) => self.text(text),
             Item::Leader(leader) => self.leader(leader),
+            Item::Mark(mark) => {
+                crate::mark_paint::draw_mark(self.ctx, mark, self.x, self.y, self.s);
+                if let Some(label) = &mark.label {
+                    self.text(label);
+                }
+            }
             Item::Picture(picture) => {
                 let rect = self.rect(&picture.rect);
                 match self.images.get(&picture.image) {

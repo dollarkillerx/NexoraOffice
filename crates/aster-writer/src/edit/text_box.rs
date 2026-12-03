@@ -106,6 +106,7 @@ pub fn insert_text_box(doc: &mut Document, at: &Pos) -> Option<StoryId> {
             wrap_text: WrapText::BothSides,
             behind: false,
             distance: WRAP_DISTANCE,
+            polygon: None,
         }),
         alt: None,
         vml: false,

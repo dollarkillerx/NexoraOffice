@@ -53,7 +53,11 @@ pub use page::{
     insert_section_break, page_setup, remove_section_break, section_at, section_break_for,
     set_page_setup, validate as validate_page_setup,
 };
-pub use para::{MAX_SPACING, SpacingState, set_page_break_before, spacing_state};
+pub use para::{
+    MAX_INDENT, MAX_MULTIPLE, MAX_SPACING, MIN_EXACT_LINE, MIN_MULTIPLE, ParagraphField,
+    ParagraphFormat, ParagraphFormatError, SpacingState, paragraph_format, set_page_break_before,
+    set_paragraph_format, spacing_state, validate_format as validate_paragraph_format,
+};
 pub use picture::{
     ImageFormat, MAX_CROP, PictureError, PictureLayout, drawing_at, drawing_editable, image_format,
     insert_picture, move_drawing, move_floating_drawing, picture_crop, picture_layout,
@@ -67,11 +71,13 @@ pub use story::{
 pub use table::{
     BorderLook, BorderPreset, BorderScope, BorderState, CellLook, CellPos, CellRange, MAX_BORDER,
     MAX_ROW_HEIGHT, MAX_TABLE_WIDTH, MIN_BORDER, MIN_COLUMN, MIN_EXACT_ROW, available_width,
-    border_state, can_merge_cells, can_split_cell, can_unmerge_cell, cell_at, cell_look,
-    cell_range, check_table, delete_columns, delete_rows, delete_table, fit_table, insert_columns,
-    insert_rows, insert_table, merge_cells, move_column_border, row_start, set_cell_align,
-    set_cell_borders, set_cell_shading, set_column_width, set_row_height, space_for_block,
-    split_cell, split_extent, unmerge_cell,
+    block_rows, border_state, can_merge_cells, can_split_cell, can_unmerge_cell, cell_at,
+    cell_look, cell_look_in, cell_range, check_table, column_widths, delete_columns, delete_rows,
+    delete_table, distribute_columns, distribute_rows, fit_table, insert_columns, insert_rows,
+    insert_table, merge_cells, move_column_border, row_heights, row_start, set_cell_align,
+    set_cell_borders, set_cell_shading, set_column_width, set_columns_width, set_row_height,
+    set_shading, set_table_align, space_for_block, split_cell, split_extent, table_align,
+    unmerge_cell,
 };
 pub use text_box::{
     TEXT_BOX_SIZE, can_insert_text_box, can_select_text_box, insert_text_box, text_box_story_at,
@@ -1893,6 +1899,8 @@ mod table;
 mod text_box;
 mod track;
 
+#[cfg(test)]
+mod dialog_tests;
 #[cfg(test)]
 mod page_tests;
 #[cfg(test)]

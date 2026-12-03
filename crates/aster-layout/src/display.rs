@@ -108,6 +108,80 @@ pub struct FrameItem {
     pub line: Option<(f32, Rgba)>,
 }
 
+/// The colour formatting marks are drawn in: a muted blue-grey.
+pub const MARK_COLOR: Rgba = [0x7c, 0x8b, 0xa3, 0xff];
+
+/// What a formatting mark shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkKind {
+    /// The pilcrow at the end of a paragraph.
+    Paragraph,
+    /// The end of a table cell.
+    CellEnd,
+    /// A bent arrow at a manual line break.
+    LineBreak,
+    /// An arrow as wide as the tab.
+    Tab,
+    /// A dot in the middle of a space.
+    Space,
+    /// A small ring for a no-break space.
+    NoBreakSpace,
+    /// A dotted line with a label, from the break to the end of the text
+    /// width.
+    PageBreak,
+    ColumnBreak,
+    /// A section break; how the section after it starts says which kind.
+    SectionBreak(aster_writer::SectionStart),
+}
+
+impl MarkKind {
+    /// A small number for each kind, for hashing and the like.
+    pub fn code(self) -> u8 {
+        use aster_writer::SectionStart as S;
+        match self {
+            MarkKind::Paragraph => 0,
+            MarkKind::CellEnd => 1,
+            MarkKind::LineBreak => 2,
+            MarkKind::Tab => 3,
+            MarkKind::Space => 4,
+            MarkKind::NoBreakSpace => 5,
+            MarkKind::PageBreak => 6,
+            MarkKind::ColumnBreak => 7,
+            MarkKind::SectionBreak(S::NextPage) => 8,
+            MarkKind::SectionBreak(S::Continuous) => 9,
+            MarkKind::SectionBreak(S::EvenPage) => 10,
+            MarkKind::SectionBreak(S::OddPage) => 11,
+            MarkKind::SectionBreak(S::NextColumn) => 12,
+        }
+    }
+}
+
+/// One formatting mark (see [`Layouter::set_marks`](crate::Layouter)).
+#[derive(Clone, Debug)]
+pub struct MarkItem {
+    pub kind: MarkKind,
+    /// Left edge of the character the mark stands for (of the dotted line
+    /// for a break).
+    pub x: f32,
+    pub baseline: f32,
+    /// The width of the character's box (the dotted line's length).
+    pub width: f32,
+    /// The size of the text it is in.
+    pub size: f32,
+    /// The label on a dotted line, laid out and placed; `None` without one.
+    pub label: Option<TextItem>,
+}
+
+impl MarkItem {
+    /// The vertical extent the mark may touch: from `top` to `bottom`.
+    pub fn span(&self) -> (f32, f32) {
+        (
+            self.baseline - self.size * 1.1,
+            self.baseline + self.size * 0.4,
+        )
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Item {
     /// Shading, highlights and cell backgrounds.
@@ -132,6 +206,8 @@ pub enum Item {
         rect: Rect,
         label: String,
     },
+    /// A formatting mark; only there when the layout was asked for them.
+    Mark(MarkItem),
     /// Everything up to the matching `PopClip` is cut to the rectangle.
     PushClip(Rect),
     PopClip,
@@ -152,6 +228,12 @@ impl Item {
             Item::Leader(leader) => leader.baseline += dy,
             Item::Picture(picture) => picture.rect = picture.rect.shifted(dy),
             Item::Frame(frame) => frame.rect = frame.rect.shifted(dy),
+            Item::Mark(mark) => {
+                mark.baseline += dy;
+                if let Some(label) = &mut mark.label {
+                    label.y += dy;
+                }
+            }
             Item::PopClip => {}
         }
     }

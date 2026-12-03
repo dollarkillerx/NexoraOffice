@@ -628,6 +628,52 @@ impl Document {
             .join("\n")
     }
 
+    /// The text of everything a word count takes in, one paragraph per line:
+    /// the body, then the footnotes, the endnotes and the text boxes (those of
+    /// headers and footers are left out, like the headers and footers
+    /// themselves). Objects (pictures, note references) are still in it as
+    /// [`OBJECT`].
+    pub fn plain_text_all(&self) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for story in self.all_stories() {
+            let in_marginal = match story {
+                StoryId::Marginal(_) => true,
+                StoryId::TextBox(id) => matches!(id.host, TextBoxHost::Marginal(_)),
+                _ => false,
+            };
+            if in_marginal {
+                continue;
+            }
+            lines.extend(
+                self.paragraphs_in(story)
+                    .iter()
+                    .map(|(_, paragraph)| paragraph.text()),
+            );
+        }
+        lines.join("\n")
+    }
+
+    /// The place right after the reference mark of a note in the body, for
+    /// going back from the note: `None` for a story that is not a note, or
+    /// a note nothing in the body refers to.
+    pub fn note_reference_end(&self, note: StoryId) -> Option<Pos> {
+        let matches = |kind: &Inline| match (note, kind) {
+            (StoryId::Footnote(id), Inline::Footnote(other)) => id == *other,
+            (StoryId::Endnote(id), Inline::Endnote(other)) => id == *other,
+            _ => false,
+        };
+        for (path, paragraph) in self.paragraphs_in(StoryId::Body) {
+            let mut offset = 0;
+            for run in &paragraph.runs {
+                offset += run.text.len();
+                if matches(&run.kind) {
+                    return Some(Pos::new(path, offset));
+                }
+            }
+        }
+        None
+    }
+
     /// The section each body block is in, in order: every earlier section
     /// ends at the paragraph that carries it, the last is
     /// [`Document::last_section`]. One entry per section, as the index of
@@ -1243,6 +1289,21 @@ pub struct RunPatch {
     pub color: Option<Option<Rgba>>,
     pub highlight: Option<Option<Rgba>>,
     pub position: Option<VertAlign>,
+    /// Set or clear one of the two scripts without touching the other:
+    /// `Some(false)` clears it only where the text has it.
+    pub superscript: Option<bool>,
+    pub subscript: Option<bool>,
+    /// Setting double strikethrough clears the single one and the other way
+    /// round; clearing either clears both (what the toolbar's strikethrough
+    /// button does).
+    pub double_strike: Option<bool>,
+    pub caps: Option<bool>,
+    pub small_caps: Option<bool>,
+    pub hidden: Option<bool>,
+    /// Added between characters, twips (negative to tighten).
+    pub spacing: Option<Twips>,
+    /// Raised above the baseline, points (negative for lowered).
+    pub raise: Option<f32>,
 }
 
 impl RunPatch {
@@ -1267,6 +1328,11 @@ impl RunPatch {
         }
         if let Some(strike) = self.strike {
             look.strike = strike;
+            look.double_strike = false;
+        }
+        if let Some(double) = self.double_strike {
+            look.double_strike = double;
+            look.strike = false;
         }
         if let Some(color) = self.color {
             look.color = color;
@@ -1276,6 +1342,32 @@ impl RunPatch {
         }
         if let Some(position) = self.position {
             look.position = position;
+        }
+        if self.superscript == Some(false) && look.position == VertAlign::Superscript {
+            look.position = VertAlign::Baseline;
+        }
+        if self.subscript == Some(false) && look.position == VertAlign::Subscript {
+            look.position = VertAlign::Baseline;
+        }
+        if self.superscript == Some(true) {
+            look.position = VertAlign::Superscript;
+        } else if self.subscript == Some(true) {
+            look.position = VertAlign::Subscript;
+        }
+        if let Some(caps) = self.caps {
+            look.caps = caps;
+        }
+        if let Some(small_caps) = self.small_caps {
+            look.small_caps = small_caps;
+        }
+        if let Some(hidden) = self.hidden {
+            look.hidden = hidden;
+        }
+        if let Some(spacing) = self.spacing {
+            look.spacing = spacing;
+        }
+        if let Some(raise) = self.raise {
+            look.raise = raise;
         }
     }
 
@@ -1352,6 +1444,57 @@ pub struct Float {
     pub behind: bool,
     /// Kept clear around it: left, top, right, bottom, EMU.
     pub distance: [i64; 4],
+    /// The outline text follows for a tight or through wrap
+    /// (`wp:wrapPolygon`); `None` keeps the whole rectangle clear.
+    pub polygon: Option<WrapPolygon>,
+}
+
+/// The most points a [`WrapPolygon`] keeps.
+pub const WRAP_POLYGON_POINTS: usize = 96;
+
+/// The largest coordinate of a [`WrapPolygon`] point: twice the size of the
+/// picture (Word lets an outline reach a little outside it).
+pub const WRAP_POLYGON_MAX: u16 = 43_200;
+
+/// The outline of a tight or through wrap: a closed polygon whose points
+/// are in 1/21600 of the drawing's width (x) and height (y), from its
+/// top-left corner. At most [`WRAP_POLYGON_POINTS`] points, coordinates
+/// clamped to `0..=`[`WRAP_POLYGON_MAX`]; it stays `Copy` so a [`Float`]
+/// does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct WrapPolygon {
+    len: u8,
+    points: [(u16, u16); WRAP_POLYGON_POINTS],
+}
+
+impl WrapPolygon {
+    /// The polygon through `points`; `None` for fewer than three or more
+    /// than [`WRAP_POLYGON_POINTS`] of them (a damaged or oversized outline
+    /// is not used: the rectangle is kept clear instead).
+    pub fn new(points: &[(i64, i64)]) -> Option<Self> {
+        if points.len() < 3 || points.len() > WRAP_POLYGON_POINTS {
+            return None;
+        }
+        let clamp = |v: i64| v.clamp(0, i64::from(WRAP_POLYGON_MAX)) as u16;
+        let mut out = [(0, 0); WRAP_POLYGON_POINTS];
+        for (slot, (x, y)) in out.iter_mut().zip(points) {
+            *slot = (clamp(*x), clamp(*y));
+        }
+        Some(Self {
+            len: points.len() as u8,
+            points: out,
+        })
+    }
+
+    pub fn points(&self) -> &[(u16, u16)] {
+        &self.points[..usize::from(self.len)]
+    }
+}
+
+impl std::fmt::Debug for WrapPolygon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("WrapPolygon").field(&self.points()).finish()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

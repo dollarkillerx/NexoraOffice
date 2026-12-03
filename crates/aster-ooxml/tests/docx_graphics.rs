@@ -593,8 +593,8 @@ fn deleting_a_shape_while_tracking_is_a_tracked_deletion_that_reject_undoes() {
     aster_writer::edit::record::delete(
         &mut d,
         Some(&who),
-        &Pos::new(host.clone(), 5),
-        &Pos::new(host, 5 + object),
+        &Pos::new(host.clone(), 4),
+        &Pos::new(host, 4 + object),
     );
     assert!(d.has_changes());
     let xml = saved_xml(&source, &d);
@@ -674,4 +674,17 @@ fn a_shape_in_a_deleted_cell_and_in_a_removed_header_goes_cleanly_and_comes_back
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(out.clone())).unwrap();
     assert!(archive.by_name("word/header1.xml").is_err());
     assert!(Docx.read(out).is_ok());
+}
+
+#[test]
+fn a_shape_is_not_resized_because_the_saver_would_not_write_it() {
+    let body = format!(r#"<w:p><w:r><w:t>keep </w:t></w:r>{SHAPE_RUN}</w:p>"#);
+    let source = doc(&body).bytes();
+    let mut d = doc(&body).read();
+    let at = Pos::new(Path::body(0), 4);
+    let before = aster_writer::edit::drawing_at(&d, &at).unwrap().clone();
+    assert!(!aster_writer::edit::drawing_editable(&before));
+    aster_writer::edit::resize_drawing(&mut d, &at, (1_000_000, 500_000));
+    assert_eq!(aster_writer::edit::drawing_at(&d, &at).unwrap(), &before);
+    assert_eq!(save(source.clone(), &d).unwrap(), source);
 }

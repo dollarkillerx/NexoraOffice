@@ -312,6 +312,14 @@ pub(crate) fn context(para: &Paragraph, env: &Env<'_>) -> u64 {
         {
             markup.color(&change.author).hash(&mut hasher);
         }
+        if let Some(w) = para
+            .section
+            .as_ref()
+            .and_then(|s| s.was.as_ref())
+            .filter(|w| !w.rejected)
+        {
+            markup.color(&w.change.author).hash(&mut hasher);
+        }
     }
     hasher.finish()
 }
@@ -769,9 +777,17 @@ pub(crate) fn shape(
                 .inserted_mark
                 .as_ref()
                 .or(para.changes.deleted_mark.as_ref());
+            // A tracked change of the page setup ends with the paragraph
+            // that carries the section's properties.
+            let section = para
+                .section
+                .as_ref()
+                .and_then(|s| s.was.as_ref())
+                .filter(|w| !w.rejected)
+                .map(|w| &w.change);
             (
                 para.changes.formatting.then_some([0x60, 0x60, 0x60, 0xff]),
-                mark.map(|change| markup.color(&change.author)),
+                mark.or(section).map(|change| markup.color(&change.author)),
             )
         }
         None => (None, None),

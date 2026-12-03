@@ -251,17 +251,19 @@ fn a_picture_inserted_while_tracking_is_a_tracked_insertion() {
 }
 
 #[test]
-fn a_text_box_inserted_or_deleted_while_tracking_is_applied_unrecorded() {
+fn a_text_box_inserted_while_tracking_is_a_tracked_insertion() {
     let mut view = tracking();
     view.set_selection(pos(0, 3), pos(0, 3));
     assert!(view.can_insert_text_box());
     assert!(view.insert_text_box());
-    // The box is made without a tracked change, and so is its removal.
-    assert!(!view.has_tracked_changes());
+    assert!(view.has_tracked_changes());
     assert!(view.in_text_box().is_some());
     assert!(view.undo());
     assert!(view.document().text_box_sites().is_empty());
     assert!(!view.has_tracked_changes());
+    assert!(view.insert_text_box());
+    assert!(view.reject_all_changes());
+    assert!(view.document().text_box_sites().is_empty());
 }
 
 // --- replies and resolved threads -------------------------------------------------
@@ -377,4 +379,28 @@ fn a_comment_can_be_made_in_a_note_and_answered() {
     assert_eq!(list[1].parent, Some(id));
     assert!(view.delete_comment(id));
     assert!(view.comments().is_empty());
+}
+
+#[test]
+fn columns_shading_and_boxes_while_tracking_are_recorded_and_undone_by_reject() {
+    use aster_writer::track::ChangeKind;
+    let mut view = table_view();
+    let original = view.document().clone();
+    view.set_selection(cell_pos(0, 0), cell_pos(0, 0));
+    assert!(view.insert_columns(false));
+    view.set_selection(cell_pos(1, 0), cell_pos(1, 0));
+    assert!(view.set_cell_shading(Some([255, 0, 0, 255])));
+    let kinds = |view: &DocView| {
+        view.document()
+            .changes()
+            .iter()
+            .map(|c| c.kind)
+            .collect::<Vec<_>>()
+    };
+    let listed = kinds(&view);
+    assert!(listed.contains(&ChangeKind::CellInserted), "{listed:?}");
+    assert!(listed.contains(&ChangeKind::CellFormatting), "{listed:?}");
+    assert!(view.reject_all_changes());
+    assert!(kinds(&view).is_empty());
+    assert!(aster_writer::edit::same_content(view.document(), &original));
 }

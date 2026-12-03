@@ -146,9 +146,11 @@ mod page_settings;
 mod props;
 mod review;
 mod section;
+mod section_track;
 mod stories;
 mod styles;
 mod table;
+mod table_track;
 mod track;
 mod xml;
 
@@ -1094,7 +1096,17 @@ impl<'a> Saver<'a> {
             }
             return xml;
         }
-        section::from_model(&self.w, section, refs.map_or("", String::as_str))
+        let xml = section::from_model(&self.w, section, refs.map_or("", String::as_str));
+        // A tracked change of the page setup of a section made here (the file
+        // had none for the last section) is written too.
+        if section.was.as_ref().is_some_and(|w| !w.rejected) {
+            let then = Section {
+                was: None,
+                ..(**section).clone()
+            };
+            return section_track::patch_record(&self.w, &xml, xml.clone(), &then, section);
+        }
+        xml
     }
 
     /// The section edit that takes a paragraph's `pPr` from what it carried
@@ -2164,6 +2176,7 @@ fn run_same_run(a: &aster_writer::Run, b: &aster_writer::Run) -> bool {
 fn same_structure(model: &Table, ot: &Table) -> bool {
     model.columns == ot.columns
         && model.props == ot.props
+        && model.track == ot.track
         && model.rows.len() == ot.rows.len()
         && model.rows.iter().zip(&ot.rows).all(|(r, o)| same_row(r, o))
 }
@@ -2176,6 +2189,7 @@ fn row_props_equal(row: &Row, orow: &Row) -> bool {
         && row.grid_after == orow.grid_after
         && row.inserted == orow.inserted
         && row.deleted == orow.deleted
+        && row.track == orow.track
 }
 
 fn same_row(row: &Row, orow: &Row) -> bool {
@@ -2192,6 +2206,7 @@ fn same_row(row: &Row, orow: &Row) -> bool {
                 && c.shading == oc.shading
                 && c.margins == oc.margins
                 && c.align == oc.align
+                && c.track == oc.track
         })
 }
 

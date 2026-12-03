@@ -58,11 +58,12 @@
 use aster_ooxml::docx::read;
 use aster_ooxml::docx_save::save;
 use aster_writer::edit::{
-    accept_all, add_comment, apply_run_patch, delete_comment, insert_text, record, reject_all,
-    reply_comment, same_content, set_align, set_comment_resolved, set_comment_text,
+    PageScope, accept_all, add_comment, apply_run_patch, delete_comment, insert_text, page_setup,
+    record, reject_all, reply_comment, same_content, set_align, set_cell_shading,
+    set_comment_resolved, set_comment_text, set_page_setup, set_table_align,
 };
 use aster_writer::track::{ChangeInfo, ChangeKind};
-use aster_writer::{Align, Annotation, Document, Inline, Path, Pos, Reviewer, RunPatch};
+use aster_writer::{Align, Annotation, Block, Document, Inline, Path, Pos, Reviewer, RunPatch};
 
 /// What identifies a change: its kind, who and when.
 fn summary(changes: &[ChangeInfo]) -> Vec<String> {
@@ -129,8 +130,9 @@ fn check(bytes: Vec<u8>, keep: Option<&str>) -> Result<String, String> {
     let doc = read(bytes.clone()).map_err(|e| format!("unreadable: {e}"))?;
     let changes = doc.changes();
     let comments = doc.comments.len();
+    let elements = describe_elements(&table_elements(&bytes));
     if changes.is_empty() && doc.comment_anchors().is_empty() {
-        return Ok(format!("0\t{comments}\t-"));
+        return Ok(format!("0\t{comments}\t-\t{elements}"));
     }
     let mut did = Vec::new();
     // Type next to a change.
@@ -180,6 +182,7 @@ fn check(bytes: Vec<u8>, keep: Option<&str>) -> Result<String, String> {
         }
         let saved = save(bytes.clone(), &edited).map_err(|e| format!("save {name}: {e}"))?;
         write(name, &saved);
+        let saved_bytes = saved.clone();
         let back = read(saved).map_err(|e| format!("reread {name}: {e}"))?;
         // Formatting changes cannot be rejected and stay.
         let left: Vec<_> = back
@@ -198,12 +201,23 @@ fn check(bytes: Vec<u8>, keep: Option<&str>) -> Result<String, String> {
         if back.plain_text() != edited.plain_text() {
             return Err(format!("the text differs after {name}"));
         }
+        let leftover = table_elements(&saved_bytes);
+        if !leftover.is_empty() {
+            return Err(format!(
+                "{} left in the file after {name}",
+                describe_elements(&leftover)
+            ));
+        }
         if ranges(&back) != ranges(&doc) {
             return Err(format!("comment ranges differ after {name}"));
         }
         did.push(name);
     }
-    Ok(format!("{}\t{comments}\t{}", changes.len(), did.join(",")))
+    Ok(format!(
+        "{}\t{comments}\t{}\t{elements}",
+        changes.len(),
+        did.join(",")
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -330,6 +344,63 @@ fn first_difference(a: &Document, b: &Document) -> String {
                 pb.steps,
                 describe(b)
             );
+        }
+    }
+    if a.last_section.page != b.last_section.page
+        || a.last_section.margins != b.last_section.margins
+        || a.last_section.was.as_ref().filter(|w| !w.rejected)
+            != b.last_section.was.as_ref().filter(|w| !w.rejected)
+    {
+        return format!(
+            "the last section: {:?} / {:?}",
+            (&a.last_section.margins, &a.last_section.was),
+            (&b.last_section.margins, &b.last_section.was)
+        );
+    }
+    for (i, (x, y)) in a.body.blocks.iter().zip(&b.body.blocks).enumerate() {
+        let (Some(x), Some(y)) = (x.as_table(), y.as_table()) else {
+            if let (Block::Paragraph(x), Block::Paragraph(y)) = (x, y)
+                && (x.section != y.section)
+            {
+                return format!("block {i} section: {:?} / {:?}", x.section, y.section);
+            }
+            continue;
+        };
+        if x.columns != y.columns || x.props != y.props || !x.track.same_open(&y.track) {
+            return format!(
+                "table {i}: {:?} {:?} {:?} / {:?} {:?} {:?}",
+                x.columns, x.props, x.track, y.columns, y.props, y.track
+            );
+        }
+        for (r, (p, q)) in x.rows.iter().zip(&y.rows).enumerate() {
+            if !p.track.same_open(&q.track) || p.height != q.height {
+                return format!("table {i} row {r}: {:?} / {:?}", p.track, q.track);
+            }
+            for (c, (m, n)) in p.cells.iter().zip(&q.cells).enumerate() {
+                if !m.track.same_open(&n.track)
+                    || m.shading != n.shading
+                    || m.borders != n.borders
+                    || m.span != n.span
+                    || m.margins != n.margins
+                    || m.align != n.align
+                {
+                    return format!(
+                        "table {i} row {r} cell {c}: {:?} {:?} {:?} {:?} {:?} {:?} / {:?} {:?} {:?} {:?} {:?} {:?}",
+                        m.borders,
+                        m.shading,
+                        m.span,
+                        m.margins,
+                        m.align,
+                        m.track,
+                        n.borders,
+                        n.shading,
+                        n.span,
+                        n.margins,
+                        n.align,
+                        n.track
+                    );
+                }
+            }
         }
     }
     let tables = |d: &Document| -> Vec<Vec<(usize, bool, bool)>> {
@@ -642,6 +713,178 @@ fn check_more(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<String
     Ok(done.join("+"))
 }
 
+/// The elements of tracked changes of tables and sections.
+const TABLE_ELEMENTS: [&str; 9] = [
+    "cellIns",
+    "cellDel",
+    "cellMerge",
+    "tcPrChange",
+    "trPrChange",
+    "tblPrChange",
+    "tblPrExChange",
+    "tblGridChange",
+    "sectPrChange",
+];
+
+/// How many of each of [`TABLE_ELEMENTS`] the parts of a file have.
+fn table_elements(bytes: &[u8]) -> Vec<(&'static str, usize)> {
+    let mut counts = vec![0usize; TABLE_ELEMENTS.len()];
+    if let Ok(mut package) = aster_ooxml::Package::open(bytes.to_vec()) {
+        for name in package.part_names() {
+            if !name.ends_with(".xml") {
+                continue;
+            }
+            if let Ok(part) = package.read(&name) {
+                let text = String::from_utf8_lossy(&part);
+                for (i, element) in TABLE_ELEMENTS.iter().enumerate() {
+                    let open = format!("<w:{element}");
+                    // The element's name ends at a space, `/` or `>`.
+                    counts[i] += text
+                        .match_indices(&open)
+                        .filter(|(at, _)| {
+                            text[at + open.len()..]
+                                .chars()
+                                .next()
+                                .is_some_and(|c| c == ' ' || c == '/' || c == '>')
+                        })
+                        .count();
+                }
+            }
+        }
+    }
+    TABLE_ELEMENTS
+        .iter()
+        .copied()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .collect()
+}
+
+fn describe_elements(found: &[(&'static str, usize)]) -> String {
+    if found.is_empty() {
+        return "-".into();
+    }
+    found
+        .iter()
+        .map(|(name, n)| format!("{name}={n}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The edits of the table kind, made the same way tracked or not: a cell
+/// shaded and the table centred, the last column taken out of and one put in
+/// at the front of the first table with at least two columns, the left margin
+/// of the first section widened. Returns which were made.
+fn apply_tables(doc: &mut Document, who: Option<&Reviewer>) -> Vec<&'static str> {
+    let mut done = Vec::new();
+    let table = doc.body.blocks.iter().position(|b| {
+        b.as_table().is_some_and(|t| {
+            t.columns.len() >= 2 && t.rows.iter().all(|r| r.cells.len() == t.columns.len())
+        })
+    });
+    if let Some(t) = table {
+        let cell = |r: usize, c: usize| Pos::new(Path::body(t).cell_block(r, c, 0), 0);
+        let columns = doc.body.blocks[t].as_table().map_or(0, |x| x.columns.len());
+        if doc.paragraph(&cell(0, 0).path).is_some() {
+            record::tracked(doc, who, |d| {
+                set_cell_shading(d, &cell(0, 0), &cell(0, 0), Some([255, 0, 0, 255]))
+            });
+            record::tracked(doc, who, |d| set_table_align(d, &cell(0, 0), Align::Center));
+            done.push("shade");
+            record::insert_columns(doc, who, &cell(0, 0), &cell(0, 0), true);
+            done.push("inscol");
+            // The last of the original columns, now one further.
+            if columns >= 3 && doc.paragraph(&cell(0, columns).path).is_some() {
+                record::delete_columns(doc, who, &cell(0, columns), &cell(0, columns));
+                done.push("delcol");
+            }
+        }
+    }
+    if let Some(mut setup) = page_setup(doc, 0) {
+        setup.margins.left += 120;
+        let changed = record::tracked(doc, who, |d| {
+            matches!(set_page_setup(d, PageScope::Section(0), &setup), Ok(true))
+        });
+        if changed {
+            done.push("page");
+        }
+    }
+    done
+}
+
+fn check_tables(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<String, String> {
+    let who = reviewer();
+    let mut base = doc.clone();
+    accept_all(&mut base);
+    let prepared = save(bytes.to_vec(), &base).map_err(|e| format!("save prepared: {e}"))?;
+    let base = read(prepared.clone()).map_err(|e| format!("reread prepared: {e}"))?;
+    let mut plain = base.clone();
+    apply_tables(&mut plain, None);
+    let plain_saved = match save(prepared.clone(), &plain) {
+        Ok(saved) => saved,
+        Err(e) if e.to_string().starts_with("damaged") => return Ok("damaged".into()),
+        Err(e) => return Err(format!("save plain: {e}")),
+    };
+    let plain_back = read(plain_saved).map_err(|e| format!("reread plain: {e}"))?;
+    if !same_content(&plain, &plain_back) {
+        // The same edits without tracking do not survive saving: not about
+        // tracking.
+        return Ok("plain-unsaved".into());
+    }
+    let mut tracked = base.clone();
+    let done = apply_tables(&mut tracked, Some(&who));
+    if done.is_empty() {
+        return Ok("-".into());
+    }
+    let saved = save(prepared.clone(), &tracked).map_err(|e| format!("save tracked: {e}"))?;
+    if let Some(dir) = keep {
+        let _ = std::fs::write(format!("{dir}/recorded-tables.docx"), &saved);
+    }
+    let back = read(saved.clone()).map_err(|e| format!("reread tracked: {e}"))?;
+    if !same_content(&tracked, &back) {
+        return Err(format!(
+            "the tracked document reads back differently: {}",
+            first_difference(&tracked, &back)
+        ));
+    }
+    let mut accepted = back.clone();
+    accept_all(&mut accepted);
+    if !same_content(&accepted, &plain) {
+        return Err(format!(
+            "accept all differs from the untracked edits: {}",
+            first_difference(&accepted, &plain)
+        ));
+    }
+    let mut rejected = back.clone();
+    reject_all(&mut rejected);
+    if !same_content(&rejected, &base) {
+        return Err(format!(
+            "reject all differs from the original: {}",
+            first_difference(&rejected, &base)
+        ));
+    }
+    for (copy, name) in [(&accepted, "accepted"), (&rejected, "rejected")] {
+        let out = save(saved.clone(), copy).map_err(|e| format!("save {name}: {e}"))?;
+        let left = table_elements(&out);
+        if !left.is_empty() {
+            return Err(format!("{} left after {name}", describe_elements(&left)));
+        }
+        let again = read(out.clone()).map_err(|e| format!("reread {name}: {e}"))?;
+        if !same_content(&again, copy) {
+            return Err(format!(
+                "the {name} file reads back differently: {}",
+                first_difference(&again, copy)
+            ));
+        }
+        // Saved over itself: nothing changes.
+        let twice = save(out.clone(), &again).map_err(|e| format!("save {name} again: {e}"))?;
+        if main_part(&twice) != main_part(&out) {
+            return Err(format!("saving the {name} file again changed it"));
+        }
+    }
+    Ok(done.join("+"))
+}
+
 /// A comment added and taken away again.
 fn check_comments(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<String, String> {
     let Some((path, text)) = candidates(doc).into_iter().next() else {
@@ -781,9 +1024,12 @@ fn check_review(bytes: Vec<u8>, keep: Option<&str>) -> Result<String, String> {
     let doc = read(bytes.clone()).map_err(|e| format!("unreadable: {e}"))?;
     let recorded = check_recorded(&bytes, &doc, keep).map_err(|e| format!("record: {e}"))?;
     let more = check_more(&bytes, &doc, keep).map_err(|e| format!("more: {e}"))?;
+    let tables = check_tables(&bytes, &doc, keep).map_err(|e| format!("tables: {e}"))?;
     let comments = check_comments(&bytes, &doc, keep).map_err(|e| format!("comment: {e}"))?;
     let switch = check_switch(&bytes, &doc).map_err(|e| format!("switch: {e}"))?;
-    Ok(format!("{recorded}\t{more}\t{comments}\t{switch}"))
+    Ok(format!(
+        "{recorded}\t{more}\t{tables}\t{comments}\t{switch}"
+    ))
 }
 
 fn main() {

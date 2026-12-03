@@ -156,8 +156,10 @@ fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize
     let mut count = 0;
     let mut joins: Vec<Path> = Vec::new();
     for story in stories {
-        // Rows first: removing one changes paths in its table only, and the
-        // paragraphs to resolve are looked for afterwards.
+        // Cells, tables and sections, then rows: removing one changes paths
+        // in its table only, and the paragraphs to resolve are looked for
+        // afterwards.
+        count += super::track_table::resolve(doc, story, &range, accept);
         count += resolve_rows(doc, story, &range, accept);
         let work: Vec<Path> = doc
             .paragraphs_in(story)
@@ -285,7 +287,7 @@ fn resolve_formatting(
 }
 
 /// Resolve the paragraph at `path`.
-fn resolve_at(
+pub(super) fn resolve_at(
     doc: &mut Document,
     range: &Option<(Pos, Pos)>,
     path: &Path,

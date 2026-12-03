@@ -69,9 +69,15 @@ impl DocView {
         {
             return Err(PageSetupError::NoSuchSection);
         }
+        let who = self.recorder();
         Ok(self.apply(None, true, |document, selection| {
-            matches!(edit::set_page_setup(document, scope, &setup), Ok(true))
-                .then(|| selection.clone())
+            matches!(
+                edit::record::tracked(document, who.as_ref(), |d| edit::set_page_setup(
+                    d, scope, &setup
+                )),
+                Ok(true)
+            )
+            .then(|| selection.clone())
         }))
     }
 

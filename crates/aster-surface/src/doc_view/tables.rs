@@ -26,7 +26,7 @@
 //! while it is not.
 
 use aster_layout::{Rect as PageRect, TableBorder};
-use aster_writer::edit::{self, MAX_ROW_HEIGHT, MIN_EXACT_ROW, Selection};
+use aster_writer::edit::{self, MAX_ROW_HEIGHT, MIN_EXACT_ROW, Selection, record};
 use aster_writer::{RowHeight, Twips};
 use vello_cpu::kurbo::Rect;
 
@@ -234,29 +234,38 @@ impl DocView {
         let shift = drag.applied;
         match drag.border {
             TableBorder::Column { table, border, .. } => {
+                let who = self.recorder();
                 self.apply_in_place(|document, selection| {
-                    (edit::move_column_border(document, &table, border, shift) != 0)
+                    (record::tracked(document, who.as_ref(), |d| {
+                        edit::move_column_border(d, &table, border, shift)
+                    }) != 0)
                         .then(|| selection.clone())
                 })
             }
             TableBorder::Row {
                 table, row, height, ..
-            } => self.apply_in_place(|document, selection| {
-                let at = edit::row_start(document, &table, row)?;
-                let now = (f64::from(height) * TWIPS_PT).round() as Twips;
-                let exact = document
-                    .block(&table)
-                    .and_then(|b| b.as_table())
-                    .and_then(|t| t.rows.get(row))
-                    .is_some_and(|r| matches!(r.height, RowHeight::Exactly(_)));
-                let new = (now + shift).max(0);
-                let height = if exact {
-                    RowHeight::Exactly(new.max(MIN_EXACT_ROW))
-                } else {
-                    RowHeight::AtLeast(new)
-                };
-                edit::set_row_height(document, &at, &at, height).then(|| selection.clone())
-            }),
+            } => {
+                let who = self.recorder();
+                self.apply_in_place(|document, selection| {
+                    let at = edit::row_start(document, &table, row)?;
+                    let now = (f64::from(height) * TWIPS_PT).round() as Twips;
+                    let exact = document
+                        .block(&table)
+                        .and_then(|b| b.as_table())
+                        .and_then(|t| t.rows.get(row))
+                        .is_some_and(|r| matches!(r.height, RowHeight::Exactly(_)));
+                    let new = (now + shift).max(0);
+                    let height = if exact {
+                        RowHeight::Exactly(new.max(MIN_EXACT_ROW))
+                    } else {
+                        RowHeight::AtLeast(new)
+                    };
+                    record::tracked(document, who.as_ref(), |d| {
+                        edit::set_row_height(d, &at, &at, height)
+                    })
+                    .then(|| selection.clone())
+                })
+            }
         }
     }
 

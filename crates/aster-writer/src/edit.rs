@@ -309,6 +309,13 @@ fn markers_of(p: &Paragraph) -> impl Iterator<Item = &Run> {
     p.runs
         .iter()
         .filter(|run| matches!(run.kind, Inline::Marker))
+        // A tracked insertion or deletion goes with the content it is in.
+        .filter(|run| {
+            !matches!(
+                run.annotation,
+                Some(crate::Annotation::Inserted(_) | crate::Annotation::Deleted(_))
+            )
+        })
 }
 
 /// Every marker under `block`, in reading order.
@@ -1651,6 +1658,7 @@ fn same_numbering(a: &Numbering, b: &Numbering) -> bool {
 fn same_section(a: &crate::Section, b: &crate::Section) -> bool {
     let strip = |s: &crate::Section| crate::Section {
         source: None,
+        was: s.was.clone().filter(|w| !w.rejected),
         ..s.clone()
     };
     strip(a) == strip(b)
@@ -1668,6 +1676,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
         (Block::Table(x), Block::Table(y)) => {
             x.columns == y.columns
                 && x.props == y.props
+                && x.track.same_open(&y.track)
                 && x.rows.len() == y.rows.len()
                 && x.rows.iter().zip(&y.rows).all(|(r, s)| {
                     r.height == s.height
@@ -1677,6 +1686,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
                         && r.grid_after == s.grid_after
                         && r.inserted == s.inserted
                         && r.deleted == s.deleted
+                        && r.track.same_open(&s.track)
                         && r.cells.len() == s.cells.len()
                         && r.cells.iter().zip(&s.cells).all(|(c, d)| {
                             c.span == d.span
@@ -1685,6 +1695,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
                                 && c.shading == d.shading
                                 && c.margins == d.margins
                                 && c.align == d.align
+                                && c.track.same_open(&d.track)
                                 && same_blocks(&c.blocks, &d.blocks)
                         })
                 })
@@ -1994,6 +2005,7 @@ mod page_number;
 mod para;
 mod picture;
 pub mod record;
+mod record_cells;
 mod record_format;
 mod record_table;
 mod story;
@@ -2003,6 +2015,7 @@ mod tabs;
 mod text_box;
 pub mod toc;
 mod track;
+mod track_table;
 
 #[cfg(test)]
 mod bookmark_tests;

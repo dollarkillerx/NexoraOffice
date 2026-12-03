@@ -36,6 +36,7 @@ use crate::{Block, Break, Document, Inline, Paragraph, Path, Pos, Run, RunLook};
 
 use super::{ends, locate, merge_runs, paths_between, snap, split_run};
 
+pub use super::record_cells::{delete_columns, insert_columns, insert_text_box, tracked};
 pub use super::record_format::format;
 pub use super::record_table::{delete_blocks, delete_rows, insert_rows};
 
@@ -98,7 +99,7 @@ pub fn max_change_id(doc: &Document) -> i64 {
             }
         }
     }
-    max
+    max.max(crate::track_table::max_change_id(doc))
 }
 
 /// Type `text` at `at`; the text is a tracked insertion.
@@ -187,7 +188,7 @@ pub fn insert_fragment(
 
 /// What was put between `from` and `to` is a tracked insertion: its text,
 /// and the marks of the paragraphs it starts (all but the last).
-fn mark_inserted(doc: &mut Document, who: &Reviewer, from: &Pos, to: &Pos) {
+pub(super) fn mark_inserted(doc: &mut Document, who: &Reviewer, from: &Pos, to: &Pos) {
     if from == to || from.path.story != to.path.story || *to < *from {
         return;
     }

@@ -28,6 +28,7 @@ mod marks;
 mod outline;
 mod query;
 mod shape;
+mod struck;
 mod table;
 mod textbox;
 
@@ -53,6 +54,8 @@ mod markup_tests;
 mod mirror_tests;
 #[cfg(test)]
 mod story_tests;
+#[cfg(test)]
+mod struck_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

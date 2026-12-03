@@ -237,10 +237,11 @@ impl DocView {
     /// caret goes into its first cell. Returns whether a table was made
     /// (not for no rows or columns, or more than the format allows).
     pub fn insert_table(&mut self, rows: usize, columns: usize) -> bool {
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
             let (at, _) = selection.ordered();
             let width = edit::available_width(document, &at);
-            let caret = edit::insert_table(document, &at, rows, columns, width);
+            let caret = record::insert_table(document, who.as_ref(), &at, rows, columns, width);
             (caret != at).then(|| Selection::caret(caret))
         })
     }
@@ -442,13 +443,15 @@ impl DocView {
         };
         let old = text_between(&self.document, &from, &to);
         let keep = text.trim().is_empty() || text == old;
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             if keep {
+                // Not recorded: see `record_link` in aster-writer.
                 edit::set_link(document, &from, &to, Some(link));
                 return Some(selection.clone());
             }
-            let at = edit::delete(document, &from, &to);
-            let end = edit::insert_link(document, &at, text, link);
+            let at = record::delete(document, who.as_ref(), &from, &to);
+            let end = record::insert_link(document, who.as_ref(), &at, text, link);
             Some(Selection::caret(end))
         })
     }
@@ -466,7 +469,7 @@ impl DocView {
         let who = self.recorder();
         self.apply(None, false, |document, selection| {
             let at = Self::clear_range(document, selection, who.as_ref());
-            let end = edit::insert_link(document, &at, text, link);
+            let end = record::insert_link(document, who.as_ref(), &at, text, link);
             (end != at).then(|| Selection::caret(end))
         })
     }

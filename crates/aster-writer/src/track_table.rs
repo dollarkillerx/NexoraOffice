@@ -140,10 +140,56 @@ pub struct RowExWas {
     pub rejected: bool,
 }
 
+/// The cells a row had before a tracked merge or split of cells: the whole
+/// row as it was, so that rejecting the change puts it back as it was (the
+/// text of the cells a merge swallowed goes back where it came from).
+///
+/// In a file the old cells follow the row's cells as extra `w:tc` elements
+/// that carry `w:cellDel` and lie beyond the grid (see the saver).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowShape {
+    pub change: Arc<Change>,
+    /// The row's cells before the change, in order, with the content they
+    /// had.
+    pub cells: Vec<Cell>,
+    pub grid_before: u32,
+    pub grid_after: u32,
+    /// The table's grid the old cells were in (the widths of its columns).
+    pub grid: Vec<Twips>,
+    /// The content of the row's cells as the edit made them (one entry for
+    /// each cell now). Rejecting puts the old content back as it was when the
+    /// content is still that; otherwise what is in the cells now is shared
+    /// out again (see [`crate::edit::track`]). Not read from files.
+    pub after: Vec<Vec<Block>>,
+    /// The change was rejected: the model has the old cells already.
+    pub rejected: bool,
+}
+
+impl RowShape {
+    /// The same change and the same old cells, whatever their bytes.
+    pub fn alike(&self, other: &RowShape) -> bool {
+        self.change == other.change
+            && self.grid_before == other.grid_before
+            && self.grid_after == other.grid_after
+            && self.cells.len() == other.cells.len()
+            && self.cells.iter().zip(&other.cells).all(|(a, b)| {
+                a.span == b.span
+                    && a.merge == b.merge
+                    && a.borders == b.borders
+                    && a.shading == b.shading
+                    && a.margins == b.margins
+                    && a.align == b.align
+                    && crate::edit::same_blocks(&unlabelled(&a.blocks), &unlabelled(&b.blocks))
+            })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct RowTrack {
     pub was: Option<Arc<RowWas>>,
     pub ex_was: Option<Arc<RowExWas>>,
+    /// Cells of the row were merged or split (see [`RowShape`]).
+    pub shape: Option<Arc<RowShape>>,
 }
 
 impl RowTrack {
@@ -151,7 +197,16 @@ impl RowTrack {
     pub fn same_open(&self, other: &RowTrack) -> bool {
         let was = |t: &RowTrack| t.was.as_deref().filter(|w| !w.rejected).cloned();
         let ex = |t: &RowTrack| t.ex_was.as_deref().filter(|w| !w.rejected).cloned();
-        was(self) == was(other) && ex(self) == ex(other)
+        fn shape(t: &RowTrack) -> Option<&RowShape> {
+            t.shape.as_deref().filter(|w| !w.rejected)
+        }
+        was(self) == was(other)
+            && ex(self) == ex(other)
+            && match (shape(self), shape(other)) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.alike(b),
+                _ => false,
+            }
     }
 
     pub fn is_none(&self) -> bool {
@@ -161,6 +216,7 @@ impl RowTrack {
     pub fn open(&self) -> bool {
         self.was.as_ref().is_some_and(|w| !w.rejected)
             || self.ex_was.as_ref().is_some_and(|w| !w.rejected)
+            || self.shape.as_ref().is_some_and(|w| !w.rejected)
     }
 }
 
@@ -306,7 +362,13 @@ pub fn table_changes_of(table: &Table) -> Vec<&Arc<Change>> {
     if let Some(w) = table.track.was.as_ref().filter(|w| !w.rejected) {
         out.push(&w.change);
     }
-    if let Some(w) = table.track.grid_was.as_ref().filter(|w| !w.rejected) {
+    // The grid of a split of cells is part of that change.
+    if let Some(w) = table.track.grid_was.as_ref().filter(|w| !w.rejected)
+        && !table
+            .rows
+            .iter()
+            .any(|r| open_shape(r).is_some_and(|s| s.change.id == w.change.id))
+    {
         out.push(&w.change);
     }
     out
@@ -423,6 +485,8 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
         date: change.date.clone(),
     };
     let mut hidden: Vec<(Path, Arc<str>, Option<Arc<str>>)> = Vec::new();
+    // Marks of paragraphs that were cut for a table made here.
+    let mut hidden_marks: Vec<(Path, Arc<str>, Option<Arc<str>>)> = Vec::new();
     if let Some(blocks) = doc.story_blocks(story) {
         walk_tables(story, blocks, &mut Vec::new(), &mut |path, table| {
             let first = table
@@ -433,6 +497,42 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
             if let Some(first) = &first {
                 for change in table_changes_of(table) {
                     out.push(entry(ChangeKind::TableFormatting, first.clone(), change));
+                }
+            }
+            // A table that is all insertion is one change.
+            let whole = whole_inserted(table);
+            if let Some(change) = &whole {
+                if let Some(first) = &first {
+                    out.push(entry(ChangeKind::TableInserted, first.clone(), change));
+                }
+                for (r, row) in table.rows.iter().enumerate() {
+                    for (c, cell) in row.cells.iter().enumerate() {
+                        for (inner, _) in paragraphs_of(&cell.blocks) {
+                            let mut steps = path.steps.clone();
+                            steps.extend([r as u32, c as u32]);
+                            steps.extend(inner.steps);
+                            hidden.push((
+                                path.with_steps(steps),
+                                change.author.clone(),
+                                change.date.clone(),
+                            ));
+                        }
+                    }
+                }
+                // The paragraph the table cut keeps its mark in this change.
+                if let Some(&last) = path.steps.last()
+                    && last > 0
+                {
+                    let mut steps = path.steps.clone();
+                    *steps.last_mut().expect("a path has steps") = last - 1;
+                    let before = path.with_steps(steps);
+                    if doc
+                        .paragraph(&before)
+                        .and_then(|p| p.changes.inserted_mark.as_ref())
+                        .is_some_and(|c| c.id == change.id)
+                    {
+                        hidden_marks.push((before, change.author.clone(), change.date.clone()));
+                    }
                 }
             }
             // The cells of one column operation are listed once, at the first.
@@ -461,6 +561,19 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
                     }
                 }
             }
+            for group in shape_groups(table) {
+                let first = group.rows[0];
+                if let Some(at) = row_first_pos(path, first, &table.rows[first])
+                    && let Some(shape) = open_shape(&table.rows[first])
+                {
+                    let kind = if group.merged {
+                        ChangeKind::CellsMerged
+                    } else {
+                        ChangeKind::CellsSplit
+                    };
+                    out.push(entry(kind, at, &shape.change));
+                }
+            }
             for (r, row) in table.rows.iter().enumerate() {
                 let Some(at) = row_first_pos(path, r, row) else {
                     continue;
@@ -474,6 +587,7 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
                 ] {
                     let change = if deleted { &row.deleted } else { &row.inserted };
                     if let Some(change) = change
+                        && (deleted || whole.is_none())
                         && row_stands_alone(row, deleted)
                     {
                         out.push(entry(kind, at.clone(), change));
@@ -500,23 +614,43 @@ pub(crate) fn table_changes(doc: &Document, story: StoryId, out: &mut Vec<Change
         });
     }
     if story == StoryId::Body {
+        // A break made here: the record of the section after it goes with
+        // the inserted mark of the break, one change.
+        let made: Vec<i64> = doc
+            .paragraphs_in(StoryId::Body)
+            .iter()
+            .filter(|(_, p)| p.section.is_some())
+            .filter_map(|(_, p)| p.changes.inserted_mark.as_ref().map(|c| c.id))
+            .collect();
         for (path, p) in doc.paragraphs_in(StoryId::Body) {
             if let Some(was) = p
                 .section
                 .as_ref()
                 .and_then(|s| s.was.as_ref())
-                .filter(|w| !w.rejected)
+                .filter(|w| !w.rejected && !made.contains(&w.change.id))
             {
                 out.push(section_entry(&path, p.len(), &was.change));
             }
         }
-        if let Some(was) = doc.last_section.was.as_ref().filter(|w| !w.rejected)
+        if let Some(was) = doc
+            .last_section
+            .was
+            .as_ref()
+            .filter(|w| !w.rejected && !made.contains(&w.change.id))
             && let Some((path, p)) = doc.paragraphs_in(StoryId::Body).into_iter().next_back()
         {
             out.push(section_entry(&path, p.len(), &was.change));
         }
     }
     let added = out.len() > before;
+    if !hidden_marks.is_empty() {
+        out.retain(|e| {
+            !(e.kind == ChangeKind::MarkInserted
+                && hidden_marks.iter().any(|(p, author, date)| {
+                    e.start.path == *p && e.author.as_ref() == Some(author) && e.date == *date
+                }))
+        });
+    }
     if !hidden.is_empty() {
         out.retain(|e| {
             let text = matches!(
@@ -604,6 +738,7 @@ pub fn max_change_id(doc: &Document) -> i64 {
                     for change in [
                         row.track.was.as_ref().map(|w| &w.change),
                         row.track.ex_was.as_ref().map(|w| &w.change),
+                        row.track.shape.as_ref().map(|w| &w.change),
                     ]
                     .into_iter()
                     .flatten()
@@ -723,6 +858,50 @@ pub fn cell_change_at(doc: &Document, from: &Pos, to: &Pos) -> Option<ChangeInfo
             return;
         }
         let (r, c) = (from.path.steps[n] as usize, from.path.steps[n + 1] as usize);
+        // A table made here, or a merge or split of cells, is one change
+        // wherever in it the places are (a merge: in the rows it touched).
+        let own = |kind: ChangeKind, at: Option<Pos>, change: &Arc<Change>| {
+            at.map(|at| ChangeInfo {
+                kind,
+                end: at.clone(),
+                start: at,
+                author: Some(change.author.clone()),
+                date: change.date.clone(),
+            })
+        };
+        let table_level = if let Some(change) = whole_inserted(table) {
+            let first = table
+                .rows
+                .iter()
+                .enumerate()
+                .find_map(|(i, row)| row_first_pos(path, i, row));
+            own(ChangeKind::TableInserted, first, &change)
+        } else {
+            let in_rows = |pos: &Pos| pos.path.steps[n] as usize;
+            shape_groups(table)
+                .into_iter()
+                .find(|g| g.rows.contains(&in_rows(from)) && g.rows.contains(&in_rows(to)))
+                .and_then(|g| {
+                    let first = g.rows[0];
+                    let shape = open_shape(&table.rows[first])?;
+                    let kind = if g.merged {
+                        ChangeKind::CellsMerged
+                    } else {
+                        ChangeKind::CellsSplit
+                    };
+                    own(
+                        kind,
+                        row_first_pos(path, first, &table.rows[first]),
+                        &shape.change,
+                    )
+                })
+        };
+        if let Some(info) = table_level {
+            if found.as_ref().is_none_or(|(depth, _)| n >= *depth) {
+                found = Some((n, info));
+            }
+            return;
+        }
         if (to.path.steps[n] as usize, to.path.steps[n + 1] as usize) != (r, c) {
             return;
         }
@@ -775,4 +954,125 @@ pub fn cell_change_at(doc: &Document, from: &Pos, to: &Pos) -> Option<ChangeInfo
         }
     });
     found.map(|(_, info)| info)
+}
+
+// ---------------------------------------------------------------------------
+// Merged and split cells
+// ---------------------------------------------------------------------------
+
+/// The rows of one tracked merge or split of cells: adjacent rows with an
+/// open [`RowShape`] by the same author at the same date. To the user they
+/// are one change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeGroup {
+    /// The rows, ascending and adjacent.
+    pub rows: Vec<usize>,
+    /// Cells were merged (otherwise split).
+    pub merged: bool,
+}
+
+fn open_shape(row: &Row) -> Option<&RowShape> {
+    row.track.shape.as_deref().filter(|s| !s.rejected)
+}
+
+/// How many cells are vertically merged.
+fn merged_count(cells: &[Cell]) -> usize {
+    cells.iter().filter(|c| c.merge != VMerge::None).count()
+}
+
+/// The groups of rows with a merge or a split of cells, in order.
+pub fn shape_groups(table: &Table) -> Vec<ShapeGroup> {
+    let mut out: Vec<(ShapeGroup, Arc<Change>, usize, usize, usize, usize)> = Vec::new();
+    for (r, row) in table.rows.iter().enumerate() {
+        let Some(shape) = open_shape(row) else {
+            continue;
+        };
+        let counts = (
+            shape.cells.len(),
+            row.cells.len(),
+            merged_count(&shape.cells),
+            merged_count(&row.cells),
+        );
+        match out.last_mut() {
+            Some((group, change, a, b, c, d))
+                if group.rows.last() == Some(&(r.wrapping_sub(1)))
+                    && change.author == shape.change.author
+                    && change.date == shape.change.date =>
+            {
+                group.rows.push(r);
+                *a += counts.0;
+                *b += counts.1;
+                *c += counts.2;
+                *d += counts.3;
+            }
+            _ => out.push((
+                ShapeGroup {
+                    rows: vec![r],
+                    merged: false,
+                },
+                shape.change.clone(),
+                counts.0,
+                counts.1,
+                counts.2,
+                counts.3,
+            )),
+        }
+    }
+    out.into_iter()
+        .map(|(mut group, _, old, now, old_v, now_v)| {
+            group.merged = old > now || (old == now && now_v > old_v);
+            group
+        })
+        .collect()
+}
+
+/// The group of rows with a merge or split that holds row `r`.
+pub fn shape_group_of(table: &Table, r: usize) -> Option<ShapeGroup> {
+    shape_groups(table)
+        .into_iter()
+        .find(|g| g.rows.contains(&r))
+}
+
+/// The change of a table whose rows are all inserted by one author at one
+/// date and none of them deleted: such a table is one change to the user (a
+/// table made while tracking), not one per row.
+pub fn whole_inserted(table: &Table) -> Option<Arc<Change>> {
+    let first = table.rows.first()?.inserted.as_ref()?;
+    table
+        .rows
+        .iter()
+        .all(|row| {
+            row.deleted.is_none()
+                && row
+                    .inserted
+                    .as_ref()
+                    .is_some_and(|c| c.author == first.author && c.date == first.date)
+        })
+        .then(|| first.clone())
+}
+
+/// `blocks` without the list labels the paragraphs in them were given: the
+/// cells a merge or split record keeps are not in the document's numbering,
+/// so their labels say nothing and are not compared.
+pub(crate) fn unlabelled(blocks: &[Block]) -> Vec<Block> {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Paragraph(p) if p.label.is_some() => {
+                let mut p = p.clone();
+                Arc::make_mut(&mut p).label = None;
+                Block::Paragraph(p)
+            }
+            Block::Table(t) => {
+                let mut t = t.clone();
+                for row in &mut Arc::make_mut(&mut t).rows {
+                    for cell in &mut row.cells {
+                        cell.blocks = unlabelled(&cell.blocks);
+                    }
+                }
+                Block::Table(t)
+            }
+            other => other.clone(),
+        })
+        .collect()
 }

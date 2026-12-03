@@ -24,6 +24,10 @@ pub fn kind_name(strings: &Strings, kind: ChangeKind) -> &'static str {
         ChangeKind::RowDeleted => strings.change_row_deleted,
         ChangeKind::TableFormatting => strings.change_table_formatting,
         ChangeKind::SectionFormatting => strings.change_section_formatting,
+        // The window agent writes texts of their own.
+        ChangeKind::CellsMerged => strings.change_cells_merged,
+        ChangeKind::CellsSplit => strings.change_cells_split,
+        ChangeKind::TableInserted => strings.change_table_inserted,
     }
 }
 
@@ -77,7 +81,7 @@ mod tests {
     use super::*;
     use crate::i18n::Language;
 
-    const KINDS: [ChangeKind; 14] = [
+    const KINDS: [ChangeKind; 17] = [
         ChangeKind::Inserted,
         ChangeKind::Deleted,
         ChangeKind::MarkInserted,
@@ -92,6 +96,9 @@ mod tests {
         ChangeKind::RowDeleted,
         ChangeKind::TableFormatting,
         ChangeKind::SectionFormatting,
+        ChangeKind::CellsMerged,
+        ChangeKind::CellsSplit,
+        ChangeKind::TableInserted,
     ];
 
     fn info(kind: ChangeKind, author: Option<&str>, date: Option<&str>) -> ChangeInfo {

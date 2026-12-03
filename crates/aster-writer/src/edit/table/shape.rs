@@ -200,6 +200,33 @@ pub fn can_merge_cells(doc: &Document, from: &Pos, to: &Pos) -> bool {
     merge_plan(doc, from, to).is_some_and(|(_, _, cells)| cells > 1)
 }
 
+/// The table and the rows (first and last) a merge of the selection from
+/// `from` to `to` would touch, for the tracked version of it.
+pub(in crate::edit) fn merge_extent(
+    doc: &Document,
+    from: &Pos,
+    to: &Pos,
+) -> Option<(Path, usize, usize)> {
+    let (path, rect, cells) = merge_plan(doc, from, to)?;
+    (cells > 1).then_some((path, rect.rows.0, rect.rows.1))
+}
+
+/// The table, the row and whether the cell `at` is in is a plain one (one
+/// grid column wide and not merged), for the tracked version of a split.
+pub(in crate::edit) fn split_site(doc: &Document, at: &Pos) -> Option<(Path, usize, bool)> {
+    let cp = cell_at(doc, at)?;
+    let cell = table_of(doc, &cp.table)?
+        .rows
+        .get(cp.row)?
+        .cells
+        .get(cp.cell)?;
+    Some((
+        cp.table,
+        cp.row,
+        cell.span == 1 && cell.merge == VMerge::None,
+    ))
+}
+
 /// Whether the cell has no text and no object: it adds nothing to a merge.
 fn is_blank(blocks: &[Block]) -> bool {
     blocks.iter().all(|block| match block {

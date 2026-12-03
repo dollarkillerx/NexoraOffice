@@ -52,6 +52,8 @@ pub use shape::{
     set_column_width, set_row_height, split_cell, split_extent, unmerge_cell,
 };
 
+pub(in crate::edit) use shape::{merge_extent, split_site};
+
 /// Most columns a table made here has (Word's own limit).
 const MAX_COLUMNS: usize = 63;
 /// Most rows a table made here has.

@@ -181,6 +181,9 @@ pub(crate) struct Shaped {
     /// Where a comment's range starts, and its colour: the line gets a mark
     /// in the margin.
     pub comment_marks: Vec<(usize, [u8; 4])>,
+    /// Drawings of a deletion (by the address of the shared drawing) and
+    /// the colour of the author: drawn tinted and struck through.
+    pub struck: Vec<(usize, [u8; 4])>,
 }
 
 /// A reading drawn above a range of shaped text.
@@ -419,6 +422,9 @@ struct Builder<'a, 'e> {
     backs: Vec<(Range<usize>, [u8; 4])>,
     changes: Vec<(Range<usize>, [u8; 4])>,
     comment_marks: Vec<(usize, [u8; 4])>,
+    /// The colour of the author while the runs of a deletion are added.
+    deleting: Option<[u8; 4]>,
+    struck: Vec<(usize, [u8; 4])>,
     /// Comments whose range is open: the id and where it started.
     open_comments: Vec<(i64, usize)>,
     /// The paragraph's base look, for the text of deletions.
@@ -430,6 +436,20 @@ struct Builder<'a, 'e> {
 }
 
 impl Builder<'_, '_> {
+    /// Where a drawing is anchored in the paragraph's own text. A drawing in
+    /// a deletion has no place there (it is no text and has no story): it is
+    /// marked to be drawn struck through, and its offset is one no object
+    /// has.
+    fn source_offset(&mut self, drawing: &Arc<Drawing>, at: usize) -> usize {
+        match self.deleting {
+            Some(color) => {
+                self.struck.push((Arc::as_ptr(drawing) as usize, color));
+                usize::MAX
+            }
+            None => at,
+        }
+    }
+
     fn span(&mut self, range: Range<usize>, style: Style) {
         if range.is_empty() {
             return;
@@ -501,12 +521,14 @@ impl Builder<'_, '_> {
                     // in the paragraph's text.
                     let color = markup.color(&deleted.change.author);
                     let start = self.text.len();
+                    self.deleting = Some(color);
                     for mut shown in deleted.shown(self.base) {
                         shown.look.color = Some(color);
                         shown.look.strike = true;
                         shown.look.double_strike = false;
                         self.add_run(&shown, orig.end..orig.end);
                     }
+                    self.deleting = None;
                     if self.text.len() > start {
                         self.changes.push((start..self.text.len(), color));
                     }
@@ -590,13 +612,13 @@ impl Builder<'_, '_> {
                             width: w,
                             height: h,
                         });
-                        self.drawings
-                            .push((self.text.len(), drawing.clone(), orig.start));
+                        let at = self.source_offset(drawing, orig.start);
+                        self.drawings.push((self.text.len(), drawing.clone(), at));
                         self.text.push('\u{fffc}');
                     }
                     Some(_) => {
-                        self.floats
-                            .push((self.text.len(), drawing.clone(), orig.start));
+                        let at = self.source_offset(drawing, orig.start);
+                        self.floats.push((self.text.len(), drawing.clone(), at));
                     }
                 },
                 Inline::Footnote(id) | Inline::Endnote(id) => {
@@ -722,6 +744,8 @@ pub(crate) fn shape(
         backs: Vec::new(),
         changes: Vec::new(),
         comment_marks: Vec::new(),
+        deleting: None,
+        struck: Vec::new(),
         open_comments: Vec::new(),
         base: &para.base,
         prefix: 0,
@@ -925,6 +949,7 @@ pub(crate) fn shape(
         bar_all,
         bar_last,
         comment_marks: builder.comment_marks,
+        struck: builder.struck,
     }
 }
 

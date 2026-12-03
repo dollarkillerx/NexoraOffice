@@ -719,6 +719,7 @@ impl Cx<'_> {
                 let drawing = drawing.clone();
                 let source = entry.path.as_ref().map(|path| (path, *at));
                 self.emit_drawing(&drawing, source, r, Layer::Body, ec, out);
+                self.emit_struck(shaped, &drawing, r, Layer::Body, out);
             }
         }
         for ruby in &shaped.rubies {
@@ -826,6 +827,7 @@ impl Cx<'_> {
         };
         let source = entry.path.as_ref().map(|path| (path, at));
         self.emit_drawing(drawing, source, rect, layer, ec, out);
+        self.emit_struck(&entry.shaped, drawing, rect, layer, out);
         Clearance::new(rect, float)
     }
 

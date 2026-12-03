@@ -51,8 +51,8 @@ pub use graphic::Graphic;
 pub use textbox::{TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
 pub use track_table::{
-    CellChangeKind, CellMerge, CellTrack, CellValues, CellWas, GridWas, RowExWas, RowTrack, RowWas,
-    SectionWas, TableTrack, TableWas,
+    CellChangeKind, CellMerge, CellTrack, CellValues, CellWas, GridWas, RowExWas, RowShape,
+    RowTrack, RowWas, SectionWas, ShapeGroup, TableTrack, TableWas,
 };
 
 use std::ops::Range;

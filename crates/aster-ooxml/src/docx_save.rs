@@ -712,7 +712,10 @@ fn index_blocks<'a>(blocks: &'a [Block], index: &mut Index<'a>) {
                     if let Some(range) = &row.source {
                         index.rows.insert(range_key(range), row);
                     }
-                    for cell in &row.cells {
+                    // The cells of a tracked merge or split are in the file
+                    // too, after the row's own.
+                    let shadow = row.track.shape.iter().flat_map(|s| s.cells.iter());
+                    for cell in row.cells.iter().chain(shadow) {
                         if let Some(range) = &cell.source {
                             index.cells.insert(range_key(range), cell);
                         }

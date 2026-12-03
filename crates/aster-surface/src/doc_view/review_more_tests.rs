@@ -406,24 +406,27 @@ fn columns_shading_and_boxes_while_tracking_are_recorded_and_undone_by_reject() 
 }
 
 #[test]
-fn a_text_box_deleted_while_tracking_goes_untracked_and_undo_brings_it_back() {
-    // A box that was there before tracking began: the deletion is applied
-    // at once (the model cannot carry a deleted box), not recorded, and
-    // it is one step of undo.
+fn a_text_box_deleted_while_tracking_is_recorded_and_undo_brings_it_back() {
+    // A box that was there before tracking began: the deletion is recorded
+    // (the box stays in the deleted text, laid out and not editable), and it
+    // is one step of undo; rejecting brings the box back.
     let mut view = simple();
     view.set_selection(pos(0, 3), pos(0, 3));
     assert!(view.insert_text_box());
     assert!(view.select_text_box());
     assert!(view.set_tracking(true));
+    let before = view.document().clone();
     assert_eq!(view.document().text_box_sites().len(), 1);
     assert!(view.delete_forward(Unit::Cluster));
     assert!(view.document().text_box_sites().is_empty());
+    assert!(view.has_tracked_changes());
     assert_eq!(plain(&view)[0], "one two three");
-    assert!(!view.has_tracked_changes());
     assert!(view.undo());
     assert_eq!(view.document().text_box_sites().len(), 1);
     assert!(view.redo());
-    assert!(view.document().text_box_sites().is_empty());
+    assert!(view.reject_all_changes());
+    assert_eq!(view.document().text_box_sites().len(), 1);
+    assert!(aster_writer::edit::same_content(view.document(), &before));
 }
 
 #[test]

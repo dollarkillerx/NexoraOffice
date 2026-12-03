@@ -369,7 +369,7 @@ impl DocView {
     pub fn accept_changes(&mut self) -> bool {
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            (edit::accept_in(document, &from, &to) > 0).then(|| selection.clone())
+            (edit::accept_in(document, &from, &to) > 0).then(|| settled(document, selection))
         })
     }
 
@@ -378,21 +378,23 @@ impl DocView {
     pub fn reject_changes(&mut self) -> bool {
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            (edit::reject_in(document, &from, &to) > 0).then(|| selection.clone())
+            (edit::reject_in(document, &from, &to) > 0).then(|| settled(document, selection))
         })
     }
 
     /// Accept every change in the document.
     pub fn accept_all_changes(&mut self) -> bool {
         self.apply(None, true, |document, selection| {
-            (edit::accept_all(document) > 0).then(|| Selection::caret(selection.focus.clone()))
+            (edit::accept_all(document) > 0)
+                .then(|| Selection::caret(edit::nearest_pos(document, &selection.focus)))
         })
     }
 
     /// Reject every change in the document.
     pub fn reject_all_changes(&mut self) -> bool {
         self.apply(None, true, |document, selection| {
-            (edit::reject_all(document) > 0).then(|| Selection::caret(selection.focus.clone()))
+            (edit::reject_all(document) > 0)
+                .then(|| Selection::caret(edit::nearest_pos(document, &selection.focus)))
         })
     }
 
@@ -574,5 +576,15 @@ impl DocView {
         self.apply(None, true, |document, selection| {
             edit::delete_comment(document, id).then(|| selection.clone())
         })
+    }
+}
+
+/// The selection after changes were resolved: where its ends were, or the
+/// nearest place that is still there (a rejected column or table, a merge
+/// taken back).
+fn settled(document: &aster_writer::Document, selection: &Selection) -> Selection {
+    Selection {
+        anchor: edit::nearest_pos(document, &selection.anchor),
+        focus: edit::nearest_pos(document, &selection.focus),
     }
 }

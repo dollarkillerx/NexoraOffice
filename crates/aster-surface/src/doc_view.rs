@@ -64,6 +64,8 @@ mod search;
 mod stories;
 #[cfg(test)]
 mod story_tests;
+#[cfg(test)]
+mod structure_tests;
 mod style_list;
 #[cfg(test)]
 mod style_list_tests;

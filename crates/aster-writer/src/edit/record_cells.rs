@@ -13,7 +13,9 @@
 //!   they were before the first change; a second change by the same reviewer
 //!   keeps it, another reviewer's record is replaced. A table whose shape
 //!   changed (cells or rows came or went, were merged or split) is left
-//!   alone: those edits are not recorded.
+//!   alone here: those edits have their own functions ([`super::record_shape`]
+//!   for merges and splits, [`super::record::insert_rows`] and the column
+//!   functions below).
 //! - **Columns.** [`insert_columns`] marks every new cell inserted
 //!   (`w:cellIns`); [`delete_columns`] keeps the cells of the columns and
 //!   marks them deleted (`w:cellDel`) with their text deleted text, except
@@ -37,14 +39,14 @@ use super::table::covered;
 use super::track_table::remove_cells;
 
 /// What the tables and sections were before an edit.
-struct Before {
-    tables: Vec<(Path, Arc<Table>)>,
+pub(super) struct Before {
+    pub(super) tables: Vec<(Path, Arc<Table>)>,
     sections: Vec<(Path, Arc<Section>)>,
     last: Arc<Section>,
 }
 
 impl Before {
-    fn take(doc: &Document) -> Self {
+    pub(super) fn take(doc: &Document) -> Self {
         let mut tables = Vec::new();
         for story in crate::track::story_ids(doc) {
             let Some(blocks) = doc.story_blocks(story) else {

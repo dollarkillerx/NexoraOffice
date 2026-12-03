@@ -47,6 +47,8 @@ mod grid_tests;
 #[cfg(test)]
 mod markup_tests;
 #[cfg(test)]
+mod mirror_tests;
+#[cfg(test)]
 mod story_tests;
 #[cfg(test)]
 mod tests;

@@ -30,6 +30,14 @@
 //!   the file's own changes rejected; saving the result again must leave the
 //!   main part byte for byte; resolving everything and saving must read back
 //!   as it was.
+//! - *More recorded edits.* On a copy of the document with the file's own
+//!   changes accepted, bold is put on the first words of a paragraph, another
+//!   paragraph is aligned to the right, a row is inserted into and one
+//!   deleted from the first table that has two rows, the first comment (one
+//!   is added when the file has none) is answered and its thread resolved.
+//!   Tracked, saved and read back, the document must equal what was saved;
+//!   accepting everything must equal the same edits made untracked, and
+//!   rejecting everything the copy it started from (also after saving).
 //! - *Comments.* A comment is added to the first words of a paragraph, saved
 //!   and read back (text, range, the text of the document unchanged, the
 //!   comments the file had still in the part byte for byte). Deleted again
@@ -42,18 +50,19 @@
 //!   the file had must be byte for byte again.
 //!
 //! The line is `ok`, the changes recorded over the edits made (`-` when the
-//! file has no paragraph to edit), what was done to a comment (`added`,
+//! file has no paragraph to edit), which of the more recorded edits were made
+//! (`char`, `para`, `row`, `reply`, joined with `+`, `-` for none), what was done to a comment (`added`,
 //! `added+edited`, or `no-text` when the file has no paragraph to comment on)
 //! and where the switch went (`part` of the file, or `new` part).
 
 use aster_ooxml::docx::read;
 use aster_ooxml::docx_save::save;
 use aster_writer::edit::{
-    accept_all, add_comment, delete_comment, insert_text, record, reject_all, same_content,
-    set_comment_text,
+    accept_all, add_comment, apply_run_patch, delete_comment, insert_text, record, reject_all,
+    reply_comment, same_content, set_align, set_comment_resolved, set_comment_text,
 };
 use aster_writer::track::{ChangeInfo, ChangeKind};
-use aster_writer::{Annotation, Document, Inline, Path, Pos, Reviewer};
+use aster_writer::{Align, Annotation, Document, Inline, Path, Pos, Reviewer, RunPatch};
 
 /// What identifies a change: its kind, who and when.
 fn summary(changes: &[ChangeInfo]) -> Vec<String> {
@@ -300,7 +309,14 @@ fn first_difference(a: &Document, b: &Document) -> String {
                 format!("{:?}{mark}{:?}", r.kind, r.text)
             })
             .collect();
-        format!("{} {:?}", runs.join(" "), p.changes)
+        format!(
+            "{} {:?} props={:?} mark={:?} base={:?}",
+            runs.join(" "),
+            p.changes,
+            p.props,
+            p.mark,
+            p.base
+        )
     };
     for ((pa, a), (pb, b)) in a.paragraphs().into_iter().zip(b.paragraphs()) {
         if !aster_writer::edit::same_blocks(
@@ -316,7 +332,30 @@ fn first_difference(a: &Document, b: &Document) -> String {
             );
         }
     }
-    "outside the paragraphs".into()
+    let tables = |d: &Document| -> Vec<Vec<(usize, bool, bool)>> {
+        d.body
+            .blocks
+            .iter()
+            .filter_map(|b| b.as_table())
+            .map(|t| {
+                t.rows
+                    .iter()
+                    .map(|r| (r.cells.len(), r.inserted.is_some(), r.deleted.is_some()))
+                    .collect()
+            })
+            .collect()
+    };
+    format!(
+        "outside the paragraphs: tables {:?} / {:?}; threads {:?} / {:?}; notes {}+{} / {}+{}",
+        tables(a),
+        tables(b),
+        a.threads,
+        b.threads,
+        a.footnotes.notes.len(),
+        a.endnotes.notes.len(),
+        b.footnotes.notes.len(),
+        b.endnotes.notes.len()
+    )
 }
 
 /// The first place two texts differ, a few characters each side.
@@ -429,6 +468,167 @@ fn check_recorded(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<St
         back.changes().len().saturating_sub(doc.changes().len()),
         steps.len()
     ))
+}
+
+const REPLY_DATE: &str = "2024-07-02T08:00:00Z";
+
+/// The reply and the resolved mark of [`apply_more`], which no rejection
+/// takes back. Returns whether there was a comment to answer.
+fn reply_and_resolve(doc: &mut Document) -> bool {
+    let Some(first) = doc.comments.first().map(|c| c.id) else {
+        return false;
+    };
+    if reply_comment(doc, first, "Check Replier", "CR", Some(REPLY_DATE), "reply & more").is_none() {
+        return false;
+    }
+    set_comment_resolved(doc, first, true);
+    true
+}
+
+/// The edits of the second kind, made the same way tracked (`who`) or not:
+/// character formatting, paragraph formatting, a row inserted and one
+/// deleted, a reply to the first comment and the thread resolved. Returns
+/// which were made.
+fn apply_more(doc: &mut Document, who: Option<&Reviewer>, rows: bool) -> Vec<&'static str> {
+    let mut done = Vec::new();
+    let cands = candidates(doc);
+    if let Some((path, text)) = cands.first() {
+        let from = Pos::new(path.clone(), 0);
+        let to = Pos::new(path.clone(), char_offset(text, 4.min(text.chars().count())));
+        let patch = RunPatch {
+            bold: Some(true),
+            ..RunPatch::default()
+        };
+        record::format(doc, who, &from, &to, |d| {
+            apply_run_patch(d, &from, &to, &patch)
+        });
+        done.push("char");
+    }
+    if let Some((path, _)) = cands.get(1) {
+        let at = Pos::new(path.clone(), 0);
+        record::format(doc, who, &at, &at, |d| set_align(d, &at, &at, Align::Right));
+        done.push("para");
+    }
+    let table = doc.body.blocks.iter().position(|b| {
+        rows && b
+            .as_table()
+            .is_some_and(|t| t.rows.len() >= 2 && t.rows.iter().all(|r| !r.cells.is_empty()))
+    });
+    if let Some(t) = table {
+        let cell = |r: usize| Pos::new(Path::body(t).cell_block(r, 0, 0), 0);
+        if doc.paragraph(&cell(0).path).is_some() {
+            record::insert_rows(doc, who, &cell(0), &cell(0), false);
+            let last = doc.body.blocks[t].as_table().map_or(0, |x| x.rows.len() - 1);
+            // A row with a note reference is left: deleting rows without
+            // tracking leaves the note behind (not about tracking).
+            let has_note = doc.body.blocks[t].as_table().is_some_and(|x| {
+                x.rows[last].cells.iter().any(|c| {
+                    aster_writer::paragraphs_of(&c.blocks).iter().any(|(_, p)| {
+                        p.runs
+                            .iter()
+                            .any(|r| matches!(r.kind, Inline::Footnote(_) | Inline::Endnote(_)))
+                    })
+                })
+            });
+            if !has_note && doc.paragraph(&cell(last).path).is_some() {
+                record::delete_rows(doc, who, &cell(last), &cell(last));
+                done.push("row");
+            }
+        }
+    }
+    if reply_and_resolve(doc) {
+        done.push("reply");
+    }
+    done
+}
+
+fn check_more(bytes: &[u8], doc: &Document, keep: Option<&str>) -> Result<String, String> {
+    let who = reviewer();
+    let mut base = doc.clone();
+    accept_all(&mut base);
+    // A comment to answer: the file's first, or one made here.
+    if base.comments.is_empty()
+        && let Some((path, text)) = candidates(&base).into_iter().next()
+    {
+        let from = Pos::new(path.clone(), 0);
+        let to = Pos::new(path, char_offset(&text, 3.min(text.chars().count())));
+        add_comment(&mut base, &from, &to, "Check", "CK", None, "to answer");
+    }
+    // The file the edits are made in is the one with its own changes
+    // accepted, saved.
+    let prepared = save(bytes.to_vec(), &base).map_err(|e| format!("save prepared: {e}"))?;
+    let base = read(prepared.clone()).map_err(|e| format!("reread prepared: {e}"))?;
+    // Rows are made as the editing commands make them (a copy of a row,
+    // which in a table with conditional formatting is not what a file gives
+    // back for the same row). Where the same edits without tracking do not
+    // survive saving, the rows are left out: that is not about tracking.
+    let mut rows = true;
+    let mut plain = base.clone();
+    apply_more(&mut plain, None, true);
+    let plain_saved = match save(prepared.clone(), &plain) {
+        Ok(saved) => saved,
+        // A file whose own parts are damaged (a bad checksum) cannot be
+        // saved with any edit: refused cleanly, not about this check.
+        Err(e) if e.to_string().starts_with("damaged") => return Ok("damaged".into()),
+        Err(e) => return Err(format!("save plain: {e}")),
+    };
+    let plain_back = read(plain_saved).map_err(|e| format!("reread plain: {e}"))?;
+    if !same_content(&plain, &plain_back) {
+        rows = false;
+        plain = base.clone();
+        apply_more(&mut plain, None, false);
+    }
+    let mut tracked = base.clone();
+    let mut done = apply_more(&mut tracked, Some(&who), rows);
+    if !rows {
+        done.push("norow");
+    }
+    if done.is_empty() {
+        return Ok("-".into());
+    }
+    let saved = save(prepared.clone(), &tracked).map_err(|e| format!("save tracked: {e}"))?;
+    if let Some(dir) = keep {
+        let _ = std::fs::write(format!("{dir}/recorded-more.docx"), &saved);
+    }
+    let back = read(saved.clone()).map_err(|e| format!("reread tracked: {e}"))?;
+    if !same_content(&tracked, &back) {
+        return Err(format!(
+            "the tracked document reads back differently: {}",
+            first_difference(&tracked, &back)
+        ));
+    }
+    let mut accepted = back.clone();
+    accept_all(&mut accepted);
+    if !same_content(&accepted, &plain) {
+        return Err(format!(
+            "accept all differs from the untracked edits: {}",
+            first_difference(&accepted, &plain)
+        ));
+    }
+    // Rejecting gives the copy the edits started from, but for the reply and
+    // the resolved mark, which are not changes.
+    let mut rejected = back.clone();
+    reject_all(&mut rejected);
+    let mut expected = base.clone();
+    reply_and_resolve(&mut expected);
+    if !same_content(&rejected, &expected) {
+        return Err(format!(
+            "reject all differs from the original: {}",
+            first_difference(&rejected, &expected)
+        ));
+    }
+    // Saved after resolving: the same documents read back.
+    for (copy, name) in [(&accepted, "accepted"), (&rejected, "rejected")] {
+        let out = save(saved.clone(), copy).map_err(|e| format!("save {name}: {e}"))?;
+        let again = read(out).map_err(|e| format!("reread {name}: {e}"))?;
+        if !same_content(&again, copy) {
+            return Err(format!(
+                "the {name} file reads back differently: {}",
+                first_difference(&again, copy)
+            ));
+        }
+    }
+    Ok(done.join("+"))
 }
 
 /// A comment added and taken away again.
@@ -569,9 +769,10 @@ fn check_switch(bytes: &[u8], doc: &Document) -> Result<String, String> {
 fn check_review(bytes: Vec<u8>, keep: Option<&str>) -> Result<String, String> {
     let doc = read(bytes.clone()).map_err(|e| format!("unreadable: {e}"))?;
     let recorded = check_recorded(&bytes, &doc, keep).map_err(|e| format!("record: {e}"))?;
+    let more = check_more(&bytes, &doc, keep).map_err(|e| format!("more: {e}"))?;
     let comments = check_comments(&bytes, &doc, keep).map_err(|e| format!("comment: {e}"))?;
     let switch = check_switch(&bytes, &doc).map_err(|e| format!("switch: {e}"))?;
-    Ok(format!("{recorded}\t{comments}\t{switch}"))
+    Ok(format!("{recorded}\t{more}\t{comments}\t{switch}"))
 }
 
 fn main() {

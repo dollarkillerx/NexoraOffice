@@ -868,6 +868,7 @@ fn sunburst(p: &mut Painter<'_>, ctx: &Ctx<'_>, series: &ExSeries, area: Rect) {
 }
 
 #[cfg(test)]
+#[allow(clippy::chunks_exact_to_as_chunks)]
 mod tests {
     use aster_sheets::chart::{Chart, LegendPos};
     use aster_sheets::chartex::{Binning, ExSeries};
@@ -981,13 +982,6 @@ mod tests {
     fn a_funnel_gets_narrower_down_the_list() {
         let s = series(&["Visits", "Sign-ups", "Buyers"], &[100.0, 50.0, 10.0]);
         let shot = render(chart_of(ExKind::Funnel, s), None, None);
-        let width_at = |y: usize| {
-            let row = &shot.0[(y * 480) * 4..][..480 * 4];
-            row.chunks_exact(4)
-                .filter(|p| (0..3).all(|i| p[i].abs_diff(RED[i]) < 24) || false)
-                .count()
-        };
-        let _ = width_at;
         // The default colour of the funnel is the first of the palette.
         assert!(near(&shot, RED) > 1000);
         let rows: Vec<usize> = (0..320)

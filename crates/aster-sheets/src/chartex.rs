@@ -639,7 +639,14 @@ pub struct Tile {
 pub fn squarify(weights: &[f64], frame: Tile) -> Vec<Tile> {
     let n = weights.len();
     let total: f64 = weights.iter().map(|w| w.max(0.0)).sum();
-    if n == 0 || !(total > 0.0) || !(frame.w > 0.0 && frame.h > 0.0) {
+    if n == 0
+        || total.is_nan()
+        || total <= 0.0
+        || frame.w.is_nan()
+        || frame.h.is_nan()
+        || frame.w <= 0.0
+        || frame.h <= 0.0
+    {
         return vec![
             Tile {
                 x: frame.x,
@@ -836,7 +843,7 @@ fn spread(
         return;
     }
     let total: f64 = nodes.iter().map(|n| n.value).sum();
-    if !(total > 0.0) {
+    if total.is_nan() || total <= 0.0 {
         return;
     }
     let mut at = start;

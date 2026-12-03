@@ -699,10 +699,8 @@ mod tests {
 
     #[test]
     fn a_treemap_keeps_all_levels_and_the_axis_scale_is_read() {
-        let xml = format!(
-            r#"<cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="3"><cx:pt idx="0">a</cx:pt><cx:pt idx="1">b</cx:pt><cx:pt idx="2">c</cx:pt></cx:lvl><cx:lvl ptCount="3"><cx:pt idx="0">A</cx:pt><cx:pt idx="2">B</cx:pt></cx:lvl></cx:strDim><cx:numDim type="size"><cx:lvl ptCount="3"><cx:pt idx="0">1</cx:pt><cx:pt idx="1">2</cx:pt><cx:pt idx="2">3</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="treemap"><cx:dataId val="0"/></cx:series></cx:plotAreaRegion><cx:axis id="1"><cx:valScaling min="0" max="10" majorUnit="2"/><cx:majorGridlines/><cx:title><cx:tx><cx:txData><cx:v>Amount</cx:v></cx:txData></cx:tx></cx:title></cx:axis></cx:plotArea></cx:chart>"#
-        );
-        let ex = read(&xml).ex.unwrap();
+        let xml = r#"<cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="3"><cx:pt idx="0">a</cx:pt><cx:pt idx="1">b</cx:pt><cx:pt idx="2">c</cx:pt></cx:lvl><cx:lvl ptCount="3"><cx:pt idx="0">A</cx:pt><cx:pt idx="2">B</cx:pt></cx:lvl></cx:strDim><cx:numDim type="size"><cx:lvl ptCount="3"><cx:pt idx="0">1</cx:pt><cx:pt idx="1">2</cx:pt><cx:pt idx="2">3</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="treemap"><cx:dataId val="0"/></cx:series></cx:plotAreaRegion><cx:axis id="1"><cx:valScaling min="0" max="10" majorUnit="2"/><cx:majorGridlines/><cx:title><cx:tx><cx:txData><cx:v>Amount</cx:v></cx:txData></cx:tx></cx:title></cx:axis></cx:plotArea></cx:chart>"#;
+        let ex = read(xml).ex.unwrap();
         assert_eq!(ex.kind, ExKind::Treemap);
         let s = &ex.series[0];
         assert_eq!(s.levels.len(), 2);

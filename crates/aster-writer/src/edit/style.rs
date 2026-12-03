@@ -64,6 +64,13 @@ const STYLE_PARA: ParaFields = ParaFields(
         | ParaFields::SNAP.0,
 );
 
+/// A style in a list a dialog offers: its id and the name to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StyleRef {
+    pub id: Arc<str>,
+    pub name: String,
+}
+
 /// What a paragraph style comes to (resolved, down to the document
 /// defaults): what the style dialog shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +78,11 @@ pub struct StyleFormat {
     pub id: Arc<str>,
     pub name: String,
     pub based_on: Option<Arc<str>>,
+    /// The styles that may be chosen as the one this style is based on:
+    /// paragraph styles that are not hidden, not this style and not based
+    /// on it (the current parent always is in the list), in the order of
+    /// [`crate::StyleSheet::paragraph_styles`].
+    pub based_on_choices: Vec<StyleRef>,
     /// The style of the paragraph after one of this style; `None` for the
     /// same style.
     pub next: Option<Arc<str>>,
@@ -118,6 +130,10 @@ pub struct StylePatch {
     pub page_break_before: Option<bool>,
     /// The style after this one: `Some(None)` for the same style.
     pub next: Option<Option<Arc<str>>>,
+    /// The style this one is based on: `Some(None)` for none (the document
+    /// defaults), `Some(Some(id))` for a style of the same kind that is not
+    /// this style and does not itself depend on it.
+    pub based_on: Option<Option<Arc<str>>>,
 }
 
 /// A field of a [`StylePatch`], for a refusal.
@@ -152,6 +168,16 @@ pub enum StyleError {
     NoParagraph,
     /// A value out of range, naming the field.
     BadValue(StyleField),
+    /// The style to be based on is of another kind (a paragraph style cannot
+    /// be based on a character style).
+    BasedOnWrongKind,
+    /// A style cannot be based on itself.
+    BasedOnSelf,
+    /// The style to be based on is itself based on this style, directly or
+    /// through other styles.
+    BasedOnCycle,
+    /// Only character styles can be changed or made here.
+    NotCharacterStyle,
 }
 
 fn validate(sheet: &StyleSheet, patch: &StylePatch) -> Result<(), StyleError> {
@@ -192,6 +218,129 @@ fn validate(sheet: &StyleSheet, patch: &StylePatch) -> Result<(), StyleError> {
     Ok(())
 }
 
+/// Whether `style` is `root` or depends on it through `based_on`.
+fn depends_on(sheet: &StyleSheet, style: &crate::Style, root: &str) -> bool {
+    let mut at = style;
+    for _ in 0..=MAX_BASED_ON_DEPTH {
+        if &*at.id == root {
+            return true;
+        }
+        match at.based_on.as_deref().and_then(|p| sheet.get(p)) {
+            Some(parent) => at = parent,
+            None => return false,
+        }
+    }
+    // A chain this long is taken for a cycle.
+    true
+}
+
+/// How far a chain of `based_on` is followed.
+const MAX_BASED_ON_DEPTH: usize = 64;
+
+/// The styles of the kind of `style` that may be its parent, best first.
+pub(super) fn parent_choices(sheet: &StyleSheet, style: &crate::Style) -> Vec<StyleRef> {
+    let mut list: Vec<&crate::Style> = sheet
+        .styles
+        .iter()
+        .filter(|s| {
+            s.kind == style.kind
+                && s.id != style.id
+                && (!s.hidden || style.based_on.as_deref() == Some(&*s.id))
+                && !depends_on(sheet, s, &style.id)
+        })
+        .collect();
+    list.sort_by_key(|s| (!s.quick, s.priority));
+    list.into_iter()
+        .map(|s| StyleRef {
+            id: s.id.clone(),
+            name: s.name.clone(),
+        })
+        .collect()
+}
+
+/// The id of the style `parent` names, if it can be the parent of `id`.
+pub(super) fn check_parent(
+    sheet: &StyleSheet,
+    id: &str,
+    parent: &str,
+) -> Result<Arc<str>, StyleError> {
+    let style = sheet.get(id).ok_or(StyleError::UnknownStyle)?;
+    let found = sheet.get(parent).ok_or(StyleError::UnknownBase)?;
+    if found.kind != style.kind {
+        return Err(StyleError::BasedOnWrongKind);
+    }
+    if found.id == style.id {
+        return Err(StyleError::BasedOnSelf);
+    }
+    if depends_on(sheet, found, id) {
+        return Err(StyleError::BasedOnCycle);
+    }
+    Ok(found.id.clone())
+}
+
+/// Make `parent` the style `id` is based on (`None`: the document defaults)
+/// and give the style, and every style based on it, the formatting that
+/// follows: what a style does not set itself comes from its parent.
+pub(super) fn set_parent(
+    sheet: &mut StyleSheet,
+    id: &str,
+    parent: Option<&Arc<str>>,
+) -> Result<bool, StyleError> {
+    let at = sheet
+        .styles
+        .iter()
+        .position(|s| &*s.id == id)
+        .ok_or(StyleError::UnknownStyle)?;
+    if sheet.styles[at].based_on.as_ref() == parent {
+        return Ok(false);
+    }
+    sheet.styles[at].based_on = parent.cloned();
+    rederive(sheet, at);
+    Ok(true)
+}
+
+/// Work the final formatting of the style at `root` and of every style
+/// based on it out again from the parents.
+fn rederive(sheet: &mut StyleSheet, root: usize) {
+    let kind = sheet.styles[root].kind;
+    let mut order = vec![root];
+    let mut i = 0;
+    while i < order.len() && order.len() <= sheet.styles.len() {
+        let parent = sheet.styles[order[i]].id.clone();
+        for (j, s) in sheet.styles.iter().enumerate() {
+            if s.kind == kind && s.based_on.as_ref() == Some(&parent) && !order.contains(&j) {
+                order.push(j);
+            }
+        }
+        i += 1;
+    }
+    for at in order {
+        let (parent_para, parent_run) = {
+            let style = &sheet.styles[at];
+            match style.based_on.as_deref().and_then(|p| sheet.get(p)) {
+                Some(p) if p.kind == kind => (p.para.clone(), p.run.clone()),
+                _ => (sheet.default_para.clone(), sheet.default_run.clone()),
+            }
+        };
+        let style = &mut sheet.styles[at];
+        let mut para = parent_para;
+        let mut run = parent_run;
+        if kind == StyleKind::Paragraph {
+            let list = if style.own_para.contains(ParaFields::NUM) {
+                style.para.list
+            } else {
+                para.list
+            };
+            ParaFields::copy(style.own_para, &style.para, &mut para);
+            para.list = list;
+            para.style = style.para.style.clone();
+            style.para = para;
+        }
+        RunFields::copy(style.own_run, &style.run, &mut run);
+        style.run = run;
+    }
+}
+
 /// What the paragraph style `id` comes to; `None` if there is no such
 /// paragraph style.
 pub fn style_format(doc: &Document, id: &str) -> Option<StyleFormat> {
@@ -203,6 +352,7 @@ pub fn style_format(doc: &Document, id: &str) -> Option<StyleFormat> {
         id: style.id.clone(),
         name: style.name.clone(),
         based_on: style.based_on.clone(),
+        based_on_choices: parent_choices(&doc.styles, style),
         next: style.next.clone(),
         font: style.run.font.clone(),
         east_asian_font: style.run.east_asian_font.clone(),
@@ -270,8 +420,11 @@ fn patch_values(patch: &StylePatch) -> (ParaFields, ParaProps, RunFields, RunLoo
 /// (itself included, `root` not).
 fn dependents(sheet: &StyleSheet, root: &str) -> Vec<(usize, Vec<usize>)> {
     let mut out = Vec::new();
+    let Some(kind) = sheet.get(root).map(|s| s.kind) else {
+        return out;
+    };
     for (i, style) in sheet.styles.iter().enumerate() {
-        if style.kind != StyleKind::Paragraph {
+        if style.kind != kind {
             continue;
         }
         let mut between = vec![i];
@@ -305,7 +458,7 @@ fn dependents(sheet: &StyleSheet, root: &str) -> Vec<(usize, Vec<usize>)> {
 
 /// Set the fields of `props` and `look` named by `pf` and `rf` on the style
 /// `id` and on the styles based on it that do not set them themselves.
-fn put_fields(
+pub(super) fn put_fields(
     sheet: &mut StyleSheet,
     id: &str,
     pf: ParaFields,
@@ -337,7 +490,14 @@ fn put_fields(
     }
 }
 
-fn record(sheet: &mut StyleSheet, id: &Arc<str>, pf: ParaFields, rf: RunFields, next: bool) {
+pub(super) fn record(
+    sheet: &mut StyleSheet,
+    id: &Arc<str>,
+    pf: ParaFields,
+    rf: RunFields,
+    next: bool,
+    based_on: bool,
+) {
     match sheet.edits.iter_mut().find(|e| e.id == *id) {
         // A style made here is written whole.
         Some(edit) if edit.added => {}
@@ -345,6 +505,7 @@ fn record(sheet: &mut StyleSheet, id: &Arc<str>, pf: ParaFields, rf: RunFields, 
             edit.para.insert(pf);
             edit.run.insert(rf);
             edit.next |= next;
+            edit.based_on |= based_on;
         }
         None => sheet.edits.push(StyleEdit {
             id: id.clone(),
@@ -352,6 +513,7 @@ fn record(sheet: &mut StyleSheet, id: &Arc<str>, pf: ParaFields, rf: RunFields, 
             para: pf,
             run: rf,
             next,
+            based_on,
         }),
     }
 }
@@ -367,8 +529,17 @@ pub fn modify_style(doc: &mut Document, id: &str, patch: &StylePatch) -> Result<
         return Err(StyleError::NotParagraphStyle);
     }
     validate(&doc.styles, patch)?;
+    let new_parent = match &patch.based_on {
+        Some(Some(parent)) => Some(Some(check_parent(&doc.styles, id, parent)?)),
+        Some(None) => Some(None),
+        None => None,
+    };
     let (pf, props, rf, look) = patch_values(patch);
     let mut sheet = (*doc.styles).clone();
+    let mut parent_changed = false;
+    if let Some(parent) = &new_parent {
+        parent_changed = set_parent(&mut sheet, id, parent.as_ref())?;
+    }
     put_fields(&mut sheet, id, pf, &props, rf, &look);
     let mut next_changed = false;
     if let Some(next) = &patch.next {
@@ -393,14 +564,53 @@ pub fn modify_style(doc: &mut Document, id: &str, patch: &StylePatch) -> Result<
         .get(id)
         .map(|s| s.id.clone())
         .ok_or(StyleError::UnknownStyle)?;
-    record(&mut sheet, &key, pf, rf, next_changed);
+    record(&mut sheet, &key, pf, rf, next_changed, parent_changed);
+    follow_link(&mut sheet, id, rf, &look);
     restyle(doc, Arc::new(sheet));
     Ok(true)
 }
 
+/// The style linked to `id` (see [`StyleSheet::links`]) gets the run
+/// properties `rf` of `look` too, as Word does when one of the two is
+/// edited. Links are neither made nor broken here.
+pub(super) fn follow_link(sheet: &mut StyleSheet, id: &str, rf: RunFields, look: &RunLook) {
+    if rf.is_empty() {
+        return;
+    }
+    let Some(other) = sheet.linked(id).map(|s| s.id.clone()) else {
+        return;
+    };
+    put_fields(
+        sheet,
+        &other,
+        ParaFields::NONE,
+        &ParaProps::default(),
+        rf,
+        look,
+    );
+    record(sheet, &other, ParaFields::NONE, rf, false, false);
+}
+
+/// `name` trimmed, if it can be the name of a new style: 1 to
+/// [`MAX_STYLE_NAME`] characters, not that of a style (ignoring case).
+pub(super) fn checked_name(sheet: &StyleSheet, name: &str) -> Result<String, StyleError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(StyleError::EmptyName);
+    }
+    if name.chars().count() > MAX_STYLE_NAME {
+        return Err(StyleError::NameTooLong);
+    }
+    let lower = name.to_lowercase();
+    if sheet.styles.iter().any(|s| s.name.to_lowercase() == lower) {
+        return Err(StyleError::NameTaken);
+    }
+    Ok(name.to_owned())
+}
+
 /// A fresh style id from `name`: its letters and digits, made unique among
 /// the ids of the sheet.
-fn fresh_id(sheet: &StyleSheet, name: &str) -> Arc<str> {
+pub(super) fn fresh_id(sheet: &StyleSheet, name: &str) -> Arc<str> {
     let mut base: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
     if base.is_empty() {
         base = "Style".to_owned();
@@ -542,6 +752,7 @@ pub fn add_style(
         para: own_para,
         run: own_run,
         next: false,
+        based_on: false,
     });
     doc.styles = Arc::new(sheet);
     if let Some((path, _)) = source {
@@ -591,7 +802,8 @@ pub fn update_style_from(doc: &mut Document, id: &str, at: &Pos) -> Result<bool,
     let mut sheet = (*doc.styles).clone();
     put_fields(&mut sheet, id, pf, &props, rf, &look);
     let key = style.id.clone();
-    record(&mut sheet, &key, pf, rf, false);
+    record(&mut sheet, &key, pf, rf, false, false);
+    follow_link(&mut sheet, id, rf, &look);
     restyle(doc, Arc::new(sheet));
     Ok(true)
 }
@@ -616,7 +828,14 @@ pub fn restyle(doc: &mut Document, new: Arc<StyleSheet>) {
             let style = p.props.style.as_deref();
             let (po, ro) = old.paragraph_look(style);
             let (pn, rn) = new.paragraph_look(style);
-            if po != pn || ro != rn {
+            if po != pn
+                || ro != rn
+                || p.runs.iter().any(|r| {
+                    r.style
+                        .as_deref()
+                        .is_some_and(|id| char_changed(&old, &new, id))
+                })
+            {
                 paths.push(path);
             }
         }
@@ -628,6 +847,38 @@ pub fn restyle(doc: &mut Document, new: Arc<StyleSheet>) {
     }
     doc.styles = new;
     doc.renumber();
+}
+
+/// A character style's look is not what it was.
+fn char_changed(old: &StyleSheet, new: &StyleSheet, id: &str) -> bool {
+    let key = |sheet: &StyleSheet| {
+        sheet
+            .get(id)
+            .filter(|s| s.kind == StyleKind::Character)
+            .map(|s| (s.run.clone(), s.own_run))
+    };
+    key(old) != key(new)
+}
+
+/// The fields a character style sets: its own and every one that differs
+/// from the document defaults (what a style it is based on gives).
+fn char_fields(sheet: &StyleSheet, id: Option<&str>) -> RunFields {
+    match id.and_then(|id| sheet.get(id)) {
+        Some(s) if s.kind == StyleKind::Character => s
+            .own_run
+            .union(RunFields::differing(&s.run, &sheet.default_run)),
+        _ => RunFields::NONE,
+    }
+}
+
+/// What a run with character style `id` and no formatting of its own looks
+/// like in a paragraph whose base look is `base`.
+pub(super) fn char_look(sheet: &StyleSheet, base: &RunLook, id: Option<&str>) -> RunLook {
+    let mut look = base.clone();
+    if let Some(s) = id.and_then(|id| sheet.get(id)) {
+        RunFields::copy(char_fields(sheet, Some(&s.id)), &s.run, &mut look);
+    }
+    look
 }
 
 fn restyle_paragraph(p: &mut Paragraph, old: &StyleSheet, new: &StyleSheet) {
@@ -719,7 +970,7 @@ fn restyle_paragraph(p: &mut Paragraph, old: &StyleSheet, new: &StyleSheet) {
             .runs
             .iter()
             .map(|r| {
-                let made = rebased_source(r, rchg, rn, new);
+                let made = rebased_source(r, rchg, rn, old, new, &p.base);
                 renamed.insert(Arc::as_ptr(r), made.clone());
                 made
             })
@@ -733,16 +984,22 @@ fn restyle_paragraph(p: &mut Paragraph, old: &StyleSheet, new: &StyleSheet) {
             .as_deref()
             .and_then(|s| new.get(s))
             .map_or(RunFields::NONE, |s| s.own_run);
+        let old_plain = char_look(old, &old_base, run.style.as_deref());
         let direct = match &run.source {
             Some(s) => s.direct.union(RunFields::differing(&run.look, &s.look)),
-            None => RunFields::differing(&run.look, &old_base),
+            None => RunFields::differing(&run.look, &old_plain),
         };
         RunFields::copy(rchg.without(direct).without(owned), rn, &mut run.look);
+        // A character style that was edited: the fields it changes follow it
+        // where the run does not set them itself.
+        let (was_look, now_look) = char_pair(old, new, &p.base, run.style.as_deref());
+        let cchg = RunFields::differing(&was_look, &now_look);
+        RunFields::copy(cchg.without(direct), &now_look, &mut run.look);
         if let Some(src) = &run.source {
             let made = renamed
                 .get(&Arc::as_ptr(src))
                 .cloned()
-                .unwrap_or_else(|| rebased_source(src, rchg, rn, new));
+                .unwrap_or_else(|| rebased_source(src, rchg, rn, old, new, &p.base));
             run.source = Some(made);
         }
     }
@@ -755,7 +1012,9 @@ fn rebased_source(
     src: &Arc<RunSource>,
     rchg: RunFields,
     rn: &RunLook,
+    old: &StyleSheet,
     new: &StyleSheet,
+    base: &RunLook,
 ) -> Arc<RunSource> {
     let owned = src
         .style
@@ -764,5 +1023,19 @@ fn rebased_source(
         .map_or(RunFields::NONE, |s| s.own_run);
     let mut made = (**src).clone();
     RunFields::copy(rchg.without(made.direct).without(owned), rn, &mut made.look);
+    let (was_look, now_look) = char_pair(old, new, base, src.style.as_deref());
+    let cchg = RunFields::differing(&was_look, &now_look);
+    RunFields::copy(cchg.without(made.direct), &now_look, &mut made.look);
     Arc::new(made)
+}
+
+/// What a run with character style `id` looks like on `base` with the old
+/// and with the new style sheet.
+fn char_pair(
+    old: &StyleSheet,
+    new: &StyleSheet,
+    base: &RunLook,
+    id: Option<&str>,
+) -> (RunLook, RunLook) {
+    (char_look(old, base, id), char_look(new, base, id))
 }

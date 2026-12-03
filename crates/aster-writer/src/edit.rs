@@ -1276,6 +1276,8 @@ fn level_for(kind: ListKind, level: usize) -> ListLevel {
         indent_left: 720 + 360 * level as Twips,
         first_line: -360,
         legal: false,
+        restart_after: None,
+        style: None,
     }
 }
 
@@ -1995,10 +1997,12 @@ impl History {
 }
 
 pub mod bookmark;
+pub mod char_style;
 mod clear;
 mod comment;
 mod link;
 pub mod list;
+pub mod list_levels;
 mod marginal;
 mod page;
 mod page_number;
@@ -2020,9 +2024,13 @@ mod track_table;
 #[cfg(test)]
 mod bookmark_tests;
 #[cfg(test)]
+mod char_style_tests;
+#[cfg(test)]
 mod comment_thread_tests;
 #[cfg(test)]
 mod dialog_tests;
+#[cfg(test)]
+mod list_levels_tests;
 #[cfg(test)]
 mod marginal_tests;
 #[cfg(test)]

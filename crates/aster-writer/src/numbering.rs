@@ -44,9 +44,7 @@ pub fn renumber(document: &mut Document) {
                         _ => state[level].map_or(own.start, |n| n.saturating_add(1)),
                     };
                     state[level] = Some(number);
-                    for deeper in &mut state[level + 1..] {
-                        *deeper = None;
-                    }
+                    start_again(list, level, state);
                     let mut look = paragraph.mark.clone();
                     own.look.apply(&mut look);
                     Label {
@@ -66,6 +64,46 @@ pub fn renumber(document: &mut Document) {
             paragraph.label = label;
         }
     }
+}
+
+/// Whether counting level `counted` (0 for the top level) starts the deeper
+/// level `own` again: always, unless the level says (`w:lvlRestart`) that it
+/// never does or only after some higher level.
+pub(crate) fn restarts_after(own: &ListLevel, counted: usize) -> bool {
+    match own.restart_after {
+        None => true,
+        Some(0) => false,
+        Some(n) => counted < usize::from(n),
+    }
+}
+
+/// `level` was counted up: the deeper levels that start again after it do.
+pub(crate) fn start_again(list: &List, level: usize, state: &mut [Option<u32>; LEVELS]) {
+    #[allow(clippy::needless_range_loop)] // `deeper` also indexes `list.levels`
+    for deeper in level + 1..LEVELS {
+        if list
+            .levels
+            .get(deeper)
+            .is_none_or(|l| restarts_after(l, level))
+        {
+            state[deeper] = None;
+        }
+    }
+}
+
+/// The label the level `level` of `list` would have for its first item,
+/// with every higher level at its start value: what a dialog shows as a
+/// sample (`1.1.` for a level that shows two numbers).
+pub fn sample_label(list: &List, level: usize) -> String {
+    let level = level.min(LEVELS - 1);
+    let Some(own) = list.levels.get(level) else {
+        return String::new();
+    };
+    let mut state = [None; LEVELS];
+    for (i, l) in list.levels.iter().enumerate().take(level) {
+        state[i] = Some(l.start);
+    }
+    label_text(list, own, level, own.start, &state)
 }
 
 /// The level's text with `%1` to `%9` replaced by the numbers of those

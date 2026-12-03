@@ -1946,6 +1946,10 @@ pub struct StyleSheet {
     /// (`styles.xml` is rewritten only inside these styles). See
     /// [`edit::modify_style`].
     pub edits: Vec<StyleEdit>,
+    /// Paragraph styles and the character styles they are linked to
+    /// (`w:link`), as (paragraph style id, character style id). The two
+    /// carry the same run properties: editing one edits the other.
+    pub links: Vec<(Arc<str>, Arc<str>)>,
 }
 
 impl StyleSheet {
@@ -1968,10 +1972,36 @@ impl StyleSheet {
     /// The paragraph styles to offer in a style list: not hidden, best
     /// first.
     pub fn paragraph_styles(&self) -> Vec<&Style> {
+        self.styles_of(StyleKind::Paragraph)
+    }
+
+    /// The character styles to offer: not hidden, best first.
+    pub fn character_styles(&self) -> Vec<&Style> {
+        self.styles_of(StyleKind::Character)
+    }
+
+    /// The style `id` is linked to (`w:link`), a paragraph style for a
+    /// character style and the other way round.
+    pub fn linked(&self, id: &str) -> Option<&Style> {
+        self.links
+            .iter()
+            .find_map(|(p, c)| {
+                if &**p == id {
+                    Some(c)
+                } else if &**c == id {
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+            .and_then(|other| self.get(other))
+    }
+
+    fn styles_of(&self, kind: StyleKind) -> Vec<&Style> {
         let mut styles: Vec<&Style> = self
             .styles
             .iter()
-            .filter(|style| style.kind == StyleKind::Paragraph && !style.hidden)
+            .filter(|style| style.kind == kind && !style.hidden)
             .collect();
         styles.sort_by_key(|style| (!style.quick, style.priority));
         styles
@@ -2059,6 +2089,13 @@ pub struct ListLevel {
     /// Numbers in the label show as plain decimal whatever their own
     /// format (`isLgl`).
     pub legal: bool,
+    /// When the level starts again (`w:lvlRestart`): `None` after any
+    /// higher level is counted (the default); `Some(0)` never; `Some(n)`
+    /// only after level `n` (1 for the top level) is counted.
+    pub restart_after: Option<u8>,
+    /// The paragraph style linked to the level (`w:pStyle`): the style's
+    /// paragraphs are items at this level, which numbers headings.
+    pub style: Option<Arc<str>>,
 }
 
 impl Default for ListLevel {
@@ -2074,6 +2111,8 @@ impl Default for ListLevel {
             indent_left: 720,
             first_line: -360,
             legal: false,
+            restart_after: None,
+            style: None,
         }
     }
 }

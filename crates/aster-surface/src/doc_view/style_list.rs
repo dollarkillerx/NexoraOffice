@@ -25,6 +25,9 @@ pub struct StyleDialog {
     pub id: String,
     pub name: String,
     pub based_on: Option<String>,
+    /// The styles to choose from as the one this style is based on: id and
+    /// name, best first (not this style, none that is based on it).
+    pub based_on_choices: Vec<(String, String)>,
     /// The style of the paragraph after one of this style; `None` for the
     /// same style.
     pub next: Option<String>,
@@ -74,6 +77,10 @@ pub struct StyleChange {
     pub page_break_before: Option<bool>,
     /// The style after this one; `Some(None)` for the same style.
     pub next: Option<Option<String>>,
+    /// The style this one is based on; `Some(None)` for none. A style of
+    /// another kind, the style itself and a style that is based on it are
+    /// refused (`BasedOnWrongKind`, `BasedOnSelf`, `BasedOnCycle`).
+    pub based_on: Option<Option<String>>,
 }
 
 /// One tab stop in the dialog: the position from the left margin in points.
@@ -100,6 +107,11 @@ impl DocView {
             id: f.id.to_string(),
             name: f.name,
             based_on: f.based_on.map(|s| s.to_string()),
+            based_on_choices: f
+                .based_on_choices
+                .into_iter()
+                .map(|r| (r.id.to_string(), r.name))
+                .collect(),
             next: f.next.map(|s| s.to_string()),
             font: f.font.map(|s| s.to_string()),
             east_asian_font: f.east_asian_font.map(|s| s.to_string()),
@@ -437,7 +449,10 @@ impl DocView {
 
     /// The word the caret is in or ends; the caret itself where it is in
     /// none.
-    fn word_around(&self, at: &aster_writer::Pos) -> (aster_writer::Pos, aster_writer::Pos) {
+    pub(super) fn word_around(
+        &self,
+        at: &aster_writer::Pos,
+    ) -> (aster_writer::Pos, aster_writer::Pos) {
         let Some(paragraph) = self.document.paragraph(&at.path) else {
             return (at.clone(), at.clone());
         };
@@ -499,5 +514,6 @@ fn patch_of(c: &StyleChange) -> Result<StylePatch, StyleError> {
         keep_with_next: c.keep_with_next,
         page_break_before: c.page_break_before,
         next: c.next.as_ref().map(|n| n.as_deref().map(arc)),
+        based_on: c.based_on.as_ref().map(|n| n.as_deref().map(arc)),
     })
 }

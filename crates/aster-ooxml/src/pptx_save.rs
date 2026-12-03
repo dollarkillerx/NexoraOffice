@@ -44,6 +44,8 @@ use crate::xml_edit::{
 };
 
 pub mod blank;
+mod notes;
+mod text;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -936,7 +938,10 @@ fn collect_shapes(xml: &str, span: &Span, unit: usize, out: &mut Vec<FileShape>)
 
 /// Whether a shape read from the file differs from how it was read.
 fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
-    source.copy || shape.frame != source.frame || text_changed(shape, source)
+    source.copy
+        || shape.frame != source.frame
+        || text_changed(shape, source)
+        || text::body_changed(shape, source)
 }
 
 fn text_changed(shape: &Shape, source: &ShapeSource) -> bool {
@@ -1167,12 +1172,19 @@ fn patch_shape(
     if shape.frame != source.frame || (new_id.is_some() && source.group.is_some()) {
         out = with_frame(&out, &shape.frame, group, a);
     }
-    if text_changed(shape, source)
+    let has_body = children(&out).iter().any(|s| s.name == "txBody");
+    if (text_changed(shape, source) || (!has_body && text::body_changed(shape, source)))
         && let Some(body) = &shape.text
     {
         let baseline = body.level_looks();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
         out = with_paragraphs(&out, &paragraphs, a, body);
+    }
+    if text::body_changed(shape, source)
+        && has_body
+        && let Some(body) = &shape.text
+    {
+        out = text::with_body_props(&out, body, source, a);
     }
     Ok(out)
 }
@@ -1387,6 +1399,7 @@ fn paragraph_xml(paragraph: &Paragraph, baseline: &Levels, a: &str, ea: Option<&
         align_value(paragraph.align).to_owned(),
     );
     let list_same = original.is_some_and(|o| o.list == paragraph.list) && level_same;
+    props = text::with_spacing(&props, paragraph, original, look, a);
     if !list_same {
         let bullets = ["buNone", "buAutoNum", "buChar", "buBlip"];
         let order = ["tabLst", "defRPr", "extLst"];
@@ -1531,7 +1544,7 @@ fn run_props(base: &str, run: &Run, original: Option<&Run>, look: &LevelLook, a:
         };
         props = edit_children(&props, &fills, &fill, &after);
     }
-    props
+    text::with_baseline_and_fonts(&props, run, original, look, a)
 }
 
 fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {
@@ -1820,11 +1833,16 @@ fn write_notes(
             return Ok(());
         };
         let sp = xml[body.start..body.end].to_owned();
-        let props = find_all(&sp, "rPr")
-            .first()
-            .map(|s| sp[s.start..s.end].to_owned());
+        // The paragraphs it has, kept where their lines did not change.
+        let old = children(&sp)
+            .into_iter()
+            .find(|s| s.name == "txBody")
+            .map(|s| notes::paragraphs_of(&sp[s.start..s.end]))
+            .unwrap_or_default();
+        let language = language_for(&lines.join("\n"), ea);
+        let rebuilt = notes::rebuilt(&old, &lines, &a, &language);
         let empty = TextBody::default();
-        let new = with_paragraphs(&sp, &paragraphs(&a, props), &a, &empty);
+        let new = with_paragraphs(&sp, &rebuilt, &a, &empty);
         xml.replace_range(body.start..body.end, &new);
         parts.put(&part, [bom.as_slice(), xml.as_bytes()].concat());
         return Ok(());

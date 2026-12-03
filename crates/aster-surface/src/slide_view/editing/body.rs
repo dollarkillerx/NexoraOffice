@@ -1,0 +1,174 @@
+//! The text body as a whole: the vertical anchor of the text in its shape,
+//! and "shrink text on overflow", whose scale is worked out again when the
+//! text of a shape changes.
+
+use std::sync::Arc;
+
+use aster_slides::{Anchor, EMU_PER_POINT, Shape, Slide, TextBody};
+use aster_text::Shaper;
+
+use super::SlideView;
+use crate::slide_view::lay_out_paragraphs;
+
+/// The scales PowerPoint goes through as text grows past its frame: the font
+/// scale and the share taken off the line spacing, from no change to the
+/// smallest it uses (a quarter of the size, 20 points of percent off the
+/// spacing). They are tried in this order and the first that fits is kept.
+pub const SHRINK_STEPS: [(f32, f32); 13] = [
+    (1.0, 0.0),
+    (1.0, 0.1),
+    (0.925, 0.1),
+    (0.925, 0.2),
+    (0.85, 0.2),
+    (0.775, 0.2),
+    (0.7, 0.2),
+    (0.625, 0.2),
+    (0.55, 0.2),
+    (0.475, 0.2),
+    (0.4, 0.2),
+    (0.325, 0.2),
+    (0.25, 0.2),
+];
+
+impl SlideView {
+    /// The shapes of the selection that have text, or can take some.
+    fn text_shapes(&self) -> Vec<usize> {
+        let Some(slide) = self.presentation.slides.get(self.current) else {
+            return Vec::new();
+        };
+        self.selection
+            .shapes()
+            .into_iter()
+            .filter(|&i| slide.shapes.get(i).is_some_and(Shape::takes_text))
+            .collect()
+    }
+
+    /// Whether [`SlideView::set_anchor`] has a shape to act on: a text
+    /// shape is selected (or has the caret), and no show is running.
+    pub fn can_set_anchor(&self) -> bool {
+        !self.presenting && !self.text_shapes().is_empty()
+    }
+
+    /// Where the text of the selected shapes sits in them; `None` when
+    /// there is no such shape or they differ.
+    pub fn anchor(&self) -> Option<Anchor> {
+        let slide = self.presentation.slides.get(self.current)?;
+        let mut anchors = self.text_shapes().into_iter().map(|i| {
+            slide.shapes[i]
+                .text
+                .as_ref()
+                .map_or(Anchor::Top, |body| body.anchor)
+        });
+        let first = anchors.next()?;
+        anchors.all(|a| a == first).then_some(first)
+    }
+
+    /// Put the text of the selected shapes at the top, middle or bottom of
+    /// them; one step of undo. Returns whether anything changed; a
+    /// composition in progress is committed first.
+    pub fn set_anchor(&mut self, anchor: Anchor) -> bool {
+        self.commit_preedit();
+        let shapes = self.text_shapes();
+        if shapes.is_empty() || self.presenting {
+            return false;
+        }
+        self.edit(None, move |slide, _, _| {
+            let levels = slide.look.text.clone();
+            let mut changed = false;
+            for i in shapes {
+                let Some(shape) = slide.shapes.get_mut(i) else {
+                    continue;
+                };
+                let body = shape.text.get_or_insert_with(|| TextBody {
+                    levels: Some(levels.clone()),
+                    ..TextBody::default()
+                });
+                body.ensure_paragraph();
+                if body.anchor != anchor {
+                    body.anchor = anchor;
+                    changed = true;
+                }
+            }
+            changed
+        })
+    }
+
+    /// After an edit of slide `index` (`before` being the slide as it was):
+    /// the bodies whose text changed and that shrink their text on overflow
+    /// get their scale worked out again.
+    pub(super) fn fit_changed(&mut self, index: usize, before: &Slide) {
+        let Some(slide) = self.presentation.slides.get(index) else {
+            return;
+        };
+        let changed: Vec<usize> = slide
+            .shapes
+            .iter()
+            .enumerate()
+            .filter(|(i, shape)| {
+                shape.text.as_ref().is_some_and(|body| body.shrink)
+                    && before.shapes.get(*i).and_then(|s| s.text.as_ref()) != shape.text.as_ref()
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let mut fitted = slide.clone();
+        for i in changed {
+            shrink_to_fit(&mut self.shaper, &mut fitted.shapes[i]);
+        }
+        if fitted != self.presentation.slides[index] {
+            Arc::make_mut(&mut self.presentation).slides[index] = fitted;
+        }
+    }
+}
+
+/// Work out the scale of a shape's body that shrinks its text on overflow:
+/// the first of [`SHRINK_STEPS`] at which the text fits the frame, or the
+/// last. Returns whether the body changed.
+pub(super) fn shrink_to_fit(shaper: &mut Shaper, shape: &mut Shape) -> bool {
+    let frame = shape.frame;
+    let Some(body) = shape.text.as_mut().filter(|b| b.shrink) else {
+        return false;
+    };
+    // At one pixel a point.
+    let per_emu = 1.0 / EMU_PER_POINT;
+    let room = (frame.height - body.insets[1] - body.insets[3]) as f64 * per_emu;
+    let width = frame.width as f64 * per_emu;
+    let (scale, reduction) = (body.font_scale, body.line_reduction);
+    let mut fits = |body: &mut TextBody, step: (f32, f32)| {
+        body.font_scale = step.0;
+        body.line_reduction = step.1;
+        let (_, _, used) = lay_out_paragraphs(shaper, body, width, per_emu);
+        used <= room + 0.5
+    };
+    // The text only gets taller down the steps: find the first that fits.
+    let (mut low, mut high) = (0, SHRINK_STEPS.len() - 1);
+    if fits(body, SHRINK_STEPS[low]) {
+        high = low;
+    } else {
+        while high - low > 1 {
+            let middle = (low + high) / 2;
+            if fits(body, SHRINK_STEPS[middle]) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+    }
+    body.font_scale = SHRINK_STEPS[high].0;
+    body.line_reduction = SHRINK_STEPS[high].1;
+    (scale, reduction) != (body.font_scale, body.line_reduction)
+}
+
+/// A text box that fits its text takes the height of it.
+pub(super) fn grow_to_fit(shaper: &mut Shaper, shape: &mut Shape) {
+    let Some(body) = shape.text.as_ref().filter(|b| b.grow) else {
+        return;
+    };
+    let per_emu = 1.0 / EMU_PER_POINT;
+    let (_, _, used) =
+        lay_out_paragraphs(shaper, body, shape.frame.width as f64 * per_emu, per_emu);
+    let height = (used / per_emu).round() as i64 + body.insets[1] + body.insets[3];
+    shape.frame.height = height.max(1);
+}

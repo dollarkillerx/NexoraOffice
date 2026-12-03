@@ -23,10 +23,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_slides::{
-    Align, Anchor, DEFAULT_TEXT_POINTS, Fill, Frame, Geometry, Layout, LevelLook, Levels as Looks,
-    List, Outline, ParaSource, Paragraph, Picture, Placeholder as SlidePlaceholder, Presentation,
-    Role, Run, RunSource, Shape, ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell,
-    TableRow, TextBody,
+    Align, Anchor, BodyLook, DEFAULT_TEXT_POINTS, Fill, Frame, Geometry, Layout, LevelLook,
+    Levels as Looks, LineSpacing, List, Outline, ParaSource, ParaSpace, Paragraph, Picture,
+    Placeholder as SlidePlaceholder, Presentation, Role, Run, RunSource, Shape, ShapeSource, Slide,
+    SlideLook, SlideSource, Table, TableCell, TableRow, TextBody,
 };
 
 use crate::drawingml::{
@@ -495,6 +495,9 @@ struct Level {
     bullet: Option<Option<Bullet>>,
     margin: Option<i64>,
     indent: Option<i64>,
+    line_spacing: Option<LineSpacing>,
+    space_before: Option<ParaSpace>,
+    space_after: Option<ParaSpace>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -521,6 +524,10 @@ struct BodyProps {
     anchor: Option<Anchor>,
     wrap: Option<bool>,
     font_scale: Option<f32>,
+    /// `lnSpcReduction` of `normAutofit`, as a share.
+    line_reduction: Option<f32>,
+    /// `normAutofit`: the text shrinks on overflow.
+    shrink: Option<bool>,
     /// `spAutoFit`: the shape fits its text.
     grow: Option<bool>,
 }
@@ -533,6 +540,8 @@ struct RawRun {
     italic: Option<bool>,
     underline: bool,
     strike: bool,
+    /// `baseline`, in percent.
+    baseline: f32,
     color: Option<ColorSpec>,
     latin: Option<String>,
     east_asian: Option<String>,
@@ -1140,10 +1149,18 @@ fn text_body(reader: &mut XmlReader<'_>) -> Result<RawBody> {
                 each_child(reader, |reader, child| {
                     if child.is("spAutoFit") {
                         props.grow = Some(true);
+                        props.shrink = Some(false);
                     } else if child.is("noAutofit") || child.is("normAutofit") {
                         props.grow = Some(false);
+                        props.shrink = Some(child.is("normAutofit"));
                     }
                     if child.is("normAutofit") {
+                        props.line_reduction = Some(
+                            child
+                                .attr_f64("lnSpcReduction")
+                                .map_or(0.0, |share| (share / 100_000.0) as f32)
+                                .clamp(0.0, 0.9),
+                        );
                         props.font_scale = Some(
                             child
                                 .attr_f64("fontScale")
@@ -1208,6 +1225,31 @@ fn level_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Level> {
                 level.east_asian = run.east_asian;
                 return Ok(());
             }
+            b"lnSpc" => {
+                level.line_spacing = read_spacing(reader)?.map(|(percent, value)| {
+                    if percent {
+                        LineSpacing::Percent((value / 100_000.0).clamp(0.05, 10.0) as f32)
+                    } else {
+                        LineSpacing::Points((value / 100.0).clamp(0.0, 1_584.0) as f32)
+                    }
+                });
+                return Ok(());
+            }
+            b"spcBef" | b"spcAft" => {
+                let space = read_spacing(reader)?.map(|(percent, value)| {
+                    if percent {
+                        ParaSpace::Percent((value / 100_000.0).clamp(0.0, 10.0) as f32)
+                    } else {
+                        ParaSpace::Points((value / 100.0).clamp(0.0, 1_584.0) as f32)
+                    }
+                });
+                if child.is("spcBef") {
+                    level.space_before = space;
+                } else {
+                    level.space_after = space;
+                }
+                return Ok(());
+            }
             b"buNone" => level.bullet = Some(None),
             b"buChar" => {
                 level.bullet = Some(
@@ -1234,6 +1276,23 @@ fn level_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Level> {
     Ok(level)
 }
 
+/// After the open of `lnSpc`, `spcBef` or `spcAft`: whether the value is a
+/// percentage (`spcPct`, thousandths of a percent) or points (`spcPts`,
+/// hundredths of a point), and the value as written.
+fn read_spacing(reader: &mut XmlReader<'_>) -> Result<Option<(bool, f64)>> {
+    let mut found = None;
+    each_child(reader, |reader, child| {
+        let percent = child.is("spcPct");
+        if (percent || child.is("spcPts"))
+            && let Some(value) = child.attr_f64("val")
+        {
+            found = Some((percent, value));
+        }
+        reader.skip()
+    })?;
+    Ok(found)
+}
+
 /// After the open of `rPr`, `defRPr` or `endParaRPr`: the run properties,
 /// with the colour and fonts inside.
 fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
@@ -1247,6 +1306,9 @@ fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
         italic: tag.attr_bool("i"),
         underline: tag.attr("u").is_some_and(|u| u != "none"),
         strike: tag.attr("strike").is_some_and(|s| s != "noStrike"),
+        baseline: tag
+            .attr_f64("baseline")
+            .map_or(0.0, |b| (b / 1_000.0).clamp(-100.0, 100.0) as f32),
         language: tag.attr("lang"),
         alt_language: tag.attr("altLang"),
         ..RawRun::default()
@@ -1968,6 +2030,7 @@ fn resolve_shape(
                     .collect()
             })
             .unwrap_or_default(),
+        body: text.as_ref().map(BodyLook::of),
     });
     Some(Shape {
         frame,
@@ -2072,6 +2135,18 @@ fn text_levels(
                 .map(|b| b.list()),
             margin: levels.iter().find_map(|l| l.margin).unwrap_or(0).max(0),
             indent: levels.iter().find_map(|l| l.indent).unwrap_or(0),
+            line_spacing: levels
+                .iter()
+                .find_map(|l| l.line_spacing)
+                .unwrap_or_default(),
+            space_before: levels
+                .iter()
+                .find_map(|l| l.space_before)
+                .unwrap_or_default(),
+            space_after: levels
+                .iter()
+                .find_map(|l| l.space_after)
+                .unwrap_or_default(),
         }
     })
 }
@@ -2113,6 +2188,8 @@ fn resolve_body(
     }
     out.grow = props.iter().find_map(|p| p.grow).unwrap_or(false);
     out.font_scale = body.props.font_scale.unwrap_or(1.0);
+    out.shrink = props.iter().find_map(|p| p.shrink).unwrap_or(false);
+    out.line_reduction = body.props.line_reduction.unwrap_or(0.0);
     let lists: Vec<&Levels> = std::iter::once(&body.list)
         .chain(inherited.iter().map(|b| &b.list))
         .collect();
@@ -2146,6 +2223,7 @@ fn resolve_body(
                 italic: run.italic.unwrap_or(italic),
                 underline: run.underline,
                 strike: run.strike,
+                baseline: run.baseline,
                 color: run.color.as_ref().map(|c| colors.color(c)).or(color),
                 font: face(run.latin.as_ref().or(latin.as_ref()))
                     .or_else(|| colors.theme.typeface("+mn-lt", language)),
@@ -2174,6 +2252,9 @@ fn resolve_body(
             bullet: None,
             margin: own.margin.map_or(look.margin, |m| m.max(0)),
             indent: own.indent.unwrap_or(look.indent),
+            line_spacing: own.line_spacing.unwrap_or(look.line_spacing),
+            space_before: own.space_before.unwrap_or(look.space_before),
+            space_after: own.space_after.unwrap_or(look.space_after),
             end_size,
             list: match &own.bullet {
                 Some(bullet) => bullet.as_ref().map(Bullet::list),
@@ -2204,6 +2285,9 @@ fn resolve_body(
             own_list: own.bullet.is_some(),
             own_margin: own.margin.is_some(),
             own_indent: own.indent.is_some(),
+            own_line: own.line_spacing.is_some(),
+            own_before: own.space_before.is_some(),
+            own_after: own.space_after.is_some(),
         }));
         out.paragraphs.push(paragraph);
     }

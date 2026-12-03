@@ -9,6 +9,12 @@ export component NotesPanel inherits Rectangle {
     in-out property <string> text;
     in property <bool> editable;
     in property <bool> expanded: true;
+    // A range of the text to select (UTF-8 offsets; the find bar asks for a
+    // match in the notes). The field applies it once and sets `select-start`
+    // back to -1; with `select-focus` it also takes the keyboard.
+    in-out property <int> select-start: -1;
+    in-out property <int> select-end: -1;
+    in property <bool> select-focus;
     callback toggled();
     callback edited(string);
     property <length> header-height: Tokens.control-height + 2 * Tokens.space-xs;
@@ -84,7 +90,7 @@ export component NotesPanel inherits Rectangle {
                     color: Tokens.text-tertiary;
                     font-size: Tokens.font-md;
                 }
-                TextInput {
+                field := TextInput {
                     x: 0;
                     y: 0;
                     width: parent.width;
@@ -97,6 +103,29 @@ export component NotesPanel inherits Rectangle {
                     selection-background-color: Tokens.accent-soft;
                     edited => {
                         root.edited(self.text);
+                    }
+                }
+
+                // Applies a requested selection, also when the field is
+                // made after the request (the panel was folded).
+                Rectangle {
+                    width: 0px;
+                    height: 0px;
+                    property <int> wanted: root.select-start;
+                    function apply() {
+                        if (root.select-start >= 0 && root.select-end >= root.select-start) {
+                            field.set-selection-offsets(root.select-start, root.select-end);
+                            if (root.select-focus) {
+                                field.focus();
+                            }
+                            root.select-start = -1;
+                        }
+                    }
+                    init => {
+                        self.apply();
+                    }
+                    changed wanted => {
+                        self.apply();
                     }
                 }
             }

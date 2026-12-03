@@ -18,16 +18,20 @@ use aster_shell::tabs::TabId;
 use aster_shell::toolbar::{self, CellLook, Command};
 use aster_slides::Align;
 use aster_surface::slide_view::{CaretMove, Cursor, NewShape, Selection, TextFormat};
-use slint::{ComponentHandle, SharedString};
+use slint::ComponentHandle;
 
 use super::{
     AfterSave, AppWindow, Content, Shell, deliver, files, i18n, is_typed, present, refresh_chrome,
     refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar, refresh_viewer, show_dialog,
+    slides_shapes, slides_text, writer_ui,
 };
 
 /// After anything changed on the slides: tab marks, toolbar, notes,
 /// status bar and the picture.
 pub(crate) fn after_change(ui: &AppWindow, shell: &mut Shell) {
+    if let Some(tab) = shell.active_slides() {
+        tab.notice = None;
+    }
     if shell.sync_modified() {
         refresh_tabs(ui, shell);
     }
@@ -41,6 +45,9 @@ pub(crate) fn after_change(ui: &AppWindow, shell: &mut Shell) {
 
 /// The window's Slides state: notes, what the menus act on.
 pub(crate) fn refresh(ui: &AppWindow, tab: &SlidesTab) {
+    slides_shapes::sync(ui, tab);
+    slides_text::sync(ui, tab);
+    super::slides_table::sync(ui, tab);
     let view = &tab.view;
     let notes = view
         .presentation()
@@ -54,7 +61,8 @@ pub(crate) fn refresh(ui: &AppWindow, tab: &SlidesTab) {
         ui.set_slide_notes(notes.into());
     }
     ui.set_slide_text(view.look().is_some());
-    ui.set_slide_shape(view.selection().shape().is_some());
+    ui.set_slide_shape(!view.selection().shapes().is_empty());
+    writer_ui::sync_menu_marks(ui, false);
 }
 
 /// How the text the toolbar acts on looks, for its buttons: as a cell
@@ -100,12 +108,16 @@ pub(crate) fn fill_lists(items: &mut [toolbar::Item], tab: &SlidesTab, strings: 
                     .map(|layout| layout.name.clone())
                     .collect();
             }
+            Some(Command::FontFamily) => item.options = slides_text::fonts(&tab.view),
             Some(Command::InsertShape) => {
                 item.options = [
                     strings.shape_rect,
                     strings.shape_round_rect,
                     strings.shape_ellipse,
+                    strings.shape_triangle,
+                    strings.shape_right_arrow,
                     strings.shape_line,
+                    strings.shape_arrow,
                 ]
                 .iter()
                 .map(|s| (*s).to_owned())
@@ -172,19 +184,15 @@ pub(crate) fn option(ui: &AppWindow, shell: &mut Shell, command: Command, index:
     };
     let changed = match command {
         Command::NewSlide => tab.view.add_slide(index),
-        Command::InsertShape => {
-            let kind = match index {
-                0 => NewShape::Rect,
-                1 => NewShape::RoundRect,
-                2 => NewShape::Ellipse,
-                _ => NewShape::Line,
-            };
-            tab.view.insert_shape(kind)
-        }
+        Command::InsertShape => match slides_shapes::KINDS.get(index) {
+            Some(kind) => tab.view.insert_shape(*kind),
+            None => false,
+        },
         Command::TextColor => match toolbar::palette_color(index) {
             Some(color) => tab.view.format(TextFormat::Color(color)),
             None => false,
         },
+        Command::FontFamily => slides_text::choose_font(shell, index),
         _ => false,
     };
     if changed {
@@ -194,6 +202,9 @@ pub(crate) fn option(ui: &AppWindow, shell: &mut Shell, command: Command, index:
 
 /// The Slide menu (see `slide-command` in `app.slint`).
 pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
+    if slides_shapes::arrange(ui, shell, item) {
+        return;
+    }
     if item == 9 {
         start_show(ui, shell);
         return;
@@ -230,7 +241,22 @@ pub(crate) fn format_menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
         0 => Command::Bold,
         1 => Command::Italic,
         2 => Command::Underline,
-        _ => Command::Strikethrough,
+        3 => Command::Strikethrough,
+        // Superscript and subscript are not toolbar commands.
+        _ => {
+            let Some(tab) = shell.active_slides() else {
+                return;
+            };
+            let format = if item == 4 {
+                TextFormat::Superscript
+            } else {
+                TextFormat::Subscript
+            };
+            if !tab.view.is_composing() && tab.view.format(format) {
+                after_change(ui, shell);
+            }
+            return;
+        }
     };
     if run(shell, command) {
         after_change(ui, shell);
@@ -267,7 +293,13 @@ pub(crate) fn key(
     let is = |key: Key| text.chars().eq(std::iter::once(char::from(key)));
     let view = &mut tab.view;
     let editing = view.is_editing_text();
-    let selected = matches!(view.selection(), Selection::Shape(_));
+    let selected = matches!(view.selection(), Selection::Shape(_) | Selection::Shapes(_));
+    // A range of cells is selected: Tab, the arrows, Return, typing and the
+    // formats act on it as the view says (the first cell, the next cell,
+    // the cells' text).
+    let cells = matches!(view.selection(), Selection::Cells { .. });
+    let typing = editing || cells;
+    let one_selected = matches!(view.selection(), Selection::Shape(_));
     let caret = |left: CaretMove, word: CaretMove, line: CaretMove| {
         if primary {
             line
@@ -278,7 +310,7 @@ pub(crate) fn key(
         }
     };
     // Cmd+B, Cmd+I, Cmd+U, when the Format menu did not take them.
-    if primary && (editing || selected) {
+    if primary && (typing || selected) {
         let command = match text {
             "b" | "B" => Some(Command::Bold),
             "i" | "I" => Some(Command::Italic),
@@ -300,21 +332,21 @@ pub(crate) fn key(
         view.escape()
     } else if is(Key::Backspace) || is(Key::Delete) {
         view.delete(is(Key::Delete))
-    } else if editing && is(Key::Return) {
+    } else if typing && is(Key::Return) {
         view.enter(shift)
-    } else if editing && (is(Key::Tab) || is(Key::Backtab)) {
+    } else if typing && (is(Key::Tab) || is(Key::Backtab)) {
         view.tab(shift || is(Key::Backtab))
-    } else if editing && is(Key::LeftArrow) {
+    } else if typing && is(Key::LeftArrow) {
         view.move_caret(
             caret(CaretMove::Left, CaretMove::WordLeft, CaretMove::LineStart),
             shift,
         )
-    } else if editing && is(Key::RightArrow) {
+    } else if typing && is(Key::RightArrow) {
         view.move_caret(
             caret(CaretMove::Right, CaretMove::WordRight, CaretMove::LineEnd),
             shift,
         )
-    } else if editing && is(Key::UpArrow) {
+    } else if typing && is(Key::UpArrow) {
         view.move_caret(
             if primary {
                 CaretMove::Start
@@ -323,7 +355,7 @@ pub(crate) fn key(
             },
             shift,
         )
-    } else if editing && is(Key::DownArrow) {
+    } else if typing && is(Key::DownArrow) {
         view.move_caret(
             if primary {
                 CaretMove::End
@@ -350,9 +382,11 @@ pub(crate) fn key(
             },
             shift,
         )
-    } else if editing && primary && (text == "a" || text == "A") {
+    } else if typing && primary && (text == "a" || text == "A") {
         view.select_all()
-    } else if (editing || selected) && is_typed(text) && !primary {
+    } else if one_selected && (is(Key::Tab) || is(Key::Backtab)) {
+        slides_shapes::cycle(view, shift || is(Key::Backtab))
+    } else if (typing || selected) && is_typed(text) && !primary {
         view.type_text(text)
     } else if selected && is(Key::Return) {
         view.enter(false)
@@ -398,7 +432,9 @@ pub(crate) fn pointer_down(
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    if tab.view.press(x, y, shift, u32::from(clicks)) {
+    // Cmd (Ctrl elsewhere) adds the shape to the selection or takes it out.
+    let toggle = ui.get_pointer_primary();
+    if tab.view.press_with(x, y, shift, toggle, u32::from(clicks)) {
         after_change(ui, shell);
     }
 }
@@ -417,9 +453,11 @@ pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    if tab.view.release() {
-        after_change(ui, shell);
-    }
+    // A drag that selected cells or text changed what the menus, the
+    // toolbar and the status bar show even when it changed nothing in the
+    // slide, so they are brought up to date either way.
+    tab.view.release();
+    after_change(ui, shell);
 }
 
 pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
@@ -434,6 +472,8 @@ pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
         Cursor::ResizeY => 4,
         Cursor::ResizeDown => 5,
         Cursor::ResizeUp => 6,
+        // The open hand: Slint has no rotation cursor.
+        Cursor::Rotate => 7,
     };
     if cursor != ui.get_slide_cursor() {
         ui.set_slide_cursor(cursor);
@@ -681,43 +721,6 @@ pub(crate) fn present_show(ui: &AppWindow, shell: &mut Shell) -> bool {
         ui.set_show_frame(frame);
     }
     true
-}
-
-/// The window's own Edit menu on a slide: copy, cut, paste, select all.
-pub(crate) fn edit(ui: &AppWindow, shell: &mut Shell, what: Edit) -> bool {
-    let Some(tab) = shell.active_slides() else {
-        return false;
-    };
-    let changed = match what {
-        Edit::Copy | Edit::Cut => {
-            if let Some(text) = tab.view.copy(what == Edit::Cut) {
-                ui.invoke_copy_to_clipboard(text.into());
-            }
-            what == Edit::Cut
-        }
-        Edit::Paste => {
-            let text: SharedString = ui.invoke_clipboard_text();
-            match shell.active_slides() {
-                Some(tab) => tab.view.paste(text.as_str()),
-                None => false,
-            }
-        }
-        Edit::SelectAll => tab.view.select_all(),
-    };
-    if changed {
-        after_change(ui, shell);
-    } else {
-        present(ui, shell);
-    }
-    true
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Edit {
-    Copy,
-    Cut,
-    Paste,
-    SelectAll,
 }
 
 // --- Recovery records ---

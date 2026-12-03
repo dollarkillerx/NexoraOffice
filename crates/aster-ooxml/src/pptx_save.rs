@@ -32,8 +32,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use aster_slides::{
-    Align, Frame, Geometry, LevelLook, Levels, List, Paragraph, Presentation, Role, Run, Shape,
-    ShapeSource, Slide, TextBody,
+    Align, Frame, Geometry, LevelLook, Levels, List, Outline, Paragraph, Presentation, Role, Run,
+    Shape, ShapeSource, Slide, TextBody,
 };
 
 use crate::error::{Error, Result};
@@ -43,7 +43,13 @@ use crate::xml_edit::{
     free_rel_number, inner, is_bare, prefix_of, remove_attribute, rename, set_attribute, text_of,
 };
 
+mod app;
 pub mod blank;
+mod edits;
+mod look;
+mod notes;
+mod table;
+mod text;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -192,6 +198,19 @@ impl Rels {
         for span in find_all(&self.text, "Relationship").into_iter().rev() {
             if self.text[span.start..span.end].contains(&suffix) {
                 self.text.replace_range(span.start..span.end, "");
+                self.changed = true;
+            }
+        }
+    }
+
+    /// Point the relationships whose type ends in `/{kind}` at `target`.
+    fn retarget(&mut self, kind: &str, target: &str) {
+        let suffix = format!("/{kind}\"");
+        for span in find_all(&self.text, "Relationship").into_iter().rev() {
+            let element = &self.text[span.start..span.end];
+            if element.contains(&suffix) {
+                let new = set_attribute(element, "Target", target);
+                self.text.replace_range(span.start..span.end, &new);
                 self.changed = true;
             }
         }
@@ -371,6 +390,8 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
     // came from the file as itself, and its part.
     let mut order: Vec<(u32, bool)> = Vec::new();
     let mut written_parts: Vec<String> = Vec::new();
+    // What happened to each slide, for the document properties.
+    let mut facts: Vec<app::Fact> = Vec::new();
     for slide in &presentation.slides {
         match slide.source.as_deref() {
             Some(source) if !source.copy => {
@@ -392,11 +413,26 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                 };
-                if let Some(written) = write_slide(&original.1, slide, false, &mut context)? {
+                let mut written = write_slide(&original.1, slide, false, &mut context)?;
+                if let Some(shown) =
+                    edits::with_show(written.as_deref().unwrap_or(&original.1), slide.hidden)
+                {
+                    written = Some(shown);
+                }
+                if let Some(written) = written {
                     let mut bytes = original.0;
                     bytes.extend_from_slice(written.as_bytes());
                     parts.put(&part, bytes);
                 }
+                let current = layout_of(&mut parts.package, &part);
+                sync_layout(&mut rels, &part, current.as_deref(), slide, presentation);
+                facts.push(app::Fact {
+                    old: entries
+                        .iter()
+                        .position(|e| e.1.as_deref() == Some(part.as_str())),
+                    hidden_changed: edits::is_hidden(&original.1) != slide.hidden,
+                    notes_flipped: slide.notes.is_some() != source.notes.is_some(),
+                });
                 if slide.notes != source.notes {
                     write_notes(
                         &mut parts,
@@ -448,6 +484,8 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                             String::new()
                         };
                         rels.remove_kind("notesSlide");
+                        let current = layout_of(&mut parts.package, &source.part);
+                        sync_layout(&mut rels, &part, current.as_deref(), slide, presentation);
                         text
                     }
                     None => {
@@ -478,6 +516,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 };
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
+                let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
                 let mut bytes = XML_DECLARATION.as_bytes().to_vec();
                 bytes.extend_from_slice(strip_declaration(&written).as_bytes());
                 parts.put(&part, bytes);
@@ -503,9 +542,23 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 order.push((next_number, false));
                 written_parts.push(part.clone());
                 next_number += 1;
+                facts.push(app::Fact {
+                    old: None,
+                    hidden_changed: slide.hidden,
+                    notes_flipped: slide.notes.is_some(),
+                });
             }
         }
     }
+
+    table::ensure_styles(
+        presentation,
+        &mut parts,
+        &mut types,
+        &mut pres_rels,
+        &kinds,
+        &main,
+    );
 
     // Slides deleted: their parts, notes, relationships and entries.
     let mut deleted_parts: HashSet<String> = HashSet::new();
@@ -581,6 +634,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
         parts.put(&main, pres_bytes);
     }
     pres_rels.store(&mut parts);
+    app::update(&mut parts, presentation, &facts, entries.len())?;
     if types.changed {
         let bytes = [types.bom.as_slice(), types.text.as_bytes()].concat();
         parts.put(TYPES, bytes);
@@ -806,6 +860,33 @@ fn new_entry(pres: &str, number: u32, rel: &str) -> String {
 
 /// Declare the relationships prefix on new elements only when the root does
 /// not.
+/// The layout part a slide part is related to, as the file has it.
+fn layout_of(package: &mut Package, part: &str) -> Option<String> {
+    package
+        .relationships(part)
+        .ok()?
+        .into_iter()
+        .find(|rel| rel.kind == "slideLayout")
+        .and_then(|rel| rel.target)
+}
+
+/// Relate a slide to the layout the model puts it on, when that is not the
+/// one the file has (`current`).
+fn sync_layout(
+    rels: &mut Rels,
+    part: &str,
+    current: Option<&str>,
+    slide: &Slide,
+    presentation: &Presentation,
+) {
+    let Some(layout) = slide.layout.and_then(|l| presentation.layouts.get(l)) else {
+        return;
+    };
+    if current.is_some_and(|c| c != layout.part) {
+        rels.retarget("slideLayout", &relative(part, &layout.part));
+    }
+}
+
 fn rel_namespace(xml: &str) -> String {
     if xml.contains("xmlns:r=") {
         String::new()
@@ -936,7 +1017,22 @@ fn collect_shapes(xml: &str, span: &Span, unit: usize, out: &mut Vec<FileShape>)
 
 /// Whether a shape read from the file differs from how it was read.
 fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
-    source.copy || shape.frame != source.frame || text_changed(shape, source)
+    source.copy
+        || shape.frame != source.frame
+        || text_changed(shape, source)
+        || text::body_changed(shape, source)
+        || look::look_changed(shape, source)
+        || shape.table.as_ref().is_some_and(table::changed)
+}
+
+/// A shape read from the file needs writing: it changed, or its placeholder
+/// is another one than the element says.
+fn file_changed(xml: &str, tree: &Tree, index: usize, shape: &Shape, source: &ShapeSource) -> bool {
+    shape_changed(shape, source)
+        || shape.placeholder.is_some() && {
+            let file = &tree.shapes[index];
+            edits::placeholder_differs(&xml[file.start..file.end], shape)
+        }
 }
 
 fn text_changed(shape: &Shape, source: &ShapeSource) -> bool {
@@ -1016,7 +1112,7 @@ fn write_slide(
         && items.len() == represented.len()
         && items.iter().zip(&represented).all(|(item, &index)| {
             matches!(item, Item::File(i, shape) if *i == index
-                && !shape_changed(shape, shape.source.as_ref().expect("from the file")))
+                && !file_changed(xml, &tree, *i, shape, shape.source.as_ref().expect("from the file")))
         });
     if unchanged {
         return Ok(None);
@@ -1029,7 +1125,7 @@ fn write_slide(
     for item in &items {
         if let Item::File(index, shape) = item {
             let source = shape.source.as_ref().expect("from the file");
-            if shape_changed(shape, source) {
+            if file_changed(xml, &tree, *index, shape, source) {
                 let file = &tree.shapes[*index];
                 let element = &xml[file.start..file.end];
                 patched.insert(
@@ -1161,18 +1257,52 @@ fn patch_shape(
     {
         let tag = set_attribute(&out[span.start..span.end], "id", &id.to_string());
         out.replace_range(span.start..span.end, &tag);
+        // The copy is a shape of its own: its creation id is too.
+        out = edits::with_new_creation_id(&out, id, context.part);
+        // A copied connector is not glued to the shapes the original is
+        // glued to: their ids are not its own.
+        out = edits::without_connections(&out);
     }
     // A copy is written at the top of the tree, in slide coordinates.
     let group = if new_id.is_some() { None } else { source.group };
-    if shape.frame != source.frame || (new_id.is_some() && source.group.is_some()) {
+    // A placeholder that has no frame of its own and now stands where its
+    // layout puts it keeps inheriting it.
+    let inherits_frame = new_id.is_none()
+        && !edits::has_transform(&out)
+        && shape
+            .placeholder
+            .as_ref()
+            .and_then(|ph| edits::layout_frame(context, ph))
+            == Some(shape.frame);
+    if (shape.frame != source.frame && !inherits_frame)
+        || (new_id.is_some() && source.group.is_some())
+    {
         out = with_frame(&out, &shape.frame, group, a);
     }
-    if text_changed(shape, source)
+    if shape.placeholder.is_some() {
+        out = edits::with_placeholder(&out, shape);
+    }
+    let has_body = children(&out).iter().any(|s| s.name == "txBody");
+    if (text_changed(shape, source) || (!has_body && text::body_changed(shape, source)))
         && let Some(body) = &shape.text
     {
         let baseline = body.level_looks();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
         out = with_paragraphs(&out, &paragraphs, a, body);
+    }
+    if text::body_changed(shape, source)
+        && has_body
+        && let Some(body) = &shape.text
+    {
+        out = text::with_body_props(&out, body, source, a);
+    }
+    if look::look_changed(shape, source) {
+        out = look::patch_look(&out, shape, source, group, a);
+    }
+    if let Some(table) = &shape.table
+        && table::changed(table)
+    {
+        out = table::patch(&out, table, a, context)?;
     }
     Ok(out)
 }
@@ -1387,6 +1517,7 @@ fn paragraph_xml(paragraph: &Paragraph, baseline: &Levels, a: &str, ea: Option<&
         align_value(paragraph.align).to_owned(),
     );
     let list_same = original.is_some_and(|o| o.list == paragraph.list) && level_same;
+    props = text::with_spacing(&props, paragraph, original, look, a);
     if !list_same {
         let bullets = ["buNone", "buAutoNum", "buChar", "buBlip"];
         let order = ["tabLst", "defRPr", "extLst"];
@@ -1531,7 +1662,7 @@ fn run_props(base: &str, run: &Run, original: Option<&Run>, look: &LevelLook, a:
         };
         props = edit_children(&props, &fills, &fill, &after);
     }
-    props
+    text::with_baseline_and_fonts(&props, run, original, look, a)
 }
 
 fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {
@@ -1565,6 +1696,18 @@ fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {
         ),
     };
     let props = run_props(&base, run, source.map(|s| &s.original), look, a);
+    // Text of another presentation keeps its typefaces.
+    let props = if source.is_none() {
+        edits::with_fonts(
+            &props,
+            run.font.as_deref(),
+            run.east_asian_font.as_deref(),
+            (look.font.as_deref(), look.east_asian_font.as_deref()),
+            a,
+        )
+    } else {
+        props
+    };
     let props = if is_bare(&props) {
         String::new()
     } else {
@@ -1645,10 +1788,16 @@ fn language_for(text: &str, ea: Option<&str>) -> String {
 
 // --- New shapes ---
 
-fn frame_xml(frame: &Frame, a: &str) -> String {
+/// A new shape's transform: its frame, and its turn and flips if it has any.
+fn frame_xml(shape: &Shape, a: &str) -> String {
+    let frame = &shape.frame;
     format!(
-        "<{a}xfrm><{a}off x=\"{}\" y=\"{}\"/><{a}ext cx=\"{}\" cy=\"{}\"/></{a}xfrm>",
-        frame.x, frame.y, frame.width, frame.height
+        "<{a}xfrm{}><{a}off x=\"{}\" y=\"{}\"/><{a}ext cx=\"{}\" cy=\"{}\"/></{a}xfrm>",
+        look::turn_attributes(shape),
+        frame.x,
+        frame.y,
+        frame.width,
+        frame.height
     )
 }
 
@@ -1657,6 +1806,9 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
     let p = "p:";
     let look = context.slide.look.clone();
     let name_number = id.saturating_sub(1);
+    if let Some(table) = &shape.table {
+        return table::new_frame(shape, table, id, a, context);
+    }
     if shape.role == Role::Picture
         && let Some(picture) = &shape.picture
     {
@@ -1666,22 +1818,48 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         let rel = context
             .rels
             .add(&context.kinds.of("image"), &relative(context.part, &media));
+        // The crop, the outline's shape and the line round it are kept.
+        let mut crop = String::new();
+        if picture.crop.iter().any(|c| *c != 0.0) {
+            crop.push_str(&format!("<{a}srcRect"));
+            for (name, share) in ["l", "t", "r", "b"].iter().zip(picture.crop) {
+                let value = (share.clamp(-1.0, 1.0) * 100_000.0).round() as i64;
+                if value != 0 {
+                    crop.push_str(&format!(" {name}=\"{value}\""));
+                }
+            }
+            crop.push_str("/>");
+        }
+        let (geometry, _) = geometry_xml(shape, a);
+        let outline = if shape.line.is_some() {
+            look::line_xml(shape.line.as_ref(), a)
+        } else {
+            String::new()
+        };
         return Ok(format!(
-            "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/><{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr><{p}nvPr/></{p}nvPicPr><{p}blipFill><{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/><{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom></{p}spPr></{p}pic>",
-            frame_xml(&shape.frame, a)
+            "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/><{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr><{p}nvPr/></{p}nvPicPr><{p}blipFill><{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/>{crop}<{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}{geometry}{outline}</{p}spPr></{p}pic>",
+            frame_xml(shape, a)
         ));
     }
     if shape.geometry == Geometry::Line {
+        // The default look (one point in the accent colour) is the theme's.
+        let ln = if shape.line == Some(Outline::new(look.accent, 12_700)) {
+            format!(
+                "<{a}ln w=\"12700\"><{a}solidFill><{a}schemeClr val=\"accent1\"/></{a}solidFill></{a}ln>"
+            )
+        } else {
+            look::line_xml(shape.line.as_ref(), a)
+        };
         return Ok(format!(
-            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"Straight Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}<{a}prstGeom prst=\"line\"><{a}avLst/></{a}prstGeom><{a}ln w=\"12700\"><{a}solidFill><{a}schemeClr val=\"accent1\"/></{a}solidFill></{a}ln></{p}spPr></{p}cxnSp>",
-            frame_xml(&shape.frame, a)
+            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"Straight Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}<{a}prstGeom prst=\"line\"><{a}avLst/></{a}prstGeom>{ln}</{p}spPr></{p}cxnSp>",
+            frame_xml(shape, a)
         ));
     }
     let empty = TextBody::default();
     let body = shape.text.as_ref().unwrap_or(&empty);
     if let Some(placeholder) = &shape.placeholder {
         // A placeholder of a new slide: where the layout puts it unless moved.
-        let layout_frame = context
+        let layout_shape = context
             .slide
             .layout
             .and_then(|l| context.presentation.layouts.get(l))
@@ -1691,12 +1869,25 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
                     .shapes
                     .iter()
                     .find(|s| s.placeholder.as_ref() == Some(placeholder))
-                    .map(|s| s.frame)
             });
-        let sp_pr = if layout_frame == Some(shape.frame) {
+        // Only what differs from the layout's shape is written.
+        let mut own = String::new();
+        let turned = look::turn_attributes(shape);
+        if layout_shape.map(|s| s.frame) != Some(shape.frame) || !turned.is_empty() {
+            own.push_str(&frame_xml(shape, a));
+        }
+        if let Some(layout_shape) = layout_shape {
+            if shape.fill != layout_shape.fill {
+                own.push_str(&look::fill_element(shape.fill.as_ref(), a));
+            }
+            if shape.line != layout_shape.line {
+                own.push_str(&look::line_xml(shape.line.as_ref(), a));
+            }
+        }
+        let sp_pr = if own.is_empty() {
             format!("<{p}spPr/>")
         } else {
-            format!("<{p}spPr>{}</{p}spPr>", frame_xml(&shape.frame, a))
+            format!("<{p}spPr>{own}</{p}spPr>")
         };
         let kind = if placeholder.kind == "obj" {
             String::new()
@@ -1719,25 +1910,23 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"{name} {name_number}\"/><{p}cNvSpPr><{a}spLocks noGrp=\"1\"/></{p}cNvSpPr><{p}nvPr><{p}ph{kind}{idx}/></{p}nvPr></{p}nvSpPr>{sp_pr}<{p}txBody><{a}bodyPr/><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>"
         ));
     }
-    let text_box = shape.fill.is_none() && shape.line.is_none();
+    // A text box has no style: made by the toolbar it fits its text, or it
+    // is a rectangle with neither fill nor outline.
+    let text_box = shape.geometry == Geometry::Rect
+        && (body.grow || shape.fill.is_none() && shape.line.is_none());
     if text_box {
         let baseline = look.text.clone();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
-        let fit = if body.grow {
-            format!("<{a}spAutoFit/>")
-        } else {
-            String::new()
-        };
+        let body_pr = text::new_body_pr(body, false, true, a);
+        let plain = look::new_look(shape, look.accent, look.accent_line, true, a);
         return Ok(format!(
-            "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"TextBox {name_number}\"/><{p}cNvSpPr txBox=\"1\"/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom><{a}noFill/></{p}spPr><{p}txBody><{a}bodyPr wrap=\"square\" rtlCol=\"0\">{fit}</{a}bodyPr><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
-            frame_xml(&shape.frame, a)
+            "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"TextBox {name_number}\"/><{p}cNvSpPr txBox=\"1\"/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom>{plain}</{p}spPr><{p}txBody>{body_pr}<{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
+            frame_xml(shape, a)
         ));
     }
-    let (preset, name) = match &shape.geometry {
-        Geometry::RoundRect => ("roundRect", "Rounded Rectangle"),
-        Geometry::Ellipse => ("ellipse", "Oval"),
-        _ => ("rect", "Rectangle"),
-    };
+    let (geometry, name) = geometry_xml(shape, a);
+    let own_look = look::new_look(shape, look.accent, look.accent_line, false, a);
+    let body_pr = text::new_body_pr(body, true, false, a);
     // What a shape's text inherits: the text styles in the shape style's
     // colour, left aligned.
     let mut baseline = (*look.text).clone();
@@ -1753,9 +1942,117 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         paragraphs_xml(body, &baseline, a, context)?
     };
     Ok(format!(
-        "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"{name} {name_number}\"/><{p}cNvSpPr/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"{preset}\"><{a}avLst/></{a}prstGeom></{p}spPr><{p}style><{a}lnRef idx=\"2\"><{a}schemeClr val=\"accent1\"><{a}shade val=\"15000\"/></{a}schemeClr></{a}lnRef><{a}fillRef idx=\"1\"><{a}schemeClr val=\"accent1\"/></{a}fillRef><{a}effectRef idx=\"0\"><{a}schemeClr val=\"accent1\"/></{a}effectRef><{a}fontRef idx=\"minor\"><{a}schemeClr val=\"lt1\"/></{a}fontRef></{p}style><{p}txBody><{a}bodyPr rtlCol=\"0\" anchor=\"ctr\"/><{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
-        frame_xml(&shape.frame, a)
+        "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"{name} {name_number}\"/><{p}cNvSpPr/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}{geometry}{own_look}</{p}spPr><{p}style><{a}lnRef idx=\"2\"><{a}schemeClr val=\"accent1\"><{a}shade val=\"15000\"/></{a}schemeClr></{a}lnRef><{a}fillRef idx=\"1\"><{a}schemeClr val=\"accent1\"/></{a}fillRef><{a}effectRef idx=\"0\"><{a}schemeClr val=\"accent1\"/></{a}effectRef><{a}fontRef idx=\"minor\"><{a}schemeClr val=\"lt1\"/></{a}fontRef></{p}style><{p}txBody>{body_pr}<{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
+        frame_xml(shape, a)
     ))
+}
+
+/// A new shape's geometry element (a preset with its adjust values, or a
+/// custom geometry with its paths) and the name PowerPoint gives such a
+/// shape.
+fn geometry_xml(shape: &Shape, a: &str) -> (String, String) {
+    if let Geometry::Custom(paths) = &shape.geometry {
+        return (custom_geometry_xml(paths, a), "Freeform".to_owned());
+    }
+    let (preset, name) = match &shape.geometry {
+        Geometry::RoundRect => ("roundRect", "Rounded Rectangle".to_owned()),
+        Geometry::Ellipse => ("ellipse", "Oval".to_owned()),
+        // A preset by its name (a name that is not a plain word is not
+        // written: a rectangle is).
+        Geometry::Other(preset)
+            if !preset.is_empty() && preset.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            (preset.as_str(), preset_title(preset))
+        }
+        _ => ("rect", "Rectangle".to_owned()),
+    };
+    let adjust: String = shape
+        .adjust
+        .iter()
+        .filter(|(name, value)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()) && value.is_finite()
+        })
+        .map(|(name, value)| format!("<{a}gd name=\"{name}\" fmla=\"val {}\"/>", *value as i64))
+        .collect();
+    let guides = if adjust.is_empty() {
+        format!("<{a}avLst/>")
+    } else {
+        format!("<{a}avLst>{adjust}</{a}avLst>")
+    };
+    (
+        format!("<{a}prstGeom prst=\"{preset}\">{guides}</{a}prstGeom>"),
+        name,
+    )
+}
+
+/// `a:custGeom` for paths as read: moves, lines, curves and closes in the
+/// paths' own coordinates.
+fn custom_geometry_xml(paths: &[aster_slides::CustomPath], a: &str) -> String {
+    use aster_shapes::Cmd;
+    let point = |(x, y): (f64, f64)| {
+        format!(
+            "<{a}pt x=\"{}\" y=\"{}\"/>",
+            x.round() as i64,
+            y.round() as i64
+        )
+    };
+    let mut list = String::new();
+    for path in paths {
+        let mut out = format!("<{a}path");
+        if path.w > 0.0 {
+            out.push_str(&format!(" w=\"{}\"", path.w.round() as i64));
+        }
+        if path.h > 0.0 {
+            out.push_str(&format!(" h=\"{}\"", path.h.round() as i64));
+        }
+        if !path.fill {
+            out.push_str(" fill=\"none\"");
+        }
+        if !path.stroke {
+            out.push_str(" stroke=\"0\"");
+        }
+        out.push('>');
+        for cmd in &path.cmds {
+            match *cmd {
+                Cmd::Move(p) => out.push_str(&format!("<{a}moveTo>{}</{a}moveTo>", point(p))),
+                Cmd::Line(p) => out.push_str(&format!("<{a}lnTo>{}</{a}lnTo>", point(p))),
+                Cmd::Quad(c, p) => out.push_str(&format!(
+                    "<{a}quadBezTo>{}{}</{a}quadBezTo>",
+                    point(c),
+                    point(p)
+                )),
+                Cmd::Cubic(c1, c2, p) => out.push_str(&format!(
+                    "<{a}cubicBezTo>{}{}{}</{a}cubicBezTo>",
+                    point(c1),
+                    point(c2),
+                    point(p)
+                )),
+                Cmd::Close => out.push_str(&format!("<{a}close/>")),
+            }
+        }
+        out.push_str(&format!("</{a}path>"));
+        list.push_str(&out);
+    }
+    format!(
+        "<{a}custGeom><{a}avLst/><{a}gdLst/><{a}ahLst/><{a}cxnLst/><{a}rect l=\"l\" t=\"t\" r=\"r\" b=\"b\"/><{a}pathLst>{list}</{a}pathLst></{a}custGeom>"
+    )
+}
+
+/// The name PowerPoint shows for a new shape of a preset: its words, as
+/// `rightArrow` is "Right Arrow".
+fn preset_title(preset: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in preset.chars().enumerate() {
+        if i == 0 {
+            out.extend(c.to_uppercase());
+        } else {
+            if c.is_ascii_uppercase() {
+                out.push(' ');
+            }
+            out.push(c);
+        }
+    }
+    out
 }
 
 // --- Notes ---
@@ -1820,11 +2117,16 @@ fn write_notes(
             return Ok(());
         };
         let sp = xml[body.start..body.end].to_owned();
-        let props = find_all(&sp, "rPr")
-            .first()
-            .map(|s| sp[s.start..s.end].to_owned());
+        // The paragraphs it has, kept where their lines did not change.
+        let old = children(&sp)
+            .into_iter()
+            .find(|s| s.name == "txBody")
+            .map(|s| notes::paragraphs_of(&sp[s.start..s.end]))
+            .unwrap_or_default();
+        let language = language_for(&lines.join("\n"), ea);
+        let rebuilt = notes::rebuilt(&old, &lines, &a, &language);
         let empty = TextBody::default();
-        let new = with_paragraphs(&sp, &paragraphs(&a, props), &a, &empty);
+        let new = with_paragraphs(&sp, &rebuilt, &a, &empty);
         xml.replace_range(body.start..body.end, &new);
         parts.put(&part, [bom.as_slice(), xml.as_bytes()].concat());
         return Ok(());

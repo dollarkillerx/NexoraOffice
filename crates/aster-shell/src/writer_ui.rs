@@ -124,6 +124,8 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     writer_styles::sync_marks(ui);
     writer_lists::sync_marks(ui);
     writer_shapes::sync_marks(ui);
+    super::slides_shapes::sync_marks(ui);
+    super::slides_text::sync_marks(ui);
     let wrap = ui.get_doc_wrap();
     ui.set_mark_wrap_0(wrap == 0);
     ui.set_mark_wrap_1(wrap == 1);
@@ -272,6 +274,11 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         writer_lists::clear(ui);
         writer_borders::clear(ui);
         writer_shapes::clear(ui);
+        // The Shape menus are shared: a presentation in front writes them
+        // again after this.
+        if let Some(tab) = shell.active_slides() {
+            super::slides_shapes::sync(ui, tab);
+        }
         sync_menu_marks(ui, false);
         return;
     };

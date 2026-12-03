@@ -234,6 +234,97 @@ impl TextBody {
         paragraph.runs.last().or(Some(&paragraph.end))
     }
 
+    /// The runs the characters between two positions are in (the run at a
+    /// caret when they are the same), in order; an empty paragraph in the
+    /// range gives its end mark.
+    pub fn runs_in(&self, start: TextPos, end: TextPos) -> Vec<&Run> {
+        if self.paragraphs.is_empty() {
+            return Vec::new();
+        }
+        let (start, end) = (self.clamp(start.min(end)), self.clamp(start.max(end)));
+        if start == end {
+            return self.run_at(start).into_iter().collect();
+        }
+        let mut out = Vec::new();
+        for (para, paragraph) in self
+            .paragraphs
+            .iter()
+            .enumerate()
+            .take(end.para + 1)
+            .skip(start.para)
+        {
+            let from = if para == start.para { start.offset } else { 0 };
+            let to = if para == end.para {
+                end.offset
+            } else {
+                paragraph.len()
+            };
+            if paragraph.is_empty() {
+                out.push(&paragraph.end);
+                continue;
+            }
+            let mut at = 0;
+            for run in &paragraph.runs {
+                let run_end = at + run.text.len();
+                if run_end > from && at < to {
+                    out.push(run);
+                }
+                at = run_end;
+            }
+        }
+        out
+    }
+
+    /// Replace the text between two positions inside one paragraph with
+    /// `with`, which takes the look of the first character replaced (a
+    /// newline in `with` is a line break inside the paragraph). Returns the
+    /// position after the new text; `None` when the range is not inside one
+    /// paragraph or is empty.
+    pub fn replace_text(&mut self, start: TextPos, end: TextPos, with: &str) -> Option<TextPos> {
+        let (start, end) = (self.clamp(start.min(end)), self.clamp(start.max(end)));
+        if start.para != end.para || start.offset == end.offset {
+            return None;
+        }
+        let with = with.replace('\r', "").replace(LINE_BREAK, "\n");
+        let paragraph = &mut self.paragraphs[start.para];
+        let first_look = paragraph
+            .runs
+            .iter()
+            .scan(0usize, |at, run| {
+                let from = *at;
+                *at += run.text.len();
+                Some((from, *at, run))
+            })
+            .find(|(_, to, _)| start.offset < *to)
+            .map(|(_, _, run)| run.clone());
+        let mut placed = false;
+        let mut at = 0;
+        for run in &mut paragraph.runs {
+            let run_end = at + run.text.len();
+            let from = start.offset.max(at);
+            let to = end.offset.min(run_end);
+            if from < to {
+                run.text.replace_range(from - at..to - at, "");
+                if !placed {
+                    run.text.insert_str(from - at, &with);
+                    placed = true;
+                }
+            }
+            at = run_end;
+        }
+        if paragraph.runs.iter().all(|run| run.text.is_empty())
+            && let Some(first) = first_look
+        {
+            paragraph.end = Run {
+                text: String::new(),
+                ..first
+            };
+            paragraph.end_size = paragraph.end.size;
+        }
+        self.tidy();
+        Some(TextPos::new(start.para, start.offset + with.len()))
+    }
+
     /// The paragraphs a range touches.
     pub fn paragraphs_in(&self, start: TextPos, end: TextPos) -> Range<usize> {
         if self.paragraphs.is_empty() {
@@ -631,5 +722,78 @@ mod tests {
         assert_eq!(b.before(TextPos::new(2, 0)), Some(TextPos::new(1, 0)));
         assert_eq!(b.before(TextPos::new(0, 0)), None);
         assert_eq!(b.clamp(TextPos::new(0, 2)), TextPos::new(0, 1));
+    }
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+    use crate::{Presentation, Shape, Slide, default_levels};
+
+    fn two_runs() -> TextBody {
+        let mut body = TextBody {
+            levels: Some(Arc::new(default_levels())),
+            ..TextBody::default()
+        };
+        let mut paragraph = Paragraph::new_at(0, &default_levels());
+        paragraph.runs.push(Run {
+            bold: true,
+            ..Run::new("Hello ", 18.0)
+        });
+        paragraph.runs.push(Run::new("brave new world", 18.0));
+        body.paragraphs.push(paragraph);
+        body
+    }
+
+    #[test]
+    fn replacing_across_runs_takes_the_look_of_the_first_character() {
+        let mut body = two_runs();
+        let end = body
+            .replace_text(TextPos::new(0, 3), TextPos::new(0, 11), "p!")
+            .unwrap();
+        assert_eq!(end, TextPos::new(0, 5));
+        assert_eq!(body.plain_text(), "Help! new world");
+        assert!(body.paragraphs[0].runs[0].bold);
+        assert_eq!(body.paragraphs[0].runs[0].text, "Help!");
+        assert!(
+            body.replace_text(TextPos::new(0, 1), TextPos::new(0, 1), "x")
+                .is_none()
+        );
+        // Everything replaced by nothing leaves the end mark with the look.
+        let all = TextPos::new(0, body.paragraphs[0].len());
+        body.replace_text(TextPos::default(), all, "");
+        assert!(body.paragraphs[0].runs.is_empty());
+        assert!(body.paragraphs[0].end.bold);
+    }
+
+    #[test]
+    fn the_runs_of_a_range_and_the_fonts_in_use() {
+        let body = two_runs();
+        assert_eq!(
+            body.runs_in(TextPos::new(0, 2), TextPos::new(0, 4)).len(),
+            1
+        );
+        assert_eq!(
+            body.runs_in(TextPos::new(0, 2), TextPos::new(0, 8)).len(),
+            2
+        );
+        let mut shape = Shape::new(
+            crate::Frame::default(),
+            crate::Geometry::Rect,
+            crate::Role::Shape,
+        );
+        let mut body = body;
+        body.paragraphs[0].runs[0].font = Some("Georgia".into());
+        body.paragraphs[0].runs[1].font = Some("Arial".into());
+        body.paragraphs[0].runs[1].east_asian_font = Some("Georgia".into());
+        shape.text = Some(body);
+        let presentation = Presentation {
+            slides: vec![Slide {
+                shapes: vec![shape],
+                ..Slide::default()
+            }],
+            ..Presentation::default()
+        };
+        assert_eq!(presentation.used_fonts(), ["Georgia", "Arial"]);
     }
 }

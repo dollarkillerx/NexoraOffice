@@ -267,10 +267,7 @@ fn shapes_move_and_new_ones_are_written() {
         Role::Shape,
     );
     rect.fill = Some(Fill::Solid(look.accent));
-    rect.line = Some(Outline {
-        color: look.accent_line,
-        width: 12_700,
-    });
+    rect.line = Some(Outline::new(look.accent_line, 12_700));
     slide.shapes.push(rect);
     let png: Arc<[u8]> = Arc::from(&b"\x89PNG\r\n\x1a\nnot really"[..]);
     let mut picture = Shape::new(Frame::new(5, 6, 7, 8), Geometry::Rect, Role::Picture);

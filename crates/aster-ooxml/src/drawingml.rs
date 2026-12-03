@@ -93,7 +93,11 @@ pub struct LineSpec {
     /// EMU.
     pub width: Option<i64>,
     pub fill: Option<FillSpec>,
+    /// `prstDash`'s value; a `custDash` is the nearest preset.
     pub dash: Option<String>,
+    /// `headEnd` and `tailEnd`: `Some(None)` when the line says "none".
+    pub head: Option<Option<aster_shapes::Arrow>>,
+    pub tail: Option<Option<aster_shapes::Arrow>>,
 }
 
 /// Fonts of a theme: `+mj-lt` and `+mn-lt` and their East Asian partners.
@@ -159,7 +163,7 @@ impl Default for Theme {
                 .map(|width| LineSpec {
                     width: Some(width),
                     fill: Some(FillSpec::Solid(ColorSpec::scheme("phClr"))),
-                    dash: None,
+                    ..LineSpec::default()
                 })
                 .collect(),
             background_fills: vec![FillSpec::Solid(ColorSpec::scheme("phClr")); 3],
@@ -581,11 +585,71 @@ pub fn read_line(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<LineSpec> 
         } else if child.is("prstDash") {
             line.dash = child.attr("val");
             reader.skip()
+        } else if child.is("custDash") {
+            // The preset that comes nearest: the first dash and gap, in
+            // hundred-thousandths of the line's width.
+            let mut first: Option<(f64, f64)> = None;
+            each_child(reader, |reader, ds| {
+                if ds.is("ds") && first.is_none() {
+                    first = Some((
+                        ds.attr_f64("d").unwrap_or(0.0) / 100_000.0,
+                        ds.attr_f64("sp").unwrap_or(0.0) / 100_000.0,
+                    ));
+                }
+                reader.skip()
+            })?;
+            line.dash = Some(nearest_dash(first).to_owned());
+            Ok(())
+        } else if child.is("headEnd") || child.is("tailEnd") {
+            let end = line_end(&child);
+            if child.is("headEnd") {
+                line.head = Some(end);
+            } else {
+                line.tail = Some(end);
+            }
+            reader.skip()
         } else {
             reader.skip()
         }
     })?;
     Ok(line)
+}
+
+/// An arrowhead from `a:headEnd` or `a:tailEnd`; `None` for "none".
+fn line_end(tag: &Tag<'_>) -> Option<aster_shapes::Arrow> {
+    use aster_shapes::{Arrow, ArrowKind, ArrowSize};
+    Some(Arrow {
+        kind: ArrowKind::from_name(&tag.attr("type")?)?,
+        width: ArrowSize::from_name(&tag.attr("w").unwrap_or_default()),
+        length: ArrowSize::from_name(&tag.attr("len").unwrap_or_default()),
+    })
+}
+
+/// The preset dash that looks most like a custom one with this first dash
+/// and gap (in line widths).
+fn nearest_dash(first: Option<(f64, f64)>) -> &'static str {
+    let Some((dash, gap)) = first else {
+        return "solid";
+    };
+    let tight = gap <= 1.5;
+    match dash {
+        d if d <= 1.5 => {
+            if tight {
+                "sysDot"
+            } else {
+                "dot"
+            }
+        }
+        d if d <= 3.5 => {
+            if tight {
+                "sysDash"
+            } else {
+                "dash"
+            }
+        }
+        d if d <= 6.0 => "dash",
+        _ => "lgDash",
+    }
 }
 
 /// A theme part (`theme1.xml`).

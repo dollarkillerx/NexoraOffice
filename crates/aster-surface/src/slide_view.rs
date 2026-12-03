@@ -13,18 +13,27 @@
 //! lay text out again; pictures are decoded once.
 
 mod editing;
+#[cfg(test)]
+mod look_tests;
+mod rotate;
+mod shapes;
+mod styling;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_slides::{
-    Align as SlideAlign, Anchor, EMU_PER_POINT, Fill, Geometry, Outline, Presentation, Role, Shape,
-    Slide, Table, TextBody,
+    Align as SlideAlign, Anchor, EMU_PER_POINT, Fill, Geometry, LineSpacing, Outline, Presentation,
+    Role, Shape, Slide, Table, TextBody,
 };
 
-use aster_text::{Align, Family, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle};
-pub use editing::{CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
-use vello_cpu::kurbo::{Affine, BezPath, Ellipse, Line, Rect, RoundedRect, Shape as _, Stroke};
+use aster_text::{
+    Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle,
+};
+pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
+pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};
+use vello_cpu::kurbo::{Affine, BezPath, Line, Rect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill as FillRule};
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
 
@@ -121,6 +130,9 @@ struct LaidShape {
     label: Option<Paragraph>,
     /// A table's cells.
     cells: Vec<LaidCell>,
+    /// A table's column and row lines: x and y of each from the frame's
+    /// top-left, rows grown to fit their text.
+    grid: Option<(Vec<f64>, Vec<f64>)>,
     /// Drawn: it has text, a fill, an outline, a picture or a box.
     visible: bool,
 }
@@ -142,6 +154,8 @@ struct LaidPara {
 /// A table cell placed in its table's frame.
 #[derive(Clone)]
 struct LaidCell {
+    /// Its row and column.
+    at: (usize, usize),
     /// Physical pixels from the frame's top-left.
     rect: Rect,
     fill: Option<Fill>,
@@ -187,6 +201,10 @@ pub struct SlideView {
     strip_focus: bool,
     /// Where the caret goes up and down from, physical pixels.
     goal_x: Option<f64>,
+    /// What the last find looked for.
+    search: editing::SearchState,
+    /// Which view this is and how far its clip was pasted.
+    pasting: editing::clipboard::Pasting,
 }
 
 impl SlideView {
@@ -222,6 +240,8 @@ impl SlideView {
             presenting: false,
             strip_focus: false,
             goal_x: None,
+            search: editing::SearchState::default(),
+            pasting: Default::default(),
         }
     }
 
@@ -598,17 +618,16 @@ impl SlideView {
         let slide = &presentation.slides[index];
         let mut shapes = Vec::new();
         for (i, shape) in slide.shapes.iter().enumerate() {
-            let (width, height) = (
-                shape.frame.width as f64 * px_per_emu,
-                shape.frame.height as f64 * px_per_emu,
-            );
             let (texts, paras) = match &shape.text {
-                Some(body) => lay_out_text(&mut self.shaper, body, width, height, px_per_emu),
+                Some(body) => shapes::lay_out_shape_text(&mut self.shaper, shape, body, px_per_emu),
                 None => (Vec::new(), Vec::new()),
             };
-            let cells = match &shape.table {
-                Some(table) => lay_out_table(&mut self.shaper, table, px_per_emu),
-                None => Vec::new(),
+            let (cells, grid) = match &shape.table {
+                Some(table) => {
+                    let (cells, xs, ys) = lay_out_table(&mut self.shaper, table, px_per_emu);
+                    (cells, Some((xs, ys)))
+                }
+                None => (Vec::new(), None),
             };
             let label = match shape.role {
                 Role::Picture => Some(self.style.picture.clone()),
@@ -647,6 +666,7 @@ impl SlideView {
                 paras,
                 label,
                 cells,
+                grid,
                 visible,
             });
         }
@@ -736,11 +756,13 @@ impl SlideView {
                 page.y0 + (shape.frame.y + shape.frame.height) as f64 * px_per_emu,
             );
             let transform = shape_transform(shape, frame);
-            let path = outline(&shape.geometry, frame, shape);
+            let parts = shapes::shape_parts(shape, frame);
             if let Some(fill) = &shape.fill
                 && shape.geometry != Geometry::Line
             {
-                self.fill_area(fill, &path, frame, transform);
+                for part in parts.iter().filter(|part| part.fill) {
+                    self.fill_area(fill, &part.path, frame, transform);
+                }
             }
             let mut boxed = laid_shape.label.is_some() && shape.role != Role::Picture;
             if let Some(chart) = &shape.chart {
@@ -758,7 +780,17 @@ impl SlideView {
             if let Some(picture) = &shape.picture {
                 match self.images.get(&picture.image) {
                     Some(image) => {
-                        draw_image(&mut self.ctx, &image, frame, Some(picture.crop), transform)
+                        // A picture in a shape that is not a rectangle (a
+                        // rounded rectangle, an ellipse ...) is cut to it.
+                        let clip = shape.geometry != Geometry::Rect && !parts.is_empty();
+                        if clip {
+                            self.ctx.set_transform(transform);
+                            self.ctx.push_clip_layer(&parts[0].path);
+                        }
+                        draw_image(&mut self.ctx, &image, frame, Some(picture.crop), transform);
+                        if clip {
+                            self.ctx.pop_layer();
+                        }
                     }
                     // A format we do not decode (EMF, TIFF ...): its box.
                     None => boxed = true,
@@ -799,15 +831,34 @@ impl SlideView {
                 self.draw_table(&laid_shape.cells, frame, transform, px_per_emu, min_line);
             }
             if let Some(line) = shape.line {
+                let px = (line.width as f64 * px_per_emu).max(min_line);
                 self.ctx.set_transform(transform);
                 self.ctx.set_paint(color(line.color));
-                self.ctx
-                    .set_stroke(Stroke::new((line.width as f64 * px_per_emu).max(min_line)));
-                self.ctx.stroke_path(&path);
+                self.ctx.set_stroke(shapes::stroke_of(&line, px));
+                for part in parts.iter().filter(|part| part.stroke) {
+                    self.ctx.stroke_path(&part.path);
+                }
+                // Arrowheads at the ends of open paths.
+                for part in parts.iter().filter(|part| part.stroke) {
+                    let Some(((start, head), (end, tail))) = part.ends else {
+                        continue;
+                    };
+                    for (point, direction, arrow) in
+                        [(start, head, line.head), (end, tail, line.tail)]
+                    {
+                        if let Some(arrow) = arrow {
+                            self.ctx
+                                .fill_path(&shapes::head_path(point, direction, px, arrow));
+                        }
+                    }
+                }
             }
+            // Text turns with the shape but is not mirrored by a flip.
+            let text_transform = shapes::text_transform(shape, frame);
             for (x, y, paragraph) in &laid_shape.texts {
-                self.ctx
-                    .set_transform(transform * Affine::translate((frame.x0 + x, frame.y0 + y)));
+                self.ctx.set_transform(
+                    text_transform * Affine::translate((frame.x0 + x, frame.y0 + y)),
+                );
                 draw_text(
                     &mut self.ctx,
                     &mut self.resources,
@@ -870,7 +921,8 @@ impl SlideView {
             for (border, (a, b)) in cell.borders.iter().zip(edges) {
                 if let Some(border) = border {
                     self.ctx.set_paint(color(border.color));
-                    self.ctx.set_stroke(Stroke::new(
+                    self.ctx.set_stroke(shapes::stroke_of(
+                        border,
                         (border.width as f64 * px_per_emu).max(min_line),
                     ));
                     self.ctx.stroke_path(&Line::new(a, b).to_path(0.1));
@@ -921,22 +973,7 @@ fn shape_transform(shape: &Shape, frame: Rect) -> Affine {
     if shape.rotation != 0.0 {
         transform = Affine::rotate_about(shape.rotation.to_radians(), center) * transform;
     }
-    // Text is not mirrored by a flip, only moved with the shape: keep it
-    // readable by flipping back only the line geometry's flips for text is
-    // beyond this view; flips are rare on text shapes.
     transform
-}
-
-fn outline(geometry: &Geometry, frame: Rect, _shape: &Shape) -> BezPath {
-    match geometry {
-        Geometry::Ellipse => Ellipse::from_rect(frame).to_path(0.1),
-        Geometry::RoundRect => {
-            let radius = frame.width().min(frame.height()) * 0.1667;
-            RoundedRect::from_rect(frame, radius).to_path(0.1)
-        }
-        Geometry::Line => Line::new((frame.x0, frame.y0), (frame.x1, frame.y1)).to_path(0.1),
-        Geometry::Rect | Geometry::Other(_) => frame.to_path(0.1),
-    }
 }
 
 /// Lay out a text body inside a frame `width` × `height` physical pixels:
@@ -1010,7 +1047,17 @@ fn family(run: &aster_slides::Run) -> Family {
     }
 }
 
+/// Superscript and subscript text is drawn at this share of its size.
+const SHIFTED_SIZE: f32 = 2.0 / 3.0;
+
 fn run_style(run: &aster_slides::Run, size: f32) -> TextStyle {
+    // Raised or lowered text is smaller, and moves by a share of the size
+    // it would have had.
+    let (size, rise) = if run.baseline == 0.0 {
+        (size, 0.0)
+    } else {
+        (size * SHIFTED_SIZE, size * run.baseline / 100.0)
+    };
     TextStyle {
         family: family(run),
         size: size.max(0.5),
@@ -1019,7 +1066,37 @@ fn run_style(run: &aster_slides::Run, size: f32) -> TextStyle {
         italic: run.italic,
         underline: run.underline,
         strike: run.strike,
-        rise: 0.0,
+        rise,
+    }
+}
+
+/// How the lines of a paragraph are spaced, for text `size` pixels high: the
+/// rule, the line height factor the rule `Legacy` takes, and the height of an
+/// empty line. Single spacing is what text has always been laid out with
+/// (1.2 times the size, never less than the font's ascent and descent);
+/// more is that times the share; less is a fixed height of that share of
+/// 1.2 times the size; exact spacing a fixed height. The body's reduction
+/// (see [`TextBody::line_reduction`]) comes off the share.
+fn line_rule(
+    spacing: LineSpacing,
+    reduction: f64,
+    one_point: f64,
+    size: f64,
+) -> (LineRule, f32, f64) {
+    match spacing {
+        LineSpacing::Percent(share) => {
+            let share = (f64::from(share) - reduction).max(0.05);
+            let height = size * f64::from(LINE_HEIGHT) * share;
+            if share >= 1.0 {
+                (LineRule::Legacy, LINE_HEIGHT * share as f32, height)
+            } else {
+                (LineRule::Exactly(height as f32), LINE_HEIGHT, height)
+            }
+        }
+        LineSpacing::Points(points) => {
+            let height = f64::from(points) * one_point * (1.0 - reduction);
+            (LineRule::Exactly(height as f32), LINE_HEIGHT, height)
+        }
     }
 }
 
@@ -1047,18 +1124,37 @@ fn lay_out_paragraphs(
 ) -> (Vec<(f64, f64, Paragraph)>, Vec<LaidPara>, f64) {
     let [left, top, right, _] = body.insets.map(|inset| inset as f64 * px_per_emu);
     let width = frame_width - left - right;
-    let points_to_px = EMU_PER_POINT * px_per_emu * f64::from(body.font_scale);
+    let one_point = EMU_PER_POINT * px_per_emu;
+    let points_to_px = one_point * f64::from(body.font_scale);
+    let reduction = f64::from(body.line_reduction);
     let mut out: Vec<(f64, f64, Paragraph)> = Vec::new();
     let mut paras: Vec<LaidPara> = Vec::new();
     let mut y = 0.0;
-    for paragraph in &body.paragraphs {
+    // The space the paragraph before asks for after it.
+    let mut after = 0.0;
+    for (n, paragraph) in body.paragraphs.iter().enumerate() {
         let margin = paragraph.margin as f64 * px_per_emu;
         let indent = paragraph.indent as f64 * px_per_emu;
         let text: String = paragraph.runs.iter().map(|run| run.text.as_str()).collect();
         let size = (f64::from(paragraph.size()) * points_to_px) as f32;
+        // Space before the first paragraph is not kept, as in PowerPoint.
+        let text_points = paragraph.size() * body.font_scale;
+        let spaced = |space: aster_slides::ParaSpace| {
+            f64::from(space.points(text_points)) * one_point * (1.0 - reduction)
+        };
+        if n > 0 {
+            y += after + spaced(paragraph.space_before);
+        }
+        after = spaced(paragraph.space_after);
+        let (rule, factor, empty_line) = line_rule(
+            paragraph.line_spacing,
+            reduction,
+            one_point,
+            f64::from(size),
+        );
         if text.is_empty() {
             // An empty line still takes its height.
-            let height = f64::from(size * LINE_HEIGHT);
+            let height = empty_line;
             let x = left + (margin + indent.min(0.0)).max(0.0).max(margin);
             paras.push(LaidPara {
                 x,
@@ -1117,21 +1213,27 @@ fn lay_out_paragraphs(
         let text_width = (width - margin).max(1.0);
         // Sizes in `Style` are logical; the layout here is already in
         // physical pixels, so scale is 1.
-        let laid = shaper.lay_out(&Spec {
-            text: &text,
-            base,
-            spans: &spans,
-            language,
-            width: body.wrap.then_some(text_width as f32),
-            scale: 1.0,
-            line_height: LINE_HEIGHT,
-            align: match paragraph.align {
-                SlideAlign::Left | SlideAlign::Justify => Align::Start,
-                SlideAlign::Center => Align::Center,
-                SlideAlign::Right => Align::End,
+        let laid = shaper.lay_out_with(
+            &Spec {
+                text: &text,
+                base,
+                spans: &spans,
+                language,
+                width: body.wrap.then_some(text_width as f32),
+                scale: 1.0,
+                line_height: factor,
+                align: match paragraph.align {
+                    SlideAlign::Left | SlideAlign::Justify => Align::Start,
+                    SlideAlign::Center => Align::Center,
+                    SlideAlign::Right => Align::End,
+                },
+                rules: Rules::for_language(language),
             },
-            rules: Rules::for_language(language),
-        });
+            &Extra {
+                line: rule,
+                ..Extra::default()
+            },
+        );
         let x = left + margin;
         let h = f64::from(laid.height());
         paras.push(LaidPara {
@@ -1154,7 +1256,11 @@ type LaidBody = (Vec<(f64, f64, Paragraph)>, f64);
 
 /// A table's cells placed in its frame (physical pixels from the frame's
 /// top-left), rows grown to fit their text as PowerPoint does.
-fn lay_out_table(shaper: &mut Shaper, table: &Table, px_per_emu: f64) -> Vec<LaidCell> {
+fn lay_out_table(
+    shaper: &mut Shaper,
+    table: &Table,
+    px_per_emu: f64,
+) -> (Vec<LaidCell>, Vec<f64>, Vec<f64>) {
     let mut xs = vec![0.0];
     for width in &table.columns {
         xs.push(xs.last().copied().unwrap_or(0.0) + *width as f64 * px_per_emu);
@@ -1211,6 +1317,7 @@ fn lay_out_table(shaper: &mut Shaper, table: &Table, px_per_emu: f64) -> Vec<Lai
                 _ => Vec::new(),
             };
             out.push(LaidCell {
+                at: (r, c),
                 rect,
                 fill: cell.fill.clone(),
                 borders: cell.borders,
@@ -1218,7 +1325,7 @@ fn lay_out_table(shaper: &mut Shaper, table: &Table, px_per_emu: f64) -> Vec<Lai
             });
         }
     }
-    out
+    (out, xs, ys)
 }
 
 /// A rectangle through a transform, as a path for clipping.
@@ -1296,10 +1403,7 @@ mod tests {
                     Geometry::Ellipse,
                     Role::Shape,
                 );
-                ellipse.line = Some(Outline {
-                    color: [0x20, 0x20, 0x20, 0xff],
-                    width: 12_700,
-                });
+                ellipse.line = Some(Outline::new([0x20, 0x20, 0x20, 0xff], 12_700));
                 ellipse.rotation = 30.0;
                 let picture = Shape::new(
                     Frame::new(500_000, 4_000_000, 1_000_000, 1_000_000),
@@ -1466,10 +1570,7 @@ mod tests {
                 }],
                 ..TextBody::default()
             }),
-            borders: [Some(Outline {
-                color: [0, 0, 0, 0xff],
-                width: 12_700,
-            }); 4],
+            borders: [Some(Outline::new([0, 0, 0, 0xff], 12_700)); 4],
             ..TableCell::default()
         };
         table.table = Some(Table {
@@ -1480,7 +1581,9 @@ mod tests {
                     cell([0xC0, 0x20, 0x20, 0xff], "表"),
                     cell([0x20, 0x20, 0xC0, 0xff], "表"),
                 ],
+                ..TableRow::default()
             }],
+            ..Table::default()
         });
         let slide = Slide {
             shapes: vec![card, photo, broken, table],

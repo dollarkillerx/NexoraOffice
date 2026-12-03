@@ -3191,6 +3191,36 @@ pub struct SlidesTab {
     pub record_cost: Arc<std::sync::atomic::AtomicU64>,
     /// What the file held when it was last read or saved.
     pub disk: Option<aster_storage::Fingerprint>,
+    /// Something the status bar says about the last command, until the
+    /// next one.
+    pub notice: Option<SlideNotice>,
+    /// The find bar of this presentation.
+    pub find: SlideFind,
+}
+
+/// What the status bar of a presentation says about a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlideNotice {
+    /// A paste left this many shapes out (they cannot be written in this
+    /// presentation).
+    PasteLeftOut(usize),
+    /// Replace All changed this many places.
+    Replaced(usize),
+    /// The match the search went to is in the notes of the slide.
+    MatchInNotes,
+}
+
+/// The find bar of a presentation: what is typed, the options and how many
+/// matches the query had when last looked at.
+#[derive(Clone, Debug, Default)]
+pub struct SlideFind {
+    pub open: bool,
+    /// The replace row is shown.
+    pub replace_open: bool,
+    pub query: String,
+    pub replacement: String,
+    pub options: aster_surface::slide_view::FindOptions,
+    pub matches: usize,
 }
 
 /// What a save of a presentation writes.
@@ -3241,6 +3271,8 @@ impl SlidesTab {
             recorded: None,
             record_cost: Arc::default(),
             disk,
+            notice: None,
+            find: SlideFind::default(),
         }
     }
 

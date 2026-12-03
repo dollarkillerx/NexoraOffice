@@ -23,10 +23,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_slides::{
-    Align, Anchor, DEFAULT_TEXT_POINTS, Fill, Frame, Geometry, Layout, LevelLook, Levels as Looks,
-    List, Outline, ParaSource, Paragraph, Picture, Placeholder as SlidePlaceholder, Presentation,
-    Role, Run, RunSource, Shape, ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell,
-    TableRow, TextBody,
+    Align, Anchor, Arrow, BodyLook, DEFAULT_TEXT_POINTS, Dash, Fill, Frame, Geometry, Layout,
+    LevelLook, Levels as Looks, LineSpacing, List, Outline, ParaSource, ParaSpace, Paragraph,
+    Picture, Placeholder as SlidePlaceholder, Presentation, Role, Run, RunSource, Shape,
+    ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell, TableRow, TextBody,
 };
 
 use crate::drawingml::{
@@ -36,6 +36,8 @@ use crate::drawingml::{
 use crate::error::Result;
 use crate::package::{Kind, Package};
 use crate::xml::{Ev, Tag, XmlReader, each_child};
+
+mod geometry;
 
 /// A line the file shows but does not size: 0.75 points.
 const DEFAULT_LINE: i64 = 9_525;
@@ -185,7 +187,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         resolved.notes = notes.clone();
         resolved.layout = layout_part
             .as_ref()
-            .and_then(|p| layout_order.iter().position(|l| l == p));
+            .and_then(|p| out_layouts.iter().position(|l| &l.part == p));
         let shapes = resolved
             .shapes
             .iter()
@@ -495,6 +497,9 @@ struct Level {
     bullet: Option<Option<Bullet>>,
     margin: Option<i64>,
     indent: Option<i64>,
+    line_spacing: Option<LineSpacing>,
+    space_before: Option<ParaSpace>,
+    space_after: Option<ParaSpace>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -521,6 +526,10 @@ struct BodyProps {
     anchor: Option<Anchor>,
     wrap: Option<bool>,
     font_scale: Option<f32>,
+    /// `lnSpcReduction` of `normAutofit`, as a share.
+    line_reduction: Option<f32>,
+    /// `normAutofit`: the text shrinks on overflow.
+    shrink: Option<bool>,
     /// `spAutoFit`: the shape fits its text.
     grow: Option<bool>,
 }
@@ -533,6 +542,8 @@ struct RawRun {
     italic: Option<bool>,
     underline: bool,
     strike: bool,
+    /// `baseline`, in percent.
+    baseline: f32,
     color: Option<ColorSpec>,
     latin: Option<String>,
     east_asian: Option<String>,
@@ -598,6 +609,8 @@ struct RawShape {
     flip_h: bool,
     flip_v: bool,
     geometry: Option<Geometry>,
+    /// The adjust values that go with the geometry.
+    adjust: Vec<(String, f64)>,
     role: Role,
     placeholder: Option<Placeholder>,
     fill: Option<FillSpec>,
@@ -633,6 +646,7 @@ impl RawShape {
             flip_h: false,
             flip_v: false,
             geometry: None,
+            adjust: Vec::new(),
             role,
             placeholder: None,
             fill: None,
@@ -1100,11 +1114,15 @@ fn shape_props(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
                     p if p.contains("Connector") => Geometry::Line,
                     other => Geometry::Other(other.to_owned()),
                 });
-                reader.skip()?;
+                shape.adjust = geometry::preset_adjust(reader)?;
             }
             b"custGeom" => {
-                shape.geometry = Some(Geometry::Other("custom".to_owned()));
-                reader.skip()?;
+                shape.geometry = Some(match geometry::custom_geometry(reader)? {
+                    Some(paths) => Geometry::Custom(Arc::new(paths)),
+                    // Drawn as its frame.
+                    None => Geometry::Other("custom".to_owned()),
+                });
+                shape.adjust = Vec::new();
             }
             b"ln" => shape.line = Some(read_line(reader, &tag)?),
             _ if is_fill(&tag) => {
@@ -1140,10 +1158,18 @@ fn text_body(reader: &mut XmlReader<'_>) -> Result<RawBody> {
                 each_child(reader, |reader, child| {
                     if child.is("spAutoFit") {
                         props.grow = Some(true);
+                        props.shrink = Some(false);
                     } else if child.is("noAutofit") || child.is("normAutofit") {
                         props.grow = Some(false);
+                        props.shrink = Some(child.is("normAutofit"));
                     }
                     if child.is("normAutofit") {
+                        props.line_reduction = Some(
+                            child
+                                .attr_f64("lnSpcReduction")
+                                .map_or(0.0, |share| (share / 100_000.0) as f32)
+                                .clamp(0.0, 0.9),
+                        );
                         props.font_scale = Some(
                             child
                                 .attr_f64("fontScale")
@@ -1208,6 +1234,31 @@ fn level_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Level> {
                 level.east_asian = run.east_asian;
                 return Ok(());
             }
+            b"lnSpc" => {
+                level.line_spacing = read_spacing(reader)?.map(|(percent, value)| {
+                    if percent {
+                        LineSpacing::Percent((value / 100_000.0).clamp(0.05, 10.0) as f32)
+                    } else {
+                        LineSpacing::Points((value / 100.0).clamp(0.0, 1_584.0) as f32)
+                    }
+                });
+                return Ok(());
+            }
+            b"spcBef" | b"spcAft" => {
+                let space = read_spacing(reader)?.map(|(percent, value)| {
+                    if percent {
+                        ParaSpace::Percent((value / 100_000.0).clamp(0.0, 10.0) as f32)
+                    } else {
+                        ParaSpace::Points((value / 100.0).clamp(0.0, 1_584.0) as f32)
+                    }
+                });
+                if child.is("spcBef") {
+                    level.space_before = space;
+                } else {
+                    level.space_after = space;
+                }
+                return Ok(());
+            }
             b"buNone" => level.bullet = Some(None),
             b"buChar" => {
                 level.bullet = Some(
@@ -1234,6 +1285,23 @@ fn level_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Level> {
     Ok(level)
 }
 
+/// After the open of `lnSpc`, `spcBef` or `spcAft`: whether the value is a
+/// percentage (`spcPct`, thousandths of a percent) or points (`spcPts`,
+/// hundredths of a point), and the value as written.
+fn read_spacing(reader: &mut XmlReader<'_>) -> Result<Option<(bool, f64)>> {
+    let mut found = None;
+    each_child(reader, |reader, child| {
+        let percent = child.is("spcPct");
+        if (percent || child.is("spcPts"))
+            && let Some(value) = child.attr_f64("val")
+        {
+            found = Some((percent, value));
+        }
+        reader.skip()
+    })?;
+    Ok(found)
+}
+
 /// After the open of `rPr`, `defRPr` or `endParaRPr`: the run properties,
 /// with the colour and fonts inside.
 fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
@@ -1247,6 +1315,9 @@ fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
         italic: tag.attr_bool("i"),
         underline: tag.attr("u").is_some_and(|u| u != "none"),
         strike: tag.attr("strike").is_some_and(|s| s != "noStrike"),
+        baseline: tag
+            .attr_f64("baseline")
+            .map_or(0.0, |b| (b / 1_000.0).clamp(-100.0, 100.0) as f32),
         language: tag.attr("lang"),
         alt_language: tag.attr("altLang"),
         ..RawRun::default()
@@ -1467,14 +1538,6 @@ struct TablePart {
 }
 
 type TableStyle = HashMap<String, TablePart>;
-
-/// The cells a table style part covers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Region {
-    Table,
-    Row,
-    Column,
-}
 
 /// The table styles of `tableStyles.xml` by their ids.
 fn read_table_styles(bytes: &[u8], part: &str) -> Result<HashMap<String, TableStyle>> {
@@ -1741,9 +1804,22 @@ impl Colors<'_> {
             },
         }?;
         let color = self.fill(&fill, placeholder, None)?.main_color()?;
+        let style_line = styled.and_then(|(line, _)| line);
+        let dash = own
+            .and_then(|l| l.dash.as_deref())
+            .or_else(|| style_line.and_then(|l| l.dash.as_deref()))
+            .map_or(Dash::Solid, Dash::from_name);
+        let end = |pick: fn(&LineSpec) -> Option<Option<Arrow>>| {
+            own.and_then(pick)
+                .or_else(|| style_line.and_then(pick))
+                .flatten()
+        };
         Some(Outline {
             color,
             width: width.max(0),
+            dash,
+            head: end(|l| l.head),
+            tail: end(|l| l.tail),
         })
     }
 }
@@ -1887,11 +1963,11 @@ fn resolve_shape(
 ) -> Option<Shape> {
     let chain = [Some(raw), sources.layout, sources.master];
     let frame = chain.iter().flatten().find_map(|s| s.frame)?;
-    let geometry = chain
-        .iter()
-        .flatten()
-        .find_map(|s| s.geometry.clone())
+    let geometry_from = chain.iter().flatten().find(|s| s.geometry.is_some());
+    let geometry = geometry_from
+        .and_then(|s| s.geometry.clone())
         .unwrap_or(Geometry::Rect);
+    let adjust = geometry_from.map_or_else(Vec::new, |s| s.adjust.clone());
     let role = match (&raw.placeholder, raw.role) {
         (Some(ph), _) => match ph.family() {
             "title" => Role::Title,
@@ -1958,6 +2034,13 @@ fn resolve_shape(
         index,
         copy: false,
         frame,
+        look: aster_slides::LookSource {
+            fill: fill.clone(),
+            line,
+            rotation: raw.rotation,
+            flip_h: raw.flip_h,
+            flip_v: raw.flip_v,
+        },
         group: raw.group.map(|t| [t.scale_x, t.scale_y, t.dx, t.dy]),
         paragraphs: text
             .as_ref()
@@ -1968,6 +2051,7 @@ fn resolve_shape(
                     .collect()
             })
             .unwrap_or_default(),
+        body: text.as_ref().map(BodyLook::of),
     });
     Some(Shape {
         frame,
@@ -1975,6 +2059,7 @@ fn resolve_shape(
         flip_h: raw.flip_h,
         flip_v: raw.flip_v,
         geometry,
+        adjust,
         role,
         fill,
         line,
@@ -2072,6 +2157,18 @@ fn text_levels(
                 .map(|b| b.list()),
             margin: levels.iter().find_map(|l| l.margin).unwrap_or(0).max(0),
             indent: levels.iter().find_map(|l| l.indent).unwrap_or(0),
+            line_spacing: levels
+                .iter()
+                .find_map(|l| l.line_spacing)
+                .unwrap_or_default(),
+            space_before: levels
+                .iter()
+                .find_map(|l| l.space_before)
+                .unwrap_or_default(),
+            space_after: levels
+                .iter()
+                .find_map(|l| l.space_after)
+                .unwrap_or_default(),
         }
     })
 }
@@ -2113,6 +2210,8 @@ fn resolve_body(
     }
     out.grow = props.iter().find_map(|p| p.grow).unwrap_or(false);
     out.font_scale = body.props.font_scale.unwrap_or(1.0);
+    out.shrink = props.iter().find_map(|p| p.shrink).unwrap_or(false);
+    out.line_reduction = body.props.line_reduction.unwrap_or(0.0);
     let lists: Vec<&Levels> = std::iter::once(&body.list)
         .chain(inherited.iter().map(|b| &b.list))
         .collect();
@@ -2146,6 +2245,7 @@ fn resolve_body(
                 italic: run.italic.unwrap_or(italic),
                 underline: run.underline,
                 strike: run.strike,
+                baseline: run.baseline,
                 color: run.color.as_ref().map(|c| colors.color(c)).or(color),
                 font: face(run.latin.as_ref().or(latin.as_ref()))
                     .or_else(|| colors.theme.typeface("+mn-lt", language)),
@@ -2174,6 +2274,9 @@ fn resolve_body(
             bullet: None,
             margin: own.margin.map_or(look.margin, |m| m.max(0)),
             indent: own.indent.unwrap_or(look.indent),
+            line_spacing: own.line_spacing.unwrap_or(look.line_spacing),
+            space_before: own.space_before.unwrap_or(look.space_before),
+            space_after: own.space_after.unwrap_or(look.space_after),
             end_size,
             list: match &own.bullet {
                 Some(bullet) => bullet.as_ref().map(Bullet::list),
@@ -2204,6 +2307,9 @@ fn resolve_body(
             own_list: own.bullet.is_some(),
             own_margin: own.margin.is_some(),
             own_indent: own.indent.is_some(),
+            own_line: own.line_spacing.is_some(),
+            own_before: own.space_before.is_some(),
+            own_after: own.space_after.is_some(),
         }));
         out.paragraphs.push(paragraph);
     }
@@ -2212,113 +2318,120 @@ fn resolve_body(
     Some(out)
 }
 
+/// A table style with final colours, for the model.
+fn model_style(style: &TableStyle, colors: &Colors<'_>) -> aster_slides::TableStyle {
+    use aster_slides::StylePart;
+    let parts = [
+        ("wholeTbl", StylePart::Whole),
+        ("band1H", StylePart::Band1H),
+        ("band2H", StylePart::Band2H),
+        ("band1V", StylePart::Band1V),
+        ("band2V", StylePart::Band2V),
+        ("firstCol", StylePart::FirstCol),
+        ("lastCol", StylePart::LastCol),
+        ("lastRow", StylePart::LastRow),
+        ("firstRow", StylePart::FirstRow),
+    ];
+    aster_slides::TableStyle {
+        parts: parts
+            .iter()
+            .filter_map(|(name, which)| {
+                let part = style.get(*name)?;
+                Some((
+                    *which,
+                    aster_slides::PartLook {
+                        fill: part.fill.as_ref().map(|spec| colors.fill(spec, None, None)),
+                        borders: std::array::from_fn(|slot| {
+                            part.borders[slot]
+                                .as_ref()
+                                .map(|spec| colors.line(Some(spec), None))
+                        }),
+                        bold: part.bold,
+                        italic: part.italic,
+                        color: part.color.as_ref().map(|c| colors.color(c)),
+                    },
+                ))
+            })
+            .collect(),
+    }
+}
+
 /// Apply a table's style and its cells' own formatting.
 fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> Table {
     let style = raw
         .style_id
         .as_ref()
-        .and_then(|id| context.table_styles.get(id));
+        .and_then(|id| context.table_styles.get(id))
+        .map(|style| Arc::new(model_style(style, colors)));
     let rows = raw.rows.len();
     let cols = raw.columns.len();
+    let flags = aster_slides::TableFlags {
+        first_row: raw.first_row,
+        last_row: raw.last_row,
+        first_col: raw.first_col,
+        last_col: raw.last_col,
+        band_row: raw.band_row,
+        band_col: raw.band_col,
+    };
+    let master_other = context.master.map(|m| &m.other);
+    // What cell text inherits without the style's text look: the base the
+    // look by position is put on when rows and columns move.
+    let base_levels = text_levels(
+        &[],
+        &TextDefaults {
+            style: master_other,
+            defaults: context.defaults,
+            color: None,
+            table: None,
+        },
+        colors,
+        context.language,
+    );
     let mut out = Table {
         columns: raw.columns.clone(),
         rows: Vec::with_capacity(rows),
+        flags,
+        style: style.clone(),
+        style_id: raw.style_id.clone(),
+        base_levels: Some(Arc::new(base_levels)),
+        column_origin: (0..cols as u32).map(Some).collect(),
+        source: None,
     };
-    let master_other = context.master.map(|m| &m.other);
     for (r, (height, cells)) in raw.rows.iter().enumerate() {
         let mut row = TableRow {
             height: *height,
             cells: Vec::with_capacity(cols),
+            origin: Some(r as u32),
         };
         for c in 0..cols {
             let Some(cell) = cells.get(c) else {
-                row.cells.push(TableCell::default());
+                // A row shorter than the grid: the cell the file lacks is
+                // padded, and counts as the file's own (with nothing to keep)
+                // so that a table nobody edited is not written again.
+                row.cells.push(TableCell {
+                    origin: Some((r as u32, c as u32)),
+                    ..TableCell::default()
+                });
                 continue;
             };
-            // The style's parts that apply to this cell, later ones winning,
-            // with the shape of the area each covers: the table, a row or
-            // a column.
-            let mut parts: Vec<(&TablePart, Region)> = Vec::new();
-            if let Some(style) = style {
-                let mut add = |name: &str, region: Region| {
-                    if let Some(part) = style.get(name) {
-                        parts.push((part, region));
-                    }
-                };
-                add("wholeTbl", Region::Table);
-                let body_row = r >= usize::from(raw.first_row) && !(raw.last_row && r + 1 == rows);
-                if raw.band_row && body_row {
-                    let band = r - usize::from(raw.first_row);
-                    add(if band % 2 == 0 { "band1H" } else { "band2H" }, Region::Row);
-                }
-                let body_col = c >= usize::from(raw.first_col) && !(raw.last_col && c + 1 == cols);
-                if raw.band_col && body_col {
-                    let band = c - usize::from(raw.first_col);
-                    add(
-                        if band % 2 == 0 { "band1V" } else { "band2V" },
-                        Region::Column,
-                    );
-                }
-                if raw.first_col && c == 0 {
-                    add("firstCol", Region::Column);
-                }
-                if raw.last_col && c + 1 == cols {
-                    add("lastCol", Region::Column);
-                }
-                if raw.last_row && r + 1 == rows {
-                    add("lastRow", Region::Row);
-                }
-                if raw.first_row && r == 0 {
-                    add("firstRow", Region::Row);
-                }
-            }
-            let fill = match &cell.fill {
-                Some(spec) => colors.fill(spec, None, None),
-                None => parts
-                    .iter()
-                    .rev()
-                    .find_map(|(p, _)| p.fill.as_ref())
-                    .and_then(|spec| colors.fill(spec, None, None)),
+            let look = style
+                .as_ref()
+                .map(|style| style.resolve(flags, (r, c), (rows, cols), cell.span))
+                .unwrap_or_default();
+            let own_fill = cell.fill.as_ref().map(|spec| colors.fill(spec, None, None));
+            let fill = match &own_fill {
+                Some(own) => own.clone(),
+                None => look.fill.clone(),
             };
-            // Edges: the cell's own, else the style's: a part's outer line
-            // where the cell's edge is on the edge of the part's area, its
-            // inside line elsewhere.
-            let edges = [
-                c == 0,
-                r == 0,
-                c + cell.span.0 as usize >= cols,
-                r + cell.span.1 as usize >= rows,
-            ];
-            let styled: [Option<&LineSpec>; 4] = std::array::from_fn(|side| {
-                parts.iter().rev().find_map(|(part, region)| {
-                    let horizontal = side % 2 == 1;
-                    let outer = match region {
-                        Region::Table => edges[side],
-                        Region::Row => horizontal || edges[side],
-                        Region::Column => !horizontal || edges[side],
-                    };
-                    let slot = match (outer, horizontal) {
-                        (true, _) => side,
-                        (false, true) => 4,
-                        (false, false) => 5,
-                    };
-                    part.borders[slot].as_ref()
-                })
-            });
-            let mut borders = [None; 4];
+            let mut borders = look.borders;
+            let mut own_borders = [false; 4];
             for side in 0..4 {
-                let spec = cell.borders[side].as_ref().or(styled[side]);
-                borders[side] = spec.and_then(|spec| colors.line(Some(spec), None));
+                if let Some(spec) = cell.borders[side].as_ref() {
+                    borders[side] = colors.line(Some(spec), None);
+                    own_borders[side] = true;
+                }
             }
-            let text_style = (
-                parts.iter().rev().find_map(|(p, _)| p.bold),
-                parts.iter().rev().find_map(|(p, _)| p.italic),
-                parts
-                    .iter()
-                    .rev()
-                    .find_map(|(p, _)| p.color.as_ref())
-                    .map(|c| colors.color(c)),
-            );
+            let text_style = (look.bold, look.italic, look.color);
             let text = cell.body.as_ref().and_then(|body| {
                 let mut body = body.clone();
                 // Table cells' own default margins: 0.1 inch left and right,
@@ -2342,7 +2455,7 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
                     },
                     colors,
                     context.language,
-                    false,
+                    true,
                 )
             });
             row.cells.push(TableCell {
@@ -2351,9 +2464,15 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
                 borders,
                 span: cell.span,
                 merged: cell.merged,
+                own_fill,
+                own_borders,
+                origin: Some((r as u32, c as u32)),
             });
         }
         out.rows.push(row);
     }
+    out.source = Some(Arc::new(aster_slides::TableSource {
+        original: out.clone(),
+    }));
     out
 }

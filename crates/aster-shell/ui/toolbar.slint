@@ -155,11 +155,13 @@ component ToolControl inherits Rectangle {
         VerticalLayout {
             padding: Tokens.space-xs + 2px;
             spacing: 4px;
+            // The first row (automatic, none) is 0; a second row ("More
+            // Colours...") is -1.
             for option[index] in root.item.options: MenuRow {
                 text: option;
-                checked: !root.item.has-swatch;
+                checked: index == 0 && !root.item.has-swatch;
                 clicked => {
-                    root.chosen(0);
+                    root.chosen(index == 0 ? 0 : -index);
                 }
             }
 

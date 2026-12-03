@@ -12321,15 +12321,14 @@ mod ui_tests {
         assert!(!ui.get_doc_can_page());
         assert!(!ui.get_doc_can_section());
         assert!(!ui.get_doc_can_endnote());
-        assert!(!ui.get_doc_can_comment());
+        // A comment can be made in a box (batch 5), so that item is on.
+        assert!(ui.get_doc_can_comment());
         let before = with_doc(&app, |tab| tab.view.document().clone());
         for code in [14, 15, 16, 60, 64] {
             ui.invoke_format(code);
         }
         ui.invoke_file_page_setup();
         assert!(!ui.get_page_open());
-        ui.invoke_review(9);
-        assert!(!ui.get_prompt_open());
         assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), before);
         // Typing goes into the box; Esc leaves it, just after its anchor.
         type_text(ui, "X");

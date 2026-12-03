@@ -444,7 +444,7 @@ fn nothing_happens_while_an_input_method_composes() {
 }
 
 #[test]
-fn typing_in_a_box_is_recorded_and_a_comment_is_refused_there() {
+fn typing_in_a_box_is_recorded_and_a_comment_can_be_made_there() {
     let mut view = view_of(sample());
     view.set_reviewer("Rae", "R");
     view.set_review_date(Some("2024-07-01T12:00:00Z"));
@@ -461,10 +461,13 @@ fn typing_in_a_box_is_recorded_and_a_comment_is_refused_there() {
     // Deleting is recorded as well; the text stays as a deletion.
     assert!(view.backspace(super::modify::Unit::Cluster));
     assert!(view.has_tracked_changes());
-    // A comment is for the body only.
+    // A comment can be made in a box, and answered.
     view.set_selection(in_box(story, 0, 0), in_box(story, 0, 2));
-    assert!(!view.can_add_comment());
-    assert!(view.add_comment("no").is_none());
+    assert!(view.can_add_comment());
+    let comment = view.add_comment("yes").unwrap();
+    assert!(view.reply_comment(comment, "reply").is_some());
+    assert!(view.delete_comment(comment));
+    assert!(view.comments().is_empty());
     // Accepting everything leaves the document without changes; undo
     // brings them back.
     assert!(view.accept_all_changes());

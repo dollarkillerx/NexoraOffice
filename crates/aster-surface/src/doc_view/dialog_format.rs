@@ -8,7 +8,7 @@
 //! See [`aster_writer::edit`] (`para.rs`) for the limits of the paragraph
 //! fields.
 
-use aster_writer::edit::{self, ParagraphField, ParagraphFormat, ParagraphFormatError};
+use aster_writer::edit::{self, ParagraphField, ParagraphFormat, ParagraphFormatError, record};
 use aster_writer::{LineSpacing, RunPatch, Twips};
 
 use super::DocView;
@@ -206,13 +206,16 @@ impl DocView {
         if !self.active_story().is_body() {
             format.page_break_before = None;
         }
+        // While tracking, the change is recorded as a paragraph property
+        // change (`pPrChange`) like the other paragraph settings.
+        let who = self.recorder();
         Ok(self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            matches!(
-                edit::set_paragraph_format(document, &from, &to, &format),
-                Ok(true)
-            )
-            .then(|| selection.clone())
+            let mut changed = false;
+            record::format(document, who.as_ref(), &from, &to, |d| {
+                changed = matches!(edit::set_paragraph_format(d, &from, &to, &format), Ok(true));
+            });
+            changed.then(|| selection.clone())
         }))
     }
 

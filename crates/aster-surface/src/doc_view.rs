@@ -50,6 +50,8 @@ mod page_tests;
 mod record_tests;
 mod review;
 #[cfg(test)]
+mod review_more_tests;
+#[cfg(test)]
 mod review_tests;
 mod search;
 mod stories;

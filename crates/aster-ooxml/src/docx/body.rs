@@ -333,8 +333,8 @@ impl Reader<'_> {
         pitch: aster_writer::Twips,
     ) -> Option<Arc<ParaWas>> {
         let ppr = node.child("pPr")?;
-        let props = ppr
-            .child("pPrChange")
+        let props_change = ppr.child("pPrChange");
+        let props = props_change
             .and_then(|change| change.child("pPr"))
             .map(|old_node| {
                 let old = parse_ppr(old_node, &self.env);
@@ -352,12 +352,18 @@ impl Reader<'_> {
                 }
                 props
             });
-        let mark = ppr
-            .child("rPr")
-            .and_then(|mark| mark.child("rPrChange"))
+        let mark_change = ppr.child("rPr").and_then(|mark| mark.child("rPrChange"));
+        let mark = mark_change
             .and_then(|change| change.child("rPr"))
             .map(|old| self.run_look(base_look, Some(&parse_rpr(old, &self.env))).0);
-        (props.is_some() || mark.is_some()).then(|| Arc::new(ParaWas { props, mark }))
+        (props.is_some() || mark.is_some()).then(|| {
+            Arc::new(ParaWas {
+                props,
+                mark,
+                change: props_change.map(|c| Arc::new(change_of(c, false))),
+                mark_change: mark_change.map(|c| Arc::new(change_of(c, false))),
+            })
+        })
     }
 
     /// The runs of the content of a paragraph or of something inside it.
@@ -419,7 +425,7 @@ impl Reader<'_> {
                 b"del" | b"moveFrom" => {
                     let deleted = Deleted {
                         change: change_of(node, node.is("moveFrom")),
-                        runs: self.deleted_runs(node, cx, 0),
+                        runs: self.deleted_runs(node, part, cx, 0),
                         base: cx.base.clone(),
                         inside: cx.change.clone(),
                     };
@@ -507,7 +513,13 @@ impl Reader<'_> {
     /// The text a `w:del` or `w:moveFrom` holds, as runs that can be shown
     /// and brought back: text, tabs and line breaks. Anything else in it
     /// (a picture, a field) is left to the element's bytes.
-    fn deleted_runs(&self, node: &Node<'_>, cx: &Cx<'_>, depth: usize) -> Vec<Run> {
+    fn deleted_runs(
+        &mut self,
+        node: &Node<'_>,
+        part: &mut PartState,
+        cx: &Cx<'_>,
+        depth: usize,
+    ) -> Vec<Run> {
         let mut out = Vec::new();
         let mut items = Vec::new();
         flatten(&node.children, &|_| false, &mut items);
@@ -517,6 +529,23 @@ impl Reader<'_> {
                 b"r" => {
                     let rpr = child.child("rPr").map(|n| parse_rpr(n, &self.env));
                     let (look, style) = self.run_look(cx.base, rpr.as_ref());
+                    // A picture in the run is read as the run it is.
+                    if child.children.iter().any(|n| n.is("drawing")) {
+                        let plain = Cx {
+                            base: cx.base,
+                            link: cx.link.clone(),
+                            change: None,
+                        };
+                        let mut read = Vec::new();
+                        self.run(child, item.range.clone(), part, &plain, &mut read);
+                        out.extend(read.into_iter().filter_map(|mut run| {
+                            let picture = matches!(&run.kind, Inline::Drawing(d)
+                                if matches!(d.content, aster_writer::DrawingContent::Picture(_)));
+                            run.annotation = None;
+                            run.was = None;
+                            picture.then_some(run)
+                        }));
+                    }
                     for part_node in &child.children {
                         let (kind, text) = match part_node.local() {
                             b"delText" | b"t" => (Inline::Text, run_text(part_node)),
@@ -543,7 +572,7 @@ impl Reader<'_> {
                     }
                 }
                 b"hyperlink" | b"smartTag" | b"customXml" if depth < 4 => {
-                    out.extend(self.deleted_runs(child, cx, depth + 1));
+                    out.extend(self.deleted_runs(child, part, cx, depth + 1));
                 }
                 _ => {}
             }
@@ -622,7 +651,11 @@ impl Reader<'_> {
         let was = change.map(|change| {
             let old = change.child("rPr").map(|n| parse_rpr(n, &self.env));
             let (look, style) = self.run_look(cx.base, old.as_ref());
-            Arc::new(RunWas { look, style })
+            Arc::new(RunWas {
+                look,
+                style,
+                change: Some(Arc::new(change_of(change, false))),
+            })
         });
         let first = out.len();
         let (look, style) = self.run_look(cx.base, rpr.as_ref());

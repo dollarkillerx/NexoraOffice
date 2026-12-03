@@ -455,9 +455,34 @@ impl<'a> Saver<'a> {
         pr
     }
 
+    /// The records of a tracked row (`w:ins`, `w:del`), which come after the
+    /// other children of `trPr`.
+    fn row_records(&self, row: &Row) -> String {
+        let w = &self.w;
+        let mut out = String::new();
+        for (name, change) in [("ins", &row.inserted), ("del", &row.deleted)] {
+            if let Some(change) = change {
+                out.push_str(&format!(
+                    "<{w}{name} {w}id=\"{}\" {w}author=\"{}\"",
+                    change.id,
+                    escape_attribute(&change.author)
+                ));
+                if let Some(date) = &change.date {
+                    out.push_str(&format!(" {w}date=\"{}\"", escape_attribute(date)));
+                }
+                out.push_str("/>");
+            }
+        }
+        out
+    }
+
     /// The `trPr` of a row made here.
     fn row_pr(&self, row: &Row, columns: &[i32]) -> String {
-        let items = self.row_pr_items(row, columns);
+        let items = format!(
+            "{}{}",
+            self.row_pr_items(row, columns),
+            self.row_records(row)
+        );
         if items.is_empty() {
             items
         } else {
@@ -511,6 +536,7 @@ impl<'a> Saver<'a> {
             return (element[..first].to_owned(), end);
         }
         let items = self.row_pr_items(row, columns);
+        let records = self.row_records(row);
         match pr {
             Some(pr) => {
                 let old = &element[pr.start..pr.end];
@@ -527,17 +553,19 @@ impl<'a> Saver<'a> {
                                 | "cantSplit"
                                 | "trHeight"
                                 | "tblHeader"
+                                | "ins"
+                                | "del"
                         )
                     })
                     .map(|c| &old[c.start..c.end])
                     .collect();
                 let name = qualified_name(old);
-                let new = if items.is_empty() && kept.is_empty() {
+                let new = if items.is_empty() && kept.is_empty() && records.is_empty() {
                     String::new()
                 } else if old[..popen].ends_with("/>") {
-                    format!("<{name}>{items}{kept}</{name}>")
+                    format!("<{name}>{items}{kept}{records}</{name}>")
                 } else {
-                    format!("{}{items}{kept}</{name}>", &old[..popen])
+                    format!("{}{items}{kept}{records}</{name}>", &old[..popen])
                 };
                 (
                     format!("{}{new}{}", &element[..pr.start], &element[pr.end..first]),
@@ -545,10 +573,10 @@ impl<'a> Saver<'a> {
                 )
             }
             None => {
-                let new = if items.is_empty() {
+                let new = if items.is_empty() && records.is_empty() {
                     String::new()
                 } else {
-                    format!("<{w}trPr>{items}</{w}trPr>")
+                    format!("<{w}trPr>{items}{records}</{w}trPr>")
                 };
                 (format!("{}{new}", &element[..first]), end)
             }

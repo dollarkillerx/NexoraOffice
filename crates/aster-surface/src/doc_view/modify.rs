@@ -122,6 +122,36 @@ impl DocView {
         self.apply(None, true, edit)
     }
 
+    /// Like [`DocView::edit_document`], for an edit that is recorded as a
+    /// tracked change when change tracking is on: `edit` gets `Some(who)`
+    /// while the document's tracking switch is on (the reviewer and date are
+    /// the caller's, not the view's) and `None` while it is off, and passes
+    /// it on to the `edit::record::*` functions. The caller builds `who`
+    /// with [`aster_writer::Reviewer::new`] (the author's name and the
+    /// date, as the file format writes it).
+    pub fn edit_document_as(
+        &mut self,
+        who: &Reviewer,
+        edit: impl FnOnce(&mut Document, &Selection, Option<&Reviewer>) -> Option<Selection>,
+    ) -> bool {
+        let who = self.document.settings.track_changes.then(|| who.clone());
+        self.apply(None, true, |document, selection| {
+            edit(document, selection, who.as_ref())
+        })
+    }
+
+    /// Like [`DocView::edit_document_as`], for the reviewer and date the
+    /// view has (`set_reviewer`, `set_review_date`), as typing uses.
+    pub fn edit_document_recorded(
+        &mut self,
+        edit: impl FnOnce(&mut Document, &Selection, Option<&Reviewer>) -> Option<Selection>,
+    ) -> bool {
+        let who = self.recorder();
+        self.apply(None, true, |document, selection| {
+            edit(document, selection, who.as_ref())
+        })
+    }
+
     /// Carry out an edit. `edit` changes a copy of the document and says
     /// where the selection goes, or `None` when it changed nothing. With
     /// `check`, an edit that leaves the document as it was is not a step.
@@ -483,9 +513,12 @@ impl DocView {
                 .is_some_and(|p| p.props.list.is_some());
         if at_start_of_item {
             let delta = if shift { -1 } else { 1 };
+            let who = self.recorder();
             return self.apply(None, true, |document, selection| {
                 let (from, to) = selection.ordered();
-                edit::change_level(document, &from, &to, delta);
+                record::format(document, who.as_ref(), &from, &to, |d| {
+                    edit::change_level(d, &from, &to, delta)
+                });
                 Some(selection.clone())
             });
         }

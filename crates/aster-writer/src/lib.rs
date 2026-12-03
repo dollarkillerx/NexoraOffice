@@ -44,7 +44,7 @@ pub mod textbox;
 pub mod track;
 
 pub use textbox::{TextBoxSite, TextBoxText};
-pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer};
+pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -91,6 +91,10 @@ pub struct Document {
     /// [`edit::set_comment_text`] and [`edit::delete_comment`], and saving
     /// writes only the comments that differ from the ones read.
     pub comments: Vec<Arc<Comment>>,
+    /// Which comments are replies and which threads are resolved: an entry
+    /// for each comment that is a reply or resolved, in the order of
+    /// `comments`. See [`Document::thread`].
+    pub threads: Vec<track::Thread>,
 }
 
 /// A flow of blocks: the body, a header or footer, the inside of a text
@@ -1608,6 +1612,12 @@ pub struct Row {
     /// Grid columns left empty before the first and after the last cell.
     pub grid_before: u32,
     pub grid_after: u32,
+    /// The row was inserted with change tracking on (`w:ins` in `w:trPr`):
+    /// rejecting the change removes the row.
+    pub inserted: Option<Arc<track::Change>>,
+    /// The row was deleted with change tracking on (`w:del` in `w:trPr`):
+    /// accepting the change removes the row. Its text is deleted text.
+    pub deleted: Option<Arc<track::Change>>,
     /// The `<w:tr>` element.
     pub source: Option<Range<usize>>,
 }

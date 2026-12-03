@@ -1,7 +1,7 @@
 //! Formatting commands and the state the toolbar shows.
 
 use aster_writer::edit::{
-    self, BorderPreset, BorderScope, ListKind, PictureLayout, SectionBreak, Selection,
+    self, BorderPreset, BorderScope, ListKind, PictureLayout, SectionBreak, Selection, record,
 };
 use aster_writer::{
     Align, CellAlign, Document, LineSpacing, NumberFormat, Paragraph, Pos, RunLook, RunPatch,
@@ -466,9 +466,14 @@ impl DocView {
         &mut self,
         change: impl FnOnce(&mut Document, &Pos, &Pos),
     ) -> bool {
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            change(document, &from, &to);
+            // With tracking on, what the change does to the formatting of
+            // the paragraphs is recorded.
+            record::format(document, who.as_ref(), &from, &to, |d| {
+                change(d, &from, &to)
+            });
             Some(Selection::new(
                 selection.anchor.clone(),
                 selection.focus.clone(),
@@ -492,9 +497,12 @@ impl DocView {
             self.touch();
             return true;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            edit::apply_run_patch(document, &from, &to, &patch);
+            record::format(document, who.as_ref(), &from, &to, |d| {
+                edit::apply_run_patch(d, &from, &to, &patch)
+            });
             Some(Selection::new(
                 selection.anchor.clone(),
                 selection.focus.clone(),

@@ -140,6 +140,12 @@ pub struct ParaWas {
     pub props: Option<ParaProps>,
     /// The look of its mark.
     pub mark: Option<RunLook>,
+    /// Who changed the properties and when (`w:pPrChange`); `None` when the
+    /// file gave no record of it.
+    pub change: Option<Arc<Change>>,
+    /// The same for the look of the mark (`w:rPrChange` in the mark's
+    /// properties).
+    pub mark_change: Option<Arc<Change>>,
 }
 
 /// The formatting a run had before a tracked change of it.
@@ -147,6 +153,9 @@ pub struct ParaWas {
 pub struct RunWas {
     pub look: RunLook,
     pub style: Option<Arc<str>>,
+    /// Who changed the formatting and when (`w:rPrChange`); `None` when the
+    /// file gave no record of it.
+    pub change: Option<Arc<Change>>,
 }
 
 /// Who the changes the editor records are by, and when: supplied by the
@@ -189,6 +198,22 @@ pub struct Comment {
     /// a table, a field, a link): rewriting its text would lose that, so it
     /// is not edited here.
     pub rich: bool,
+}
+
+/// What a comment is in its thread, kept beside [`Comment`] (in
+/// [`Document::threads`]) for the comments that are replies or whose thread
+/// is resolved; every other comment starts an unresolved thread of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thread {
+    /// The comment's id.
+    pub id: i64,
+    /// For a reply: the id of the first comment of its thread (Word keeps
+    /// every reply of a thread under the first comment, also a reply to a
+    /// reply). `None` for the first comment.
+    pub parent: Option<i64>,
+    /// The thread is resolved (`w15:done` in `commentsExtended.xml`). Every
+    /// comment of a resolved thread has it.
+    pub resolved: bool,
 }
 
 impl Comment {
@@ -272,6 +297,42 @@ impl Document {
     /// The comment with this id.
     pub fn comment(&self, id: i64) -> Option<&Comment> {
         self.comments.iter().find(|c| c.id == id).map(|c| &**c)
+    }
+
+    /// What the comment with this id is in its thread, if it is a reply or
+    /// its thread is resolved.
+    pub fn thread(&self, id: i64) -> Option<&Thread> {
+        self.threads.iter().find(|t| t.id == id)
+    }
+
+    /// For a reply, the id of the first comment of its thread.
+    pub fn comment_parent(&self, id: i64) -> Option<i64> {
+        self.thread(id).and_then(|t| t.parent)
+    }
+
+    /// The comment's thread is resolved.
+    pub fn comment_resolved(&self, id: i64) -> bool {
+        self.thread(id).is_some_and(|t| t.resolved)
+    }
+
+    /// The first comment of the thread the comment is in (itself when it
+    /// starts one).
+    pub fn thread_root(&self, id: i64) -> i64 {
+        self.comment_parent(id).unwrap_or(id)
+    }
+
+    /// The ids of the comments of the thread: the first comment, then the
+    /// replies in the order of [`Document::comments`].
+    pub fn thread_ids(&self, id: i64) -> Vec<i64> {
+        let root = self.thread_root(id);
+        let mut out = vec![root];
+        out.extend(
+            self.comments
+                .iter()
+                .map(|c| c.id)
+                .filter(|c| *c != root && self.comment_parent(*c) == Some(root)),
+        );
+        out
     }
 
     /// The authors of the changes and comments, in the order they first
@@ -444,12 +505,19 @@ fn paragraph_changes(path: &Path, p: &Paragraph, out: &mut Vec<ChangeInfo>) {
         }
     }
     if p.changes.formatting {
+        // Who, if the paragraph's own record or one of its runs' says.
+        let by = p
+            .changes
+            .was
+            .as_ref()
+            .and_then(|w| w.change.clone().or_else(|| w.mark_change.clone()))
+            .or_else(|| p.runs.iter().find_map(|r| r.was.as_ref()?.change.clone()));
         out.push(ChangeInfo {
             kind: ChangeKind::Formatting,
             start: Pos::new(path.clone(), 0),
             end: end_of_paragraph,
-            author: None,
-            date: None,
+            author: by.as_ref().map(|c| c.author.clone()),
+            date: by.and_then(|c| c.date.clone()),
         });
     }
     // Reading order within the paragraph.

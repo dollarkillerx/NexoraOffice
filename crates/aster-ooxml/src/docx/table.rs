@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use aster_writer::{
-    Align, Block, Border, Cell, CellAlign, Rgba, Row, RowHeight, StyleKind, Table, TableProps,
-    Twips, VMerge,
+    Align, Block, Border, Cell, CellAlign, Change, Rgba, Row, RowHeight, StyleKind, Table,
+    TableProps, Twips, VMerge,
 };
 
 use super::dom::{Node, flatten};
@@ -375,6 +375,19 @@ impl Reader<'_> {
             if let Some(pr) = row.node.child("trPr") {
                 out.header = pr.toggle("tblHeader").unwrap_or(false);
                 out.cant_split = pr.toggle("cantSplit").unwrap_or(false);
+                for (name, slot) in [("ins", &mut out.inserted), ("del", &mut out.deleted)] {
+                    if let Some(node) = pr.child(name) {
+                        *slot = Some(Arc::new(Change {
+                            id: node.int("id").unwrap_or(0),
+                            author: Arc::from(node.attr("author").unwrap_or_default().as_str()),
+                            date: node
+                                .attr("date")
+                                .filter(|d| !d.is_empty())
+                                .map(|d| Arc::from(d.as_str())),
+                            moved: false,
+                        }));
+                    }
+                }
                 if let Some(h) = pr.child("trHeight") {
                     let value = h.int("val").unwrap_or(0).clamp(0, 1_000_000) as Twips;
                     out.height = match h.attr("hRule").as_deref() {

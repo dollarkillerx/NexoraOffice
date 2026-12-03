@@ -293,20 +293,32 @@ fn a_changed_comment_is_written_again_and_a_deleted_one_is_cut_out() {
     assert!(comments.contains("<w:comment w:id=\"8\" w:author=\"Eve\" w:initials=\"E\"><w:p w14:paraId=\"0B0B0B0B\"><w:r><w:t>reply</w:t></w:r></w:p></w:comment>"));
     assert_eq!(part(&saved, "word/commentsExtended.xml"), ext);
 
-    // Delete the first: the reply stays and loses its parent, and the
-    // entries of the first are gone from the extension parts.
+    // Delete the first: its reply goes with it, and the entries of both are
+    // gone from the extension parts.
     let mut doc = original.clone();
     assert!(delete_comment(&mut doc, 7));
     let (saved, back) = round_trip(&bytes, &doc);
-    assert_eq!(back.comments.len(), 1);
+    assert_eq!(back.comments.len(), 0);
     let comments = part(&saved, "word/comments.xml");
-    assert!(!comments.contains("w:id=\"7\""));
-    assert!(comments.contains("w:id=\"8\""));
+    assert!(!comments.contains("w:id=\"7\"") && !comments.contains("w:id=\"8\""));
     let ext_now = part(&saved, "word/commentsExtended.xml");
-    assert!(!ext_now.contains("0A0A0A0A"), "{ext_now}");
-    assert!(ext_now.contains("0B0B0B0B"));
-    assert!(!ext_now.contains("paraIdParent"));
+    assert!(
+        !ext_now.contains("0A0A0A0A") && !ext_now.contains("0B0B0B0B"),
+        "{ext_now}"
+    );
     let ids_now = part(&saved, "word/commentsIds.xml");
-    assert!(!ids_now.contains("11111111"));
-    assert!(ids_now.contains("22222222"));
+    assert!(!ids_now.contains("11111111") && !ids_now.contains("22222222"));
+
+    // Delete only the reply: the first stays with its entries.
+    let mut doc = original.clone();
+    assert!(delete_comment(&mut doc, 8));
+    let (saved, back) = round_trip(&bytes, &doc);
+    assert_eq!(back.comments.len(), 1);
+    let ext_now = part(&saved, "word/commentsExtended.xml");
+    assert!(
+        ext_now.contains("0A0A0A0A") && !ext_now.contains("0B0B0B0B"),
+        "{ext_now}"
+    );
+    let ids_now = part(&saved, "word/commentsIds.xml");
+    assert!(ids_now.contains("11111111") && !ids_now.contains("22222222"));
 }

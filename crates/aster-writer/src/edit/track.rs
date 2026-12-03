@@ -27,9 +27,10 @@
 //! paragraph.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::track::{Annotation, story_ids};
-use crate::{Document, Paragraph, Path, Pos, Run, RunLook};
+use crate::{Block, Document, Paragraph, Path, Pos, Row, Run, RunLook, StoryId, paragraphs_of};
 
 use super::{cell_layer_of, delete, merge_runs, rebase_look, style_base};
 
@@ -155,6 +156,9 @@ fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize
     let mut count = 0;
     let mut joins: Vec<Path> = Vec::new();
     for story in stories {
+        // Rows first: removing one changes paths in its table only, and the
+        // paragraphs to resolve are looked for afterwards.
+        count += resolve_rows(doc, story, &range, accept);
         let work: Vec<Path> = doc
             .paragraphs_in(story)
             .into_iter()
@@ -162,25 +166,7 @@ fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize
             .map(|(path, _)| path)
             .collect();
         for path in work {
-            // The base look the paragraph goes back to when a rejected change
-            // had another style.
-            let back = if accept {
-                None
-            } else {
-                doc.paragraph(&path)
-                    .and_then(|p| {
-                        let was = p.changes.was.as_ref()?.props.as_ref()?;
-                        (was.style != p.props.style).then(|| was.style.clone())
-                    })
-                    .map(|style| {
-                        let layer = cell_layer_of(doc, &path);
-                        style_base(&doc.styles, layer.as_deref(), style.as_deref()).1
-                    })
-            };
-            let Some(p) = doc.paragraph_mut(&path) else {
-                continue;
-            };
-            let (n, join) = resolve_paragraph(&range, &path, p, accept, back);
+            let (n, join) = resolve_at(doc, &range, &path, accept);
             count += n;
             if join {
                 joins.push(path);
@@ -192,10 +178,137 @@ fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize
     for path in joins.into_iter().rev() {
         joined |= join_with_next(doc, &path);
     }
-    if joined {
+    // Rejected formatting can have taken a paragraph into or out of a list.
+    if joined || (!accept && count > 0) {
         doc.renumber();
     }
     count
+}
+
+/// Resolve the paragraph at `path`.
+fn resolve_at(
+    doc: &mut Document,
+    range: &Option<(Pos, Pos)>,
+    path: &Path,
+    accept: bool,
+) -> (usize, bool) {
+    // The base look the paragraph goes back to when a rejected change had
+    // another style.
+    let back = if accept {
+        None
+    } else {
+        doc.paragraph(path)
+            .and_then(|p| {
+                let was = p.changes.was.as_ref()?.props.as_ref()?;
+                (was.style != p.props.style).then(|| was.style.clone())
+            })
+            .map(|style| {
+                let layer = cell_layer_of(doc, path);
+                style_base(&doc.styles, layer.as_deref(), style.as_deref()).1
+            })
+    };
+    match doc.paragraph_mut(path) {
+        Some(p) => resolve_paragraph(range, path, p, accept, back),
+        None => (0, false),
+    }
+}
+
+/// Every row of a table in the story that is tracked as inserted or deleted:
+/// the table's path and the row's index, in reading order.
+fn tracked_rows(blocks: &[Block], prefix: &mut Vec<u32>, out: &mut Vec<(Vec<u32>, usize)>) {
+    for (i, block) in blocks.iter().enumerate() {
+        prefix.push(i as u32);
+        if let Block::Table(table) = block {
+            for (r, row) in table.rows.iter().enumerate() {
+                if row.inserted.is_some() || row.deleted.is_some() {
+                    out.push((prefix.clone(), r));
+                }
+                for (c, cell) in row.cells.iter().enumerate() {
+                    prefix.extend([r as u32, c as u32]);
+                    tracked_rows(&cell.blocks, prefix, out);
+                    prefix.truncate(prefix.len() - 2);
+                }
+            }
+        }
+        prefix.pop();
+    }
+}
+
+/// Resolve the tracked rows the range touches. Accepted, an inserted row
+/// stays and a deleted row goes; rejected, the other way round. A row that
+/// stays has all of its paragraphs resolved the same way (its marks, its
+/// deleted text); one that goes is removed with what is in it.
+fn resolve_rows(
+    doc: &mut Document,
+    story: StoryId,
+    range: &Option<(Pos, Pos)>,
+    accept: bool,
+) -> usize {
+    let mut found = Vec::new();
+    if let Some(blocks) = doc.story_blocks(story) {
+        tracked_rows(blocks, &mut Vec::new(), &mut found);
+    }
+    let mut count = 0;
+    // From the end: removing a row does not move what comes before it.
+    for (steps, r) in found.into_iter().rev() {
+        let table = Path { story, steps };
+        let Some(t) = doc.block(&table).and_then(Block::as_table) else {
+            continue;
+        };
+        let Some(row) = t.rows.get(r) else { continue };
+        let paths = row_paragraphs(&table, row, r);
+        if let Some((from, to)) = range {
+            let (Some(first), Some(last)) = (paths.first(), paths.last()) else {
+                continue;
+            };
+            let end = doc.paragraph(last).map_or(0, Paragraph::len);
+            let (a, b) = (Pos::new(first.clone(), 0), Pos::new(last.clone(), end));
+            if !(*from <= b && a <= *to) {
+                continue;
+            }
+        }
+        // Inserted by one and deleted by another: it goes either way.
+        let removed = match (row.inserted.is_some(), row.deleted.is_some()) {
+            (true, true) => true,
+            (_, true) => accept,
+            _ => !accept,
+        };
+        if removed {
+            let at = Pos::new(table.cell_block(r, 0, 0), 0);
+            if doc.paragraph(&at.path).is_some() {
+                super::delete_rows(doc, &at, &at);
+                count += 1;
+            }
+            continue;
+        }
+        for path in paths.iter().rev() {
+            let (_, join) = resolve_at(doc, &None, path, accept);
+            if join {
+                join_with_next(doc, path);
+            }
+        }
+        if let Some(Block::Table(t)) = doc.block_mut(&table) {
+            let row = &mut Arc::make_mut(t).rows[r];
+            row.inserted = None;
+            row.deleted = None;
+        }
+        count += 1;
+    }
+    count
+}
+
+/// The path of every paragraph in the cells of a row.
+fn row_paragraphs(table: &Path, row: &Row, r: usize) -> Vec<Path> {
+    let mut out = Vec::new();
+    for (c, cell) in row.cells.iter().enumerate() {
+        for (inner, _) in paragraphs_of(&cell.blocks) {
+            let mut steps = table.steps.clone();
+            steps.extend([r as u32, c as u32]);
+            steps.extend(inner.steps);
+            out.push(table.with_steps(steps));
+        }
+    }
+    out
 }
 
 /// Resolve what is in one paragraph. How many changes it was, and whether

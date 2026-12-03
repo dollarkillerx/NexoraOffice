@@ -36,21 +36,24 @@ use crate::{Block, Break, Document, Inline, Paragraph, Path, Pos, Run, RunLook};
 
 use super::{ends, locate, merge_runs, paths_between, snap, split_run};
 
+pub use super::record_format::format;
+pub use super::record_table::{delete_blocks, delete_rows, insert_rows};
+
 /// Hands out change ids above every one the document has.
-struct Tracker<'a> {
+pub(super) struct Tracker<'a> {
     who: &'a Reviewer,
     next: i64,
 }
 
 impl<'a> Tracker<'a> {
-    fn new(doc: &Document, who: &'a Reviewer) -> Self {
+    pub(super) fn new(doc: &Document, who: &'a Reviewer) -> Self {
         Self {
             who,
             next: max_change_id(doc).saturating_add(1),
         }
     }
 
-    fn change(&mut self) -> Arc<Change> {
+    pub(super) fn change(&mut self) -> Arc<Change> {
         let id = self.next;
         self.next = self.next.saturating_add(1);
         Arc::new(Change {
@@ -73,7 +76,15 @@ pub fn max_change_id(doc: &Document) -> i64 {
             {
                 max = max.max(change.id);
             }
+            if let Some(was) = &p.changes.was {
+                for change in [&was.change, &was.mark_change].into_iter().flatten() {
+                    max = max.max(change.id);
+                }
+            }
             for run in &p.runs {
+                if let Some(change) = run.was.as_ref().and_then(|w| w.change.as_ref()) {
+                    max = max.max(change.id);
+                }
                 match &run.annotation {
                     Some(Annotation::Inserted(change)) => max = max.max(change.id),
                     Some(Annotation::Deleted(deleted)) => {
@@ -120,6 +131,25 @@ pub fn insert_break(doc: &mut Document, who: Option<&Reviewer>, at: &Pos, kind: 
     let end = super::insert_break(doc, &start, kind);
     mark_inserted(doc, who, &start, &end);
     end
+}
+
+/// A picture at `at` ([`super::insert_picture`]); with `who` it is a tracked
+/// insertion.
+pub fn insert_picture(
+    doc: &mut Document,
+    who: Option<&Reviewer>,
+    at: &Pos,
+    image: Arc<[u8]>,
+    size: (i64, i64),
+    alt: Option<String>,
+) -> Result<Pos, super::PictureError> {
+    let Some(who) = who else {
+        return super::insert_picture(doc, at, image, size, alt);
+    };
+    let start = locate(doc, at).unwrap_or_else(|| at.clone());
+    let end = super::insert_picture(doc, &start, image, size, alt)?;
+    mark_inserted(doc, who, &start, &end);
+    Ok(end)
 }
 
 /// Enter at `at`: the paragraph is cut and the mark that ends the first half
@@ -293,12 +323,14 @@ struct Group {
     link: Option<Arc<crate::Link>>,
 }
 
-/// A run that can be shown and brought back in a deletion.
+/// A run that can be shown and brought back in a deletion: text, tabs and
+/// line breaks, and pictures.
 fn keepable(run: &Run) -> bool {
-    matches!(
-        run.kind,
-        Inline::Text | Inline::Tab | Inline::Break(Break::Line)
-    )
+    match &run.kind {
+        Inline::Text | Inline::Tab | Inline::Break(Break::Line) => true,
+        Inline::Drawing(drawing) => matches!(drawing.content, crate::DrawingContent::Picture(_)),
+        _ => false,
+    }
 }
 
 fn delete_text(p: &mut Paragraph, a: usize, b: usize, who: &Reviewer, tracker: &mut Tracker<'_>) {
@@ -349,7 +381,11 @@ fn delete_text(p: &mut Paragraph, a: usize, b: usize, who: &Reviewer, tracker: &
             });
         }
         let mut kept = run;
-        kept.source = None;
+        // A picture keeps where it was read from: its bytes are what is
+        // written for it.
+        if !matches!(kept.kind, Inline::Drawing(_)) {
+            kept.source = None;
+        }
         kept.annotation = None;
         kept.was = None;
         if let Some(g) = &mut group {

@@ -172,10 +172,21 @@ fn chosen<'n, 'a>(content: &'n Node<'a>) -> Option<&'n Node<'a>> {
                 .strip_prefix("cx")
                 .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
     };
+    // A choice that needs the chart namespace is taken when it names a
+    // chart part; one that does not has nothing to draw, and its fallback
+    // is the better picture.
+    fn names_chart(node: &Node<'_>, depth: usize) -> bool {
+        depth < 12
+            && node
+                .children
+                .iter()
+                .any(|c| (c.is("chart") && c.attr("id").is_some()) || names_chart(c, depth + 1))
+    }
     let understood = |choice: &Node<'_>| {
-        choice
-            .attr("Requires")
-            .is_some_and(|req| req.split_whitespace().all(known))
+        choice.attr("Requires").is_some_and(|req| {
+            req.split_whitespace().all(known)
+                && (!req.split_whitespace().any(|p| p.starts_with("cx")) || names_chart(choice, 0))
+        })
     };
     content
         .each("Choice")
@@ -269,7 +280,7 @@ mod tests {
 
     #[test]
     fn charts_of_the_newer_kind_are_chosen_over_their_fallback() {
-        let xml = r#"<p xmlns:mc="m"><mc:AlternateContent><mc:Choice Requires="cx"><x/></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent><mc:AlternateContent><mc:Choice Requires="cx1 cx2"><x/></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent><mc:AlternateContent><mc:Choice Requires="cxx"><x/></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent></p>"#;
+        let xml = r#"<p xmlns:mc="m" xmlns:r="r" xmlns:c="c"><mc:AlternateContent><mc:Choice Requires="cx"><x><c:chart r:id="a"/></x></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent><mc:AlternateContent><mc:Choice Requires="cx1 cx2"><x><c:chart r:id="b"/></x></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent><mc:AlternateContent><mc:Choice Requires="cx"><x/></mc:Choice><mc:Fallback><y/></mc:Fallback></mc:AlternateContent></p>"#;
         let root = parse(xml.as_bytes(), "t.xml").unwrap();
         let mut out = Vec::new();
         flatten(&root.children, &|_| false, &mut out);

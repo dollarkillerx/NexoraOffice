@@ -331,6 +331,8 @@ fn with_note_styles(mut doc: Document) -> Document {
         hidden: false,
         quick: false,
         priority: 99,
+        own_para: Default::default(),
+        own_run: Default::default(),
     });
     sheet.styles.push(Style {
         id: Arc::from("FootnoteReference"),
@@ -346,6 +348,8 @@ fn with_note_styles(mut doc: Document) -> Document {
         hidden: false,
         quick: false,
         priority: 99,
+        own_para: Default::default(),
+        own_run: Default::default(),
     });
     doc.styles = Arc::new(sheet);
     doc
@@ -527,6 +531,8 @@ fn a_new_header_takes_the_header_style_when_there_is_one() {
         hidden: false,
         quick: false,
         priority: 99,
+        own_para: Default::default(),
+        own_run: Default::default(),
     });
     doc.styles = Arc::new(sheet);
     let story = ensure_marginal(&mut doc, 0, MarginalKind::Header, MarginalSlot::Default).unwrap();

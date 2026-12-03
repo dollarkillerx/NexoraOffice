@@ -39,14 +39,21 @@
 //! model. Nothing here knows about layout or the GUI toolkit either.
 
 pub mod edit;
+pub mod fields;
 pub mod graphic;
 pub mod numbering;
 pub mod textbox;
 pub mod track;
+pub mod track_table;
 
+pub use fields::{ParaFields, RunFields, StyleEdit};
 pub use graphic::Graphic;
 pub use textbox::{TextBoxSite, TextBoxText};
 pub use track::{Annotation, Change, Comment, Deleted, ParaChanges, Reviewer, Thread};
+pub use track_table::{
+    CellChangeKind, CellMerge, CellTrack, CellValues, CellWas, GridWas, RowExWas, RowTrack, RowWas,
+    SectionWas, TableTrack, TableWas,
+};
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -839,6 +846,13 @@ pub struct ParaSource {
     pub mark: RunLook,
     pub section: Option<Arc<Section>>,
     pub changes: ParaChanges,
+    /// The fields the paragraph's own `pPr` set (what a style change must
+    /// leave as it is).
+    pub direct: ParaFields,
+    /// The fields the paragraph mark's own `rPr` set.
+    pub mark_direct: RunFields,
+    /// The character style of the paragraph mark (its `rStyle`).
+    pub mark_style: Option<Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1201,6 +1215,8 @@ pub struct RunSource {
     pub style: Option<Arc<str>>,
     pub link: Option<Arc<Link>>,
     pub annotation: Option<Annotation>,
+    /// The fields the run's own `rPr` set.
+    pub direct: RunFields,
 }
 
 /// How text looks, final.
@@ -1589,6 +1605,8 @@ pub struct Table {
     pub props: TableProps,
     /// The `<w:tbl>` element, in the bytes of its story's part.
     pub source: Option<Range<usize>>,
+    /// Tracked changes of the table's properties and grid.
+    pub track: TableTrack,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1636,6 +1654,8 @@ pub struct Row {
     /// The row was deleted with change tracking on (`w:del` in `w:trPr`):
     /// accepting the change removes the row. Its text is deleted text.
     pub deleted: Option<Arc<track::Change>>,
+    /// Tracked changes of the row's properties.
+    pub track: RowTrack,
     /// The `<w:tr>` element.
     pub source: Option<Range<usize>>,
 }
@@ -1668,6 +1688,8 @@ pub struct Cell {
     /// Style changes in the cell need it to give the same result the reader
     /// would.
     pub layer: Option<Arc<CellLayer>>,
+    /// Tracked changes of the cell.
+    pub track: CellTrack,
     /// The `<w:tc>` element.
     pub source: Option<Range<usize>>,
 }
@@ -1694,6 +1716,7 @@ impl Default for Cell {
             margins: [115, 0, 115, 0],
             align: CellAlign::Top,
             layer: None,
+            track: CellTrack::default(),
             source: None,
         }
     }
@@ -1750,6 +1773,9 @@ pub struct Section {
     pub footnote_format: Option<NumberFormat>,
     /// The same for endnotes ([`Settings::endnote_format`]).
     pub endnote_format: Option<NumberFormat>,
+    /// The properties before a tracked change of the section
+    /// (`w:sectPrChange`).
+    pub was: Option<Arc<SectionWas>>,
     /// The `<w:sectPr>` element, in the bytes of the main part.
     pub source: Option<Range<usize>>,
 }
@@ -1772,6 +1798,7 @@ impl Default for Section {
             vertical_text: false,
             footnote_format: None,
             endnote_format: None,
+            was: None,
             source: None,
         }
     }
@@ -1915,6 +1942,10 @@ pub struct StyleSheet {
     pub default_run: RunLook,
     /// The id of the style paragraphs have when they name none (`Normal`).
     pub default_style: Option<Arc<str>>,
+    /// What was changed or added since the file was read, for saving
+    /// (`styles.xml` is rewritten only inside these styles). See
+    /// [`edit::modify_style`].
+    pub edits: Vec<StyleEdit>,
 }
 
 impl StyleSheet {
@@ -1968,6 +1999,11 @@ pub struct Style {
     pub quick: bool,
     /// Lower first in style lists.
     pub priority: u32,
+    /// The paragraph fields the style itself sets (the others come from the
+    /// style it is based on, or the document defaults).
+    pub own_para: ParaFields,
+    /// The same for the run fields.
+    pub own_run: RunFields,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2205,6 +2241,7 @@ mod tests {
             style: None,
             link: None,
             annotation: None,
+            direct: RunFields::NONE,
         });
         let mut run = Run::text("hello", look.clone());
         run.source = Some(run_source.clone());
@@ -2219,6 +2256,9 @@ mod tests {
             mark: paragraph.mark.clone(),
             section: None,
             changes: ParaChanges::default(),
+            direct: ParaFields::NONE,
+            mark_direct: RunFields::NONE,
+            mark_style: None,
         }));
         assert!(paragraph.is_as_read());
 

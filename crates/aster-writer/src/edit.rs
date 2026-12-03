@@ -46,6 +46,7 @@ use crate::{
 };
 
 pub use bookmark::{Bookmark, BookmarkError, add_bookmark, remove_bookmark};
+pub use clear::clear_formatting;
 pub use comment::{
     add_comment, can_comment, can_edit_comment, can_reply_comment, delete_comment, reply_comment,
     set_comment_resolved, set_comment_text,
@@ -90,6 +91,10 @@ pub use table::{
     set_cell_borders, set_cell_shading, set_column_width, set_columns_width, set_row_height,
     set_shading, set_table_align, space_for_block, split_cell, split_extent, table_align,
     unmerge_cell,
+};
+pub use tabs::{
+    MAX_TAB_POSITION, MAX_TAB_STOPS, MIN_TAB_GAP, TabError, default_tab, set_default_tab,
+    set_tab_stops, tab_stops, validate_stops,
 };
 pub use text_box::{
     TEXT_BOX_SIZE, can_insert_text_box, can_select_text_box, insert_text_box, text_box_story_at,
@@ -304,6 +309,13 @@ fn markers_of(p: &Paragraph) -> impl Iterator<Item = &Run> {
     p.runs
         .iter()
         .filter(|run| matches!(run.kind, Inline::Marker))
+        // A tracked insertion or deletion goes with the content it is in.
+        .filter(|run| {
+            !matches!(
+                run.annotation,
+                Some(crate::Annotation::Inserted(_) | crate::Annotation::Deleted(_))
+            )
+        })
 }
 
 /// Every marker under `block`, in reading order.
@@ -1115,15 +1127,34 @@ fn cell_layer_of(doc: &Document, path: &Path) -> Option<Arc<crate::CellLayer>> {
         .clone()
 }
 
+/// The fields that the style `style` (the default one for `None`) or a style
+/// it is based on sets itself.
+fn chain_own(
+    styles: &crate::StyleSheet,
+    style: Option<&str>,
+) -> (crate::ParaFields, crate::RunFields) {
+    let (mut para, mut run) = (crate::ParaFields::NONE, crate::RunFields::NONE);
+    let mut at = style.or(styles.default_style.as_deref()).map(str::to_owned);
+    for _ in 0..64 {
+        let Some(s) = at.as_deref().and_then(|id| styles.get(id)) else {
+            break;
+        };
+        para.insert(s.own_para);
+        run.insert(s.own_run);
+        at = s.based_on.as_deref().map(str::to_owned);
+    }
+    (para, run)
+}
+
 /// The properties and the base look a paragraph of style `style` (`None`
 /// for the document's default style) has in a cell whose table style gives
 /// `layer`, built the way the reader builds them: the document defaults,
 /// then the table style, then the paragraph style. What the paragraph style
 /// sets is what differs from the document defaults (the style sheet is
 /// final and does not say which values were written in the style); where it
-/// sets nothing, the table style's value shows through. A style that sets a
-/// value equal to the document default explicitly, against a table style
-/// that sets another, is the one case this gets wrong.
+/// sets nothing, the table style's value shows through. The fields a style
+/// is known to set itself ([`crate::Style::own_run`]) are its own even where
+/// they equal the document default.
 pub fn style_base(
     styles: &crate::StyleSheet,
     layer: Option<&crate::CellLayer>,
@@ -1134,23 +1165,34 @@ pub fn style_base(
     let Some(layer) = layer else {
         return (para, run);
     };
+    // What the style, or a style it is based on, writes out itself is the
+    // style's, even where it equals the document default.
+    let (own_para, own_run) = chain_own(styles, style);
     macro_rules! layered {
-        ($out:ident, $layer:expr, $defaults:expr; $($f:ident),+) => {
-            $( if $out.$f == $defaults.$f && $layer.$f != $defaults.$f {
+        ($out:ident, $layer:expr, $defaults:expr, $own:expr, $ty:ident; $($f:ident = $flag:ident),+) => {
+            $( if $out.$f == $defaults.$f && $layer.$f != $defaults.$f
+                && !$own.contains(crate::$ty::$flag)
+            {
                 $out.$f = $layer.$f.clone();
             } )+
         };
     }
     layered!(
-        run, layer.run, styles.default_run; font, east_asian_font, size, bold, italic, underline,
-        strike, double_strike, color, highlight, shading, position, caps, small_caps, hidden,
-        spacing, scale, raise
+        run, layer.run, styles.default_run, own_run, RunFields;
+        font = FONT, east_asian_font = EAST_ASIAN_FONT, size = SIZE, bold = BOLD,
+        italic = ITALIC, underline = UNDERLINE, strike = STRIKE,
+        double_strike = DOUBLE_STRIKE, color = COLOR, highlight = HIGHLIGHT,
+        shading = SHADING, position = POSITION, caps = CAPS, small_caps = SMALL_CAPS,
+        hidden = HIDDEN, spacing = SPACING, scale = SCALE, raise = RAISE
     );
     layered!(
-        para, layer.para, styles.default_para; align, indent_left, indent_right, first_line,
-        space_before, space_after, line, contextual_spacing, keep_next, keep_lines,
-        page_break_before, widow_control, outline_level, tabs, borders, border_between, shading,
-        snap_to_grid
+        para, layer.para, styles.default_para, own_para, ParaFields;
+        align = ALIGN, indent_left = LEFT, indent_right = RIGHT, first_line = FIRST,
+        space_before = BEFORE, space_after = AFTER, line = LINE,
+        contextual_spacing = CONTEXTUAL, keep_next = KEEP_NEXT, keep_lines = KEEP_LINES,
+        page_break_before = PAGE_BREAK, widow_control = WIDOW, outline_level = OUTLINE,
+        tabs = TABS, borders = BORDERS, border_between = BORDERS, shading = SHADING,
+        snap_to_grid = SNAP
     );
     (para, run)
 }
@@ -1616,6 +1658,7 @@ fn same_numbering(a: &Numbering, b: &Numbering) -> bool {
 fn same_section(a: &crate::Section, b: &crate::Section) -> bool {
     let strip = |s: &crate::Section| crate::Section {
         source: None,
+        was: s.was.clone().filter(|w| !w.rejected),
         ..s.clone()
     };
     strip(a) == strip(b)
@@ -1633,6 +1676,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
         (Block::Table(x), Block::Table(y)) => {
             x.columns == y.columns
                 && x.props == y.props
+                && x.track.same_open(&y.track)
                 && x.rows.len() == y.rows.len()
                 && x.rows.iter().zip(&y.rows).all(|(r, s)| {
                     r.height == s.height
@@ -1642,6 +1686,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
                         && r.grid_after == s.grid_after
                         && r.inserted == s.inserted
                         && r.deleted == s.deleted
+                        && r.track.same_open(&s.track)
                         && r.cells.len() == s.cells.len()
                         && r.cells.iter().zip(&s.cells).all(|(c, d)| {
                             c.span == d.span
@@ -1650,6 +1695,7 @@ fn same_block(a: &Block, b: &Block) -> bool {
                                 && c.shading == d.shading
                                 && c.margins == d.margins
                                 && c.align == d.align
+                                && c.track.same_open(&d.track)
                                 && same_blocks(&c.blocks, &d.blocks)
                         })
                 })
@@ -1949,21 +1995,27 @@ impl History {
 }
 
 pub mod bookmark;
+mod clear;
 mod comment;
 mod link;
+pub mod list;
 mod marginal;
 mod page;
 mod page_number;
 mod para;
 mod picture;
 pub mod record;
+mod record_cells;
 mod record_format;
 mod record_table;
 mod story;
+pub mod style;
 mod table;
+mod tabs;
 mod text_box;
 pub mod toc;
 mod track;
+mod track_table;
 
 #[cfg(test)]
 mod bookmark_tests;
@@ -1983,6 +2035,8 @@ mod record_table_tests;
 mod record_tests;
 #[cfg(test)]
 mod story_tests;
+#[cfg(test)]
+mod style_tests;
 #[cfg(test)]
 mod table_notes_tests;
 #[cfg(test)]

@@ -867,8 +867,10 @@ impl Cx<'_> {
         out: &mut Out<'_>,
     ) {
         let shaped = &entry.shaped;
-        // Text boxes have no margins to put marks in.
-        if ec.depth > 0
+        // Text boxes have no margin of their own: a comment in one gets its
+        // mark in the page's right margin, change bars are not drawn.
+        let bars_wanted = ec.depth == 0;
+        if (!bars_wanted && shaped.comment_marks.is_empty())
             || (shaped.changes.is_empty()
                 && shaped.bar_all.is_none()
                 && shaped.bar_last.is_none()
@@ -904,6 +906,9 @@ impl Cx<'_> {
             bar(all.len().saturating_sub(1), color);
         }
         let bar_x = (ec.margin.x0 - 5.0).max(1.5);
+        if !bars_wanted {
+            bars.clear();
+        }
         for (line, color) in bars {
             let (top, bottom) = (y + all[line].top, y + all[line].top + all[line].height);
             out.layers.rules.push(Item::Rule {

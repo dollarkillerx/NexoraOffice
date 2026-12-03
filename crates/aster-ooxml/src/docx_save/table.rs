@@ -126,24 +126,27 @@ impl<'a> Saver<'a> {
         match kids.iter().find(|c| c.name == "tblPr") {
             Some(pr) if pr.end <= grid.start => {
                 out.push_str(&element[..pr.start]);
-                out.push_str(&self.patch_table_pr(
+                let patched = self.patch_table_pr(
                     &element[pr.start..pr.end],
                     (ot.columns.iter().sum(), model.columns.iter().sum()),
                     (ot.props.indent, model.props.indent),
                     (ot.props.align, model.props.align),
-                ));
+                );
+                out.push_str(&self.patch_table_records(patched, model, ot));
                 out.push_str(&element[pr.end..grid.start]);
             }
             _ => out.push_str(&element[..grid.start]),
         }
-        if columns_changed {
-            out.push_str(&self.grid_kept(
-                &element[grid.start..grid.end],
-                &ot.columns,
-                &model.columns,
-            ));
+        let old_grid = &element[grid.start..grid.end];
+        let new_grid = if columns_changed {
+            self.grid_kept(old_grid, &ot.columns, &model.columns)
         } else {
-            out.push_str(&element[grid.start..grid.end]);
+            old_grid.to_owned()
+        };
+        if columns_changed || model.track.grid_was != ot.track.grid_was {
+            out.push_str(&self.patch_grid_records(new_grid, old_grid, model, ot));
+        } else {
+            out.push_str(&new_grid);
         }
 
         // The rows of the original, in order and inside the region.
@@ -409,8 +412,14 @@ impl<'a> Saver<'a> {
         out.push_str(&format!(
             "<{w}tblLook {w}val=\"04A0\" {w}firstRow=\"1\" {w}lastRow=\"0\" {w}firstColumn=\"1\" {w}lastColumn=\"0\" {w}noHBand=\"0\" {w}noVBand=\"1\"/>"
         ));
+        out.push_str(&self.table_record(table));
         out.push_str(&format!("</{w}tblPr>"));
-        out.push_str(&self.grid_xml(&table.columns));
+        let grid = self.grid_xml(&table.columns);
+        let record = self.grid_record(table);
+        out.push_str(&match grid.strip_suffix(&format!("</{w}tblGrid>")) {
+            Some(head) => format!("{head}{record}</{w}tblGrid>"),
+            None => grid,
+        });
         for row in &table.rows {
             out.push_str(&self.row_xml(&table.columns, row, true));
         }
@@ -421,7 +430,7 @@ impl<'a> Saver<'a> {
     /// What the model holds of a row's properties, as `trPr` children: the
     /// grid columns it skips (with their widths), whether it splits, its
     /// height and whether it repeats.
-    fn row_pr_items(&self, row: &Row, columns: &[i32]) -> String {
+    pub(super) fn row_pr_items(&self, row: &Row, columns: &[i32]) -> String {
         let w = &self.w;
         let mut pr = String::new();
         let before = row.grid_before as usize;
@@ -479,9 +488,10 @@ impl<'a> Saver<'a> {
     /// The `trPr` of a row made here.
     fn row_pr(&self, row: &Row, columns: &[i32]) -> String {
         let items = format!(
-            "{}{}",
+            "{}{}{}",
             self.row_pr_items(row, columns),
-            self.row_records(row)
+            self.row_records(row),
+            self.row_record(row, columns)
         );
         if items.is_empty() {
             items
@@ -536,12 +546,22 @@ impl<'a> Saver<'a> {
             return (element[..first].to_owned(), end);
         }
         let items = self.row_pr_items(row, columns);
-        let records = self.row_records(row);
-        match pr {
+        let old_pr = pr.map(|pr| &element[pr.start..pr.end]);
+        let records = format!(
+            "{}{}",
+            self.row_records(row),
+            self.row_record_kept(row, orow, old_pr, columns)
+        );
+        let start = match pr {
             Some(pr) => {
-                let old = &element[pr.start..pr.end];
-                let (popen, _) = inner(old);
-                let kept: String = children(old)
+                // A rejected change of the properties gives back what the
+                // model does not hold of the old ones.
+                let old = old_pr.expect("the properties");
+                let source = self
+                    .row_pr_restored(row, orow, old)
+                    .unwrap_or_else(|| old.to_owned());
+                let (popen, _) = inner(&source);
+                let kept: String = children(&source)
                     .iter()
                     .filter(|c| {
                         !matches!(
@@ -555,22 +575,20 @@ impl<'a> Saver<'a> {
                                 | "tblHeader"
                                 | "ins"
                                 | "del"
+                                | "trPrChange"
                         )
                     })
-                    .map(|c| &old[c.start..c.end])
+                    .map(|c| &source[c.start..c.end])
                     .collect();
-                let name = qualified_name(old);
+                let name = qualified_name(&source);
                 let new = if items.is_empty() && kept.is_empty() && records.is_empty() {
                     String::new()
-                } else if old[..popen].ends_with("/>") {
+                } else if source[..popen].ends_with("/>") {
                     format!("<{name}>{items}{kept}{records}</{name}>")
                 } else {
-                    format!("{}{items}{kept}{records}</{name}>", &old[..popen])
+                    format!("{}{items}{kept}{records}</{name}>", &source[..popen])
                 };
-                (
-                    format!("{}{new}{}", &element[..pr.start], &element[pr.end..first]),
-                    end,
-                )
+                format!("{}{new}{}", &element[..pr.start], &element[pr.end..first])
             }
             None => {
                 let new = if items.is_empty() && records.is_empty() {
@@ -578,9 +596,10 @@ impl<'a> Saver<'a> {
                 } else {
                     format!("<{w}trPr>{items}{records}</{w}trPr>")
                 };
-                (format!("{}{new}", &element[..first]), end)
+                format!("{}{new}", &element[..first])
             }
-        }
+        };
+        (self.patch_row_ex(start, &end, row, orow), end)
     }
 
     /// A row from the model: its cells with their widths from `columns`,
@@ -728,8 +747,9 @@ impl<'a> Saver<'a> {
             CellAlign::Bottom => format!("<{w}vAlign {w}val=\"bottom\"/>"),
         };
         let Some((ocell, old)) = orig else {
+            let records = self.cell_records(cell);
             return format!(
-                "<{w}tcPr>{tcw}{grid_span}{v_merge}{borders}{shading}{margins}{v_align}</{w}tcPr>"
+                "<{w}tcPr>{tcw}{grid_span}{v_merge}{borders}{shading}{margins}{v_align}{records}</{w}tcPr>"
             );
         };
 
@@ -770,6 +790,7 @@ impl<'a> Saver<'a> {
         if cell.align != ocell.align {
             pr = put_tc(&pr, "vAlign", &v_align);
         }
+        let pr = self.patch_cell_records(pr, cell, ocell, old);
         if old.is_none() && children(&pr).is_empty() {
             return String::new();
         }
@@ -810,7 +831,7 @@ fn matching_columns(old: &[i32], new: &[i32]) -> Vec<Option<usize>> {
 }
 
 /// The order of `tcPr`'s children in the schema.
-const TCPR_ORDER: [&str; 17] = [
+pub(super) const TCPR_ORDER: [&str; 17] = [
     "cnfStyle",
     "tcW",
     "gridSpan",
@@ -833,7 +854,7 @@ const TCPR_ORDER: [&str; 17] = [
 /// `element` (empty to take the child out) as the child `name` of the
 /// `tcPr` `pr`, at the place the schema gives it; the other children are
 /// untouched.
-fn put_tc(pr: &str, name: &str, element: &str) -> String {
+pub(super) fn put_tc(pr: &str, name: &str, element: &str) -> String {
     let at = TCPR_ORDER.iter().position(|n| *n == name).unwrap_or(0);
     let mut after: Vec<&str> = TCPR_ORDER[at + 1..].to_vec();
     after.push("tcPrChange");

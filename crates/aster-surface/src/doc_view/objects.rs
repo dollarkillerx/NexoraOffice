@@ -257,8 +257,9 @@ impl DocView {
     /// Columns to the left or right of the selection. The table is scaled
     /// to fit the space it sits in when it has become wider.
     pub fn insert_columns(&mut self, left: bool) -> bool {
-        self.table_edit(|document, from, to| {
-            let caret = edit::insert_columns(document, from, to, left);
+        let who = self.recorder();
+        self.table_edit(move |document, from, to| {
+            let caret = record::insert_columns(document, who.as_ref(), from, to, left);
             if let Some(cell) = edit::cell_at(document, &caret) {
                 edit::fit_table(document, &cell.table);
             }
@@ -276,7 +277,10 @@ impl DocView {
     }
 
     pub fn delete_columns(&mut self) -> bool {
-        self.table_edit(edit::delete_columns)
+        let who = self.recorder();
+        self.table_edit(move |document, from, to| {
+            record::delete_columns(document, who.as_ref(), from, to)
+        })
     }
 
     pub fn delete_table(&mut self) -> bool {

@@ -353,6 +353,8 @@ impl Styles {
                 hidden: raw.hidden,
                 quick: raw.quick,
                 priority: raw.priority,
+                own_para: raw.para.fields(),
+                own_run: raw.run.fields(),
             });
         }
         StyleSheet {
@@ -360,6 +362,7 @@ impl Styles {
             default_para,
             default_run: defaults,
             default_style: self.default_para_style.map(|i| self.raw[i].id.clone()),
+            edits: Vec::new(),
         }
     }
 }

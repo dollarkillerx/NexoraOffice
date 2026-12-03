@@ -29,6 +29,10 @@ pub(crate) struct RowLayout {
     /// A row inserted or deleted with change tracking, with markup shown:
     /// its author's colour and whether it was deleted.
     pub tracked: Option<(Rgba, bool)>,
+    /// The colour of a change bar beside the row: it was inserted or deleted
+    /// as a row, or its row, a cell or its table (first row) has a tracked
+    /// change of properties.
+    pub bar: Option<Rgba>,
 }
 
 pub(crate) struct CellLayout {
@@ -44,6 +48,11 @@ pub(crate) struct CellLayout {
     pub voff: f32,
     pub shading: Option<Rgba>,
     pub borders: [Option<Border>; 4],
+    /// A cell inserted or deleted with change tracking, with markup shown:
+    /// its author's colour and whether it was deleted.
+    pub tint: Option<(Rgba, bool)>,
+    /// The colour of a tracked change of the cell's properties or merge.
+    pub format_bar: Option<Rgba>,
     align: CellAlign,
     /// Its row and its place in the row's cells.
     at: (usize, usize),
@@ -279,6 +288,26 @@ impl Cx<'_> {
                         voff: 0.0,
                         shading: cell.shading,
                         borders: cell.borders,
+                        tint: self.markup.as_ref().and_then(|m| {
+                            let t = &cell.track;
+                            t.deleted
+                                .as_ref()
+                                .map(|c| (m.color(&c.author), true))
+                                .or_else(|| {
+                                    t.inserted.as_ref().map(|c| (m.color(&c.author), false))
+                                })
+                        }),
+                        format_bar: self.markup.as_ref().and_then(|m| {
+                            let t = &cell.track;
+                            t.was
+                                .as_ref()
+                                .filter(|w| !w.rejected)
+                                .map(|w| &w.change)
+                                .or_else(|| {
+                                    t.merged.as_ref().filter(|w| !w.rejected).map(|w| &w.change)
+                                })
+                                .map(|c| m.color(&c.author))
+                        }),
                         align: cell.align,
                         at: (r, c),
                     });
@@ -333,7 +362,45 @@ impl Cx<'_> {
                             .map(|change| (markup.color(&change.author), false))
                     })
             });
+            let bar = self.markup.as_ref().and_then(|markup| {
+                let mut changes = Vec::new();
+                changes.extend(
+                    row.track
+                        .was
+                        .as_ref()
+                        .filter(|w| !w.rejected)
+                        .map(|w| &w.change),
+                );
+                changes.extend(
+                    row.track
+                        .ex_was
+                        .as_ref()
+                        .filter(|w| !w.rejected)
+                        .map(|w| &w.change),
+                );
+                if r == 0 {
+                    changes.extend(
+                        table
+                            .track
+                            .was
+                            .as_ref()
+                            .filter(|w| !w.rejected)
+                            .map(|w| &w.change),
+                    );
+                    changes.extend(
+                        table
+                            .track
+                            .grid_was
+                            .as_ref()
+                            .filter(|w| !w.rejected)
+                            .map(|w| &w.change),
+                    );
+                }
+                changes.first().map(|c| markup.color(&c.author))
+            });
+            let bar = tracked.map(|(color, _)| color).or(bar);
             rows.push(RowLayout {
+                bar,
                 top,
                 height: heights[r],
                 exact: matches!(row.height, RowHeight::Exactly(_)),
@@ -422,6 +489,7 @@ impl Cx<'_> {
             // The left and right edge of the cells of the row, for the line
             // through a deleted row.
             let mut edges: Option<(f32, f32)> = None;
+            let mut bar = row.bar;
             while c < ncols {
                 let Some(ci) = table.owner[slice.row][c] else {
                     c += 1;
@@ -436,6 +504,24 @@ impl Cx<'_> {
                 let rect = Rect::new(x0, y_top, x1, y_bot);
                 if let Some(color) = cell.shading {
                     out.layers.shade.push(Item::Fill { rect, color });
+                }
+                if let Some((color, deleted)) = cell.tint {
+                    out.layers.shade.push(Item::Fill {
+                        rect,
+                        color: [color[0], color[1], color[2], TRACKED_ROW_TINT],
+                    });
+                    if deleted {
+                        out.layers.rules.push(Item::Rule {
+                            from: (x0, y_top),
+                            to: (x1, y_bot),
+                            width: 1.0,
+                            color,
+                            style: RuleStyle::Single,
+                        });
+                    }
+                }
+                if let Some(color) = cell.format_bar.or(cell.tint.map(|t| t.0)) {
+                    bar = bar.or(Some(color));
                 }
                 if let Some((color, _)) = row.tracked {
                     // A light tint of the author's colour over the shading.
@@ -493,6 +579,18 @@ impl Cx<'_> {
                 if clip {
                     out.layers.body.push(Item::PopClip);
                 }
+            }
+            if let Some(color) = bar
+                && ec.depth == 0
+            {
+                let x = (ec.margin.x0 - 5.0).max(1.5);
+                out.layers.rules.push(Item::Rule {
+                    from: (x, y_top),
+                    to: (x, y_bot),
+                    width: 1.5,
+                    color,
+                    style: RuleStyle::Single,
+                });
             }
             if let (Some((color, true)), Some((left, right))) = (row.tracked, edges) {
                 let mid = (y_top + y_bot) / 2.0;

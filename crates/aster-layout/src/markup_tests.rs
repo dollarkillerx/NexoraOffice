@@ -386,3 +386,75 @@ fn tracked_rows_look_like_any_row_with_markup_off() {
     let (tints, lines) = row_marks(&lay(&tracked_rows(), false));
     assert!(tints.is_empty() && lines.is_empty(), "{tints:?} {lines:?}");
 }
+
+fn margin_bars(layout: &Layout) -> Vec<(f32, f32, [u8; 4])> {
+    layout.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rule {
+                from,
+                to,
+                width,
+                color,
+                ..
+            } if from.0 == to.0 && (*width - 1.5).abs() < 0.01 => Some((from.1, to.1, *color)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn inserted_and_deleted_cells_are_tinted_and_a_row_only_change_has_a_bar() {
+    use crate::shape::author_color;
+    let cell = |track: CellTrack| Cell {
+        blocks: vec![Block::paragraph(paragraph(vec![]))],
+        track,
+        ..Cell::default()
+    };
+    let inserted_cell = CellTrack {
+        inserted: Some(Arc::new(change(11, "Ann"))),
+        ..CellTrack::default()
+    };
+    let deleted_cell = CellTrack {
+        deleted: Some(Arc::new(change(12, "Bob"))),
+        ..CellTrack::default()
+    };
+    let plain = Row {
+        cells: vec![cell(inserted_cell), cell(deleted_cell)],
+        ..Row::default()
+    };
+    let only = Row {
+        cells: vec![cell(CellTrack::default())],
+        inserted: Some(Arc::new(change(13, "Bob"))),
+        ..Row::default()
+    };
+    let table = Table {
+        columns: vec![1_000, 1_000],
+        rows: vec![plain, only],
+        ..Table::default()
+    };
+    let mut document = doc(vec![paragraph(vec![])]);
+    document.body.blocks.push(Block::table(table));
+    let on = lay(&document, true);
+    let (tints, _) = row_marks(&on);
+    let (ann, bob) = (author_color(0), author_color(1));
+    let of = |c: [u8; 4]| tints.iter().filter(|t| t.1[..3] == c[..3]).count();
+    // Ann's cell and Bob's two (one deleted cell, one in the inserted row).
+    assert_eq!((of(ann), of(bob)), (1, 2), "{tints:?}");
+    // One diagonal through the deleted cell.
+    let diagonals = on.pages[0]
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::Rule { from, to, .. } if from.1 != to.1 && from.0 != to.0))
+        .count();
+    assert_eq!(diagonals, 1);
+    // The row of the inserted cell is barred in Ann's colour; the row-only
+    // inserted row in Bob's.
+    let bars = margin_bars(&on);
+    assert!(bars.iter().any(|b| b.2 == ann), "{bars:?}");
+    assert!(bars.iter().any(|b| b.2 == bob), "{bars:?}");
+    let off = lay(&document, false);
+    assert!(row_marks(&off).0.is_empty());
+    assert!(margin_bars(&off).is_empty());
+}

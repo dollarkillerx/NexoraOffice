@@ -220,9 +220,10 @@ impl DocView {
         if !self.can_insert_text_box() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, false, |document, selection| {
             let (at, _) = selection.ordered();
-            let story = edit::insert_text_box(document, &at)?;
+            let story = edit::record::insert_text_box(document, who.as_ref(), &at)?;
             Some(Selection::caret(document.story_start(story)?))
         })
     }

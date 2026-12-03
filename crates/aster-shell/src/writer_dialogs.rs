@@ -311,7 +311,7 @@ pub(crate) fn table_command(ui: &AppWindow, shell: &mut Shell, code: i32) {
 
 // --- Borders and shading ---
 
-fn palette_model() -> slint::ModelRc<slint::Color> {
+pub(crate) fn palette_model() -> slint::ModelRc<slint::Color> {
     model(
         PALETTE
             .iter()

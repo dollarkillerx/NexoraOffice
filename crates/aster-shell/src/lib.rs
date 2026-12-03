@@ -18,6 +18,7 @@ pub mod i18n;
 pub mod icons;
 pub mod office;
 pub mod page_form;
+pub mod para_border_form;
 pub mod pdf;
 pub mod recovery;
 pub mod review;

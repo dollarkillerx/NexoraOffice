@@ -81,6 +81,7 @@ mod docx_sample;
 
 mod agent;
 mod slides_ui;
+mod writer_borders;
 mod writer_dialogs;
 mod writer_marginal;
 mod writer_nav;
@@ -326,6 +327,8 @@ struct Shell {
     doc_para: Option<writer_dialogs::ParaState>,
     doc_font: Option<writer_dialogs::FontState>,
     doc_borders: Option<writer_dialogs::BordersState>,
+    /// The paragraph borders and shading dialog is open.
+    doc_pborders: Option<writer_borders::BordersState>,
     doc_sizes: Option<writer_dialogs::SizesState>,
     doc_crop: Option<writer_dialogs::CropState>,
     /// Formatting marks are shown in every Word document: an application
@@ -417,6 +420,7 @@ impl Shell {
             doc_para: None,
             doc_font: None,
             doc_borders: None,
+            doc_pborders: None,
             doc_sizes: None,
             doc_crop: None,
             show_marks: false,
@@ -1956,6 +1960,22 @@ fn apply_language(ui: &AppWindow, language: Language) {
             })
             .collect(),
     ));
+    s.set_pbd_title(strings.pbd_title.into());
+    s.set_pbd_box(strings.pbd_box.into());
+    s.set_pbd_sides(strings.pbd_sides.into());
+    s.set_pbd_top(strings.pbd_top.into());
+    s.set_pbd_bottom(strings.pbd_bottom.into());
+    s.set_pbd_left(strings.pbd_left.into());
+    s.set_pbd_right(strings.pbd_right.into());
+    s.set_pbd_between(strings.pbd_between.into());
+    s.set_pbd_style(strings.pbd_style.into());
+    s.set_pbd_single(strings.pbd_single.into());
+    s.set_pbd_double(strings.pbd_double.into());
+    s.set_pbd_dotted(strings.pbd_dotted.into());
+    s.set_pbd_dashed(strings.pbd_dashed.into());
+    s.set_pbd_thick(strings.pbd_thick.into());
+    s.set_pbd_distance(strings.pbd_distance.into());
+    s.set_pbd_mixed_hint(strings.pbd_mixed_hint.into());
     // Japanese text must not be drawn with Simplified Chinese letterforms, nor
     // the other way round.
     host::configure_shell_fonts_for(language.tag());
@@ -7032,6 +7052,21 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_bs_swatch(handler!(|ui, shell, target, index| {
         writer_dialogs::borders_swatch(&ui, shell, target, index);
+    }));
+    ui.on_pb_accept(handler!(|ui, shell| {
+        writer_borders::accept(&ui, shell);
+    }));
+    ui.on_pb_cancel(handler!(|ui, shell| {
+        writer_borders::cancel(&ui, shell);
+    }));
+    ui.on_pb_preset_chosen(handler!(|ui, shell, index| {
+        writer_borders::preset_chosen(&ui, shell, index);
+    }));
+    ui.on_pb_side_edited(handler!(|ui, shell| {
+        writer_borders::side_edited(&ui, shell);
+    }));
+    ui.on_pb_swatch(handler!(|ui, shell, target, index| {
+        writer_borders::swatch(&ui, shell, target, index);
     }));
     ui.on_crop_accept(handler!(|ui, shell| {
         writer_dialogs::accept_crop(&ui, shell);
@@ -13618,6 +13653,7 @@ mod ui_tests {
     mod dialog_stability_tests;
     mod format_mark_tests;
     mod toolbar_tests;
+    mod writer_border_tests;
     mod writer_dialog_tests;
     mod writer_nav_tests;
     mod writer_object_tests;

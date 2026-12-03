@@ -33,8 +33,8 @@ use slint::{ComponentHandle, SharedString, TimerMode};
 use super::{
     AfterSave, AppWindow, CommentItem, Content, OutlineItem, Prompt, Shell, deliver, files, host,
     i18n, model, present, refresh_chrome, refresh_sidebar, refresh_status, refresh_tabs,
-    refresh_toolbar, show_dialog, show_prompt, writer_dialogs, writer_marginal, writer_nav,
-    writer_styles,
+    refresh_toolbar, show_dialog, show_prompt, writer_borders, writer_dialogs, writer_marginal,
+    writer_nav, writer_styles,
 };
 
 /// How deep outline rows are indented at most, as levels.
@@ -257,6 +257,7 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         writer_marginal::clear(ui);
         writer_nav::clear(ui);
         writer_styles::clear(ui);
+        writer_borders::clear(ui);
         sync_menu_marks(ui, false);
         return;
     };
@@ -371,6 +372,7 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
     writer_marginal::sync(ui, tab);
     writer_nav::sync(ui, tab);
     writer_styles::sync(ui, tab);
+    writer_borders::sync(ui, tab);
     sync_menu_marks(ui, false);
     let boxed = view.selected_text_box().is_some();
     let marginal = writer_marginal::shown_key(tab);
@@ -1266,6 +1268,7 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
         118..=121 => return writer_nav::toc_command(ui, shell, code),
         122 => return writer_nav::open_bookmarks(ui, shell),
         123..=143 => return writer_styles::command(ui, shell, code),
+        144 => return writer_borders::open(ui, shell),
         65 => return writer_dialogs::open_paragraph(ui, shell),
         66 => return writer_dialogs::open_font(ui, shell),
         67 => return writer_dialogs::toggle_marks(ui, shell),

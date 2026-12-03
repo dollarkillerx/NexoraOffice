@@ -29,6 +29,7 @@ import { TocDialog } from "toc_dialog.slint";
 import { BookmarkDialog } from "bookmark_dialog.slint";
 import { StyleDialog } from "style_dialog.slint";
 import { TabsDialog } from "tabs_dialog.slint";
+import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
@@ -191,6 +192,30 @@ export component AppWindow inherits Window {
     callback bs-swatch(int, int);
     callback bs-accept();
     callback bs-cancel();
+    // The borders and shading dialog of the paragraphs (see
+    // para_border_dialog.slint): the five lines are 0 off, 1 on, 2 differ.
+    in property <bool> pb-open;
+    in-out property <int> pb-preset;
+    in-out property <int> pb-top;
+    in-out property <int> pb-bottom;
+    in-out property <int> pb-left;
+    in-out property <int> pb-right;
+    in-out property <int> pb-between;
+    in-out property <int> pb-style;
+    in-out property <string> pb-width;
+    in-out property <string> pb-color;
+    in-out property <string> pb-distance;
+    in-out property <int> pb-shading;
+    in-out property <string> pb-shading-color;
+    in property <[color]> pb-palette;
+    in property <string> pb-problem;
+    callback pb-preset-chosen(int);
+    callback pb-side-edited();
+    callback pb-swatch(int, int);
+    callback pb-accept();
+    callback pb-cancel();
+    // The paragraphs can be given borders and shading.
+    in property <bool> doc-can-para-borders;
     // The row height and column width dialog.
     // The crop picture dialog: open, the four sides in percent, what is wrong.
     in property <bool> crop-open;
@@ -600,7 +625,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.tstop-open || root.crop-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.tstop-open || root.crop-open || root.pb-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -2070,6 +2095,15 @@ export component AppWindow inherits Window {
                 enabled: root.doc-editing;
                 activated => {
                     root.format(65);
+                }
+            }
+
+            // Borders and shading of the paragraphs (code 144 of `format`).
+            if root.viewer == 4: MenuItem {
+                title: Strings.table-borders-shading;
+                enabled: root.doc-editing && root.doc-can-para-borders;
+                activated => {
+                    root.format(144);
                 }
             }
 
@@ -4015,6 +4049,38 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.bs-cancel();
+        }
+    }
+
+    if root.pb-open: ParaBorderDialog {
+        preset <=> root.pb-preset;
+        top <=> root.pb-top;
+        bottom <=> root.pb-bottom;
+        left <=> root.pb-left;
+        right <=> root.pb-right;
+        between <=> root.pb-between;
+        line-style <=> root.pb-style;
+        line-width <=> root.pb-width;
+        line-color <=> root.pb-color;
+        distance <=> root.pb-distance;
+        shading <=> root.pb-shading;
+        shading-color <=> root.pb-shading-color;
+        palette: root.pb-palette;
+        problem: root.pb-problem;
+        preset-chosen(index) => {
+            root.pb-preset-chosen(index);
+        }
+        side-edited => {
+            root.pb-side-edited();
+        }
+        swatch-picked(target, index) => {
+            root.pb-swatch(target, index);
+        }
+        confirmed => {
+            root.pb-accept();
+        }
+        dismissed => {
+            root.pb-cancel();
         }
     }
 

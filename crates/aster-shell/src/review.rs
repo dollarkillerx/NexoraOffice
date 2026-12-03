@@ -9,7 +9,8 @@
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use chrono::{Local, NaiveDateTime};
 
 /// The longest name or initials kept, in characters.
 const MAX_NAME: usize = 64;
@@ -72,49 +73,30 @@ thread_local! {
     static FIXED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Use `date` (as [`utc_iso`] writes it) in place of the clock on this
+/// Use `date` (as [`wall_clock_iso`] writes it) in place of the clock on this
 /// thread; `None` goes back to the clock. For tests.
 pub fn fix_clock(date: Option<&str>) {
     FIXED.with(|fixed| *fixed.borrow_mut() = date.map(str::to_owned));
 }
 
-/// The date edits and comments are made at now: UTC, as the file format
-/// writes it (`2024-05-01T09:30:00Z`). The one place the clock is read.
+/// The date edits and comments are made at now: the machine's local
+/// wall-clock time, written the way the file format has it
+/// (`2024-05-01T09:30:00Z`). The trailing `Z` is kept although the time is
+/// not UTC: Word does the same (it writes the local time into `w:date` and
+/// still ends it with `Z`) and readers show the date as it is written, so
+/// this is the hour the user saw on their clock. The one place the clock is
+/// read.
 pub fn now() -> String {
     if let Some(date) = FIXED.with(|fixed| fixed.borrow().clone()) {
         return date;
     }
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    utc_iso(seconds)
+    wall_clock_iso(Local::now().naive_local())
 }
 
-/// Seconds since 1970-01-01 as `2024-05-01T09:30:00Z`.
-pub fn utc_iso(seconds: u64) -> String {
-    let days = (seconds / 86_400) as i64;
-    let rest = seconds % 86_400;
-    // Days to a civil date (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3_600,
-        rest % 3_600 / 60,
-        rest % 60
-    )
+/// A wall-clock time as `2024-05-01T09:30:00Z`: no conversion, the digits
+/// are the ones given.
+pub fn wall_clock_iso(time: NaiveDateTime) -> String {
+    time.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 #[cfg(test)]
@@ -123,10 +105,21 @@ mod tests {
 
     #[test]
     fn dates_are_written_as_the_file_format_has_them() {
-        assert_eq!(utc_iso(0), "1970-01-01T00:00:00Z");
-        assert_eq!(utc_iso(951_782_400), "2000-02-29T00:00:00Z");
-        assert_eq!(utc_iso(1_714_555_800), "2024-05-01T09:30:00Z");
-        assert_eq!(utc_iso(4_102_444_799), "2099-12-31T23:59:59Z");
+        // Built from the digits, so the machine's time zone plays no part.
+        let at = |y, mo, d, h, mi, s| {
+            wall_clock_iso(
+                chrono::NaiveDate::from_ymd_opt(y, mo, d)
+                    .unwrap()
+                    .and_hms_opt(h, mi, s)
+                    .unwrap(),
+            )
+        };
+        assert_eq!(at(1970, 1, 1, 0, 0, 0), "1970-01-01T00:00:00Z");
+        assert_eq!(at(2000, 2, 29, 0, 0, 0), "2000-02-29T00:00:00Z");
+        assert_eq!(at(2024, 5, 1, 9, 30, 0), "2024-05-01T09:30:00Z");
+        // The hour is the one given, not shifted to UTC.
+        assert_eq!(at(2026, 12, 2, 8, 59, 7), "2026-12-02T08:59:07Z");
+        assert_eq!(at(2099, 12, 31, 23, 59, 59), "2099-12-31T23:59:59Z");
     }
 
     #[test]

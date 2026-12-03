@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::page::{MAX_PAPER, MIN_COLUMN_WIDTH, MIN_TEXT, validate};
+use super::page::{MAX_PAPER, MIN_COLUMN_WIDTH, MIN_TEXT, margin_limit, validate};
 use super::*;
 use crate::{
     Columns, Marginals, Margins, OBJECT, Paragraph, Run, RunLook, SectionStart, Story, Twips,
@@ -104,6 +104,56 @@ fn limits_are_refused_with_the_reason() {
     assert_eq!(
         bad(&|s| s.margins.gutter = 40_000),
         Err(PageSetupError::Margin(MarginSide::Gutter))
+    );
+    // A header or footer distance that is not inside the page, or that
+    // together with the other leaves no body: refused by name.
+    let height = ok.height;
+    assert_eq!(
+        bad(&|s| s.margins.header = 22_680),
+        Err(PageSetupError::Margin(MarginSide::Header))
+    );
+    assert_eq!(
+        bad(&|s| s.margins.header = height),
+        Err(PageSetupError::Margin(MarginSide::Header))
+    );
+    assert_eq!(
+        bad(&|s| s.margins.footer = height),
+        Err(PageSetupError::Margin(MarginSide::Footer))
+    );
+    assert_eq!(
+        bad(&|s| s.margins.header = height - MIN_TEXT + 1),
+        Err(PageSetupError::Margin(MarginSide::Header))
+    );
+    assert_eq!(
+        bad(&|s| {
+            s.margins.header = height - MIN_TEXT;
+            s.margins.footer = 0;
+        }),
+        Ok(())
+    );
+    assert_eq!(
+        bad(&|s| {
+            s.margins.header = height / 2;
+            s.margins.footer = height / 2;
+        }),
+        Err(PageSetupError::Margin(MarginSide::Footer))
+    );
+    let mut wide = ok;
+    wide.margins.footer = 1_000;
+    assert_eq!(
+        margin_limit(&wide, MarginSide::Header),
+        height - MIN_TEXT - 1_000
+    );
+    wide.margins.footer = height;
+    assert_eq!(margin_limit(&wide, MarginSide::Header), 0);
+    // The gutter counts against the text width together with left and right.
+    assert_eq!(
+        bad(&|s| {
+            s.margins.left = 5_000;
+            s.margins.right = 5_000;
+            s.margins.gutter = s.width - 10_000 - MIN_TEXT + 1;
+        }),
+        Err(PageSetupError::TextArea { width: true })
     );
     // Margins that leave no room for text.
     assert_eq!(

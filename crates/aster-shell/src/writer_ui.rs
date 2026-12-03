@@ -198,6 +198,8 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         ui.set_doc_has_break(false);
         ui.set_doc_can_endnote(false);
         ui.set_doc_can_cells(false);
+        ui.set_doc_can_distribute_columns(false);
+        ui.set_doc_can_distribute_rows(false);
         ui.set_doc_valign(-1);
         ui.set_doc_shade(-1);
         ui.set_doc_borders(0);
@@ -264,6 +266,9 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
     ui.set_doc_can_endnote(view.can_insert_endnote());
     let cells = view.can_style_cells();
     ui.set_doc_can_cells(cells);
+    let (columns, rows) = super::writer_dialogs::can_distribute(view);
+    ui.set_doc_can_distribute_columns(!composing && columns);
+    ui.set_doc_can_distribute_rows(!composing && rows);
     let valign = if cells {
         view.cell_look()
             .and_then(|look| look.align)
@@ -1813,7 +1818,7 @@ pub(crate) fn accept_page(ui: &AppWindow, shell: &mut Shell) {
     match tab.view.set_page_setup(scope, setup) {
         Err(error) => {
             let error = page_form::FormError::Setup(error);
-            ui.set_page_problem(page_form::message(strings, error).into());
+            ui.set_page_problem(page_form::message_for(strings, error, Some(&setup)).into());
         }
         Ok(changed) => {
             ui.set_page_open(false);

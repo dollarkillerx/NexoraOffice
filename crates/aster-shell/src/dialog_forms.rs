@@ -276,6 +276,38 @@ impl ParaForm {
     }
 }
 
+/// The text of the line spacing value field after the kind was changed from
+/// `old` to `new` (`typed` is what the field holds): empty for the named
+/// kinds, which have no value; for at least, exactly and multiple the value
+/// typed for a kind of the same unit, else the paragraph's own value in that
+/// unit (`shown` is the form the dialog opened with; single, one and a half
+/// and double count as the factors 1, 1.5 and 2), else 12 pt or the factor
+/// 1.15.
+pub fn line_value_after_pick(shown: &ParaForm, old: i32, new: i32, typed: &str) -> String {
+    let points = |kind: i32| kind == LINE_AT_LEAST || kind == LINE_EXACTLY;
+    if new < LINE_AT_LEAST {
+        return String::new();
+    }
+    let same_unit =
+        |kind: i32| (points(kind) && points(new)) || (kind == LINE_MULTIPLE && new == kind);
+    if same_unit(old) && !typed.trim().is_empty() {
+        return typed.trim().to_owned();
+    }
+    if same_unit(shown.line) && !shown.line_value.trim().is_empty() {
+        return shown.line_value.trim().to_owned();
+    }
+    if new == LINE_MULTIPLE {
+        match shown.line {
+            LINE_SINGLE => return "1".to_owned(),
+            LINE_ONE_HALF => return "1.5".to_owned(),
+            LINE_DOUBLE => return "2".to_owned(),
+            _ => {}
+        }
+        return "1.15".to_owned();
+    }
+    "12".to_owned()
+}
+
 /// A refusal of the view for a paragraph field, as a problem naming it.
 pub fn paragraph_problem(error: ParagraphFormatError) -> Problem {
     match error.0 {
@@ -698,6 +730,76 @@ mod tests {
         let mut form = shown.clone();
         form.special = SPECIAL_NONE;
         assert_eq!(form.to_patch(&shown).unwrap().first_line, Some(0.0));
+    }
+
+    #[test]
+    fn the_line_value_after_a_pick_is_empty_for_named_kinds_and_has_a_start_value_otherwise() {
+        let shown = |line, value: &str| ParaForm {
+            line,
+            line_value: value.into(),
+            ..Default::default()
+        };
+        let named = shown(LINE_SINGLE, "");
+        for kind in [LINE_SINGLE, LINE_ONE_HALF, LINE_DOUBLE] {
+            assert_eq!(
+                line_value_after_pick(&named, LINE_MULTIPLE, kind, "1.08"),
+                ""
+            );
+        }
+        assert_eq!(
+            line_value_after_pick(&named, LINE_SINGLE, LINE_AT_LEAST, ""),
+            "12"
+        );
+        assert_eq!(
+            line_value_after_pick(&named, LINE_SINGLE, LINE_EXACTLY, ""),
+            "12"
+        );
+        assert_eq!(
+            line_value_after_pick(&named, LINE_SINGLE, LINE_MULTIPLE, ""),
+            "1"
+        );
+        let half = shown(LINE_ONE_HALF, "");
+        assert_eq!(
+            line_value_after_pick(&half, LINE_ONE_HALF, LINE_MULTIPLE, ""),
+            "1.5"
+        );
+        let mixed = shown(-1, "");
+        assert_eq!(line_value_after_pick(&mixed, -1, LINE_MULTIPLE, ""), "1.15");
+        // The paragraph's own value, in its own unit; a typed one between
+        // kinds of the same unit; never across units.
+        let at_least = shown(LINE_AT_LEAST, "14");
+        assert_eq!(
+            line_value_after_pick(&at_least, LINE_SINGLE, LINE_AT_LEAST, ""),
+            "14"
+        );
+        assert_eq!(
+            line_value_after_pick(&at_least, LINE_AT_LEAST, LINE_EXACTLY, "20"),
+            "20"
+        );
+        assert_eq!(
+            line_value_after_pick(&at_least, LINE_AT_LEAST, LINE_MULTIPLE, "20"),
+            "1.15"
+        );
+        let multiple = shown(LINE_MULTIPLE, "1.3");
+        assert_eq!(
+            line_value_after_pick(&multiple, LINE_MULTIPLE, LINE_EXACTLY, "1.3"),
+            "12"
+        );
+    }
+
+    #[test]
+    fn the_hints_of_the_cell_and_font_dialogs_name_cells_and_text_not_paragraphs() {
+        for language in Language::ALL {
+            let s = language.strings();
+            for hint in [s.cells_mixed_hint, s.text_mixed_hint] {
+                assert!(!hint.is_empty(), "{}", language.tag());
+                assert_ne!(hint, s.spacing_mixed_hint, "{}", language.tag());
+            }
+            assert_ne!(s.cells_mixed_hint, s.text_mixed_hint, "{}", language.tag());
+        }
+        let zh = Language::ZhHans.strings();
+        assert!(zh.cells_mixed_hint.contains("单元格") && !zh.cells_mixed_hint.contains("段落"));
+        assert!(zh.text_mixed_hint.contains("文字") && !zh.text_mixed_hint.contains("段落"));
     }
 
     #[test]

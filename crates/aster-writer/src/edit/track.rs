@@ -121,13 +121,19 @@ fn has_work(range: &Option<(Pos, Pos)>, path: &Path, p: &Paragraph, accept: bool
     if marks && touched(range, path, len, len, len, true) {
         return true;
     }
-    if p.changes.formatting && (accept || restorable(p)) && touched(range, path, 0, len, len, false)
+    let run_level = p.runs.iter().any(|run| run.was.is_some());
+    if p.changes.formatting
+        && (p.changes.was.is_some() || (!run_level && accept))
+        && paragraph_formatting_touched(range, path, p)
     {
         return true;
     }
     let mut at = 0;
     for run in &p.runs {
         let stop = at + run.text.len();
+        if run.was.is_some() && !run.text.is_empty() && touched(range, path, at, stop, len, false) {
+            return true;
+        }
         match &run.annotation {
             Some(Annotation::Inserted(_)) if touched(range, path, at, stop, len, false) => {
                 return true;
@@ -140,12 +146,6 @@ fn has_work(range: &Option<(Pos, Pos)>, path: &Path, p: &Paragraph, accept: bool
         at = stop;
     }
     false
-}
-
-/// A change of formatting in the paragraph that rejecting can undo: the file
-/// said what the formatting was.
-fn restorable(p: &Paragraph) -> bool {
-    p.changes.was.is_some() || p.runs.iter().any(|run| run.was.is_some())
 }
 
 fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize {
@@ -181,6 +181,103 @@ fn resolve(doc: &mut Document, range: Option<(Pos, Pos)>, accept: bool) -> usize
     // Rejected formatting can have taken a paragraph into or out of a list.
     if joined || (!accept && count > 0) {
         doc.renumber();
+    }
+    count
+}
+
+/// The paragraph's own formatting change (`w:pPrChange`, the mark's, or only
+/// the fact that something was changed) is touched by the range: a caret or
+/// selection anywhere in a paragraph that has no formatting change of its
+/// runs; where it has, the range must cover the whole paragraph (what the
+/// change list selects for the paragraph's own change), so that resolving a
+/// change of one run does not resolve the paragraph's as well.
+fn paragraph_formatting_touched(range: &Option<(Pos, Pos)>, path: &Path, p: &Paragraph) -> bool {
+    let len = p.len();
+    let Some((from, to)) = range else {
+        return true;
+    };
+    if !p.runs.iter().any(|run| run.was.is_some()) || from == to && len == 0 {
+        return touched(range, path, 0, len, len, false);
+    }
+    *from <= Pos::new(path.clone(), 0) && Pos::new(path.clone(), len) <= *to
+}
+
+/// Resolve the tracked formatting changes of the paragraph that the range
+/// touches: each run's own (`w:rPrChange`), only the runs the range touches,
+/// and the paragraph's (`w:pPrChange`). Accepting keeps the formatting as it
+/// is; rejecting puts back what the file said it was (a change the file said
+/// nothing about stays). How many changes that were, counted as
+/// [`Document::changes`] lists them.
+fn resolve_formatting(
+    range: &Option<(Pos, Pos)>,
+    path: &Path,
+    p: &mut Paragraph,
+    accept: bool,
+    back: Option<RunLook>,
+    len: usize,
+) -> usize {
+    let run_level = p.runs.iter().any(|run| run.was.is_some());
+    if !p.changes.formatting && !run_level {
+        return 0;
+    }
+    let mut count = 0;
+    // The paragraph's own change: the file said what it was (rejecting puts
+    // it back), or it is only known as a fact and no run has a record (only
+    // accepting can resolve that).
+    let own = p.changes.formatting
+        && (p.changes.was.is_some() || (!run_level && accept))
+        && paragraph_formatting_touched(range, path, p);
+    if own {
+        if !accept {
+            if let Some(base) = back {
+                for run in &mut p.runs {
+                    rebase_look(&mut run.look, &p.base, &base);
+                }
+                rebase_look(&mut p.mark, &p.base, &base);
+                p.base = base;
+            }
+            if let Some(was) = p.changes.was.as_deref() {
+                if let Some(props) = &was.props {
+                    p.props = props.clone();
+                }
+                if let Some(mark) = &was.mark {
+                    p.mark = mark.clone();
+                }
+            }
+        }
+        p.changes.was = None;
+        count += 1;
+    }
+    // The runs; neighbours with the same change are one change.
+    let mut at = 0;
+    let mut before: Option<Option<i64>> = None;
+    for run in &mut p.runs {
+        if run.text.is_empty() {
+            continue;
+        }
+        let end = at + run.text.len();
+        let key = run
+            .was
+            .as_ref()
+            .map(|was| was.change.as_ref().map(|c| c.id));
+        if key.is_some() && touched(range, path, at, end, len, false) {
+            if before != key {
+                count += 1;
+            }
+            if let Some(was) = run.was.take()
+                && !accept
+            {
+                run.look = was.look.clone();
+                run.style = was.style.clone();
+            }
+        }
+        before = key;
+        at = end;
+    }
+    merge_runs(p);
+    let remaining = p.runs.iter().any(|run| run.was.is_some());
+    if own || (run_level && !remaining && p.changes.was.is_none()) {
+        p.changes.formatting = remaining;
     }
     count
 }
@@ -321,6 +418,7 @@ fn resolve_paragraph(
     back: Option<RunLook>,
 ) -> (usize, bool) {
     let len = p.len();
+    let formatting = resolve_formatting(range, path, p, accept, back, len);
     let mut seen: HashSet<(bool, i64)> = HashSet::new();
     let mut runs: Vec<Run> = Vec::with_capacity(p.runs.len());
     // The insertions this resolves: a deletion inside one that goes does not
@@ -370,7 +468,7 @@ fn resolve_paragraph(
     }
     p.runs = runs;
     merge_runs(p);
-    let mut count = seen.len();
+    let mut count = seen.len() + formatting;
     let mut join = false;
     if touched(range, path, at, at, len, true) {
         if p.changes.inserted_mark.take().is_some() {
@@ -381,40 +479,6 @@ fn resolve_paragraph(
             count += 1;
             join |= accept;
         }
-    }
-    if p.changes.formatting && (accept || restorable(p)) && touched(range, path, 0, at, len, false)
-    {
-        if !accept {
-            if let Some(base) = back {
-                for run in &mut p.runs {
-                    rebase_look(&mut run.look, &p.base, &base);
-                }
-                rebase_look(&mut p.mark, &p.base, &base);
-                p.base = base;
-            }
-            if let Some(was) = p.changes.was.as_deref() {
-                if let Some(props) = &was.props {
-                    p.props = props.clone();
-                }
-                if let Some(mark) = &was.mark {
-                    p.mark = mark.clone();
-                }
-            }
-            for run in &mut p.runs {
-                if let Some(was) = run.was.take() {
-                    run.look = was.look.clone();
-                    run.style = was.style.clone();
-                }
-            }
-            merge_runs(p);
-        } else {
-            for run in &mut p.runs {
-                run.was = None;
-            }
-        }
-        p.changes.formatting = false;
-        p.changes.was = None;
-        count += 1;
     }
     (count, join)
 }

@@ -390,3 +390,111 @@ fn the_pdf_follows_the_switch() {
     // Markup is the default.
     assert_eq!(on.len(), default.len());
 }
+
+#[test]
+fn next_change_selects_the_runs_whose_formatting_changed_not_the_paragraph() {
+    use aster_writer::track::RunWas;
+    let mut bold = Run::text(
+        "First",
+        RunLook {
+            bold: true,
+            ..look()
+        },
+    );
+    bold.was = Some(Arc::new(RunWas {
+        look: look(),
+        style: None,
+        change: Some(Arc::new(change(5, "Ann"))),
+    }));
+    let doc = Document {
+        body: Story {
+            blocks: vec![Block::paragraph(Paragraph {
+                runs: vec![bold, text(" point ADD")],
+                base: look(),
+                mark: look(),
+                changes: aster_writer::ParaChanges {
+                    formatting: true,
+                    ..Default::default()
+                },
+                ..Paragraph::default()
+            })],
+            part: None,
+        },
+        ..Document::default()
+    };
+    let mut view = DocView::new(doc);
+    view.resize(600, 500, 1.0);
+    view.set_selection(pos(0, 9), pos(0, 9));
+    assert!(view.next_change());
+    assert_eq!(view.selected_text(), "First");
+    view.set_selection(pos(0, 9), pos(0, 9));
+    assert!(view.previous_change());
+    assert_eq!(view.selected_text(), "First");
+    // Accepting acts on the same range: the caret in the other word does not,
+    // the selected change does.
+    view.set_selection(pos(0, 9), pos(0, 9));
+    assert!(!view.accept_changes());
+    assert!(view.next_change());
+    assert!(view.accept_changes());
+    assert!(!view.has_tracked_changes());
+}
+
+#[test]
+fn deleting_a_row_with_a_footnote_drops_the_note_and_undo_brings_both_back() {
+    use aster_writer::{Cell, Inline, Note, Notes, Row, Table};
+    let mut with_note = Paragraph {
+        runs: vec![text("cell")],
+        base: look(),
+        mark: look(),
+        ..Paragraph::default()
+    };
+    with_note
+        .runs
+        .push(Run::object(Inline::Footnote(1), look()));
+    let cell = |p: Paragraph| Cell {
+        blocks: vec![Block::paragraph(p)],
+        ..Cell::default()
+    };
+    let plain = |t: &str| Paragraph {
+        runs: vec![text(t)],
+        base: look(),
+        mark: look(),
+        ..Paragraph::default()
+    };
+    let table = Table {
+        columns: vec![2000],
+        rows: vec![
+            Row {
+                cells: vec![cell(plain("one"))],
+                ..Row::default()
+            },
+            Row {
+                cells: vec![cell(with_note)],
+                ..Row::default()
+            },
+        ],
+        ..Table::default()
+    };
+    let doc = Document {
+        body: Story {
+            blocks: vec![para(vec![text("before")]), Block::table(table)],
+            part: None,
+        },
+        footnotes: Notes {
+            notes: vec![Note {
+                id: 1,
+                blocks: vec![para(vec![text("the note")])],
+            }],
+            part: None,
+        },
+        ..Document::default()
+    };
+    let mut view = DocView::new(doc);
+    view.resize(600, 500, 1.0);
+    let inside = Pos::new(Path::body(1).cell_block(1, 0, 0), 1);
+    view.set_selection(inside.clone(), inside);
+    assert!(view.delete_rows());
+    assert!(view.document().footnotes.notes.is_empty());
+    assert!(view.undo());
+    assert_eq!(view.document().footnotes.notes.len(), 1);
+}

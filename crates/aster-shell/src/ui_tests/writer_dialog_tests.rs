@@ -293,6 +293,74 @@ fn the_paragraph_dialog_sets_what_is_changed_and_names_a_bad_field() {
 }
 
 #[test]
+fn the_line_value_field_is_wide_and_only_enabled_for_the_kinds_with_a_value() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    type_text(ui, "one");
+    let strings = app.shell.borrow().language.strings();
+    let pick = |label: &str| {
+        ElementHandle::find_by_accessible_label(ui, label)
+            .next()
+            .unwrap_or_else(|| panic!("the choice {label}"))
+            .invoke_accessible_default_action();
+    };
+    let value_field = || {
+        ElementHandle::find_by_accessible_label(ui, strings.para_line_value)
+            .next()
+            .expect("the value field")
+    };
+    // A paragraph with a multiple: the value is shown, the field is as wide
+    // as the other number fields (room for 1584.25).
+    with_doc(&app, |tab| {
+        tab.view
+            .set_paragraph_format(ParagraphDialog {
+                line: Some(LineRule::Multiple(1.08)),
+                ..Default::default()
+            })
+            .unwrap();
+    });
+    ui.invoke_format(65);
+    assert_eq!(ui.get_para_line(), 5);
+    assert_eq!(ui.get_para_line_value().as_str(), "1.08");
+    let width = value_field().size().width;
+    let other =
+        ElementHandle::find_by_accessible_label(ui, &format!("{} (pt)", strings.spacing_before))
+            .next()
+            .expect("a number field")
+            .size()
+            .width;
+    assert!(width >= 110.0 && width >= other / 2.0, "{width} {other}");
+    assert!(value_field().accessible_label().is_some());
+    // The named kinds have no value: the field is emptied (and disabled).
+    pick(strings.para_line_15);
+    assert_eq!(ui.get_para_line(), 1);
+    assert_eq!(ui.get_para_line_value().as_str(), "");
+    // At least starts with 12 pt, exactly keeps it, multiple starts at 1.15.
+    pick(strings.para_line_at_least);
+    assert_eq!(ui.get_para_line_value().as_str(), "12");
+    ui.set_para_line_value("20".into());
+    pick(strings.para_line_exactly);
+    assert_eq!(ui.get_para_line_value().as_str(), "20");
+    pick(strings.para_line_multiple);
+    assert_eq!(ui.get_para_line_value().as_str(), "1.08");
+    pick(strings.para_line_double);
+    assert_eq!(ui.get_para_line_value().as_str(), "");
+    ui.invoke_para_accept();
+    assert_eq!(
+        with_doc(&app, |tab| tab.view.paragraph_format().line),
+        Some(LineRule::Double)
+    );
+    // Opened on a named kind: empty; a pick of a value kind gives a start value.
+    ui.invoke_format(65);
+    assert_eq!(ui.get_para_line(), 2);
+    assert_eq!(ui.get_para_line_value().as_str(), "");
+    pick(strings.para_line_multiple);
+    assert_eq!(ui.get_para_line_value().as_str(), "2");
+    ui.invoke_para_cancel();
+}
+
+#[test]
 fn the_paragraph_dialog_shows_what_the_paragraphs_differ_in_as_mixed_and_leaves_it() {
     let app = app();
     let ui = &app.ui;
@@ -521,6 +589,52 @@ fn the_table_menu_shows_marks_for_shading_borders_and_alignment() {
 }
 
 #[test]
+fn the_distribute_items_are_enabled_only_with_two_columns_or_rows_to_act_on() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    let flags = || {
+        (
+            ui.get_doc_can_distribute_columns(),
+            ui.get_doc_can_distribute_rows(),
+        )
+    };
+    // Outside a table: neither.
+    assert_eq!(flags(), (false, false));
+    // One row, one column.
+    let table = make_table(&app, "1", "1");
+    select(&app, cell(table, 0, 0), cell(table, 0, 0));
+    assert_eq!(flags(), (false, false));
+    // Several columns, one row.
+    new_writer(&app);
+    let table = make_table(&app, "1", "3");
+    select(&app, cell(table, 0, 0), cell(table, 0, 0));
+    assert_eq!(flags(), (true, false), "a caret: the whole table");
+    select(&app, cell(table, 0, 0), cell(table, 0, 1));
+    assert_eq!(flags(), (true, false), "two cells of the row");
+    // Several rows, one column.
+    new_writer(&app);
+    let table = make_table(&app, "3", "1");
+    select(&app, cell(table, 0, 0), cell(table, 0, 0));
+    assert_eq!(flags(), (false, true));
+    // A grid: a caret is the whole table, one row of cells is two columns and
+    // one row, one column of cells is the rows alone.
+    new_writer(&app);
+    let table = make_table(&app, "3", "3");
+    select(&app, cell(table, 0, 0), cell(table, 0, 0));
+    assert_eq!(flags(), (true, true));
+    select(&app, cell(table, 1, 0), cell(table, 1, 2));
+    assert_eq!(flags(), (true, false));
+    select(&app, cell(table, 0, 1), cell(table, 2, 1));
+    assert_eq!(flags(), (false, true));
+    // What the flag says is what the command does.
+    select(&app, cell(table, 1, 0), cell(table, 1, 2));
+    let doc = with_doc(&app, |tab| tab.view.document().clone());
+    ui.invoke_format(104);
+    assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), doc);
+}
+
+#[test]
 fn the_columns_and_rows_of_a_table_can_be_made_even() {
     let app = app();
     let ui = &app.ui;
@@ -562,6 +676,44 @@ fn the_columns_and_rows_of_a_table_can_be_made_even() {
     let doc = with_doc(&app, |tab| tab.view.document().clone());
     ui.invoke_format(104);
     assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), doc);
+}
+
+#[test]
+fn column_width_and_row_height_set_together_are_one_step_of_undo() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    let table = make_table(&app, "2", "2");
+    let original = with_doc(&app, |tab| tab.view.document().clone());
+    select(&app, cell(table, 0, 0), cell(table, 0, 0));
+    ui.invoke_format(106);
+    ui.set_sz_column("120".into());
+    ui.set_sz_rule(2);
+    ui.set_sz_height("40".into());
+    ui.invoke_sz_accept();
+    assert!(!ui.get_sz_open());
+    let sizes = || with_doc(&app, |tab| tab.view.cell_sizes(BorderScope::Cells).unwrap());
+    assert_eq!(sizes().column_width, Some(120.0));
+    assert_eq!(sizes().row_height, Some(40.0));
+    ui.invoke_edit_undo();
+    assert_eq!(
+        with_doc(&app, |tab| tab.view.document().clone()),
+        original,
+        "one undo takes back both"
+    );
+    ui.invoke_edit_redo();
+    assert_eq!(sizes().column_width, Some(120.0));
+    assert_eq!(sizes().row_height, Some(40.0));
+    // A height that is not a number leaves the width alone too.
+    let done = with_doc(&app, |tab| {
+        tab.view.set_cell_sizes(
+            BorderScope::Cells,
+            Some(200.0),
+            Some((RowRule::Exactly, f32::NAN)),
+        )
+    });
+    assert!(!done);
+    assert_eq!(sizes().column_width, Some(120.0));
 }
 
 #[test]

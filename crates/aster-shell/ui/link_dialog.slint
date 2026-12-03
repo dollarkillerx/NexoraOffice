@@ -9,6 +9,8 @@ export component LabeledInput inherits VerticalLayout {
     in property <bool> secret;
     property <bool> multi: root.multiline && !root.secret;
     in-out property <string> text;
+    // A field that has no meaning for now: dimmed, cannot be focused or typed in.
+    in property <bool> editable: true;
     callback accepted();
     // The text was changed by typing.
     callback edited();
@@ -32,7 +34,10 @@ export component LabeledInput inherits VerticalLayout {
         border-color: input.has-focus ? Tokens.accent : Tokens.hairline;
         background: Tokens.surface;
         clip: true;
+        opacity: root.editable ? 1.0 : 0.45;
         input := TextInput {
+            enabled: root.editable;
+            accessible-label: root.label;
             x: Tokens.space-sm;
             y: root.multi ? Tokens.space-xs + 2px : 0px;
             width: parent.width - 2 * Tokens.space-sm;

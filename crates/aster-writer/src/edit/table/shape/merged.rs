@@ -119,7 +119,7 @@ fn even_pieces(old: &[Twips], n: usize) -> Option<(Vec<Twips>, Vec<usize>, Vec<u
         let piece = (0..n).rev().find(|i| *s >= cuts[*i]).unwrap_or(0);
         spans[piece] += 1;
     }
-    if spans.iter().any(|s| *s == 0) {
+    if spans.contains(&0) {
         return None;
     }
     Some((widths, parts, spans))

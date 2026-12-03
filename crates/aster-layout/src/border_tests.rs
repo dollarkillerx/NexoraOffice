@@ -93,7 +93,9 @@ fn lay(doc: &Document) -> Layout {
 
 /// The lines drawn on the first page: vertical ones as (x, top, bottom),
 /// horizontal ones as (y, left, right), in points.
-fn rules(layout: &Layout) -> (Vec<(f32, f32, f32)>, Vec<(f32, f32, f32)>) {
+type Segments = Vec<(f32, f32, f32)>;
+
+fn rules(layout: &Layout) -> (Segments, Segments) {
     let (mut vertical, mut horizontal) = (Vec::new(), Vec::new());
     for item in &layout.pages[0].items {
         if let Item::Rule { from, to, .. } = item {

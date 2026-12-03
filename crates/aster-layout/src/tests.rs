@@ -3248,7 +3248,7 @@ fn with_notes(kinds: &[(bool, i32)]) -> Document {
         let mut body = paragraph("");
         body.runs = vec![
             Run::object(mark, look()),
-            Run::text(&format!(" body{id}"), look()),
+            Run::text(format!(" body{id}"), look()),
         ];
         let note = Note {
             id: *id,

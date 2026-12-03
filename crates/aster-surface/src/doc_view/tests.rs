@@ -1191,3 +1191,4 @@ mod object_tests;
 mod pointer_tests;
 mod seam_table_tests;
 mod seam_tests;
+mod seam_turn_tests;

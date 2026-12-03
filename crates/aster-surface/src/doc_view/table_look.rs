@@ -9,6 +9,7 @@
 //! the `*_state` queries are for enabling menu items and putting check
 //! marks in them.
 
+use aster_writer::edit::record;
 use aster_writer::edit::{
     self, BorderLook, BorderPreset, BorderScope, BorderState, CellLook, SpacingState,
 };
@@ -103,9 +104,13 @@ impl DocView {
         if !self.can_style_cells() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            edit::set_cell_shading(document, &from, &to, fill).then(|| selection.clone())
+            record::tracked(document, who.as_ref(), |d| {
+                edit::set_cell_shading(d, &from, &to, fill)
+            })
+            .then(|| selection.clone())
         })
     }
 
@@ -115,9 +120,13 @@ impl DocView {
         if !self.can_style_cells() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            edit::set_cell_align(document, &from, &to, align).then(|| selection.clone())
+            record::tracked(document, who.as_ref(), |d| {
+                edit::set_cell_align(d, &from, &to, align)
+            })
+            .then(|| selection.clone())
         })
     }
 
@@ -139,10 +148,13 @@ impl DocView {
             width: if width.is_finite() { width } else { 0.5 },
             color,
         };
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            edit::set_cell_borders(document, &from, &to, scope, preset, &look)
-                .then(|| selection.clone())
+            record::tracked(document, who.as_ref(), |d| {
+                edit::set_cell_borders(d, &from, &to, scope, preset, &look)
+            })
+            .then(|| selection.clone())
         })
     }
 
@@ -165,9 +177,13 @@ impl DocView {
         if !self.can_style_cells() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            edit::set_shading(document, &from, &to, scope, fill).then(|| selection.clone())
+            record::tracked(document, who.as_ref(), |d| {
+                edit::set_shading(d, &from, &to, scope, fill)
+            })
+            .then(|| selection.clone())
         })
     }
 
@@ -184,9 +200,13 @@ impl DocView {
         if !self.can_style_cells() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, _) = selection.ordered();
-            edit::set_table_align(document, &from, align).then(|| selection.clone())
+            record::tracked(document, who.as_ref(), |d| {
+                edit::set_table_align(d, &from, align)
+            })
+            .then(|| selection.clone())
         })
     }
 
@@ -342,21 +362,24 @@ impl DocView {
         if width.is_none() && rows.is_none() {
             return false;
         }
+        let who = self.recorder();
         self.apply(None, true, |document, selection| {
             let (from, to) = selection.ordered();
-            if let Some(width) = width
-                && !edit::set_columns_width(document, &from, &to, scope, width)
-                && rows.is_none()
-            {
-                return None;
-            }
-            if let (Some((a, b)), Some(wanted)) = (&rows, wanted)
-                && !edit::set_row_height(document, a, b, wanted)
-                && width.is_none()
-            {
-                return None;
-            }
-            Some(selection.clone())
+            record::tracked(document, who.as_ref(), |document| {
+                if let Some(width) = width
+                    && !edit::set_columns_width(document, &from, &to, scope, width)
+                    && rows.is_none()
+                {
+                    return None;
+                }
+                if let (Some((a, b)), Some(wanted)) = (&rows, wanted)
+                    && !edit::set_row_height(document, a, b, wanted)
+                    && width.is_none()
+                {
+                    return None;
+                }
+                Some(selection.clone())
+            })
         })
     }
 

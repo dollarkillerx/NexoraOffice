@@ -255,6 +255,7 @@ fn big_table() -> Block {
         rows,
         props: TableProps::default(),
         source: None,
+        track: Default::default(),
     })
 }
 
@@ -270,6 +271,7 @@ fn nested_table() -> Block {
         }],
         props: TableProps::default(),
         source: None,
+        track: Default::default(),
     });
     let mut center = cell(vec![small("垂直居中 centred")], 1, None);
     center.align = CellAlign::Center;
@@ -286,6 +288,7 @@ fn nested_table() -> Block {
         }],
         props: TableProps::default(),
         source: None,
+        track: Default::default(),
     })
 }
 

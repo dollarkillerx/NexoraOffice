@@ -37,6 +37,15 @@ use vello_cpu::kurbo::Rect;
 
 use super::{DocStyle, DocView, Sel, color};
 
+/// What a word count takes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountScope {
+    /// The body alone.
+    Body,
+    /// The body, the notes and the text boxes; not headers and footers.
+    All,
+}
+
 /// A header or footer the caret is in that does not exist yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct NewMarginal {
@@ -241,7 +250,10 @@ impl DocView {
     }
 
     /// Back to the body, where the caret was before the header or footer
-    /// was entered. False when the caret is not in one.
+    /// was entered (the start of the page it was entered on when that is not
+    /// known any more). With the caret in a footnote or endnote: back to the
+    /// body just after the note's reference mark (see
+    /// [`DocView::leave_note`]). False when the caret is in none of them.
     ///
     /// A caret in a text box of the header or footer goes to the story
     /// around the box first (see [`DocView::leave_text_box`]); the next
@@ -249,6 +261,9 @@ impl DocView {
     pub fn leave_marginal(&mut self) -> bool {
         if self.in_text_box().is_some() {
             return self.leave_text_box();
+        }
+        if self.in_note().is_some() {
+            return self.leave_note();
         }
         if !self.in_marginal() || self.compose.is_some() {
             return false;
@@ -263,6 +278,20 @@ impl DocView {
                 })
             })
             .filter(|sel| !sel.focus.path.story.is_marginal());
+        // Where the caret was is not known: the start of the page the
+        // header or footer was entered on.
+        let page_start = |view: &DocView| {
+            let page = view.marginal_page()?;
+            let margin = view.layout.page_info(page)?.margin;
+            view.layout.hit(page, margin.x0, margin.y0)
+        };
+        let back = back.or_else(|| {
+            let start = page_start(self)?;
+            Some(Sel {
+                anchor: start.clone(),
+                focus: start,
+            })
+        });
         self.new_marginal = None;
         self.page = None;
         let sel = back.or_else(|| {
@@ -279,6 +308,51 @@ impl DocView {
         self.touch();
         self.reveal_caret();
         true
+    }
+
+    /// The footnote or endnote the caret is in, as the story of its text.
+    pub fn in_note(&self) -> Option<StoryId> {
+        Some(self.active_story())
+            .filter(|s| matches!(s, StoryId::Footnote(_) | StoryId::Endnote(_)))
+    }
+
+    /// Out of the note the caret is in, back to the body just after the
+    /// note's reference mark (Esc; [`DocView::leave_marginal`] does this
+    /// too). False when the caret is not in a note, while composing, or when
+    /// nothing in the body refers to the note.
+    pub fn leave_note(&mut self) -> bool {
+        if self.compose.is_some() {
+            return false;
+        }
+        let Some(story) = self.in_note() else {
+            return false;
+        };
+        let Some(end) = self.document.note_reference_end(story) else {
+            return false;
+        };
+        let Some(pos) = super::text::sanitized(&self.document, end) else {
+            return false;
+        };
+        self.goal_x = None;
+        self.pending = None;
+        self.page = None;
+        self.set_sel_on(pos.clone(), pos, None);
+        self.history.seal();
+        self.touch();
+        self.reveal_caret();
+        true
+    }
+
+    /// The text a word count takes in: the body alone, or everything
+    /// (see [`aster_writer::Document::plain_text_all`]: body, notes and text
+    /// boxes, not headers and footers). One paragraph per line; objects
+    /// (pictures, note references) are left out.
+    pub fn counted_text(&self, scope: CountScope) -> String {
+        let text = match scope {
+            CountScope::Body => self.document.plain_text(),
+            CountScope::All => self.document.plain_text_all(),
+        };
+        text.replace(aster_writer::OBJECT, "")
     }
 
     /// Set the selection and the page it is on.

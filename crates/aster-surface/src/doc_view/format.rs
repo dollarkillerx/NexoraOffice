@@ -21,7 +21,7 @@ pub enum Tri {
 }
 
 impl Tri {
-    fn of(values: impl IntoIterator<Item = bool>) -> Tri {
+    pub(super) fn of(values: impl IntoIterator<Item = bool>) -> Tri {
         let mut seen = (false, false);
         for v in values {
             if v {
@@ -192,7 +192,7 @@ impl DocView {
 
     /// The looks of the text in the range; at a caret the look text typed
     /// there gets, with what is pending.
-    fn looks(&self) -> Vec<RunLook> {
+    pub(super) fn looks(&self) -> Vec<RunLook> {
         let Some((from, to)) = self.range() else {
             return Vec::new();
         };
@@ -478,7 +478,7 @@ impl DocView {
 
     /// A change of look: over the selection at once; at a caret it waits for
     /// the next typed text (an empty paragraph takes it on its mark).
-    fn patch_run(&mut self, patch: RunPatch) -> bool {
+    pub(super) fn patch_run(&mut self, patch: RunPatch) -> bool {
         let Some((from, to)) = self.range() else {
             return false;
         };
@@ -529,7 +529,15 @@ fn merge(old: Option<RunPatch>, new: RunPatch) -> RunPatch {
         strike,
         color,
         highlight,
-        position
+        position,
+        superscript,
+        subscript,
+        double_strike,
+        caps,
+        small_caps,
+        hidden,
+        spacing,
+        raise
     );
     out
 }

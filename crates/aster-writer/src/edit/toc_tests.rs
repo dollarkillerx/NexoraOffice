@@ -748,3 +748,112 @@ fn a_style_made_from_a_heading_style_is_a_heading_for_the_table_of_contents() {
     set_style(&mut doc, &at(2, 0), &at(2, 0), &plain);
     assert_eq!(entries(&doc, DEFAULT_LEVELS).len(), 1);
 }
+
+/// The markers of every paragraph, in order, as a list.
+fn marker_list(doc: &Document) -> Vec<Vec<Annotation>> {
+    doc.paragraphs()
+        .iter()
+        .map(|(_, p)| p.runs.iter().filter_map(|r| r.annotation.clone()).collect())
+        .collect()
+}
+
+#[test]
+fn clearing_formatting_and_list_and_tab_commands_leave_markers_and_fields_and_the_table_updates() {
+    use super::list::{self, ListKind};
+    let mut doc = sample();
+    with_toc_styles(&mut doc);
+    let list_of = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list_of).unwrap();
+    // A bookmark and a comment over the text of a heading.
+    let heading_at = doc
+        .paragraphs()
+        .iter()
+        .position(|(_, p)| p.text() == "Outro")
+        .unwrap();
+    bookmark::add_bookmark(&mut doc, "Mine", &at(heading_at, 1), &at(heading_at, 4)).unwrap();
+    add_comment(
+        &mut doc,
+        &at(heading_at, 0),
+        &at(heading_at, 3),
+        "Ann",
+        "x",
+        None,
+        "A",
+    )
+    .unwrap();
+    let before = marker_list(&doc);
+    assert!(
+        before
+            .iter()
+            .flatten()
+            .any(|a| *a == Annotation::FieldBegin)
+    );
+    let last = doc.paragraphs().len() - 1;
+    // Clear everything, the table of contents included.
+    clear_formatting(&mut doc, &at(0, 0), &at(last, 0));
+    assert_eq!(
+        marker_list(&doc),
+        before,
+        "markers and field codes in place"
+    );
+    // List kinds and tab stops on the entries are allowed.
+    let entry = at(0, 0);
+    list::set_list_kind(&mut doc, &entry, &entry, ListKind::Bullet);
+    let stops = vec![crate::TabStop {
+        position: 5000,
+        align: TabAlign::Right,
+        leader: TabLeader::Dots,
+    }];
+    assert_eq!(
+        super::tabs::set_tab_stops(&mut doc, &entry, &entry, &stops),
+        Ok(true)
+    );
+    assert_eq!(doc.paragraph(&Path::body(0)).unwrap().props.tabs.len(), 1);
+    assert_eq!(marker_list(&doc), before);
+    // The table still updates and keeps its field whole and in order.
+    let toc = doc.tocs().remove(0);
+    let fresh = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &fresh).unwrap();
+    assert_eq!(doc.tocs().len(), 1);
+    let kinds: Vec<Annotation> = marker_list(&doc)
+        .into_iter()
+        .flatten()
+        .filter(|a| {
+            matches!(
+                a,
+                Annotation::FieldBegin | Annotation::FieldSeparate | Annotation::FieldEnd
+            )
+        })
+        .collect();
+    let mut depth = 0i32;
+    for kind in &kinds {
+        match kind {
+            Annotation::FieldBegin => depth += 1,
+            Annotation::FieldEnd => depth -= 1,
+            _ => {}
+        }
+        assert!(depth >= 0, "{kinds:?}");
+    }
+    assert_eq!(depth, 0, "{kinds:?}");
+    // The bookmark and the comment are where they were.
+    assert!(doc.bookmark("Mine").is_some());
+    assert_eq!(doc.comment_anchors().len(), 1);
+}
+
+#[test]
+fn tab_stops_of_an_entry_show_the_right_tab_with_its_dotted_leader() {
+    let mut doc = sample();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    let stops = super::tabs::tab_stops(&doc, &at(0, 0), &at(0, 0)).unwrap();
+    let last = stops.last().unwrap();
+    assert_eq!(
+        (last.align, last.leader),
+        (TabAlign::Right, TabLeader::Dots)
+    );
+    // Over all the entries the stops are the same.
+    assert_eq!(
+        super::tabs::tab_stops(&doc, &at(0, 0), &at(3, 0)).unwrap(),
+        stops
+    );
+}

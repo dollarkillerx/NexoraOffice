@@ -318,10 +318,8 @@ impl Reader<'_> {
             let blocks = self.blocks(&content.children, part);
             part.depth -= 1;
             blocks
-        } else if let Some(body) = shape.child("txBody") {
-            self.drawing_text(body, font_color)
         } else {
-            return None;
+            self.drawing_text(shape.child("txBody")?, font_color)
         };
         if blocks.is_empty() {
             return None;

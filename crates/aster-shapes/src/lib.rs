@@ -17,7 +17,7 @@ mod preset;
 
 pub use arrow::{Arrow, ArrowKind, ArrowSize, Dash, arrow_head};
 pub use custom::{CustomPath, arc_to, custom};
-pub use preset::{is_preset, preset};
+pub use preset::{is_preset, preset, text_insets};
 
 /// A point: x to the right, y down.
 pub type Point = (f64, f64);

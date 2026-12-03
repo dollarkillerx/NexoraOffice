@@ -96,6 +96,23 @@ fn surround(aff: &Aff, w: f64, h: f64) -> Rect {
     Rect::new(min(xs), min(ys), max(xs), max(ys))
 }
 
+/// Where text goes in a shape of frame `w` by `h` points that `aff` takes
+/// to the page: the frame, or for the shapes that have a smaller text
+/// rectangle (ellipse, rounded rectangle, diamond, arrows ...) that.
+fn text_place(look: &ShapeLook, aff: &Aff, w: f64, h: f64) -> Rect {
+    let [l, t, r, b] = match &look.geometry {
+        Geometry::Preset { name, adjust } => {
+            aster_shapes::text_insets(name, adjust, w, h).unwrap_or([0.0; 4])
+        }
+        Geometry::Custom(_) => [0.0; 4],
+    };
+    surround(
+        &aff.after(Aff::translate(l, t)),
+        (w - l - r).max(0.0),
+        (h - t - b).max(0.0),
+    )
+}
+
 /// The direction a path leaves its start in, pointing out of the path, and
 /// the same at its end; `None` for a path that is closed or too short.
 fn ends(cmds: &[Cmd]) -> Option<((Point, Point), (Point, Point))> {
@@ -176,6 +193,19 @@ impl Cx<'_> {
         emit_look(&shape.look, &aff, w, h, layer, out);
     }
 
+    /// The rectangle the text of a text box that is drawn as `shape` goes
+    /// in (before its insets): `rect`, or the smaller text rectangle of the
+    /// shape.
+    pub(crate) fn box_text_rect(&self, shape: &BoxShape, rect: Rect) -> Rect {
+        let aff = Aff::translate(f64::from(rect.x0), f64::from(rect.y0));
+        text_place(
+            &shape.look,
+            &aff,
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+        )
+    }
+
     /// The children of `group`, whose frame is `w` by `h` points with
     /// `aff` taking it to the page.
     #[allow(clippy::too_many_arguments)]
@@ -231,7 +261,7 @@ impl Cx<'_> {
                                 let th = f64::from(emu_pt(f.h.max(0))) * sy;
                                 surround(&aff.after(Aff::translate(tx, ty)), tw, th)
                             }
-                            None => surround(&own, cw, ch),
+                            None => text_place(look, &own, cw, ch),
                         };
                         self.emit_shape_text(text, place, layer, ec, out);
                     }

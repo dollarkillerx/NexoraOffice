@@ -353,9 +353,80 @@ pub fn preset(name: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Option<Ve
     Some(shape)
 }
 
+/// The rectangle text goes in for the shapes whose text rectangle is
+/// smaller than the frame: how far in it is from the left, top, right and
+/// bottom of a frame `w` by `h`. `None` for the others (the whole frame).
+pub fn text_insets(name: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Option<[f64; 4]> {
+    let (w, h) = (finite(w).max(0.0), finite(h).max(0.0));
+    let adj = Adjust { given: adjust };
+    let ss = w.min(h);
+    let (hc, vc) = (w / 2.0, h / 2.0);
+    let pin = |lo: f64, v: f64, hi: f64| v.max(lo).min(hi.max(lo));
+    let k = (1.0 - std::f64::consts::FRAC_1_SQRT_2) / 2.0;
+    let insets = match name {
+        "ellipse" => [w * k, h * k, w * k, h * k],
+        "roundRect" => {
+            let a = pin(0.0, adj.get("adj", 16_667.0), 50_000.0);
+            let il = ss * a / 100_000.0 * 0.292_89;
+            [il, il, il, il]
+        }
+        "diamond" | "flowChartDecision" => [w / 4.0, h / 4.0, w / 4.0, h / 4.0],
+        "triangle" => {
+            let a = pin(0.0, adj.get("adj", 50_000.0), 100_000.0);
+            let x1 = w * a / 200_000.0;
+            [x1, vc, w - (x1 + hc), 0.0]
+        }
+        "plus" => {
+            let a = pin(0.0, adj.get("adj", 25_000.0), 50_000.0);
+            let x1 = ss * a / 100_000.0;
+            [x1, x1, x1, x1]
+        }
+        "rightArrow" | "leftArrow" => {
+            let a1 = pin(0.0, adj.get("adj1", 50_000.0), 100_000.0);
+            let max = if ss > 0.0 { 100_000.0 * w / ss } else { 0.0 };
+            let a2 = pin(0.0, adj.get("adj2", 50_000.0), max);
+            let head = ss * a2 / 100_000.0;
+            let dy = h * a1 / 200_000.0;
+            let y1 = vc - dy;
+            // The slant of the head narrows the text rectangle.
+            let slant = if vc > 0.0 { y1 * head / vc } else { 0.0 };
+            if name == "rightArrow" {
+                [0.0, y1, (head - slant).max(0.0), y1]
+            } else {
+                [(head - slant).max(0.0), y1, 0.0, y1]
+            }
+        }
+        "upArrow" | "downArrow" => {
+            let a1 = pin(0.0, adj.get("adj1", 50_000.0), 100_000.0);
+            let max = if ss > 0.0 { 100_000.0 * h / ss } else { 0.0 };
+            let a2 = pin(0.0, adj.get("adj2", 50_000.0), max);
+            let head = ss * a2 / 100_000.0;
+            let x1 = hc - w * a1 / 200_000.0;
+            let slant = if hc > 0.0 { x1 * head / hc } else { 0.0 };
+            if name == "upArrow" {
+                [x1, head + slant, x1, 0.0]
+            } else {
+                [x1, 0.0, x1, head + slant]
+            }
+        }
+        _ => return None,
+    };
+    Some(insets.map(|v| v.clamp(0.0, w.max(h))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_goes_inside_the_ellipse() {
+        let [l, t, r, b] = text_insets("ellipse", &[], 100.0, 50.0).unwrap();
+        assert!((l - 14.645).abs() < 0.01 && (t - 7.32).abs() < 0.01 && l == r && t == b);
+        assert!(text_insets("rect", &[], 10.0, 10.0).is_none());
+        for name in NAMES {
+            let _ = text_insets(name, &[], f64::NAN, 3.0);
+        }
+    }
 
     fn bounds(paths: &[SubPath]) -> (f64, f64, f64, f64) {
         let mut b = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);

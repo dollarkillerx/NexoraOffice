@@ -499,6 +499,39 @@ fn a_preset_is_applied_a_level_demoted_and_a_level_edited_in_the_dialog() {
 }
 
 #[test]
+fn the_levels_dialog_opens_on_the_level_of_the_item_the_caret_is_in() {
+    let app = app();
+    let ui = &app.ui;
+    three_paragraphs(&app);
+    select_all(&app);
+    choose(ui, 224);
+    // Paragraph two a level deeper, paragraph three two levels deeper.
+    select(&app, paragraph_start(1), Pos::new(Path::body(1), 0));
+    choose(ui, 229);
+    select(&app, paragraph_start(2), Pos::new(Path::body(2), 0));
+    choose(ui, 229);
+    choose(ui, 229);
+    for (paragraph, level) in [(0, 0), (1, 1), (2, 2)] {
+        select(
+            &app,
+            paragraph_start(paragraph),
+            Pos::new(Path::body(paragraph), 0),
+        );
+        ui.invoke_format(231);
+        assert!(ui.get_ll_open());
+        assert_eq!(ui.get_ll_selected(), level, "paragraph {paragraph}");
+        assert_eq!(
+            ui.get_ll_pattern().as_str(),
+            with_doc(&app, |tab| tab.view.list_levels().unwrap()[level as usize]
+                .text
+                .clone())
+        );
+        ui.invoke_ll_close();
+        assert!(!ui.get_ll_open());
+    }
+}
+
+#[test]
 fn the_chapter_preset_works_in_a_document_with_heading_styles() {
     let app = app();
     let ui = &app.ui;

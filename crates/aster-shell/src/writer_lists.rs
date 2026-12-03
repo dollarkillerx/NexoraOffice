@@ -308,9 +308,16 @@ pub(crate) fn open_levels(ui: &AppWindow, shell: &mut Shell) {
     if tab.view.is_composing() || tab.view.list_levels().is_none() {
         return;
     }
+    // The dialog opens on the level of the item the caret is in.
+    let level = tab
+        .view
+        .caret()
+        .and_then(|at| tab.view.document().paragraph(&at.path))
+        .and_then(|paragraph| paragraph.props.list)
+        .map_or(0, |list| usize::from(list.level).min(8));
     shell.doc_levels = Some(LevelsState {
         tab: id,
-        selected: 0,
+        selected: level,
         shown: LevelForm::of(&LevelDialog {
             level: 0,
             format: NumberFormat::Decimal,
@@ -329,7 +336,7 @@ pub(crate) fn open_levels(ui: &AppWindow, shell: &mut Shell) {
     });
     ui.set_ll_problem(SharedString::new());
     ui.set_ll_info(SharedString::new());
-    load_level(ui, shell, 0);
+    load_level(ui, shell, level);
     ui.set_ll_open(true);
 }
 

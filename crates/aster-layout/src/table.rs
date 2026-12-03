@@ -8,7 +8,7 @@
 use aster_writer::{Align, Border, CellAlign, Path, RowHeight, Table, VMerge};
 
 use crate::cx::{Cx, EmitCtx, Entry, Layer, Out, Paths, Stack, border_color, rule_style};
-use crate::display::{Item, Rect, Rgba};
+use crate::display::{Item, Rect, Rgba, RuleStyle};
 use crate::query::{GridRow, TableGrid};
 use crate::shape::pt;
 
@@ -16,6 +16,9 @@ use crate::shape::pt;
 const MAX_COLUMNS: usize = 1_000;
 /// A row is never taller than this, points.
 const MAX_ROW: f32 = 50_000.0;
+/// Opacity (of 255) of the tint over the cells of a tracked inserted or
+/// deleted row.
+const TRACKED_ROW_TINT: u8 = 0x30;
 
 pub(crate) struct RowLayout {
     pub top: f32,
@@ -23,6 +26,9 @@ pub(crate) struct RowLayout {
     pub exact: bool,
     pub cant_split: bool,
     pub header: bool,
+    /// A row inserted or deleted with change tracking, with markup shown:
+    /// its author's colour and whether it was deleted.
+    pub tracked: Option<(Rgba, bool)>,
 }
 
 pub(crate) struct CellLayout {
@@ -317,12 +323,23 @@ impl Cx<'_> {
         let mut rows = Vec::with_capacity(nrows);
         let mut top = 0.0;
         for (r, row) in table.rows.iter().enumerate() {
+            let tracked = self.markup.as_ref().and_then(|markup| {
+                row.deleted
+                    .as_ref()
+                    .map(|change| (markup.color(&change.author), true))
+                    .or_else(|| {
+                        row.inserted
+                            .as_ref()
+                            .map(|change| (markup.color(&change.author), false))
+                    })
+            });
             rows.push(RowLayout {
                 top,
                 height: heights[r],
                 exact: matches!(row.height, RowHeight::Exactly(_)),
                 cant_split: row.cant_split,
                 header: row.header,
+                tracked,
             });
             top += heights[r];
         }
@@ -402,6 +419,9 @@ impl Cx<'_> {
             let row = &table.rows[slice.row];
             let (y_top, y_bot) = (y, y + (slice.c1 - slice.c0));
             let mut c = 0;
+            // The left and right edge of the cells of the row, for the line
+            // through a deleted row.
+            let mut edges: Option<(f32, f32)> = None;
             while c < ncols {
                 let Some(ci) = table.owner[slice.row][c] else {
                     c += 1;
@@ -416,6 +436,14 @@ impl Cx<'_> {
                 let rect = Rect::new(x0, y_top, x1, y_bot);
                 if let Some(color) = cell.shading {
                     out.layers.shade.push(Item::Fill { rect, color });
+                }
+                if let Some((color, _)) = row.tracked {
+                    // A light tint of the author's colour over the shading.
+                    out.layers.shade.push(Item::Fill {
+                        rect,
+                        color: [color[0], color[1], color[2], TRACKED_ROW_TINT],
+                    });
+                    edges = Some(edges.map_or((x0, x1), |(a, b)| (a.min(x0), b.max(x1))));
                 }
                 if cell.stack.entries.is_empty() {
                     continue;
@@ -465,6 +493,16 @@ impl Cx<'_> {
                 if clip {
                     out.layers.body.push(Item::PopClip);
                 }
+            }
+            if let (Some((color, true)), Some((left, right))) = (row.tracked, edges) {
+                let mid = (y_top + y_bot) / 2.0;
+                out.layers.rules.push(Item::Rule {
+                    from: (left, mid),
+                    to: (right, mid),
+                    width: 1.0,
+                    color,
+                    style: RuleStyle::Single,
+                });
             }
             y = y_bot;
         }

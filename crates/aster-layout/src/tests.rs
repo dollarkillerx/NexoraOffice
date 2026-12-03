@@ -3491,3 +3491,6 @@ mod outline_tests;
 
 #[path = "marks_tests.rs"]
 mod marks_tests;
+
+#[path = "label_tests.rs"]
+mod label_tests;

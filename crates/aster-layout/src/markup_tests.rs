@@ -304,3 +304,85 @@ fn the_cache_follows_the_switch() {
     assert_eq!(shown(&again), shown(&on));
     assert_ne!(shown(&off), shown(&on));
 }
+
+fn tracked_rows() -> Document {
+    let cell = || Cell {
+        blocks: vec![Block::paragraph(paragraph(vec![]))],
+        ..Cell::default()
+    };
+    let row = |inserted: Option<&str>, deleted: Option<&str>| Row {
+        cells: vec![cell(), cell()],
+        inserted: inserted.map(|a| Arc::new(change(7, a))),
+        deleted: deleted.map(|a| Arc::new(change(8, a))),
+        ..Row::default()
+    };
+    let table = Table {
+        columns: vec![1_000, 1_000],
+        rows: vec![
+            row(None, None),
+            row(Some("Ann"), None),
+            row(None, Some("Bob")),
+        ],
+        ..Table::default()
+    };
+    let mut document = doc(vec![paragraph(vec![
+        inserted("two ", "Ann"),
+        deleted("gone ", "Bob"),
+    ])]);
+    document.body.blocks.push(Block::table(table));
+    document
+}
+
+type Tints = Vec<(crate::Rect, [u8; 4])>;
+type Lines = Vec<(f32, f32, f32, [u8; 4])>;
+
+/// The fills with an alpha of `0x30` and the horizontal one-point lines.
+fn row_marks(layout: &Layout) -> (Tints, Lines) {
+    let mut tints = Vec::new();
+    let mut lines = Vec::new();
+    for item in &layout.pages[0].items {
+        match item {
+            Item::Fill { rect, color } if color[3] == 0x30 => tints.push((*rect, *color)),
+            Item::Rule {
+                from,
+                to,
+                width,
+                color,
+                ..
+            } if from.1 == to.1 && (*width - 1.0).abs() < 0.01 => {
+                lines.push((from.0, to.0, from.1, *color));
+            }
+            _ => {}
+        }
+    }
+    (tints, lines)
+}
+
+#[test]
+fn inserted_and_deleted_rows_are_tinted_and_a_deleted_one_is_struck_through() {
+    use crate::shape::author_color;
+    let document = tracked_rows();
+    let (tints, lines) = row_marks(&lay(&document, true));
+    let (ann, bob) = (author_color(0), author_color(1));
+    // Two cells in each of two rows.
+    assert_eq!(tints.len(), 4, "{tints:?}");
+    let of = |color: [u8; 4]| tints.iter().filter(|t| t.1[..3] == color[..3]).count();
+    assert_eq!((of(ann), of(bob)), (2, 2));
+    // One line, in Bob's colour, from the left edge of the row to its right
+    // edge, in the middle of the row.
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let (from, to, y, color) = lines[0];
+    assert_eq!(color, bob);
+    let bob_cells: Vec<_> = tints.iter().filter(|t| t.1[..3] == bob[..3]).collect();
+    let left = bob_cells.iter().map(|t| t.0.x0).fold(f32::MAX, f32::min);
+    let right = bob_cells.iter().map(|t| t.0.x1).fold(f32::MIN, f32::max);
+    let (top, bottom) = (bob_cells[0].0.y0, bob_cells[0].0.y1);
+    assert!((from - left).abs() < 0.01 && (to - right).abs() < 0.01);
+    assert!((y - (top + bottom) / 2.0).abs() < 0.01);
+}
+
+#[test]
+fn tracked_rows_look_like_any_row_with_markup_off() {
+    let (tints, lines) = row_marks(&lay(&tracked_rows(), false));
+    assert!(tints.is_empty() && lines.is_empty(), "{tints:?} {lines:?}");
+}

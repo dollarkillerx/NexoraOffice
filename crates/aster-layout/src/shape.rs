@@ -884,6 +884,7 @@ pub(crate) fn shape(
                 .last()
                 .is_some_and(|(at, kind)| *kind == Break::Page && at + 1 == text.len()),
         flow: None,
+        label_len: prefix,
     };
     let around = |band: Band| free_stretch(env.obstacles, env.limit, band);
     let extra = Extra {

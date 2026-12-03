@@ -222,3 +222,55 @@ fn headers_and_footers_have_marks_too() {
     assert_eq!(count(&marks, MarkKind::Space), 1);
     assert_eq!(shown(&plain), shown(&layout));
 }
+
+#[test]
+fn the_pilcrow_after_a_superscript_has_the_paragraph_marks_size() {
+    let mut sup = look();
+    sup.position = VertAlign::Superscript;
+    sup.underline = Some(aster_writer::Underline {
+        style: aster_writer::UnderlineStyle::Single,
+        color: None,
+    });
+    let mut p = paragraph("");
+    p.runs = vec![Run::text("point", look()), Run::text("1", sup)];
+    let document = doc(vec![Block::paragraph(p)]);
+    let plain = lay(&document);
+    let mut layouter = Layouter::new();
+    layouter.set_marks(true);
+    let layout = layouter.layout(&document);
+    let marks = marks(&layout);
+    let mark = marks
+        .iter()
+        .find(|m| m.kind == MarkKind::Paragraph)
+        .expect("a pilcrow");
+    assert!((mark.size - 10.0).abs() < 0.01, "size {}", mark.size);
+    // The mark sits on the line's baseline, not raised with the superscript.
+    let sup_baseline = layout.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Text(t) => Some(t.y + t.paragraph.lines()[0].baseline),
+            _ => None,
+        })
+        .unwrap();
+    assert!((mark.baseline - sup_baseline).abs() < 0.01);
+    assert_eq!(shown(&plain), shown(&layout));
+}
+
+#[test]
+fn the_pilcrow_takes_the_mark_runs_size_when_it_differs() {
+    let mut big = look();
+    big.size = 20.0;
+    let mut p = paragraph("");
+    p.runs = vec![Run::text("text", look())];
+    p.mark = big;
+    let mut layouter = Layouter::new();
+    layouter.set_marks(true);
+    let layout = layouter.layout(&doc(vec![Block::paragraph(p)]));
+    let marks = marks(&layout);
+    let mark = marks
+        .iter()
+        .find(|m| m.kind == MarkKind::Paragraph)
+        .unwrap();
+    assert!((mark.size - 20.0).abs() < 0.01);
+}

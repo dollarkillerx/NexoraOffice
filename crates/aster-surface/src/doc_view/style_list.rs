@@ -413,7 +413,7 @@ impl DocView {
     // --- Clear formatting ---
 
     /// Clear formatting: the direct character formatting of the selection
-    /// goes (links, notes, drawings, comments and tracked changes stay); at
+    /// and its character style go, as Word's Ctrl+Space does (links, notes, drawings, comments and tracked changes stay); at
     /// a caret the format waiting for the next typed text goes and so does
     /// the formatting of the word the caret is in; where the selection
     /// covers whole paragraphs their direct alignment, indents, spacing,

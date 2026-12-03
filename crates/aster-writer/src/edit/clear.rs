@@ -15,8 +15,8 @@ fn plain_look(styles: &crate::StyleSheet, base: &RunLook, style: Option<&str>) -
 
 /// Take the direct character formatting off the text from `from` to `to`
 /// (font, size, bold, italic, underline, strike, colour, highlight, scripts,
-/// caps, spacing, position, hidden): it goes back to what the paragraph
-/// style and the run's character style give. Links, notes, drawings,
+/// caps, spacing, position, hidden) and the character style (as Word's
+/// Ctrl+Space does): it goes back to what the paragraph style gives. Links, notes, drawings,
 /// comments and tracked changes stay. A paragraph wholly inside a range that
 /// is not a caret also loses its direct alignment, indents (the indents of
 /// its list stay), spacing, line spacing and tab stops, and its mark's look;
@@ -38,11 +38,9 @@ pub fn clear_formatting(doc: &mut Document, from: &Pos, to: &Pos) -> bool {
         let styles = doc.styles.clone();
         let layer = super::cell_layer_of(doc, &path);
         let (style_props, _) = style_base(&styles, layer.as_deref(), p.props.style.as_deref());
-        let plain: Vec<RunLook> = p
-            .runs
-            .iter()
-            .map(|r| plain_look(&styles, &p.base, r.style.as_deref()))
-            .collect();
+        // Like Word's Ctrl+Space, the character style goes too: the text
+        // goes back to what the paragraph style alone gives.
+        let plain = plain_look(&styles, &p.base, None);
         // The mark keeps what its character style gives it.
         let mark_style = p.source.as_ref().and_then(|s| s.mark_style.as_deref());
         let mark_plain = plain_look(&styles, &p.base, mark_style);
@@ -66,7 +64,8 @@ pub fn clear_formatting(doc: &mut Document, from: &Pos, to: &Pos) -> bool {
             for run in &mut p.runs {
                 let end = start + run.text.len();
                 if !run.text.is_empty() && start >= a && end <= b {
-                    run.look = plain_look(&styles, &p.base, run.style.as_deref());
+                    run.look = plain.clone();
+                    run.style = None;
                 }
                 start = end;
             }
@@ -86,11 +85,11 @@ pub fn clear_formatting(doc: &mut Document, from: &Pos, to: &Pos) -> bool {
     changed
 }
 
-fn range_differs(p: &Paragraph, a: usize, b: usize, plain: &[RunLook]) -> bool {
+fn range_differs(p: &Paragraph, a: usize, b: usize, plain: &RunLook) -> bool {
     let mut start = 0;
-    for (run, plain) in p.runs.iter().zip(plain) {
+    for run in &p.runs {
         let end = start + run.text.len();
-        if !run.text.is_empty() && start < b && end > a && run.look != *plain {
+        if !run.text.is_empty() && start < b && end > a && (run.look != *plain || run.style.is_some()) {
             return true;
         }
         start = end;

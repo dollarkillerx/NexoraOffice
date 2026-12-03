@@ -547,7 +547,7 @@ fn a_character_style_is_made_from_the_formatting_at_the_caret() {
 }
 
 #[test]
-fn clearing_formatting_keeps_the_character_style() {
+fn clearing_formatting_takes_the_character_style_off_too() {
     let mut doc = doc();
     cs::apply_character_style(&mut doc, &pos(0, 0), &pos(0, 5), Some("Strong")).unwrap();
     let mut para = doc.body.blocks[0].as_paragraph().unwrap().clone();
@@ -555,6 +555,19 @@ fn clearing_formatting_keeps_the_character_style() {
     doc.body.blocks[0] = Block::paragraph(para);
     assert!(clear_formatting(&mut doc, &pos(0, 0), &pos(0, 5)));
     let run = &p(&doc, 0).runs[0];
-    assert_eq!(run.style.as_deref(), Some("Strong"));
-    assert!(run.look.bold && run.look.size == look().size);
+    assert_eq!(run.style, None);
+    assert!(!run.look.bold && run.look.size == look().size);
+}
+
+#[test]
+fn clearing_formatting_takes_the_style_off_the_selected_part_only() {
+    let mut other = doc();
+    cs::apply_character_style(&mut other, &pos(0, 0), &pos(0, 5), Some("Strong")).unwrap();
+    assert!(clear_formatting(&mut other, &pos(0, 0), &pos(0, 2)));
+    let runs = &p(&other, 0).runs;
+    assert_eq!(runs[0].style, None);
+    assert_eq!(runs[1].style.as_deref(), Some("Strong"));
+    assert!(runs[1].look.bold);
+    // Nothing to clear the second time.
+    assert!(!clear_formatting(&mut other, &pos(0, 0), &pos(0, 2)));
 }

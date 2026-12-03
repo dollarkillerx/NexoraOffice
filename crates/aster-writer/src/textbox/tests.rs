@@ -45,6 +45,7 @@ fn drawing_of(text_box: TextBox) -> Run {
             content: DrawingContent::TextBox(text_box),
             float: Some(float),
             alt: None,
+            vml: false,
         })),
         look(),
     )
@@ -56,6 +57,7 @@ fn boxed(blocks: Vec<Block>) -> TextBox {
         fill: None,
         line: None,
         insets: [0; 4],
+        autofit: false,
     }
 }
 

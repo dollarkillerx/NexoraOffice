@@ -394,6 +394,7 @@ mod tests {
                 }),
                 float: None,
                 alt: None,
+                vml: false,
             })),
             look.clone(),
         );

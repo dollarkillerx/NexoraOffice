@@ -80,9 +80,11 @@ fn anchor(text: &str, blocks: Vec<Block>) -> Block {
             fill: None,
             line: None,
             insets: [0; 4],
+            autofit: false,
         }),
         float: Some(float()),
         alt: None,
+        vml: false,
     };
     let mut p = paragraph(text);
     p.runs
@@ -204,6 +206,7 @@ fn a_box_in_a_table_cell_and_a_picture_in_a_box_are_found() {
         }),
         float: None,
         alt: None,
+        vml: false,
     };
     let mut with_picture = paragraph("pic ");
     with_picture

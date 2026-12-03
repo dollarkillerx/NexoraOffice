@@ -62,6 +62,7 @@ fn picture(width: i64, height: i64, float: Option<Float>) -> Arc<Drawing> {
         }),
         float,
         alt: None,
+        vml: false,
     })
 }
 

@@ -55,8 +55,13 @@ pub use page::{
 };
 pub use para::{MAX_SPACING, SpacingState, set_page_break_before, spacing_state};
 pub use picture::{
-    ImageFormat, PictureError, PictureLayout, drawing_at, image_format, insert_picture,
-    move_drawing, move_floating_drawing, picture_layout, resize_drawing, set_picture_layout,
+    ImageFormat, MAX_CROP, PictureError, PictureLayout, drawing_at, drawing_editable,
+    image_format, insert_picture, move_drawing, move_floating_drawing, picture_crop,
+    picture_layout, resize_drawing, set_picture_crop, set_picture_layout, set_wrap_side,
+    wrap_side,
+};
+pub use text_box::{
+    TEXT_BOX_SIZE, can_insert_text_box, can_select_text_box, insert_text_box, text_box_story_at,
 };
 pub use story::{
     drop_notes_without_references, ensure_marginal, existing_marginal, insert_endnote,
@@ -1885,6 +1890,7 @@ mod picture;
 pub mod record;
 mod story;
 mod table;
+mod text_box;
 mod track;
 
 #[cfg(test)]
@@ -1897,5 +1903,7 @@ mod story_tests;
 mod table_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_box_tests;
 #[cfg(test)]
 mod track_tests;

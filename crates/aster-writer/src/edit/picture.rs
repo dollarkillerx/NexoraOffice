@@ -11,7 +11,7 @@ use std::sync::Arc;
 use super::{insert_index, merge_runs, snap, split_run};
 use crate::{
     Document, Drawing, DrawingContent, Float, FloatAt, FloatAxis, FloatFrom, Inline, Paragraph,
-    Picture, Pos, Run, Wrap,
+    Picture, Pos, Run, Wrap, WrapText,
 };
 
 /// The most a drawing is wide or high, in EMU (about 220 metres, as much as
@@ -133,6 +133,7 @@ pub fn insert_picture(
         }),
         float: None,
         alt: alt.filter(|text| !text.is_empty()),
+        vml: false,
     };
     let run = Run::object(Inline::Drawing(Arc::new(drawing)), look);
     let width = run.text.len();
@@ -166,9 +167,17 @@ pub fn drawing_at<'a>(doc: &'a Document, at: &Pos) -> Option<&'a Drawing> {
     }
 }
 
+/// Whether the size, the place, the wrap and the crop of a drawing can be
+/// changed: not for one read from the old VML form of a file
+/// ([`Drawing::vml`]), whose changes the saver would not write.
+pub fn drawing_editable(drawing: &Drawing) -> bool {
+    !drawing.vml
+}
+
 /// `f` on the drawing that starts at `at`; whether `f` said it changed
 /// something. A drawing shared with other copies of the document is only
-/// copied when it really changes.
+/// copied when it really changes. Nothing happens to a drawing that is not
+/// [`drawing_editable`].
 fn with_drawing(doc: &mut Document, at: &Pos, f: impl FnOnce(&mut Drawing) -> bool) -> bool {
     let Some(p) = doc.paragraph_mut(&at.path) else {
         return false;
@@ -179,6 +188,9 @@ fn with_drawing(doc: &mut Document, at: &Pos, f: impl FnOnce(&mut Drawing) -> bo
     let Inline::Drawing(drawing) = &mut p.runs[i].kind else {
         return false;
     };
+    if !drawing_editable(drawing) {
+        return false;
+    }
     let mut trial = (**drawing).clone();
     if !f(&mut trial) {
         return false;
@@ -187,21 +199,119 @@ fn with_drawing(doc: &mut Document, at: &Pos, f: impl FnOnce(&mut Drawing) -> bo
     true
 }
 
+/// For the tests of this crate: change a drawing whatever it is.
+#[cfg(test)]
+pub(super) fn with_drawing_for_tests(doc: &mut Document, at: &Pos, f: impl FnOnce(&mut Drawing)) {
+    let p = doc.paragraph_mut(&at.path).unwrap();
+    let i = drawing_run(p, at.offset).unwrap();
+    let Inline::Drawing(drawing) = &mut p.runs[i].kind else {
+        panic!("a drawing");
+    };
+    f(Arc::make_mut(drawing));
+}
+
 /// Give the drawing that starts at `at` (the position just before its
 /// object character) the size `size`, width and height in EMU. Nothing
 /// happens where there is no drawing at `at`, or the size is not positive
 /// (it is cut to about 220 metres). Only the size changes: the crop of a
 /// picture and the place of a floating one stay as they are, so this works
-/// the same for a floating drawing as for one in the line.
+/// the same for a floating drawing as for one in the line. A text box that
+/// fits its text ([`crate::TextBox::autofit`]) and is given another height
+/// stops fitting: the height is the one given.
 pub fn resize_drawing(doc: &mut Document, at: &Pos, size: (i64, i64)) {
     let Some(size) = clamped(size) else {
         return;
     };
     with_drawing(doc, at, |drawing| {
         let changed = drawing.size != size;
+        if drawing.size.1 != size.1
+            && let DrawingContent::TextBox(text_box) = &mut drawing.content
+        {
+            text_box.autofit = false;
+        }
         drawing.size = size;
         changed
     });
+}
+
+/// The side of the text a floating drawing with a square or a tight wrap
+/// has text on; `None` for the others (in the line, top and bottom, behind
+/// or in front of the text), which have no side to choose.
+pub fn wrap_side(drawing: &Drawing) -> Option<WrapText> {
+    let float = drawing.float.as_ref()?;
+    matches!(float.wrap, Wrap::Square | Wrap::Tight).then_some(float.wrap_text)
+}
+
+/// Choose which sides of the floating drawing that starts at `at` text goes
+/// on. Returns whether anything changed: false where there is no such
+/// drawing, where its wrap is not square or tight, or it has that side
+/// already. Nothing else of the drawing changes.
+pub fn set_wrap_side(doc: &mut Document, at: &Pos, side: WrapText) -> bool {
+    with_drawing(doc, at, |drawing| {
+        if wrap_side(drawing).is_none_or(|now| now == side) {
+            return false;
+        }
+        match &mut drawing.float {
+            Some(float) => float.wrap_text = side,
+            None => return false,
+        }
+        true
+    })
+}
+
+/// The most that can be cropped off one side, and off both sides of one
+/// direction together: what is left must be seen.
+pub const MAX_CROP: f64 = 0.95;
+
+/// What is cropped off the picture `drawing` is: the share of each side,
+/// left, top, right, bottom. `None` for anything but a picture.
+pub fn picture_crop(drawing: &Drawing) -> Option<[f64; 4]> {
+    match &drawing.content {
+        DrawingContent::Picture(picture) => Some(picture.crop),
+        _ => None,
+    }
+}
+
+/// Crop the picture that starts at `at`: `crop` is the share of its source
+/// cut off the left, top, right and bottom (each 0 to 0.95, left and right
+/// together and top and bottom together less than 0.95; values are held to
+/// five decimals, as a file does). The displayed size changes with it so
+/// that the part that stays keeps its scale, as Word does: the width by
+/// what is left of the width now over what was, the height the same. The
+/// position of a floating picture does not change. Returns whether
+/// anything changed; false for a crop that is not valid, one the picture
+/// has already, and anything that is not a picture.
+pub fn set_picture_crop(doc: &mut Document, at: &Pos, crop: [f64; 4]) -> bool {
+    if crop
+        .iter()
+        .any(|side| !side.is_finite() || !(0.0..=MAX_CROP).contains(side))
+    {
+        return false;
+    }
+    let crop = crop.map(|side| (side * 100_000.0).round() / 100_000.0);
+    if crop[0] + crop[2] >= MAX_CROP || crop[1] + crop[3] >= MAX_CROP {
+        return false;
+    }
+    with_drawing(doc, at, |drawing| {
+        let DrawingContent::Picture(picture) = &mut drawing.content else {
+            return false;
+        };
+        if picture.crop == crop {
+            return false;
+        }
+        let kept = |crop: &[f64; 4]| ((1.0 - crop[0] - crop[2]), (1.0 - crop[1] - crop[3]));
+        let (old_w, old_h) = kept(&picture.crop);
+        let (new_w, new_h) = kept(&crop);
+        let scale = |size: i64, new: f64, old: f64| {
+            ((size as f64 * new / old.max(1e-6)).round() as i64).clamp(1, MAX_EMU)
+        };
+        drawing.size = (
+            scale(drawing.size.0, new_w, old_w),
+            scale(drawing.size.1, new_h, old_h),
+        );
+        picture.crop = crop;
+        true
+    })
 }
 
 /// How a drawing sits in relation to the text: the choices of Word's

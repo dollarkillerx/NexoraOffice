@@ -12255,6 +12255,7 @@ mod ui_tests {
                 fill: None,
                 line: None,
                 insets: [0; 4],
+                autofit: false,
             }),
             float: Some(Float {
                 wrap_text: WrapText::BothSides,
@@ -12271,6 +12272,7 @@ mod ui_tests {
                 distance: [0; 4],
             }),
             alt: None,
+            vml: false,
         };
         let mut anchor = paragraph("anchor");
         anchor.runs.push(Run::object(

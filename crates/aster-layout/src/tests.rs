@@ -1334,6 +1334,7 @@ fn picture(width: f64, height: f64, float: Option<Float>) -> Run {
             }),
             float,
             alt: None,
+            vml: false,
         })),
         look(),
     )
@@ -1433,15 +1434,18 @@ fn text_boxes_hold_blocks_and_other_drawings_are_placeholders() {
             fill: Some([255, 255, 200, 255]),
             line: None,
             insets: [0; 4],
+            autofit: false,
         }),
         float: Some(float_at(Wrap::None, false)),
         alt: None,
+        vml: false,
     };
     let other = Drawing {
         size: (30 * 12_700, 30 * 12_700),
         content: DrawingContent::Other("chart".into()),
         float: None,
         alt: None,
+        vml: false,
     };
     let mut p = paragraph("");
     p.runs = vec![
@@ -2083,9 +2087,11 @@ fn several_floats_in_one_paragraph_keep_their_own_places() {
             fill: Some([255, 255, 0, 255]),
             line: None,
             insets: [0; 4],
+            autofit: false,
         }),
         float: Some(float(100, 100)),
         alt: None,
+        vml: false,
     };
     let mut p = paragraph("");
     p.runs = vec![
@@ -3362,9 +3368,11 @@ fn boxed_float(x_from: FloatFrom, y_from: FloatFrom, wrap: Wrap) -> Run {
                 fill: Some(BOX_FILL),
                 line: None,
                 insets: [0; 4],
+                autofit: false,
             }),
             float: Some(float),
             alt: None,
+            vml: false,
         })),
         look(),
     )

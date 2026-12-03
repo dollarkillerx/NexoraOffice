@@ -425,6 +425,7 @@ fn drawing() -> Run {
             content: DrawingContent::Other("shape".into()),
             float: None,
             alt: None,
+            vml: false,
         })),
         look(),
     )

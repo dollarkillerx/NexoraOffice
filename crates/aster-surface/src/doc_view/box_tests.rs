@@ -67,6 +67,7 @@ fn anchor(text: &str, blocks: Vec<Block>, y: i64) -> Block {
             fill: None,
             line: None,
             insets: [0; 4],
+            autofit: false,
         }),
         float: Some(Float {
             wrap_text: aster_writer::WrapText::BothSides,
@@ -83,6 +84,7 @@ fn anchor(text: &str, blocks: Vec<Block>, y: i64) -> Block {
             distance: [0; 4],
         }),
         alt: None,
+        vml: false,
     };
     let mut p = paragraph(text);
     p.runs
@@ -100,6 +102,7 @@ fn picture_run() -> Run {
             }),
             float: None,
             alt: None,
+            vml: false,
         })),
         look(),
     )

@@ -71,6 +71,7 @@ pub use para::{
     ParagraphFormat, ParagraphFormatError, SpacingState, paragraph_format, set_page_break_before,
     set_paragraph_format, spacing_state, validate_format as validate_paragraph_format,
 };
+pub use para_border::{ParaBorderError, ParaBorderPatch, ParaBorderState};
 pub use picture::{
     ImageFormat, MAX_CROP, PictureError, PictureLayout, drawing_at, drawing_editable, image_format,
     insert_picture, move_drawing, move_floating_drawing, picture_crop, picture_layout,
@@ -2003,6 +2004,7 @@ mod marginal;
 mod page;
 mod page_number;
 mod para;
+pub mod para_border;
 mod picture;
 pub mod record;
 mod record_cells;

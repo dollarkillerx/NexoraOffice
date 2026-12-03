@@ -296,6 +296,11 @@ pub struct Extra<'a> {
     /// floating picture the text flows around). `None`: every line is as
     /// wide as the paragraph. Needs `Spec::width`.
     pub flow: Option<Flow<'a>>,
+    /// Bytes at the start of the text that are a list label and what
+    /// separates it from the text. With `flow`, a stretch that cannot hold
+    /// the label and the first piece of text after it is skipped for the
+    /// first line, so the label is not left alone beside an obstacle.
+    pub label_len: usize,
 }
 
 /// Where a line is about to go, for [`Flow`]: its top and estimated height,
@@ -374,6 +379,7 @@ impl Default for Extra<'_> {
             snap: true,
             trailing_line: false,
             flow: None,
+            label_len: 0,
         }
     }
 }
@@ -1046,6 +1052,7 @@ impl Shaper {
                     &shape,
                     flow,
                     (container, first_indent, spec.base.size * scale * 1.2),
+                    extra.label_len,
                     &measure,
                 );
                 (lines, Some(places))
@@ -1221,6 +1228,7 @@ fn flow_lines(
     shape: &Shape<'_>,
     flow: Flow<'_>,
     size: (f32, f32, f32),
+    label_len: usize,
     measure: &dyn Fn(&Paragraph, &breaker::Line, bool) -> (f32, f32),
 ) -> (Vec<breaker::Line>, Vec<Place>) {
     const EPS: f32 = 0.01;
@@ -1279,8 +1287,18 @@ fn flow_lines(
                     to_fx(left),
                     to_fx(right),
                 );
-                // Not even a word fits in this stretch: leave it empty.
-                if narrowed && piece.kind == BreakKind::Emergency {
+                // Not even a word fits in this stretch: leave it empty. The
+                // same when only the list label of the paragraph does: it
+                // goes together with the first piece of text after it.
+                let torn = label_len > 0
+                    && at == 0
+                    && piece.clusters.end < count
+                    && piece
+                        .clusters
+                        .end
+                        .checked_sub(1)
+                        .is_some_and(|last| clusters[last].text.end <= label_len);
+                if narrowed && (piece.kind == BreakKind::Emergency || torn) {
                     continue;
                 }
                 at = piece.clusters.end;

@@ -160,3 +160,126 @@ fn a_tracked_deleted_table_is_one_change_after_saving_and_reading_it_back() {
     assert_eq!(revisions(&out), (0, 0));
     assert!(Docx.read(out).unwrap().body.blocks[1].as_table().is_some());
 }
+
+// ---------------------------------------------------------------------------
+// Boxes in boxes
+// ---------------------------------------------------------------------------
+
+fn paragraph(content: &str) -> String {
+    format!("<w:p>{content}</w:p>")
+}
+
+fn run_of(text: &str) -> String {
+    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
+}
+
+/// A run with a text box in both forms; `fallback` is the VML copy's
+/// content.
+fn boxed(name: &str, inner: &str, fallback: &str) -> String {
+    format!(
+        r##"<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>1200000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>50000</wp:posOffset></wp:positionV><wp:extent cx="2400000" cy="900000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapTopAndBottom/><wp:docPr id="3" name="{name}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2400000" cy="900000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent>{inner}</w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="t" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape id="{name}" type="#_x0000_t202" style="position:absolute;margin-left:94.5pt;margin-top:3.9pt;width:189pt;height:70.9pt"><v:textbox><w:txbxContent>{fallback}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>"##
+    )
+}
+
+fn nested_body() -> String {
+    let b = boxed(
+        "B",
+        &paragraph(&run_of("deep")),
+        &paragraph(&run_of("deep")),
+    );
+    let a_inner = paragraph(&format!("{}{b}{}", run_of("inner "), run_of("!")));
+    let a = boxed("A", &a_inner, &a_inner);
+    let c = boxed(
+        "C",
+        &paragraph(&run_of("third")),
+        &paragraph(&run_of("third")),
+    );
+    format!(
+        "{}{}",
+        paragraph(&format!("{}{a}{}", run_of("head "), run_of(" tail"))),
+        paragraph(&format!("{}{c}", run_of("second ")))
+    )
+}
+
+fn box_texts(d: &Document) -> Vec<String> {
+    d.text_box_sites()
+        .iter()
+        .map(|site| {
+            d.paragraphs_in(site.id)
+                .iter()
+                .map(|(_, p)| p.text())
+                .collect::<Vec<_>>()
+                .join("/")
+                .replace(aster_writer::OBJECT, "")
+        })
+        .collect()
+}
+
+fn type_in_box(d: &mut Document, nth: usize, word: &str) {
+    let story = d.text_box_sites()[nth].id;
+    let at = d.story_start(story).unwrap();
+    aster_writer::edit::insert_text(d, &at, word, None);
+}
+
+/// A box in a box, then another box: type in each, delete the first with
+/// tracking on, reject, save and read again.
+#[test]
+fn boxes_in_boxes_survive_typing_tracked_deletion_saving_and_reading() {
+    use aster_writer::edit::{accept_all, record, reject_all, same_content};
+    use aster_writer::track::Reviewer;
+    use aster_writer::{OBJECT, Pos};
+    let bytes = doc(&nested_body()).bytes();
+    let original = Docx.read(bytes.clone()).unwrap();
+    assert_eq!(box_texts(&original), ["inner !", "deep", "third"]);
+    // Untouched: the same bytes.
+    assert_eq!(
+        parts(&save(bytes.clone(), &original).unwrap())["word/document.xml"],
+        parts(&bytes)["word/document.xml"]
+    );
+    // Type in each box and save: it reads back as it is.
+    let mut typed = original.clone();
+    for (nth, word) in [(0, "1"), (1, "2"), (2, "3")] {
+        type_in_box(&mut typed, nth, word);
+    }
+    let saved = save(bytes.clone(), &typed).unwrap();
+    let back = Docx.read(saved.clone()).unwrap();
+    assert_eq!(box_texts(&back), ["1inner !", "2deep", "3third"]);
+    assert!(same_content(&typed, &back));
+    assert_eq!(save(saved.clone(), &back).unwrap(), saved);
+    // Delete the first box while tracking.
+    let who = Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let mut deleted = back.clone();
+    let site = deleted.text_box_sites()[0].clone();
+    record::delete(
+        &mut deleted,
+        Some(&who),
+        &Pos::new(site.host.clone(), site.offset),
+        &Pos::new(site.host.clone(), site.offset + OBJECT.len()),
+    );
+    assert_eq!(box_texts(&deleted), ["3third"]);
+    type_in_box(&mut deleted, 0, "Z");
+    let saved = save(saved.clone(), &deleted).unwrap();
+    let again = Docx.read(saved.clone()).unwrap();
+    assert_eq!(
+        box_texts(&again),
+        ["Z3third"],
+        "the deleted box stays in the file's deletion"
+    );
+    assert!(again.has_changes());
+    // Rejected: all three boxes, the text typed into the last.
+    let mut rejected = again.clone();
+    reject_all(&mut rejected);
+    assert_eq!(box_texts(&rejected), ["1inner !", "2deep", "Z3third"]);
+    let out = save(saved.clone(), &rejected).unwrap();
+    assert_eq!(revisions(&out), (0, 0));
+    assert_eq!(
+        box_texts(&Docx.read(out).unwrap()),
+        ["1inner !", "2deep", "Z3third"]
+    );
+    // Accepted: only the last remains.
+    let mut accepted = again;
+    accept_all(&mut accepted);
+    let out = save(saved, &accepted).unwrap();
+    assert_eq!(revisions(&out), (0, 0));
+    assert_eq!(box_texts(&Docx.read(out).unwrap()), ["Z3third"]);
+}

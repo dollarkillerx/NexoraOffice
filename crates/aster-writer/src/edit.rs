@@ -2070,6 +2070,8 @@ mod record_table_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
+mod seam_box_tests;
+#[cfg(test)]
 mod seam_tests;
 #[cfg(test)]
 mod story_tests;

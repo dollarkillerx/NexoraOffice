@@ -73,6 +73,7 @@ mod graphics;
 mod header_footer;
 #[cfg(test)]
 mod header_footer_tests;
+mod hidden_caret;
 mod link_hint;
 mod list_levels;
 #[cfg(test)]

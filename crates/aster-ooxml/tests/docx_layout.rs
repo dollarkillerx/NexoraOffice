@@ -842,15 +842,22 @@ fn other_graphics_are_named_placeholders() {
         content(r#"<dgm:relIds xmlns:dgm="d" r:dm="a" r:lo="b"/>"#),
         other("diagram")
     );
-    // Shapes and groups are drawn from the model now (see docx_graphics).
+    // Shapes and groups are drawn from the model now (see docx_graphics): a
+    // group is always a group of the model, even with a child it cannot draw.
     assert!(matches!(
         content(r#"<wps:wsp><wps:spPr/></wps:wsp>"#),
-        DrawingContent::Graphic(_)
+        DrawingContent::Graphic(Graphic::Shape(_))
     ));
     assert!(matches!(
         content(r#"<wpg:wgp xmlns:wpg="g"><wps:wsp/></wpg:wgp>"#),
-        DrawingContent::Graphic(_) | DrawingContent::Other(_)
+        DrawingContent::Graphic(Graphic::Group { .. })
     ));
+    // What the model cannot draw stays a named placeholder: a chart of the
+    // new kind (it has the name of the old one but no part to read), the
+    // chartex form and an element nobody knows.
+    assert_eq!(content(r#"<cx:chart xmlns:cx="x"/>"#), other("chart"));
+    assert_eq!(content(r#"<x:foo xmlns:x="x"/>"#), other("shape"));
+    assert_eq!(content(r#"<cx:chartex xmlns:cx="x"/>"#), other("chart"));
 }
 
 #[test]

@@ -168,17 +168,35 @@ struct Scale {
     hi: f64,
     step: f64,
     reversed: bool,
+    /// Logarithmic: `lo` and `hi` are powers of ten, a tick is a power.
+    log: bool,
 }
 
 impl Scale {
-    /// 0 to 1 along the axis, from its start.
+    /// 0 to 1 along the axis, from its start. On a logarithmic axis a
+    /// value that is not positive is at the start.
     fn share(&self, v: f64) -> f64 {
-        let t = (v - self.lo) / (self.hi - self.lo);
+        let t = if self.log {
+            if v > 0.0 {
+                (v.log10() - self.lo.log10()) / (self.hi.log10() - self.lo.log10())
+            } else {
+                0.0
+            }
+        } else {
+            (v - self.lo) / (self.hi - self.lo)
+        };
         if self.reversed { 1.0 - t } else { t }
     }
 
     fn ticks(&self) -> Vec<f64> {
         let mut out = Vec::new();
+        if self.log {
+            let (a, b) = (self.lo.log10().round() as i32, self.hi.log10().round() as i32);
+            for k in a..=b.min(a + 200) {
+                out.push(10f64.powi(k));
+            }
+            return out;
+        }
         let count = ((self.hi - self.lo) / self.step).round() as usize;
         for i in 0..=count.min(200) {
             out.push(clean(self.lo + self.step * i as f64));
@@ -206,6 +224,9 @@ fn clean(v: f64) -> f64 {
 /// `from_zero` starts a scale of non-negative data at 0 unless that would
 /// squash it.
 fn nice_scale(lo: f64, hi: f64, axis: Option<&DrawnAxis>, from_zero: bool) -> Scale {
+    if axis.is_some_and(|a| a.log) {
+        return log_scale(lo, hi, axis);
+    }
     let (mut lo, mut hi) = if lo.is_finite() && hi.is_finite() {
         (lo, hi)
     } else {
@@ -264,6 +285,37 @@ fn nice_scale(lo: f64, hi: f64, axis: Option<&DrawnAxis>, from_zero: bool) -> Sc
         hi: high,
         step,
         reversed: axis.is_some_and(|a| a.reversed),
+        log: false,
+    }
+}
+
+/// A logarithmic scale from whole powers of ten around the positive data
+/// (or the limits the file gives, rounded out to powers).
+fn log_scale(lo: f64, hi: f64, axis: Option<&DrawnAxis>) -> Scale {
+    let power = |v: f64, up: bool| {
+        let e = v.log10();
+        let e = if up { e.ceil() } else { e.floor() };
+        10f64.powf(e.clamp(-300.0, 300.0))
+    };
+    let low = axis
+        .and_then(|a| a.min)
+        .filter(|v| *v > 0.0)
+        .or(Some(lo).filter(|v| *v > 0.0 && v.is_finite()))
+        .map_or(1.0, |v| power(v, false));
+    let mut high = axis
+        .and_then(|a| a.max)
+        .filter(|v| *v > 0.0)
+        .or(Some(hi).filter(|v| *v > 0.0 && v.is_finite()))
+        .map_or(10.0, |v| power(v, true));
+    if high <= low {
+        high = low * 10.0;
+    }
+    Scale {
+        lo: low,
+        hi: high,
+        step: 1.0,
+        reversed: axis.is_some_and(|a| a.reversed),
+        log: true,
     }
 }
 
@@ -323,6 +375,17 @@ fn extent(plots: &[&DrawnPlot], x_axis: bool) -> Option<(f64, f64)> {
         }
     }
     (lo <= hi).then_some((lo, hi))
+}
+
+/// The lowest value above zero (for a logarithmic axis, which cannot show
+/// zero).
+fn lowest_positive(plots: &[&DrawnPlot]) -> Option<f64> {
+    plots
+        .iter()
+        .flat_map(|p| p.series.iter().flat_map(|s| s.ys.iter()))
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .reduce(f64::min)
 }
 
 fn marker_path(symbol: MarkerSymbol, at: Point, size: f64) -> BezPath {
@@ -808,7 +871,10 @@ fn draw_axes_chart(
         )
     });
     // Scales of the value axes (and of x for a scatter chart).
-    let (ylo, yhi) = extent(&primary, false).unwrap_or((0.0, 1.0));
+    let (mut ylo, yhi) = extent(&primary, false).unwrap_or((0.0, 1.0));
+    if chart.y.as_ref().is_some_and(|a| a.log) {
+        ylo = lowest_positive(&primary).unwrap_or(ylo);
+    }
     let mut y_scale = nice_scale(ylo, yhi, chart.y.as_ref(), true);
     if percent {
         // A percent stack always runs from nothing to the whole, unless
@@ -819,6 +885,7 @@ fn draw_axes_chart(
             hi: axis.and_then(|a| a.max).unwrap_or(1.0),
             step: axis.and_then(|a| a.major_unit).unwrap_or(0.1),
             reversed: axis.is_some_and(|a| a.reversed),
+            log: false,
         };
         if y_scale.hi <= y_scale.lo
             || y_scale.step <= 0.0
@@ -832,7 +899,10 @@ fn draw_axes_chart(
         nice_scale(lo, hi, chart.x.as_ref(), true)
     });
     let y2_scale = (!secondary.is_empty()).then(|| {
-        let (lo, hi) = extent(&secondary, false).unwrap_or((0.0, 1.0));
+        let (mut lo, hi) = extent(&secondary, false).unwrap_or((0.0, 1.0));
+        if chart.y2.as_ref().is_some_and(|a| a.log) {
+            lo = lowest_positive(&secondary).unwrap_or(lo);
+        }
         nice_scale(lo, hi, chart.y2.as_ref(), true)
     });
     let general = Arc::new(aster_sheets::Format::general());
@@ -1598,5 +1668,43 @@ mod tests {
         let ticks = sc.ticks();
         assert_eq!(ticks.first(), Some(&0.0));
         assert!(ticks.contains(&0.2) && ticks.contains(&0.6), "{ticks:?}");
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    fn log_axis(min: Option<f64>, max: Option<f64>) -> DrawnAxis {
+        DrawnAxis {
+            kind: aster_sheets::chart::AxisKind::Value,
+            side: aster_sheets::chart::AxisSide::Left,
+            deleted: false,
+            reversed: false,
+            min,
+            max,
+            major_unit: None,
+            log: true,
+            gridlines: true,
+            title: None,
+            format: Arc::new(aster_sheets::Format::general()),
+            labels: true,
+        }
+    }
+
+    #[test]
+    fn a_logarithmic_scale_runs_between_powers_of_ten() {
+        let scale = nice_scale(3.0, 700.0, Some(&log_axis(None, None)), true);
+        assert_eq!((scale.lo, scale.hi), (1.0, 1000.0));
+        assert_eq!(scale.ticks(), vec![1.0, 10.0, 100.0, 1000.0]);
+        assert!((scale.share(10.0) - 1.0 / 3.0).abs() < 1e-12);
+        // Zero and below have no place on the axis: they sit at its start.
+        assert_eq!(scale.share(0.0), 0.0);
+        assert_eq!(scale.share(-5.0), 0.0);
+        // Limits of the file are rounded out to powers; nonsense is mended.
+        let s = nice_scale(1.0, 2.0, Some(&log_axis(Some(20.0), Some(5000.0))), true);
+        assert_eq!((s.lo, s.hi), (10.0, 10_000.0));
+        let s = nice_scale(f64::NAN, f64::NAN, Some(&log_axis(Some(-1.0), Some(-5.0))), true);
+        assert!(s.hi > s.lo && s.ticks().len() >= 2);
     }
 }

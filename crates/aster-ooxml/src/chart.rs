@@ -10,7 +10,7 @@
 //! What is not drawn is named in [`Chart::not_shown`] instead of dropped
 //! without a word: other kinds of chart (radar, stock, surface, bubble
 //! and the second chart of a pie of pie), the third dimension, trend
-//! lines, error bars, data tables, and logarithmic axes.
+//! lines, error bars and data tables.
 //!
 //! Everything read is bounded: parts over [`MAX_PART`] bytes are not read,
 //! and series, points, text and nesting are cut where they run past what
@@ -679,9 +679,6 @@ impl Parser<'_> {
                     }
                     reader.skip()
                 })?;
-                if axis.log_base.take().is_some() {
-                    self.note("logarithmic axis");
-                }
                 Ok(())
             }
             b"majorGridlines" => {

@@ -323,6 +323,8 @@ export component AppWindow inherits Window {
     callback sty-update();
     callback sty-create();
     callback sty-back();
+    callback sty-name-edited();
+    callback sty-ok();
     callback sty-close();
     // The Tabs dialog of a Word document: open, the tab stops as rows, the
     // row marked, whether the paragraphs have different ones, the fields of the
@@ -491,6 +493,26 @@ export component AppWindow inherits Window {
     in-out property <bool> mark-side-1;
     in-out property <bool> mark-side-2;
     in-out property <bool> mark-side-3;
+    in-out property <bool> fmt-bold;
+    in-out property <bool> fmt-bullet;
+    in-out property <bool> fmt-code;
+    in-out property <bool> fmt-crlf;
+    in-out property <bool> fmt-heading-0;
+    in-out property <bool> fmt-heading-1;
+    in-out property <bool> fmt-heading-2;
+    in-out property <bool> fmt-heading-3;
+    in-out property <bool> fmt-heading-4;
+    in-out property <bool> fmt-heading-5;
+    in-out property <bool> fmt-heading-6;
+    in-out property <bool> fmt-italic;
+    in-out property <bool> fmt-lf;
+    in-out property <bool> fmt-numbered;
+    in-out property <bool> fmt-quote;
+    in-out property <bool> fmt-strike;
+    in-out property <bool> fmt-sub;
+    in-out property <bool> fmt-super;
+    in-out property <bool> fmt-task;
+    in-out property <bool> fmt-underline;
     in property <image> menu-epoch;
     callback menu-marks();
     // The comments panel: open, the comments, the one the caret is in, and
@@ -580,7 +602,7 @@ export component AppWindow inherits Window {
     // rather than the document behind it.
     property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.tstop-open || root.crop-open;
     // Its source is on screen, so the Format menu can write into it.
-    property <bool> formatting: root.editing && root.view-mode != 2;
+    out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
     in property <bool> in-table;
     // The tab in front is a Word document: the Format menu's link, picture
@@ -600,7 +622,7 @@ export component AppWindow inherits Window {
     // The Format menu's character formats act on a workbook's cells.
     // Workbooks, and text on a slide: the Format menu's bold, italic,
     // underline and strikethrough act on them through `sheet-format`.
-    property <bool> sheet-formatting: (root.viewer == 1 || (root.viewer == 2 && root.slide-text) || root.viewer == 4) && root.can-save;
+    out property <bool> sheet-formatting: (root.viewer == 1 || (root.viewer == 2 && root.slide-text) || root.viewer == 4) && root.can-save;
     in property <bool> mark-italic;
     in property <bool> mark-strike;
     in property <bool> mark-code;
@@ -1024,19 +1046,25 @@ export component AppWindow inherits Window {
 
             MenuItem {
                 title: Strings.menu-line-endings-lf;
-                checked: root.editing && !root.format-crlf;
+                checkable: true;
+                checked <=> root.fmt-lf;
+                icon: root.menu-epoch;
                 enabled: root.editing;
                 activated => {
                     root.menu-line-endings(false);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: Strings.menu-line-endings-crlf;
-                checked: root.editing && root.format-crlf;
+                checkable: true;
+                checked <=> root.fmt-crlf;
+                icon: root.menu-epoch;
                 enabled: root.editing;
                 activated => {
                     root.menu-line-endings(true);
+                    root.menu-marks();
                 }
             }
 
@@ -1587,7 +1615,9 @@ export component AppWindow inherits Window {
 
             MenuItem {
                 title: Strings.format-bold;
-                checked: (root.formatting && root.mark-bold) || (root.sheet-formatting && root.cell-bold);
+                checkable: true;
+                checked <=> root.fmt-bold;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + B);
                 enabled: root.formatting || root.sheet-formatting;
                 activated => {
@@ -1596,12 +1626,15 @@ export component AppWindow inherits Window {
                     } else {
                         root.format(0);
                     }
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: Strings.format-italic;
-                checked: (root.formatting && root.mark-italic) || (root.sheet-formatting && root.cell-italic);
+                checkable: true;
+                checked <=> root.fmt-italic;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + I);
                 enabled: root.formatting || root.sheet-formatting;
                 activated => {
@@ -1610,23 +1643,29 @@ export component AppWindow inherits Window {
                     } else {
                         root.format(1);
                     }
+                    root.menu-marks();
                 }
             }
 
             // Markdown has no underline; workbooks do.
             MenuItem {
                 title: Strings.format-underline;
-                checked: root.sheet-formatting && root.cell-underline;
+                checkable: true;
+                checked <=> root.fmt-underline;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + U);
                 enabled: root.sheet-formatting;
                 activated => {
                     root.sheet-format(2);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: Strings.format-strike;
-                checked: (root.formatting && root.mark-strike) || (root.sheet-formatting && root.cell-strike);
+                checkable: true;
+                checked <=> root.fmt-strike;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + Shift + X);
                 enabled: root.formatting || root.sheet-formatting;
                 activated => {
@@ -1635,34 +1674,44 @@ export component AppWindow inherits Window {
                     } else {
                         root.format(2);
                     }
+                    root.menu-marks();
                 }
             }
 
             // Word documents only; no shortcuts (Cmd + = is the zoom).
             if root.viewer == 4: MenuItem {
                 title: Strings.font-superscript;
-                checked: root.doc-super;
+                checkable: true;
+                checked <=> root.fmt-super;
+                icon: root.menu-epoch;
                 enabled: root.sheet-formatting;
                 activated => {
                     root.sheet-format(4);
+                    root.menu-marks();
                 }
             }
 
             if root.viewer == 4: MenuItem {
                 title: Strings.font-subscript;
-                checked: root.doc-sub;
+                checkable: true;
+                checked <=> root.fmt-sub;
+                icon: root.menu-epoch;
                 enabled: root.sheet-formatting;
                 activated => {
                     root.sheet-format(5);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: Strings.format-code;
-                checked: root.formatting && root.mark-code;
+                checkable: true;
+                checked <=> root.fmt-code;
+                icon: root.menu-epoch;
                 enabled: root.formatting;
                 activated => {
                     root.format(3);
+                    root.menu-marks();
                 }
             }
 
@@ -1679,41 +1728,53 @@ export component AppWindow inherits Window {
 
             MenuItem {
                 title: Strings.format-bullet;
-                checked: root.formatting && root.mark-block == 1;
+                checkable: true;
+                checked <=> root.fmt-bullet;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + Alt + U);
                 enabled: root.formatting;
                 activated => {
                     root.format(4);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: Strings.format-numbered;
-                checked: root.formatting && root.mark-block == 2;
+                checkable: true;
+                checked <=> root.fmt-numbered;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + Alt + O);
                 enabled: root.formatting;
                 activated => {
                     root.format(5);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: Strings.format-task;
-                checked: root.formatting && root.mark-block == 3;
+                checkable: true;
+                checked <=> root.fmt-task;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + Alt + X);
                 enabled: root.formatting;
                 activated => {
                     root.format(6);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: Strings.format-quote;
-                checked: root.formatting && root.mark-block == 4;
+                checkable: true;
+                checked <=> root.fmt-quote;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + Alt + Q);
                 enabled: root.formatting;
                 activated => {
                     root.format(7);
+                    root.menu-marks();
                 }
             }
 
@@ -2780,70 +2841,91 @@ export component AppWindow inherits Window {
             MenuItem {
                 // No Cmd+0: Writer tabs reset the zoom with it.
                 title: root.heading-names[0];
-                checked: root.formatting && root.mark-heading == 0;
+                checkable: true;
+                checked <=> root.fmt-heading-0;
+                icon: root.menu-epoch;
                 enabled: root.formatting;
                 activated => {
                     root.format(20);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: root.heading-names[1];
-                checked: root.formatting && root.mark-heading == 1;
+                checkable: true;
+                checked <=> root.fmt-heading-1;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + "1");
                 enabled: root.formatting;
                 activated => {
                     root.format(21);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: root.heading-names[2];
-                checked: root.formatting && root.mark-heading == 2;
+                checkable: true;
+                checked <=> root.fmt-heading-2;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + "2");
                 enabled: root.formatting;
                 activated => {
                     root.format(22);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: root.heading-names[3];
-                checked: root.formatting && root.mark-heading == 3;
+                checkable: true;
+                checked <=> root.fmt-heading-3;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + "3");
                 enabled: root.formatting;
                 activated => {
                     root.format(23);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: root.heading-names[4];
-                checked: root.formatting && root.mark-heading == 4;
+                checkable: true;
+                checked <=> root.fmt-heading-4;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + "4");
                 enabled: root.formatting;
                 activated => {
                     root.format(24);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: root.heading-names[5];
-                checked: root.formatting && root.mark-heading == 5;
+                checkable: true;
+                checked <=> root.fmt-heading-5;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + "5");
                 enabled: root.formatting;
                 activated => {
                     root.format(25);
+                    root.menu-marks();
                 }
             }
 
             MenuItem {
                 title: root.heading-names[6];
-                checked: root.formatting && root.mark-heading == 6;
+                checkable: true;
+                checked <=> root.fmt-heading-6;
+                icon: root.menu-epoch;
                 shortcut: @keys(Control + "6");
                 enabled: root.formatting;
                 activated => {
                     root.format(26);
+                    root.menu-marks();
                 }
             }
         }
@@ -4059,6 +4141,12 @@ export component AppWindow inherits Window {
         }
         back => {
             root.sty-back();
+        }
+        name-edited => {
+            root.sty-name-edited();
+        }
+        ok => {
+            root.sty-ok();
         }
         dismissed => {
             root.sty-close();

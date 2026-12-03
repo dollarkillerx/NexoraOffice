@@ -35,6 +35,11 @@ impl DocView {
         {
             return Some(exact.clone());
         }
+        // A cell that is inserted or deleted is the change its content is in,
+        // not the text change inside it.
+        if let Some(cell) = aster_writer::track_table::cell_change_at(&self.document, &from, &to) {
+            return Some(cell);
+        }
         changes
             .into_iter()
             .filter(|c| c.start.path.story == from.path.story)

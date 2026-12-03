@@ -1,7 +1,7 @@
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
 import { LabeledInput } from "link_dialog.slint";
-import { Chips } from "dialog_parts.slint";
+import { Chips, MessageLine } from "dialog_parts.slint";
 
 // How the pages of one section are numbered: the format of the number and
 // where it starts. `formats` are the choices (a format of the file that the
@@ -108,11 +108,8 @@ export component PageNumberDialog inherits Rectangle {
                     }
                 }
 
-                if root.problem != "": Text {
+                MessageLine {
                     text: root.problem;
-                    font-size: Tokens.font-sm;
-                    color: Tokens.text;
-                    wrap: word-wrap;
                 }
 
                 HorizontalLayout {

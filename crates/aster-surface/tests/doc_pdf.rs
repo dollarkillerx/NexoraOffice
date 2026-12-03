@@ -441,3 +441,44 @@ fn a_jpeg_is_embedded_as_it_is_and_a_png_is_decoded() {
     assert!(has(b"/DCTDecode"));
     assert!(has(JPEG));
 }
+
+/// The line through a deleted table cell goes from corner to corner, on the
+/// screen and in the PDF alike (it used to come out as a bar on the top edge).
+#[test]
+fn a_slanted_rule_is_drawn_corner_to_corner_on_screen_and_in_the_pdf() {
+    let (document, mut layout) = items_page();
+    layout.pages[0].items = vec![Item::Rule {
+        from: (50.0, 50.0),
+        to: (150.0, 100.0),
+        width: 1.5,
+        color: [0xc0, 0, 0, 0xff],
+        style: RuleStyle::Single,
+    }];
+    let pdf = export_doc_pdf(&layout, &document, &info()).unwrap();
+    let page = layout.pages[0].clone();
+    let scale = 2.0;
+    let (w, from_pdf) = big_stack(move || {
+        let reader = open(pdf);
+        let cache = hayro::RenderCache::new();
+        let p = reader.render(&cache, 0, scale as f32).unwrap().unwrap();
+        (usize::from(p.width()), p.data_as_u8_slice().to_vec())
+    });
+    let screen = DocPainter::new().render(&page, scale);
+    let sw = usize::from(screen.width());
+    let red_screen = |x: usize, y: usize| {
+        let p = &screen.data()[y * sw + x];
+        p.r > 150 && p.g < 100
+    };
+    let red_pdf = |x: usize, y: usize| {
+        let q = &from_pdf[(y * w + x) * 4..][..4];
+        q[0] > 150 && q[1] < 100
+    };
+    // The middle of the line, and a point a quarter of the way along it.
+    for (x, y) in [(200, 150), (150, 125)] {
+        assert!(red_screen(x, y), "screen {x},{y}");
+        assert!(red_pdf(x, y), "pdf {x},{y}");
+    }
+    // The middle of the top edge of the rectangle the line crosses is bare.
+    assert!(!red_screen(200, 102));
+    assert!(!red_pdf(200, 102));
+}

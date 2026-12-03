@@ -2278,6 +2278,7 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
         });
         ui.set_mark_heading(i32::from(view.heading));
     }
+    writer_ui::sync_format_marks(ui);
     let mut items = toolbar::toolbar_for(kind, view, &doc_look, shell.language.strings());
     let strings = shell.language.strings();
     if let Some(tab) = shell.active_slides() {
@@ -2362,6 +2363,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
             ui.set_status_format(format_label(&editor.format).into());
             ui.set_format_utf8(editor.format.encoding == Encoding::Utf8);
             ui.set_format_crlf(editor.format.line_ending == aster_markdown::LineEnding::CrLf);
+            writer_ui::sync_format_marks(ui);
             let notice = if let Some(reason) = &editor.record_failed {
                 i18n::fill(strings.notice_record_failed, "reason", reason)
             } else if let Some(warning) = editor.disk_warning {
@@ -7131,6 +7133,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_sty_close(handler!(|ui, shell| {
         writer_styles::style_close(&ui, shell);
+    }));
+    ui.on_sty_name_edited(handler!(|ui, _shell| {
+        ui.set_sty_name_problem(SharedString::new());
+    }));
+    ui.on_sty_ok(handler!(|ui, shell| {
+        writer_styles::style_ok(&ui, shell);
     }));
     ui.on_tstop_row_chosen(handler!(|ui, shell, index| {
         writer_styles::tab_row_chosen(&ui, shell, index);
@@ -13607,6 +13615,8 @@ mod ui_tests {
         }
     }
 
+    mod dialog_stability_tests;
+    mod format_mark_tests;
     mod toolbar_tests;
     mod writer_dialog_tests;
     mod writer_nav_tests;

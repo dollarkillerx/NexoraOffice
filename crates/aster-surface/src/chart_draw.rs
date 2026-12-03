@@ -39,6 +39,9 @@ pub(crate) struct ChartStyle {
 pub(crate) struct ChartTexts<'a> {
     /// A series without a name, with `{n}` for its number.
     pub series: &'a str,
+    /// The title of a chart whose automatic title has no one series to take
+    /// its name from.
+    pub title: &'a str,
     /// The note for what is not drawn.
     pub not_shown: &'a str,
 }
@@ -478,6 +481,12 @@ pub(crate) fn render_chart(
         return finish(p, width, height);
     }
     if let Some(title) = &chart.title {
+        // Empty: the automatic title of a chart with several series.
+        let title = if title.is_empty() {
+            texts.title
+        } else {
+            title.as_str()
+        };
         let title = p.text(title, 14.0, true, text_color);
         let shown = f64::from(title.width()).min(area.width());
         p.put(&title, area.x0 + (area.width() - shown) / 2.0, area.y0);

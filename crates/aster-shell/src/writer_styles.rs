@@ -632,7 +632,17 @@ pub(crate) fn style_create(ui: &AppWindow, shell: &mut Shell) {
     }
 }
 
-/// OK or Escape: the dialog closes; edits not applied are lost.
+/// OK: what was typed is applied to the chosen style, and the dialog closes
+/// unless the entries were refused (then the reason is on its line).
+pub(crate) fn style_ok(ui: &AppWindow, shell: &mut Shell) {
+    style_apply(ui, shell);
+    if ui.get_sty_problem().is_empty() {
+        style_close(ui, shell);
+    }
+}
+
+/// Cancel, Escape, and OK once it has applied: the dialog closes; edits not
+/// applied are lost.
 pub(crate) fn style_close(ui: &AppWindow, shell: &mut Shell) {
     ui.set_sty_open(false);
     shell.doc_styles = None;

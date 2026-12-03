@@ -83,6 +83,7 @@ fn sync_toolbar(ui: &AppWindow, shell: &mut Shell) {
 /// `checked` differs from the last build. Called at the end of every
 /// activation of such an item, whether or not its command did anything.
 pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
+    sync_format_marks(ui);
     ui.set_mark_filter(ui.get_sheet_filtered());
     ui.set_mark_markup(ui.get_doc_markup());
     ui.set_mark_comments(ui.get_comments_open());
@@ -135,6 +136,37 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
         pixels.make_mut_slice()[0] = slint::Rgba8Pixel { r, g, b, a: 0 };
         ui.set_menu_epoch(slint::Image::from_rgba8(pixels));
     }
+}
+
+/// The check marks of the Format menu's character, list and heading items and
+/// of the File menu's line endings: what the items showed before they were
+/// made checkable, worked out from the same state (`formatting` and
+/// `sheet-formatting` are the window's own conditions).
+pub(crate) fn sync_format_marks(ui: &AppWindow) {
+    let formatting = ui.get_formatting();
+    let sheet = ui.get_sheet_formatting();
+    ui.set_fmt_bold((formatting && ui.get_mark_bold()) || (sheet && ui.get_cell_bold()));
+    ui.set_fmt_italic((formatting && ui.get_mark_italic()) || (sheet && ui.get_cell_italic()));
+    ui.set_fmt_underline(sheet && ui.get_cell_underline());
+    ui.set_fmt_strike((formatting && ui.get_mark_strike()) || (sheet && ui.get_cell_strike()));
+    ui.set_fmt_super(ui.get_doc_super());
+    ui.set_fmt_sub(ui.get_doc_sub());
+    ui.set_fmt_code(formatting && ui.get_mark_code());
+    let block = ui.get_mark_block();
+    ui.set_fmt_bullet(formatting && block == 1);
+    ui.set_fmt_numbered(formatting && block == 2);
+    ui.set_fmt_task(formatting && block == 3);
+    ui.set_fmt_quote(formatting && block == 4);
+    let heading = ui.get_mark_heading();
+    ui.set_fmt_heading_0(formatting && heading == 0);
+    ui.set_fmt_heading_1(formatting && heading == 1);
+    ui.set_fmt_heading_2(formatting && heading == 2);
+    ui.set_fmt_heading_3(formatting && heading == 3);
+    ui.set_fmt_heading_4(formatting && heading == 4);
+    ui.set_fmt_heading_5(formatting && heading == 5);
+    ui.set_fmt_heading_6(formatting && heading == 6);
+    ui.set_fmt_lf(ui.get_editing() && !ui.get_format_crlf());
+    ui.set_fmt_crlf(ui.get_editing() && ui.get_format_crlf());
 }
 
 /// The comments panel's close button.

@@ -231,6 +231,9 @@ pub struct SheetView {
 pub struct ChartWords {
     /// A series with no name, `{n}` for its number.
     pub series: String,
+    /// The title of a chart whose title is automatic and that has several
+    /// series (with one, the title is the series' name).
+    pub title: String,
     /// The note on a chart with parts that are not drawn.
     pub not_shown: String,
 }
@@ -239,6 +242,7 @@ impl Default for ChartWords {
     fn default() -> Self {
         Self {
             series: "Series {n}".to_owned(),
+            title: "Chart Title".to_owned(),
             not_shown: "Part of this chart is not shown".to_owned(),
         }
     }
@@ -2261,6 +2265,7 @@ impl SheetView {
                 &style,
                 &ChartTexts {
                     series: &words.series,
+                    title: &words.title,
                     not_shown: &words.not_shown,
                 },
             );

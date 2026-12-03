@@ -614,11 +614,18 @@ impl Workbook {
         });
         DrawnChart {
             title: match chart.title.as_deref() {
-                // A title with no text of its own is the name of the series.
-                Some("") => plots
-                    .first()
-                    .and_then(|p: &DrawnPlot| p.series.first())
-                    .and_then(|s| s.name.clone()),
+                // A title with no text of its own is the name of the series
+                // when there is only one; with several it stays empty and
+                // the drawing writes its "Chart Title" word (as Word and
+                // Excel do).
+                Some("") => match plots.iter().map(|p| p.series.len()).sum::<usize>() {
+                    1 => plots
+                        .first()
+                        .and_then(|p: &DrawnPlot| p.series.first())
+                        .and_then(|s| s.name.clone()),
+                    0 => None,
+                    _ => Some(String::new()),
+                },
                 other => other.map(clip),
             },
             plots,
@@ -874,6 +881,30 @@ mod tests {
         );
         let again = workbook.resolve_chart(&chart);
         assert_eq!(again.plots[0].series[0].ys, [10.0, 99.0, 30.0]);
+    }
+
+    #[test]
+    fn an_automatic_title_is_the_series_name_only_for_one_series() {
+        let workbook = book();
+        let mut one = chart(vec![series("売上!$B$2:$B$4")]);
+        one.title = Some(String::new());
+        assert_eq!(workbook.resolve_chart(&one).title.as_deref(), Some("甲"));
+        // Several series: left empty, the drawing writes its own word.
+        let mut three = chart(vec![
+            series("売上!$B$2:$B$4"),
+            series("売上!$C$2:$C$4"),
+            series("売上!$B$2:$B$4"),
+        ]);
+        three.title = Some(String::new());
+        assert_eq!(workbook.resolve_chart(&three).title.as_deref(), Some(""));
+        // No title element, or one with text, is as it was.
+        three.title = None;
+        assert_eq!(workbook.resolve_chart(&three).title, None);
+        three.title = Some("売上".into());
+        assert_eq!(
+            workbook.resolve_chart(&three).title.as_deref(),
+            Some("売上")
+        );
     }
 
     #[test]

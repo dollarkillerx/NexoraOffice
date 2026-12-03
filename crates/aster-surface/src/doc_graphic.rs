@@ -113,6 +113,7 @@ impl ChartCache {
             &style,
             &ChartTexts {
                 series: &self.words.series,
+                title: &self.words.title,
                 not_shown: &self.words.not_shown,
             },
         ));

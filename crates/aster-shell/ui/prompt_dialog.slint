@@ -1,6 +1,7 @@
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
 import { LabeledInput } from "link_dialog.slint";
+import { MessageLine } from "dialog_parts.slint";
 
 // Ask for one line of text: a line to go to, a new name. Return accepts,
 // Escape cancels.
@@ -73,11 +74,8 @@ export component PromptDialog inherits Rectangle {
                     }
                 }
 
-                if root.problem != "": Text {
+                MessageLine {
                     text: root.problem;
-                    font-size: Tokens.font-sm;
-                    color: Tokens.text;
-                    wrap: word-wrap;
                 }
 
                 HorizontalLayout {

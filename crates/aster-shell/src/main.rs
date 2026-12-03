@@ -7134,6 +7134,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_sty_close(handler!(|ui, shell| {
         writer_styles::style_close(&ui, shell);
     }));
+    ui.on_sty_name_edited(handler!(|ui, _shell| {
+        ui.set_sty_name_problem(SharedString::new());
+    }));
+    ui.on_sty_ok(handler!(|ui, shell| {
+        writer_styles::style_ok(&ui, shell);
+    }));
     ui.on_tstop_row_chosen(handler!(|ui, shell, index| {
         writer_styles::tab_row_chosen(&ui, shell, index);
     }));
@@ -13609,6 +13615,7 @@ mod ui_tests {
         }
     }
 
+    mod dialog_stability_tests;
     mod format_mark_tests;
     mod toolbar_tests;
     mod writer_dialog_tests;

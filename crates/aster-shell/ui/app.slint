@@ -323,6 +323,8 @@ export component AppWindow inherits Window {
     callback sty-update();
     callback sty-create();
     callback sty-back();
+    callback sty-name-edited();
+    callback sty-ok();
     callback sty-close();
     // The Tabs dialog of a Word document: open, the tab stops as rows, the
     // row marked, whether the paragraphs have different ones, the fields of the
@@ -4139,6 +4141,12 @@ export component AppWindow inherits Window {
         }
         back => {
             root.sty-back();
+        }
+        name-edited => {
+            root.sty-name-edited();
+        }
+        ok => {
+            root.sty-ok();
         }
         dismissed => {
             root.sty-close();

@@ -2,7 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
 import { LabeledInput } from "link_dialog.slint";
-import { Chips, CheckLine } from "dialog_parts.slint";
+import { Chips, CheckLine, MessageLine } from "dialog_parts.slint";
 
 // The Styles dialog of a Word document: the paragraph styles in a list, and
 // for the one chosen its fields. `mode` is 0 for editing the chosen style
@@ -55,6 +55,8 @@ export component StyleDialog inherits Rectangle {
     callback update();
     callback create();
     callback back();
+    callback name-edited();
+    callback ok();
     callback dismissed();
     background: #00000040;
 
@@ -64,7 +66,12 @@ export component StyleDialog inherits Rectangle {
         }
     }
 
+    // Focused when the dialog opens, so that Escape works before a field has
+    // been clicked.
     FocusScope {
+        init => {
+            self.focus();
+        }
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) {
                 root.dismissed();
@@ -154,16 +161,16 @@ export component StyleDialog inherits Rectangle {
                             LabeledInput {
                                 label: Strings.style-new-name;
                                 text <=> root.new-name;
+                                edited => {
+                                    root.name-edited();
+                                }
                                 accepted => {
                                     root.create();
                                 }
                             }
 
-                            if root.name-problem != "": Text {
+                            MessageLine {
                                 text: root.name-problem;
-                                font-size: Tokens.font-sm;
-                                color: Tokens.text;
-                                wrap: word-wrap;
                             }
 
                             Text {
@@ -422,18 +429,9 @@ export component StyleDialog inherits Rectangle {
                     }
                 }
 
-                if root.problem != "": Text {
-                    text: root.problem;
-                    font-size: Tokens.font-sm;
-                    color: Tokens.text;
-                    wrap: word-wrap;
-                }
-
-                if root.problem == "" && root.info != "": Text {
-                    text: root.info;
-                    font-size: Tokens.font-sm;
-                    color: Tokens.text-secondary;
-                    wrap: word-wrap;
+                MessageLine {
+                    text: root.problem != "" ? root.problem : root.info;
+                    color: root.problem != "" ? Tokens.text : Tokens.text-secondary;
                 }
 
                 HorizontalLayout {
@@ -454,6 +452,13 @@ export component StyleDialog inherits Rectangle {
 
                     Rectangle {
                         horizontal-stretch: 1;
+                    }
+
+                    if root.mode == 0: TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
                     }
 
                     if root.mode == 0: TextButton {
@@ -482,7 +487,7 @@ export component StyleDialog inherits Rectangle {
                         text: Strings.button-ok;
                         primary: true;
                         clicked => {
-                            root.dismissed();
+                            root.ok();
                         }
                     }
                 }

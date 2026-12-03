@@ -107,3 +107,16 @@ export component CheckLine inherits Rectangle {
         }
     }
 }
+
+// The line a dialog says what is wrong (or what was done) on. Its height is
+// always one line, whether it has text or not, so that nothing under it moves
+// when a message comes or goes, and a long text is cut with an ellipsis
+// instead of wrapping onto more lines.
+export component MessageLine inherits Text {
+    font-size: Tokens.font-sm;
+    color: Tokens.text;
+    wrap: no-wrap;
+    overflow: elide;
+    vertical-alignment: center;
+    height: Tokens.font-sm * 1.6;
+}

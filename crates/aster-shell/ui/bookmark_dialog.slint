@@ -1,7 +1,7 @@
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
 import { LabeledInput } from "link_dialog.slint";
-import { CheckLine } from "dialog_parts.slint";
+import { CheckLine, MessageLine } from "dialog_parts.slint";
 
 // The bookmarks of a Word document: a list (name and page), a name field
 // and Add, Delete and Go To. A click on a row puts its name in the field.
@@ -125,11 +125,8 @@ export component BookmarkDialog inherits Rectangle {
                     }
                 }
 
-                if root.problem != "": Text {
+                MessageLine {
                     text: root.problem;
-                    font-size: Tokens.font-sm;
-                    color: Tokens.text;
-                    wrap: word-wrap;
                 }
 
                 HorizontalLayout {

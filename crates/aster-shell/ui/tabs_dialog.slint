@@ -1,7 +1,7 @@
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
 import { LabeledInput } from "link_dialog.slint";
-import { Chips } from "dialog_parts.slint";
+import { Chips, MessageLine } from "dialog_parts.slint";
 
 // The Tabs dialog of a Word document: the tab stops of the paragraphs as a
 // list (position, alignment, leader), the fields of the stop being made or
@@ -205,11 +205,8 @@ export component TabsDialog inherits Rectangle {
                     }
                 }
 
-                if root.problem != "": Text {
+                MessageLine {
                     text: root.problem;
-                    font-size: Tokens.font-sm;
-                    color: Tokens.text;
-                    wrap: word-wrap;
                 }
 
                 HorizontalLayout {

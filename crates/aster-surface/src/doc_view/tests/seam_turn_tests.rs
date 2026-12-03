@@ -394,6 +394,40 @@ fn a_table_of_contents_in_a_vertical_section_and_a_link_hint_through_the_turn() 
     assert!(view.link_hint_at_caret().is_some());
 }
 
+/// The PDF export of every new feature together: a shape with a fill, a
+/// drawing in a tracked deletion, bordered paragraphs, a page border, a
+/// turned cell, a turned box and a vertical section export without error,
+/// with the markup shown and without.
+#[test]
+fn a_document_with_every_new_feature_exports_to_pdf_with_and_without_markup() {
+    use crate::doc_pdf::{DocPdfInfo, export_document_with};
+    for place in [Where::Cell, Where::TextBox, Where::Section] {
+        for direction in [
+            TextDir::Horizontal,
+            TextDir::Down,
+            TextDir::DownUpright,
+            TextDir::Up,
+        ] {
+            let what = format!("{place:?} {direction:?}");
+            let mut view = view_of(build(place, direction));
+            mark_up(&mut view, &what);
+            for markup in [true, false] {
+                let bytes = export_document_with(view.document(), &DocPdfInfo::default(), markup)
+                    .unwrap_or_else(|e| panic!("{what} markup {markup}: {e}"));
+                assert!(bytes.starts_with(b"%PDF"), "{what}");
+                assert!(bytes.len() > 1_000, "{what}: {}", bytes.len());
+            }
+            // The export does not change the view's state: same pages,
+            // same selection.
+            let pages = view.page_count();
+            let caret = view.caret().cloned();
+            let _ = export_document_with(view.document(), &DocPdfInfo::default(), true);
+            assert_eq!(view.page_count(), pages);
+            assert_eq!(view.caret().cloned(), caret);
+        }
+    }
+}
+
 #[test]
 fn a_pointer_finds_the_place_above_a_bordered_paragraph() {
     for bordered_below in [false, true] {

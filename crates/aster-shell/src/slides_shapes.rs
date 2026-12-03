@@ -314,6 +314,11 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
             return;
         }
         310..=315 | 320..=325 => set_arrowhead(view, code >= 320, (code % 10) as usize),
+        // The text: line spacing, anchor, typeface, text colour.
+        330..=379 => {
+            super::slides_text::format(ui, shell, code);
+            return;
+        }
         _ => false,
     };
     if done {

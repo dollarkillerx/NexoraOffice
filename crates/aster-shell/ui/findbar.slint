@@ -149,6 +149,9 @@ export component FindBar inherits Rectangle {
     in property <bool> in-workbook;
     // Replacing everything is running: the buttons wait.
     in property <bool> busy;
+    // There is nothing to replace (no match, or replacing is not possible
+    // now): the replace buttons are dimmed and do nothing.
+    in property <bool> replace-off;
     callback query-edited(string);
     callback replacement-edited(string);
     callback next();
@@ -205,10 +208,10 @@ export component FindBar inherits Rectangle {
             if (event.text == Key.Return && replace-field.has-focus) {
                 // Cmd+Return replaces every match, Return the current one.
                 if (event.modifiers.control) {
-                    if (!root.busy) {
+                    if (!root.busy && !root.replace-off) {
                         root.replace-all();
                     }
-                } else if (!root.busy) {
+                } else if (!root.busy && !root.replace-off) {
                     root.replace-one();
                 }
                 return accept;
@@ -351,8 +354,9 @@ export component FindBar inherits Rectangle {
 
                     TextButton {
                         text: Strings.replace-one;
+                        opacity: root.replace-off ? 0.4 : 1;
                         clicked => {
-                            if (!root.busy) {
+                            if (!root.busy && !root.replace-off) {
                                 root.replace-one();
                             }
                         }
@@ -360,8 +364,9 @@ export component FindBar inherits Rectangle {
 
                     TextButton {
                         text: Strings.replace-all;
+                        opacity: root.replace-off ? 0.4 : 1;
                         clicked => {
-                            if (!root.busy) {
+                            if (!root.busy && !root.replace-off) {
                                 root.replace-all();
                             }
                         }

@@ -1,0 +1,143 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { LabeledInput } from "link_dialog.slint";
+import { Chips, MessageLine } from "dialog_parts.slint";
+
+// Line Spacing Options of a presentation: the line spacing as a multiple of
+// the single spacing or as an exact height in points, and the space before
+// and after the paragraphs in points. A value the selected paragraphs do not
+// share starts as a blank field and a kind of -1; the Rust side compares what
+// was typed with what it showed and changes only what differs. What is wrong
+// with a value is said in `problem` without closing (or the hint for blank
+// fields, when there is no problem). Return accepts, Escape cancels.
+export component SpacingDialog inherits Rectangle {
+    // 0 multiple, 1 exactly, -1 the paragraphs differ.
+    in-out property <int> kind: 0;
+    in-out property <string> line;
+    in-out property <string> before;
+    in-out property <string> after;
+    in property <string> problem;
+    callback confirmed();
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            line-input.focus-input();
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 380px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: Strings.spacing-dialog-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Strings.para-line;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Chips {
+                        items: [Strings.para-line-multiple, Strings.para-line-exactly];
+                        selected: root.kind;
+                        chosen(index) => {
+                            root.kind = index;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    line-input := LabeledInput {
+                        horizontal-stretch: 1;
+                        label: Strings.para-line-value + (root.kind == 1 ? Strings.unit-suffix : "");
+                        text <=> root.line;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    LabeledInput {
+                        label: Strings.spacing-before + Strings.unit-suffix;
+                        text <=> root.before;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.spacing-after + Strings.unit-suffix;
+                        text <=> root.after;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+                }
+
+                // One line whether or not there is something to say, so that
+                // the buttons do not move when a message comes.
+                MessageLine {
+                    text: root.problem;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.confirmed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

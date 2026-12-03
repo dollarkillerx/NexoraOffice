@@ -82,7 +82,9 @@ mod docx_sample;
 mod agent;
 mod colour_dialog;
 mod slides_clip;
+mod slides_find;
 mod slides_shapes;
+mod slides_text;
 mod slides_ui;
 mod writer_borders;
 mod writer_dialogs;
@@ -290,6 +292,8 @@ struct Shell {
     slide_clip: Option<slides_clip::SlideClipboard>,
     /// What the colour dialog is open for, and in which tab.
     colour_for: Option<(TabId, colour_dialog::ColourFor)>,
+    /// What the Line Spacing Options dialog of a presentation was opened with.
+    slide_spacing: Option<slides_text::SpacingState>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -413,6 +417,7 @@ impl Shell {
             doc_clip: None,
             slide_clip: None,
             colour_for: None,
+            slide_spacing: None,
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -2079,6 +2084,11 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_menu_hide_slide(strings.menu_hide_slide.into());
     s.set_slide_shapes_selected(strings.slide_shapes_selected.into());
     s.set_clipboard_slide(strings.clipboard_slide.into());
+    s.set_menu_typeface(strings.menu_typeface.into());
+    s.set_menu_text_colour(strings.menu_text_colour.into());
+    s.set_menu_line_spacing(strings.menu_line_spacing.into());
+    s.set_menu_line_spacing_options(strings.menu_line_spacing_options.into());
+    s.set_spacing_dialog_title(strings.spacing_dialog_title.into());
     s.set_color_white(strings.color_white.into());
     s.set_color_light_gray(strings.color_light_gray.into());
     s.set_color_gray(strings.color_gray.into());
@@ -2395,6 +2405,7 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
         view.slide_text = text;
         view.slide_list = list;
         view.has_slide = has_slide;
+        doc_look.font = slides_text::toolbar_look(ui, tab);
     }
     shell.shown_cell = view.cell;
     shell.shown_heading = view.heading;
@@ -2609,6 +2620,10 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 Some(office::SlideNotice::PasteLeftOut(count)) => {
                     i18n::fill(strings.paste_left_out, "count", &group_digits(count))
                 }
+                Some(office::SlideNotice::Replaced(count)) => {
+                    i18n::fill(strings.notice_replaced, "count", &group_digits(count))
+                }
+                Some(office::SlideNotice::MatchInNotes) => strings.find_in_notes.to_owned(),
                 None => String::new(),
             };
             ui.set_status_notice(notice.into());
@@ -4144,7 +4159,7 @@ fn find_position(strings: &i18n::Strings, editor: &MarkdownEditor) -> String {
 /// Push the find bar's state into the window.
 fn refresh_find(ui: &AppWindow, shell: &mut Shell) {
     let strings = shell.language.strings();
-    if writer_ui::refresh_find_bar(ui, shell) {
+    if writer_ui::refresh_find_bar(ui, shell) || slides_find::refresh_bar(ui, shell) {
         return;
     }
     if let Some(tab) = shell.active_pdf() {
@@ -7032,8 +7047,11 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             return;
         }
         if shell.active_slides().is_some() {
-            if let (Some(command), Ok(index)) = (Command::from_id(id), usize::try_from(index)) {
-                slides_ui::option(&ui, shell, command, index);
+            match (Command::from_id(id), usize::try_from(index)) {
+                (Some(command), Ok(index)) => slides_ui::option(&ui, shell, command, index),
+                // The second row of the text colour list: "More Colours...".
+                (Some(Command::TextColor), Err(_)) => slides_text::more_colours(&ui, shell),
+                _ => {}
             }
             return;
         }
@@ -7707,6 +7725,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_colour_cancel(handler!(|ui, shell| {
         colour_dialog::cancel(&ui, shell);
+    }));
+    ui.on_spc_accept(handler!(|ui, shell| {
+        slides_text::accept_spacing(&ui, shell);
+    }));
+    ui.on_spc_cancel(handler!(|ui, shell| {
+        slides_text::cancel_spacing(&ui, shell);
     }));
     ui.on_slide_command(handler!(|ui, shell, item| {
         slides_ui::menu(&ui, shell, item);
@@ -8484,7 +8508,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     // --- Find and replace ---
 
     ui.on_menu_find(handler!(|ui, shell| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::Open) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::Open)
+            || slides_find::find(&ui, shell, slides_find::FindAction::Open)
+        {
             ui.invoke_focus_find_query();
             return;
         }
@@ -8514,7 +8540,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_menu_replace(handler!(|ui, shell| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::OpenReplace) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::OpenReplace)
+            || slides_find::find(&ui, shell, slides_find::FindAction::OpenReplace)
+        {
             ui.invoke_focus_find_query();
             return;
         }
@@ -8538,7 +8566,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_menu_find_selection(handler!(|ui, shell| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::OpenWithSelection) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::OpenWithSelection)
+            || slides_find::find(&ui, shell, slides_find::FindAction::OpenWithSelection)
+        {
             return;
         }
         if let Some(tab) = shell.active_pdf() {
@@ -8579,7 +8609,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_find_query_edited(handler!(|ui, shell, text| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::Query(text.to_string())) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::Query(text.to_string()))
+            || slides_find::find(&ui, shell, slides_find::FindAction::Query(text.to_string()))
+        {
             return;
         }
         if let Some(tab) = shell.active_pdf() {
@@ -8608,6 +8640,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             &ui,
             shell,
             writer_ui::FindAction::Replacement(text.to_string()),
+        ) || slides_find::find(
+            &ui,
+            shell,
+            slides_find::FindAction::Replacement(text.to_string()),
         ) {
             return;
         }
@@ -8630,6 +8666,18 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             };
             if let Some(action) = action {
                 writer_ui::find(&ui, shell, action);
+            }
+            return;
+        }
+        if shell.active_slides().is_some() {
+            // Match case and whole words; no patterns.
+            let action = match option {
+                0 => Some(slides_find::FindAction::ToggleCase),
+                1 => Some(slides_find::FindAction::ToggleWholeWord),
+                _ => None,
+            };
+            if let Some(action) = action {
+                slides_find::find(&ui, shell, action);
             }
             return;
         }
@@ -8676,7 +8724,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_find_next(handler!(|ui, shell| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::Step(true)) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::Step(true))
+            || slides_find::find(&ui, shell, slides_find::FindAction::Step(true))
+        {
             return;
         }
         if let Some(tab) = shell.active_pdf() {
@@ -8696,7 +8746,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_find_previous(handler!(|ui, shell| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::Step(false)) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::Step(false))
+            || slides_find::find(&ui, shell, slides_find::FindAction::Step(false))
+        {
             return;
         }
         if let Some(tab) = shell.active_pdf() {
@@ -8716,7 +8768,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_find_close(handler!(|ui, shell| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::Close) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::Close)
+            || slides_find::find(&ui, shell, slides_find::FindAction::Close)
+        {
             ui.invoke_focus_document();
             return;
         }
@@ -8735,7 +8789,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_replace_one(handler!(|ui, shell| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::ReplaceOne) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::ReplaceOne)
+            || slides_find::find(&ui, shell, slides_find::FindAction::ReplaceOne)
+        {
             return;
         }
         let language = shell.language.tag();
@@ -8752,7 +8808,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_replace_all(handler!(|ui, shell| {
-        if writer_ui::find(&ui, shell, writer_ui::FindAction::ReplaceAll) {
+        if writer_ui::find(&ui, shell, writer_ui::FindAction::ReplaceAll)
+            || slides_find::find(&ui, shell, slides_find::FindAction::ReplaceAll)
+        {
             return;
         }
         let language = shell.language.tag();
@@ -13888,6 +13946,7 @@ mod ui_tests {
     mod dialog_stability_tests;
     mod format_mark_tests;
     mod slides_shape_tests;
+    mod slides_text_tests;
     mod toolbar_tests;
     mod writer_border_tests;
     mod writer_dialog_tests;

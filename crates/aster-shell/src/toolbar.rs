@@ -245,6 +245,7 @@ impl Command {
                     | Command::Italic
                     | Command::Underline
                     | Command::Strikethrough
+                    | Command::FontFamily
                     | Command::FontSizeDown
                     | Command::FontSize
                     | Command::FontSizeUp
@@ -276,6 +277,7 @@ impl Command {
                 | Command::Italic
                 | Command::Underline
                 | Command::Strikethrough
+                | Command::FontFamily
                 | Command::FontSizeDown
                 | Command::FontSize
                 | Command::FontSizeUp
@@ -1027,6 +1029,8 @@ pub fn toolbar_for(kind: DocKind, view: ViewState, doc: &DocLook, strings: &Stri
                 .icon(Icon::Shapes, Command::InsertShape)
                 .icon(Icon::Image, Command::InsertImage)
                 .sep()
+                .select(&doc.font, 132.0, Command::FontFamily)
+                .sep()
                 .icon(Icon::Minus, Command::FontSizeDown)
                 .value(size, 32.0, Command::FontSize)
                 .icon(Icon::Plus, Command::FontSizeUp)
@@ -1057,7 +1061,11 @@ pub fn toolbar_for(kind: DocKind, view: ViewState, doc: &DocLook, strings: &Stri
                 )
                 .swatch(None, "A", view.cell.font_color, Command::TextColor);
             if let Some(item) = b.items.last_mut() {
-                item.options = vec![strings.font_auto.to_owned()];
+                // Automatic, then "More Colours..": the palette's rows.
+                item.options = vec![
+                    strings.font_auto.to_owned(),
+                    strings.menu_more_colours.to_owned(),
+                ];
             }
             b.sep()
                 .alignment()
@@ -1324,6 +1332,7 @@ mod tests {
                         Command::InsertTextBox,
                         Command::InsertShape,
                         Command::InsertImage,
+                        Command::FontFamily,
                         Command::FontSizeDown,
                         Command::FontSize,
                         Command::FontSizeUp,

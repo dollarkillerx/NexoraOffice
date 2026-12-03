@@ -1547,7 +1547,10 @@ pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
         6 => (view.reject_all_changes(), true),
         8 => {
             let on = !view.is_tracking();
-            (view.set_tracking(on), true)
+            let (offset, _) = view.scroll_range();
+            let done = view.set_tracking(on);
+            view.set_scroll(offset);
+            (done, true)
         }
         _ => return,
     };
@@ -1555,6 +1558,9 @@ pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
     let none = !done && matches!(code, 1 | 2) && !view.is_composing() && view.changes().is_empty();
     if done {
         if edits {
+            // Switching the recording on or off is an edit of the settings
+            // only, and the view shows the caret after every edit: the page
+            // stays where the reader has it.
             after_edit(ui, shell);
         } else {
             after_move(ui, shell);

@@ -658,6 +658,29 @@ fn stepping_to_a_change_says_whose_it_is_and_what_kind_and_no_changes_is_said_to
 }
 
 #[test]
+fn switching_tracking_on_or_off_does_not_scroll_the_page() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    for i in 0..120 {
+        type_text(ui, &format!("line {i}"));
+        key(ui, Key::Return);
+    }
+    // The caret is at the end; the reader has scrolled to the top.
+    with_doc(&app, |tab| tab.view.set_scroll(0.0));
+    let (before, max) = with_doc(&app, |tab| tab.view.scroll_range());
+    assert!(max > 1000.0 && before == 0.0, "{before} {max}");
+    // A little further down, so that "the top" is not the clamp.
+    with_doc(&app, |tab| tab.view.set_scroll(500.0));
+    ui.invoke_review(8);
+    assert!(with_doc(&app, |tab| tab.view.is_tracking()));
+    assert_eq!(with_doc(&app, |tab| tab.view.scroll_range().0), 500.0);
+    ui.invoke_review(8);
+    assert!(!with_doc(&app, |tab| tab.view.is_tracking()));
+    assert_eq!(with_doc(&app, |tab| tab.view.scroll_range().0), 500.0);
+}
+
+#[test]
 fn a_change_of_a_table_cell_is_named_in_the_status_bar() {
     review::fix_clock(Some("2031-02-03T04:05:06Z"));
     let app = app();

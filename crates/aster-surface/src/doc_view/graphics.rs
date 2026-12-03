@@ -74,6 +74,11 @@ impl DocView {
             let Item::Object(o) = item else {
                 return None;
             };
+            // A graphic in a tracked deletion has the offset no object has
+            // and cannot be pressed.
+            if o.source.offset == usize::MAX {
+                return None;
+            }
             let r = o.rect;
             let outer = x >= r.x0 - HIT_PAD
                 && x <= r.x1 + HIT_PAD

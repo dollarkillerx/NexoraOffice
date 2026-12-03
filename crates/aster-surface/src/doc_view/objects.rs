@@ -727,8 +727,12 @@ impl DocView {
             .enumerate()
             .rev()
             .find_map(|(index, item)| match item {
+                // A drawing in a tracked deletion has no place in the text
+                // (the layout gives it the offset no object has): it cannot
+                // be pressed.
                 Item::Picture(p)
                     if p.rect.contains(px, py)
+                        && p.source.as_ref().is_none_or(|s| s.offset != usize::MAX)
                         && p.source
                             .as_ref()
                             .is_none_or(|s| self.shows_at(page, &s.path, px, py)) =>

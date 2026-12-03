@@ -81,9 +81,11 @@ mod docx_sample;
 
 mod agent;
 mod slides_ui;
+mod writer_borders;
 mod writer_dialogs;
 mod writer_marginal;
 mod writer_nav;
+mod writer_shapes;
 mod writer_styles;
 mod writer_ui;
 
@@ -326,6 +328,8 @@ struct Shell {
     doc_para: Option<writer_dialogs::ParaState>,
     doc_font: Option<writer_dialogs::FontState>,
     doc_borders: Option<writer_dialogs::BordersState>,
+    /// The paragraph borders and shading dialog is open.
+    doc_pborders: Option<writer_borders::BordersState>,
     doc_sizes: Option<writer_dialogs::SizesState>,
     doc_crop: Option<writer_dialogs::CropState>,
     /// Formatting marks are shown in every Word document: an application
@@ -417,6 +421,7 @@ impl Shell {
             doc_para: None,
             doc_font: None,
             doc_borders: None,
+            doc_pborders: None,
             doc_sizes: None,
             doc_crop: None,
             show_marks: false,
@@ -1956,6 +1961,59 @@ fn apply_language(ui: &AppWindow, language: Language) {
             })
             .collect(),
     ));
+    s.set_pbd_title(strings.pbd_title.into());
+    s.set_pbd_box(strings.pbd_box.into());
+    s.set_pbd_sides(strings.pbd_sides.into());
+    s.set_pbd_top(strings.pbd_top.into());
+    s.set_pbd_bottom(strings.pbd_bottom.into());
+    s.set_pbd_left(strings.pbd_left.into());
+    s.set_pbd_right(strings.pbd_right.into());
+    s.set_pbd_between(strings.pbd_between.into());
+    s.set_pbd_style(strings.pbd_style.into());
+    s.set_pbd_single(strings.pbd_single.into());
+    s.set_pbd_double(strings.pbd_double.into());
+    s.set_pbd_dotted(strings.pbd_dotted.into());
+    s.set_pbd_dashed(strings.pbd_dashed.into());
+    s.set_pbd_thick(strings.pbd_thick.into());
+    s.set_pbd_distance(strings.pbd_distance.into());
+    s.set_pbd_mixed_hint(strings.pbd_mixed_hint.into());
+    s.set_menu_shape(strings.menu_shape.into());
+    s.set_shape_triangle(strings.shape_triangle.into());
+    s.set_shape_right_arrow(strings.shape_right_arrow.into());
+    s.set_shape_arrow(strings.shape_arrow.into());
+    s.set_menu_shape_fill(strings.menu_shape_fill.into());
+    s.set_menu_shape_outline(strings.menu_shape_outline.into());
+    s.set_shape_no_line(strings.shape_no_line.into());
+    s.set_shape_line_color(strings.shape_line_color.into());
+    s.set_shape_line_width(strings.shape_line_width.into());
+    s.set_shape_line_dash(strings.shape_line_dash.into());
+    s.set_dash_solid(strings.dash_solid.into());
+    s.set_dash_dot(strings.dash_dot.into());
+    s.set_dash_dash(strings.dash_dash.into());
+    s.set_dash_dash_dot(strings.dash_dash_dot.into());
+    s.set_dash_long(strings.dash_long.into());
+    s.set_dash_long_dot(strings.dash_long_dot.into());
+    s.set_menu_shape_text(strings.menu_shape_text.into());
+    s.set_color_white(strings.color_white.into());
+    s.set_color_light_gray(strings.color_light_gray.into());
+    s.set_color_gray(strings.color_gray.into());
+    s.set_color_pale_orange(strings.color_pale_orange.into());
+    s.set_color_pale_yellow(strings.color_pale_yellow.into());
+    s.set_color_pale_green(strings.color_pale_green.into());
+    s.set_color_pale_blue(strings.color_pale_blue.into());
+    s.set_color_black(strings.color_black.into());
+    s.set_color_dark_red(strings.color_dark_red.into());
+    s.set_color_red(strings.color_red.into());
+    s.set_color_orange(strings.color_orange.into());
+    s.set_color_yellow(strings.color_yellow.into());
+    s.set_color_light_green(strings.color_light_green.into());
+    s.set_color_green(strings.color_green.into());
+    s.set_color_blue(strings.color_blue.into());
+    s.set_color_purple(strings.color_purple.into());
+    s.set_shape_rect(strings.shape_rect.into());
+    s.set_shape_round_rect(strings.shape_round_rect.into());
+    s.set_shape_ellipse(strings.shape_ellipse.into());
+    s.set_shape_line(strings.shape_line.into());
     // Japanese text must not be drawn with Simplified Chinese letterforms, nor
     // the other way round.
     host::configure_shell_fonts_for(language.tag());
@@ -7033,6 +7091,21 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_bs_swatch(handler!(|ui, shell, target, index| {
         writer_dialogs::borders_swatch(&ui, shell, target, index);
     }));
+    ui.on_pb_accept(handler!(|ui, shell| {
+        writer_borders::accept(&ui, shell);
+    }));
+    ui.on_pb_cancel(handler!(|ui, shell| {
+        writer_borders::cancel(&ui, shell);
+    }));
+    ui.on_pb_preset_chosen(handler!(|ui, shell, index| {
+        writer_borders::preset_chosen(&ui, shell, index);
+    }));
+    ui.on_pb_side_edited(handler!(|ui, shell| {
+        writer_borders::side_edited(&ui, shell);
+    }));
+    ui.on_pb_swatch(handler!(|ui, shell, target, index| {
+        writer_borders::swatch(&ui, shell, target, index);
+    }));
     ui.on_crop_accept(handler!(|ui, shell| {
         writer_dialogs::accept_crop(&ui, shell);
     }));
@@ -11639,6 +11712,55 @@ mod ui_tests {
     }
 
     #[test]
+    fn the_cell_items_follow_the_views_queries_while_tracking() {
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        ui.invoke_format(10);
+        ui.set_table_rows("2".into());
+        ui.set_table_columns("2".into());
+        ui.invoke_table_accept();
+        with_doc(&app, |tab| tab.view.set_tracking(true));
+        let table_index = with_doc(&app, |tab| {
+            tab.view
+                .document()
+                .body
+                .blocks
+                .iter()
+                .position(|b| b.as_table().is_some())
+                .expect("a table")
+        });
+        for (from, to) in [((0, 0), (0, 0)), ((0, 0), (0, 1)), ((0, 0), (1, 1))] {
+            let at = |(row, column): (usize, usize)| {
+                aster_writer::Pos::new(
+                    aster_writer::Path::body(table_index).cell_block(row, column, 0),
+                    0,
+                )
+            };
+            with_doc(&app, |tab| tab.view.set_selection(at(from), at(to)));
+            writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+            let (merge, split, unmerge) = with_doc(&app, |tab| {
+                (
+                    tab.view.can_merge_cells(),
+                    tab.view.can_split_cell(2, 1) || tab.view.can_split_cell(1, 2),
+                    tab.view.can_unmerge_cell(),
+                )
+            });
+            assert_eq!(ui.get_doc_can_merge(), merge, "{from:?} {to:?}");
+            assert_eq!(ui.get_doc_can_split(), split, "{from:?} {to:?}");
+            assert_eq!(ui.get_doc_can_unmerge(), unmerge, "{from:?} {to:?}");
+            // What the view refuses does nothing.
+            let before = with_doc(&app, |tab| tab.view.revision());
+            for (code, allowed) in [(44, merge), (46, unmerge)] {
+                if !allowed {
+                    ui.invoke_format(code);
+                    assert_eq!(with_doc(&app, |tab| tab.view.revision()), before);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_wrap_menu_follows_the_selected_picture_and_changes_how_it_sits() {
         use aster_surface::doc_view::PictureLayout;
         let app = app();
@@ -13619,8 +13741,10 @@ mod ui_tests {
     mod dialog_stability_tests;
     mod format_mark_tests;
     mod toolbar_tests;
+    mod writer_border_tests;
     mod writer_dialog_tests;
     mod writer_nav_tests;
     mod writer_object_tests;
+    mod writer_shape_tests;
     mod writer_style_tests;
 }

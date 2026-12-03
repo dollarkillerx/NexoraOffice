@@ -4,7 +4,7 @@ import { LabeledInput } from "link_dialog.slint";
 import { Chips } from "dialog_parts.slint";
 
 // A row of colour swatches; a click says which one.
-component Swatches inherits HorizontalLayout {
+export component Swatches inherits HorizontalLayout {
     in property <[color]> colors;
     callback picked(int);
     spacing: 3px;

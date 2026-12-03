@@ -29,6 +29,7 @@ import { TocDialog } from "toc_dialog.slint";
 import { BookmarkDialog } from "bookmark_dialog.slint";
 import { StyleDialog } from "style_dialog.slint";
 import { TabsDialog } from "tabs_dialog.slint";
+import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
@@ -191,6 +192,30 @@ export component AppWindow inherits Window {
     callback bs-swatch(int, int);
     callback bs-accept();
     callback bs-cancel();
+    // The borders and shading dialog of the paragraphs (see
+    // para_border_dialog.slint): the five lines are 0 off, 1 on, 2 differ.
+    in property <bool> pb-open;
+    in-out property <int> pb-preset;
+    in-out property <int> pb-top;
+    in-out property <int> pb-bottom;
+    in-out property <int> pb-left;
+    in-out property <int> pb-right;
+    in-out property <int> pb-between;
+    in-out property <int> pb-style;
+    in-out property <string> pb-width;
+    in-out property <string> pb-color;
+    in-out property <string> pb-distance;
+    in-out property <int> pb-shading;
+    in-out property <string> pb-shading-color;
+    in property <[color]> pb-palette;
+    in property <string> pb-problem;
+    callback pb-preset-chosen(int);
+    callback pb-side-edited();
+    callback pb-swatch(int, int);
+    callback pb-accept();
+    callback pb-cancel();
+    // The paragraphs can be given borders and shading.
+    in property <bool> doc-can-para-borders;
     // The row height and column width dialog.
     // The crop picture dialog: open, the four sides in percent, what is wrong.
     in property <bool> crop-open;
@@ -465,6 +490,67 @@ export component AppWindow inherits Window {
     in-out property <bool> mark-talign-1;
     in-out property <bool> mark-talign-2;
     in-out property <bool> mark-fmarks;
+    in-out property <bool> mark-fill-0;
+    in-out property <bool> mark-lcolor-0;
+    in-out property <bool> mark-fill-1;
+    in-out property <bool> mark-lcolor-1;
+    in-out property <bool> mark-fill-2;
+    in-out property <bool> mark-lcolor-2;
+    in-out property <bool> mark-fill-3;
+    in-out property <bool> mark-lcolor-3;
+    in-out property <bool> mark-fill-4;
+    in-out property <bool> mark-lcolor-4;
+    in-out property <bool> mark-fill-5;
+    in-out property <bool> mark-lcolor-5;
+    in-out property <bool> mark-fill-6;
+    in-out property <bool> mark-lcolor-6;
+    in-out property <bool> mark-fill-7;
+    in-out property <bool> mark-lcolor-7;
+    in-out property <bool> mark-fill-8;
+    in-out property <bool> mark-lcolor-8;
+    in-out property <bool> mark-fill-9;
+    in-out property <bool> mark-lcolor-9;
+    in-out property <bool> mark-fill-10;
+    in-out property <bool> mark-lcolor-10;
+    in-out property <bool> mark-fill-11;
+    in-out property <bool> mark-lcolor-11;
+    in-out property <bool> mark-fill-12;
+    in-out property <bool> mark-lcolor-12;
+    in-out property <bool> mark-fill-13;
+    in-out property <bool> mark-lcolor-13;
+    in-out property <bool> mark-fill-14;
+    in-out property <bool> mark-lcolor-14;
+    in-out property <bool> mark-fill-15;
+    in-out property <bool> mark-lcolor-15;
+    in-out property <bool> mark-fill-16;
+    in-out property <bool> mark-lcolor-16;
+    in-out property <bool> mark-lwidth-0;
+    in-out property <bool> mark-lwidth-1;
+    in-out property <bool> mark-lwidth-2;
+    in-out property <bool> mark-lwidth-3;
+    in-out property <bool> mark-lwidth-4;
+    in-out property <bool> mark-lwidth-5;
+    in-out property <bool> mark-lwidth-6;
+    in-out property <bool> mark-lwidth-7;
+    in-out property <bool> mark-lwidth-8;
+    in-out property <bool> mark-ldash-0;
+    in-out property <bool> mark-ldash-1;
+    in-out property <bool> mark-ldash-2;
+    in-out property <bool> mark-ldash-3;
+    in-out property <bool> mark-ldash-4;
+    in-out property <bool> mark-ldash-5;
+    // The shapes: one can be inserted, the selected one (or the text box the
+    // caret is in) has a fill and an outline to set, and can be given text; the
+    // current fill (0 none, 1 to 16 the palette), outline colour, width (index
+    // in the menu's widths) and dash (index in the menu's dashes), -1 for none
+    // of them.
+    in property <bool> doc-can-shape;
+    in property <bool> doc-shape-style;
+    in property <bool> doc-can-shape-text;
+    in property <int> doc-fill: -1;
+    in property <int> doc-lcolor: -1;
+    in property <int> doc-lwidth: -1;
+    in property <int> doc-ldash: -1;
     in-out property <bool> mark-hf-title-page;
     in-out property <bool> mark-hf-odd-even;
     in-out property <bool> mark-hf-link;
@@ -600,7 +686,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.tstop-open || root.crop-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.tstop-open || root.crop-open || root.pb-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1805,6 +1891,66 @@ export component AppWindow inherits Window {
                 }
             }
 
+            if root.viewer == 4: Menu {
+                title: Strings.menu-shape;
+
+                MenuItem {
+                    title: Strings.shape-rect;
+                    enabled: root.doc-editing && root.doc-can-shape;
+                    activated => {
+                        root.format(145);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.shape-round-rect;
+                    enabled: root.doc-editing && root.doc-can-shape;
+                    activated => {
+                        root.format(146);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.shape-ellipse;
+                    enabled: root.doc-editing && root.doc-can-shape;
+                    activated => {
+                        root.format(147);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.shape-triangle;
+                    enabled: root.doc-editing && root.doc-can-shape;
+                    activated => {
+                        root.format(148);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.shape-right-arrow;
+                    enabled: root.doc-editing && root.doc-can-shape;
+                    activated => {
+                        root.format(149);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.shape-line;
+                    enabled: root.doc-editing && root.doc-can-shape;
+                    activated => {
+                        root.format(150);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.shape-arrow;
+                    enabled: root.doc-editing && root.doc-can-shape;
+                    activated => {
+                        root.format(151);
+                    }
+                }
+            }
+
             MenuItem {
                 title: Strings.format-table;
                 shortcut: @keys(Control + Alt + T);
@@ -2070,6 +2216,15 @@ export component AppWindow inherits Window {
                 enabled: root.doc-editing;
                 activated => {
                     root.format(65);
+                }
+            }
+
+            // Borders and shading of the paragraphs (code 144 of `format`).
+            if root.viewer == 4: MenuItem {
+                title: Strings.table-borders-shading;
+                enabled: root.doc-editing && root.doc-can-para-borders;
+                activated => {
+                    root.format(144);
                 }
             }
 
@@ -2833,6 +2988,626 @@ export component AppWindow inherits Window {
                 enabled: root.doc-editing && root.doc-picture;
                 activated => {
                     root.format(18);
+                }
+            }
+
+            if root.viewer == 4: Menu {
+                title: Strings.menu-shape-fill;
+
+                MenuItem {
+                    title: Strings.shade-none;
+                    checkable: true;
+                    checked <=> root.mark-fill-0;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(152);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.color-white;
+                    checkable: true;
+                    checked <=> root.mark-fill-1;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(153);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-light-gray;
+                    checkable: true;
+                    checked <=> root.mark-fill-2;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(154);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-gray;
+                    checkable: true;
+                    checked <=> root.mark-fill-3;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(155);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-pale-orange;
+                    checkable: true;
+                    checked <=> root.mark-fill-4;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(156);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-pale-yellow;
+                    checkable: true;
+                    checked <=> root.mark-fill-5;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(157);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-pale-green;
+                    checkable: true;
+                    checked <=> root.mark-fill-6;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(158);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-pale-blue;
+                    checkable: true;
+                    checked <=> root.mark-fill-7;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(159);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-black;
+                    checkable: true;
+                    checked <=> root.mark-fill-8;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(160);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-dark-red;
+                    checkable: true;
+                    checked <=> root.mark-fill-9;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(161);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-red;
+                    checkable: true;
+                    checked <=> root.mark-fill-10;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(162);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-orange;
+                    checkable: true;
+                    checked <=> root.mark-fill-11;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(163);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-yellow;
+                    checkable: true;
+                    checked <=> root.mark-fill-12;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(164);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-light-green;
+                    checkable: true;
+                    checked <=> root.mark-fill-13;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(165);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-green;
+                    checkable: true;
+                    checked <=> root.mark-fill-14;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(166);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-blue;
+                    checkable: true;
+                    checked <=> root.mark-fill-15;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(167);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-purple;
+                    checkable: true;
+                    checked <=> root.mark-fill-16;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(168);
+                        root.menu-marks();
+                    }
+                }
+            }
+
+            if root.viewer == 4: Menu {
+                title: Strings.menu-shape-outline;
+
+                MenuItem {
+                    title: Strings.shape-no-line;
+                    checkable: true;
+                    checked <=> root.mark-lcolor-0;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-shape-style;
+                    activated => {
+                        root.format(169);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                Menu {
+                    title: Strings.shape-line-color;
+
+                    MenuItem {
+                        title: Strings.color-white;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-1;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(170);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-light-gray;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-2;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(171);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-gray;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-3;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(172);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-pale-orange;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-4;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(173);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-pale-yellow;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-5;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(174);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-pale-green;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-6;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(175);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-pale-blue;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-7;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(176);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-black;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-8;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(177);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-dark-red;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-9;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(178);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-red;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-10;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(179);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-orange;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-11;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(180);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-yellow;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-12;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(181);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-light-green;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-13;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(182);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-green;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-14;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(183);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-blue;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-15;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(184);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.color-purple;
+                        checkable: true;
+                        checked <=> root.mark-lcolor-16;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(185);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.shape-line-width;
+
+                    MenuItem {
+                        title: "0.25 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-0;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(186);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "0.5 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-1;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(187);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "0.75 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-2;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(188);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "1 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-3;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(189);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "1.5 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-4;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(190);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "2.25 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-5;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(191);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "3 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-6;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(192);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "4.5 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-7;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(193);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "6 pt";
+                        checkable: true;
+                        checked <=> root.mark-lwidth-8;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(194);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.shape-line-dash;
+
+                    MenuItem {
+                        title: Strings.dash-solid;
+                        checkable: true;
+                        checked <=> root.mark-ldash-0;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(195);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.dash-dot;
+                        checkable: true;
+                        checked <=> root.mark-ldash-1;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(196);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.dash-dash;
+                        checkable: true;
+                        checked <=> root.mark-ldash-2;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(197);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.dash-dash-dot;
+                        checkable: true;
+                        checked <=> root.mark-ldash-3;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(198);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.dash-long;
+                        checkable: true;
+                        checked <=> root.mark-ldash-4;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(199);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.dash-long-dot;
+                        checkable: true;
+                        checked <=> root.mark-ldash-5;
+                        icon: root.menu-epoch;
+                        enabled: root.doc-editing && root.doc-shape-style;
+                        activated => {
+                            root.format(200);
+                            root.menu-marks();
+                        }
+                    }
+                }
+            }
+
+            if root.viewer == 4: MenuItem {
+                title: Strings.menu-shape-text;
+                enabled: root.doc-editing && root.doc-can-shape-text;
+                activated => {
+                    root.format(201);
                 }
             }
 
@@ -4015,6 +4790,38 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.bs-cancel();
+        }
+    }
+
+    if root.pb-open: ParaBorderDialog {
+        preset <=> root.pb-preset;
+        top <=> root.pb-top;
+        bottom <=> root.pb-bottom;
+        left <=> root.pb-left;
+        right <=> root.pb-right;
+        between <=> root.pb-between;
+        line-style <=> root.pb-style;
+        line-width <=> root.pb-width;
+        line-color <=> root.pb-color;
+        distance <=> root.pb-distance;
+        shading <=> root.pb-shading;
+        shading-color <=> root.pb-shading-color;
+        palette: root.pb-palette;
+        problem: root.pb-problem;
+        preset-chosen(index) => {
+            root.pb-preset-chosen(index);
+        }
+        side-edited => {
+            root.pb-side-edited();
+        }
+        swatch-picked(target, index) => {
+            root.pb-swatch(target, index);
+        }
+        confirmed => {
+            root.pb-accept();
+        }
+        dismissed => {
+            root.pb-cancel();
         }
     }
 

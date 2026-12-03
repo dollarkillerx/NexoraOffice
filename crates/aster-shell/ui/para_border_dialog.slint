@@ -1,0 +1,274 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { LabeledInput } from "link_dialog.slint";
+import { Chips, CheckLine, MessageLine } from "dialog_parts.slint";
+import { Swatches } from "cell_dialogs.slint";
+
+// Borders and shading of the selected paragraphs of a Word document: a preset
+// (none, a box), the five lines (top, bottom, left, right, and the one between
+// paragraphs) each on or off, the style, width, colour and distance from the
+// text of the lines that are on, and the shading. A box that shows a dash, a
+// choice with none chosen and a field left empty stand for "the paragraphs
+// differ" and change nothing. Colours are six hexadecimal digits; the swatches
+// fill them in. The Rust side reads the fields and says what is wrong in
+// `problem` (one line that is always there, so that the buttons never move)
+// without closing the dialog. Return accepts, Escape cancels.
+export component ParaBorderDialog inherits Rectangle {
+    // 0 none, 1 a box, -1 neither.
+    in-out property <int> preset;
+    // 0 off, 1 on, 2 the paragraphs differ.
+    in-out property <int> top;
+    in-out property <int> bottom;
+    in-out property <int> left;
+    in-out property <int> right;
+    in-out property <int> between;
+    // 0 single, 1 double, 2 dotted, 3 dashed, 4 thick, -1 the lines differ.
+    in-out property <int> line-style;
+    in-out property <string> line-width;
+    in-out property <string> line-color;
+    in-out property <string> distance;
+    // 0 none, 1 a colour, -1 the paragraphs differ.
+    in-out property <int> shading;
+    in-out property <string> shading-color;
+    in property <[color]> palette;
+    in property <string> problem;
+    callback preset-chosen(int);
+    // One of the five boxes was switched.
+    callback side-edited();
+    // 0 the line colour, 1 the shading colour; the swatch.
+    callback swatch-picked(int, int);
+    callback confirmed();
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            width-input.focus-input();
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 560px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: Strings.pbd-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Strings.bs-borders;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Chips {
+                        items: [Strings.border-none, Strings.pbd-box];
+                        selected: root.preset;
+                        chosen(index) => {
+                            root.preset-chosen(index);
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Strings.pbd-sides;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Tokens.space-md;
+                        CheckLine {
+                            label: Strings.pbd-top;
+                            state <=> root.top;
+                            edited => {
+                                root.side-edited();
+                            }
+                        }
+
+                        CheckLine {
+                            label: Strings.pbd-bottom;
+                            state <=> root.bottom;
+                            edited => {
+                                root.side-edited();
+                            }
+                        }
+
+                        CheckLine {
+                            label: Strings.pbd-left;
+                            state <=> root.left;
+                            edited => {
+                                root.side-edited();
+                            }
+                        }
+
+                        CheckLine {
+                            label: Strings.pbd-right;
+                            state <=> root.right;
+                            edited => {
+                                root.side-edited();
+                            }
+                        }
+
+                        CheckLine {
+                            label: Strings.pbd-between;
+                            state <=> root.between;
+                            edited => {
+                                root.side-edited();
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Strings.pbd-style;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Chips {
+                        items: [Strings.pbd-single, Strings.pbd-double, Strings.pbd-dotted, Strings.pbd-dashed, Strings.pbd-thick];
+                        selected: root.line-style;
+                        chosen(index) => {
+                            root.line-style = index;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    width-input := LabeledInput {
+                        label: Strings.bs-width + " (pt)";
+                        text <=> root.line-width;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    LabeledInput {
+                        label: Strings.pbd-distance + " (pt)";
+                        text <=> root.distance;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    LabeledInput {
+                        label: Strings.bs-color;
+                        text <=> root.line-color;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    Swatches {
+                        colors: root.palette;
+                        picked(index) => {
+                            root.swatch-picked(0, index);
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Strings.bs-shading;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Chips {
+                        items: [Strings.shade-none, Strings.bs-shading-color];
+                        selected: root.shading;
+                        chosen(index) => {
+                            root.shading = index;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    LabeledInput {
+                        label: Strings.bs-shading-color;
+                        text <=> root.shading-color;
+                        accepted => {
+                            root.confirmed();
+                        }
+                    }
+
+                    Swatches {
+                        colors: root.palette;
+                        picked(index) => {
+                            root.swatch-picked(1, index);
+                        }
+                    }
+                }
+
+                Text {
+                    text: Strings.pbd-mixed-hint;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                    wrap: word-wrap;
+                }
+
+                MessageLine {
+                    text: root.problem;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.confirmed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

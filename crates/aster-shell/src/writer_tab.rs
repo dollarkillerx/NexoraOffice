@@ -79,7 +79,7 @@ pub struct DocTab {
     /// Whether the status bar was last told that changes are tracked.
     pub shown_tracking: bool,
     /// Whether the status bar was last told that a text box is selected.
-    pub shown_box: bool,
+    pub shown_box: Option<&'static str>,
     /// The header or footer the status bar was last told the caret is in,
     /// with the section and the number of sections.
     pub shown_marginal: Option<(MarginalPlace, usize, usize)>,
@@ -402,7 +402,7 @@ impl DocTab {
             comments_shown: Vec::new(),
             comment_current: None,
             shown_tracking: false,
-            shown_box: false,
+            shown_box: None,
             shown_marginal: None,
             shown_change: None,
         }
@@ -931,7 +931,9 @@ pub fn chart_words(strings: &Strings) -> ChartWords {
         series: strings.chart_series.to_owned(),
         title: strings.chart_title.to_owned(),
         not_shown: strings.chart_partial.to_owned(),
-        ..Default::default()
+        increase: strings.chart_increase.to_owned(),
+        decrease: strings.chart_decrease.to_owned(),
+        total: strings.chart_total.to_owned(),
     }
 }
 

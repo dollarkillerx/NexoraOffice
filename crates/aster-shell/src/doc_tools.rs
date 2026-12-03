@@ -12,9 +12,12 @@
 //!
 //! **Tracked changes.** With the document's Track Changes on, text, rows,
 //! paragraph deletions and formatting are recorded as tracked changes under
-//! the reviewer name of the tab (`aster_writer::edit::record`); links,
-//! columns and new tables are not recorded yet. Deleted text is not in what
-//! `read_word` shows; deleted paragraphs and rows stay, so numbers hold.
+//! the reviewer name of the tab (`aster_writer::edit::record`), and so are
+//! new and deleted columns and new tables (a table made while tracking is
+//! one tracked insertion). A link put on text that is already there is not
+//! recorded: the file format has no record for it, and Word does not track
+//! it either. Deleted text is not in what `read_word` shows; deleted
+//! paragraphs and rows stay, so numbers hold.
 //!
 //! **Changes.** Every write is one call to [`DocTab::edit_document_recorded`]: the
 //! change is made on a copy of the document and put in as one step of undo,
@@ -1485,7 +1488,8 @@ fn format_text(
             record::format(doc, who, start, end, |d| {
                 edit::apply_run_patch(d, start, end, &formatting.patch);
             });
-            // Links are not recorded anywhere yet: a plain change.
+            // A link on text that is there is not recorded (the file format
+            // has no record for it): a plain change.
             if let Some(link) = &formatting.link {
                 edit::set_link(doc, start, end, link.clone());
             }
@@ -1565,7 +1569,11 @@ fn text_width(doc: &Document, block: usize) -> i32 {
     if width >= 1440 { width } else { 9000 }
 }
 
-fn insert_table(doc: &mut Document, args: &Value) -> Result<Applied, String> {
+fn insert_table(
+    doc: &mut Document,
+    who: Option<&Reviewer>,
+    args: &Value,
+) -> Result<Applied, String> {
     let total = doc.body.blocks.len();
     let anchor = need(args, "block")?;
     if anchor > total {
@@ -1585,27 +1593,30 @@ fn insert_table(doc: &mut Document, args: &Value) -> Result<Applied, String> {
     let columns = cells.iter().map(Vec::len).max().unwrap_or(1);
     let width = text_width(doc, anchor);
     // The table goes before a paragraph (at its start), or after the
-    // paragraph at the end of it.
-    let at = match (&doc.body.blocks[anchor], after) {
-        (Block::Paragraph(_), false) => Pos::new(Path::body(anchor), 0),
-        (Block::Paragraph(p), true) => match doc.body.blocks.get(anchor + 1) {
+    // paragraph at the end of it. Next to another table a paragraph is
+    // made for it; while tracking that paragraph is made by cutting a
+    // neighbour, so that rejecting the table joins them again.
+    let at = match (&doc.body.blocks[anchor], after, who) {
+        (Block::Paragraph(_), false, _) => Pos::new(Path::body(anchor), 0),
+        (Block::Paragraph(p), true, _) => match doc.body.blocks.get(anchor + 1) {
             Some(Block::Paragraph(_)) => Pos::new(Path::body(anchor + 1), 0),
             _ => Pos::new(Path::body(anchor), p.len()),
         },
-        (Block::Table(_), true) => {
+        (Block::Table(_), after, Some(who)) => tracked_blank(doc, who, anchor, after)?,
+        (Block::Table(_), true, None) => {
             if !matches!(doc.body.blocks.get(anchor + 1), Some(Block::Paragraph(_))) {
                 let blank = default_paragraph(doc);
                 doc.body.blocks.insert(anchor + 1, Block::paragraph(blank));
             }
             Pos::new(Path::body(anchor + 1), 0)
         }
-        (Block::Table(_), false) => {
+        (Block::Table(_), false, None) => {
             let blank = default_paragraph(doc);
             doc.body.blocks.insert(anchor, Block::paragraph(blank));
             Pos::new(Path::body(anchor), 0)
         }
     };
-    let mut caret = edit::insert_table(doc, &at, cells.len(), columns, width);
+    let mut caret = record::insert_table(doc, who, &at, cells.len(), columns, width);
     let mut table = Path::body(caret.path.top());
     if caret.path.steps.len() < 4 || doc.block(&table).and_then(Block::as_table).is_none() {
         return Err("the table could not be made at that place".to_owned());
@@ -1614,6 +1625,13 @@ fn insert_table(doc: &mut Document, args: &Value) -> Result<Applied, String> {
     // paragraph keeps them apart.
     let index = table.top();
     if index > 0 && doc.body.blocks[index - 1].as_table().is_some() {
+        if who.is_some() {
+            return Err(
+                "with Track Changes on, a table cannot be recorded right after another table; \
+                 put it after a paragraph or turn Track Changes off"
+                    .to_owned(),
+            );
+        }
         let blank = default_paragraph(doc);
         doc.body.blocks.insert(index, Block::paragraph(blank));
         table = Path::body(index + 1);
@@ -1623,7 +1641,7 @@ fn insert_table(doc: &mut Document, args: &Value) -> Result<Applied, String> {
         for (c, text) in row.iter().enumerate() {
             if !text.is_empty() {
                 let path = table.cell_block(r, c, 0);
-                edit::insert_text(doc, &Pos::new(path, 0), text, None);
+                record::insert_text(doc, who, &Pos::new(path, 0), text, None);
             }
         }
     }
@@ -1699,7 +1717,7 @@ fn anchor_cell(doc: &Document, args: &Value, cell_needed: bool) -> Result<(usize
 fn edit_table(doc: &mut Document, who: Option<&Reviewer>, args: &Value) -> Result<Applied, String> {
     let action = args["action"].as_str().unwrap_or_default();
     match action {
-        "insert" => return insert_table(doc, args),
+        "insert" => return insert_table(doc, who, args),
         "set_cell" => return set_cell(doc, who, args),
         "insert_row" | "delete_row" | "insert_column" | "delete_column" => {}
         other => {
@@ -1736,7 +1754,7 @@ fn edit_table(doc: &mut Document, who: Option<&Reviewer>, args: &Value) -> Resul
             let mut caret = at.clone();
             for _ in 0..count {
                 caret = if columns {
-                    edit::insert_columns(doc, &at, &at, before)
+                    record::insert_columns(doc, who, &at, &at, before)
                 } else {
                     record::insert_rows(doc, who, &at, &at, before)
                 };
@@ -1756,7 +1774,7 @@ fn edit_table(doc: &mut Document, who: Option<&Reviewer>, args: &Value) -> Resul
                 ));
             }
             if columns {
-                edit::delete_columns(doc, &at, &at)
+                record::delete_columns(doc, who, &at, &at)
             } else {
                 record::delete_rows(doc, who, &at, &at)
             }

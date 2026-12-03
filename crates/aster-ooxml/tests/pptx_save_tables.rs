@@ -90,11 +90,16 @@ const TABLE: &str = r#"<p:graphicFrame>
 
 /// The blank deck with `TABLE` on its first slide.
 fn deck() -> Vec<u8> {
+    deck_with(TABLE)
+}
+
+/// The blank deck with a table element on its first slide.
+fn deck_with(table: &str) -> Vec<u8> {
     let blank = blank::presentation(&NAMES);
     let mut all = parts(&blank);
     let slide = String::from_utf8(all["ppt/slides/slide1.xml"].clone()).unwrap();
     let at = slide.rfind("</p:spTree>").unwrap();
-    let slide = format!("{}{TABLE}{}", &slide[..at], &slide[at..]);
+    let slide = format!("{}{table}{}", &slide[..at], &slide[at..]);
     all.insert("ppt/slides/slide1.xml".into(), slide.into_bytes());
     let list: Vec<(&str, &[u8])> = all
         .iter()
@@ -565,4 +570,26 @@ fn a_copied_table_is_written_with_a_new_id() {
     let xml = text(&saved, "ppt/slides/slide1.xml");
     assert_eq!(xml.matches("<p:graphicFrame>").count(), 2);
     let _ = Paragraph::default();
+}
+
+#[test]
+fn a_row_shorter_than_the_grid_is_kept_as_it_is() {
+    // The last row lacks its third cell.
+    let start = TABLE.rfind("<a:tc vMerge").unwrap();
+    let end = start + TABLE[start..].find("</a:tc>").unwrap() + "</a:tc>".len();
+    let ragged = format!("{}{}", &TABLE[..start], &TABLE[end..]);
+    let source = deck_with(&ragged);
+    let mut presentation = read(&source);
+    assert_eq!(table_of(&presentation).rows[2].cells.len(), 3);
+    let saved = save(source.clone(), &presentation).unwrap();
+    assert_eq!(changed(&source, &saved), Vec::<String>::new());
+    // An edit elsewhere leaves that row's bytes alone.
+    type_at_end(&mut presentation, 0, 1, "!");
+    let saved = save(source.clone(), &presentation).unwrap();
+    let (before, after) = (
+        cells(&text(&source, "ppt/slides/slide1.xml")),
+        cells(&text(&saved, "ppt/slides/slide1.xml")),
+    );
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before[2..], after[2..]);
 }

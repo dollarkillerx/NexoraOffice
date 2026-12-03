@@ -2291,7 +2291,13 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
         };
         for c in 0..cols {
             let Some(cell) = cells.get(c) else {
-                row.cells.push(TableCell::default());
+                // A row shorter than the grid: the cell the file lacks is
+                // padded, and counts as the file's own (with nothing to keep)
+                // so that a table nobody edited is not written again.
+                row.cells.push(TableCell {
+                    origin: Some((r as u32, c as u32)),
+                    ..TableCell::default()
+                });
                 continue;
             };
             let look = style

@@ -20,8 +20,8 @@
 //! share its width, the cells of the other rows over that column grow by the
 //! same number of grid columns; the other cells of the row become merged
 //! downwards over the `rows` rows it now takes. A merged cell is cut the same
-//! way into any number of columns and rows, the grid reused where the count
-//! allows (see `merged.rs`, and [`split_extent`] for what a cell covers).
+//! way into any number of columns and rows, the pieces equal in width and
+//! the grid refined where a line is needed (see `merged.rs`, and [`split_extent`] for what a cell covers).
 //!
 //! **Sizes.** The grid decides every cell's width, so widths are set on the
 //! grid. [`move_column_border`] moves the line between two columns and the

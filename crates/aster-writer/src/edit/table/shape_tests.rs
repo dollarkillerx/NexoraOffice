@@ -333,26 +333,20 @@ fn a_merged_cell_splits_back_into_its_grid_columns() {
 }
 
 #[test]
-fn a_merged_cell_splits_into_fewer_pieces_by_sharing_the_grid_columns() {
+fn a_merged_cell_splits_into_fewer_pieces_of_equal_width() {
     let mut doc = doc3x3();
     merge_cells(&mut doc, &cpos(1, 0, 0, 0), &cpos(1, 0, 2, 0));
     split_cell(&mut doc, &cpos(1, 0, 0, 0), 2, 1);
     assert_valid(&doc);
     let table = t(&doc);
-    assert_eq!(table.columns, vec![1000; 3]);
-    assert_eq!(
-        table.rows[0]
-            .cells
-            .iter()
-            .map(|c| c.span)
-            .collect::<Vec<_>>(),
-        vec![2, 1]
-    );
-    assert_eq!(widths_of(table, 0), vec![2000, 1000]);
+    // Three columns of 1000 in two pieces of 1500: the middle column is cut.
+    assert_eq!(table.columns, vec![1000, 500, 500, 1000]);
+    assert_eq!(widths_of(table, 0), vec![1500, 1500]);
+    assert_eq!(widths_of(table, 1), vec![1000, 1000, 1000]);
 }
 
 #[test]
-fn a_merged_cell_splits_into_more_pieces_by_halving_its_widest_column() {
+fn a_merged_cell_splits_into_more_pieces_of_equal_width() {
     let mut doc = doc3x3();
     merge_cells(&mut doc, &cpos(1, 0, 0, 0), &cpos(1, 0, 1, 0));
     let width: Twips = t(&doc).columns.iter().sum();
@@ -361,12 +355,54 @@ fn a_merged_cell_splits_into_more_pieces_by_halving_its_widest_column() {
     let table = t(&doc);
     assert_eq!(table.rows[0].cells.len(), 6);
     assert_eq!(table.columns.iter().sum::<Twips>(), width);
-    assert_eq!(table.columns.len(), 6);
+    // 2000 twips in five pieces of 400; the line at 1000 stays.
+    assert_eq!(table.columns, vec![400, 400, 200, 200, 400, 400, 1000]);
     // The other rows' cells grow over the lines made and keep their width.
     assert_eq!(widths_of(table, 1), vec![1000, 1000, 1000]);
     assert_eq!(widths_of(table, 2), vec![1000, 1000, 1000]);
-    // The pieces of the cell are one grid column each.
-    assert!(table.rows[0].cells[..5].iter().all(|c| c.span == 1));
+    assert_eq!(widths_of(table, 0), vec![400, 400, 400, 400, 400, 1000]);
+}
+
+fn merged_pair(widths: &[Twips]) -> Document {
+    let mut doc = doc3x3();
+    {
+        let table = table_mut(&mut doc, &Path::body(1)).unwrap();
+        table.columns = widths.to_vec();
+    }
+    merge_cells(&mut doc, &cpos(1, 0, 0, 0), &cpos(1, 0, 1, 0));
+    doc
+}
+
+#[test]
+fn two_columns_of_2000_split_into_three_equal_cells() {
+    let mut doc = merged_pair(&[2000, 2000, 1000]);
+    split_cell(&mut doc, &cpos(1, 0, 0, 0), 3, 1);
+    assert_valid(&doc);
+    let table = t(&doc);
+    assert_eq!(widths_of(table, 0), vec![1333, 1333, 1334, 1000]);
+    assert_eq!(table.columns.iter().sum::<Twips>(), 5000);
+    // The other rows look as they did.
+    assert_eq!(widths_of(table, 1), vec![2000, 2000, 1000]);
+    // The grid still adds up row by row.
+    for r in 0..3 {
+        let covered: u32 = table.rows[r].cells.iter().map(|c| c.span).sum();
+        assert_eq!(covered as usize, table.columns.len());
+    }
+}
+
+#[test]
+fn a_split_line_near_an_old_line_is_moved_onto_it() {
+    // 1000 + 1000 in two pieces is exactly the old grid.
+    let mut doc = merged_pair(&[1000, 1000, 1000]);
+    split_cell(&mut doc, &cpos(1, 0, 0, 0), 2, 1);
+    assert_eq!(t(&doc).columns, vec![1000; 3]);
+    assert_eq!(widths_of(t(&doc), 0), vec![1000, 1000, 1000]);
+    // Lines 50 twips apart do not make a 50-twip grid column.
+    let mut doc = merged_pair(&[1950, 2050, 1000]);
+    split_cell(&mut doc, &cpos(1, 0, 0, 0), 2, 1);
+    assert_valid(&doc);
+    assert_eq!(widths_of(t(&doc), 0), vec![1950, 2050, 1000]);
+    assert_eq!(t(&doc).columns.len(), 3);
 }
 
 #[test]

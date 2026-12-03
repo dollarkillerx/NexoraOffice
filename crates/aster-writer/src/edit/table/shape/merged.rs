@@ -4,14 +4,15 @@
 //! merge: a start cell and the cells that continue it). Cut into `columns`
 //! by `rows` pieces:
 //!
-//! - **Columns.** With as many pieces as the cell has grid columns, each
-//!   piece takes one grid column and the grid does not change. With fewer
-//!   pieces the grid columns are shared out as evenly as possible (the first
-//!   pieces take the extra ones), again without changing the grid. With more
-//!   pieces new grid lines are made: the widest grid column of the cell is
-//!   halved (the first half gets the odd twip) until there are as many grid
-//!   columns as pieces, so every line the cell had stays. The cells of the
-//!   other rows over a halved column grow by the grid columns added.
+//! - **Columns.** Each piece is an equal share of the cell's whole width
+//!   (the last one takes the rounding remainder), as in Word. Every grid line
+//!   the cell had stays, so the other rows keep their widths; the lines
+//!   between the pieces that fall inside an old grid column cut it in two
+//!   (or more), and the cells of the other rows over that column grow by the
+//!   grid columns added. A line between pieces that is within a twelfth of an
+//!   inch of an old line is moved onto it, not to make a sliver of a grid
+//!   column (the pieces then differ by that little). No split is made that
+//!   would leave a piece narrower than that.
 //! - **Rows.** With as many pieces as the cell has rows, each row gets its
 //!   own cells. With fewer, the rows are shared out as evenly as possible
 //!   and the pieces of a group stay merged downwards. With more, new rows
@@ -51,26 +52,77 @@ fn share(total: usize, parts: usize) -> Vec<usize> {
         .collect()
 }
 
-/// The widths of `widths` once the widest is halved until there are `n`.
-/// Also how many new columns each old one became. `None` when a half would
-/// be under [`MIN_SPLIT_PIECE`].
-fn halve(widths: &[Twips], n: usize) -> Option<(Vec<Twips>, Vec<usize>)> {
-    // Each entry: width and the old column it came from.
-    let mut cols: Vec<(Twips, usize)> = widths.iter().copied().zip(0..).collect();
-    while cols.len() < n {
-        let (at, &(width, from)) = cols.iter().enumerate().rev().max_by_key(|(_, (w, _))| *w)?;
-        let second = width / 2;
-        if second < MIN_SPLIT_PIECE {
-            return None;
+/// The grid a cell of the old grid columns `old` is cut into `n` equal
+/// pieces over: the widths of the new grid columns, how many new ones each
+/// old column became, and how many each piece covers.
+///
+/// A piece is a `n`-th of the cell's whole width (the last takes the rounding
+/// remainder). Every line the old grid had stays, so the cells of the other
+/// rows keep their widths; the lines between the pieces that fall in an old
+/// column are new ones. A piece line within [`MIN_SPLIT_PIECE`] of an old
+/// line is moved onto it instead of making a sliver of a grid column (the
+/// pieces then differ by that little). `None` when a piece would come under
+/// [`MIN_SPLIT_PIECE`].
+fn even_pieces(old: &[Twips], n: usize) -> Option<(Vec<Twips>, Vec<usize>, Vec<usize>)> {
+    let total: Twips = old.iter().sum();
+    let each = total / n as Twips;
+    if each < MIN_SPLIT_PIECE {
+        return None;
+    }
+    // Where the old lines are, from 0 to the total.
+    let mut lines = vec![0 as Twips];
+    for w in old {
+        lines.push(lines.last().copied().unwrap_or(0) + w);
+    }
+    // The lines between the pieces, snapped to old lines that are close.
+    let mut cuts: Vec<Twips> = vec![0];
+    for i in 1..n as Twips {
+        let mut at = i * each;
+        if let Some(&near) = lines
+            .iter()
+            .min_by_key(|l| (**l - at).abs())
+            .filter(|l| (**l - at).abs() < MIN_SPLIT_PIECE)
+        {
+            at = near;
         }
-        cols[at] = (width - second, from);
-        cols.insert(at + 1, (second, from));
+        cuts.push(at);
     }
-    let mut parts = vec![0; widths.len()];
-    for (_, from) in &cols {
-        parts[*from] += 1;
+    cuts.push(total);
+    if cuts.windows(2).any(|w| w[1] - w[0] < MIN_SPLIT_PIECE) {
+        return None;
     }
-    Some((cols.into_iter().map(|(w, _)| w).collect(), parts))
+    // New grid columns: each old column cut at the piece lines inside it.
+    let mut widths = Vec::new();
+    let mut parts = Vec::new();
+    let mut starts = Vec::new();
+    let mut from = 0;
+    for w in old {
+        let to = from + w;
+        let mut inside: Vec<Twips> = cuts[1..n]
+            .iter()
+            .copied()
+            .filter(|c| *c > from && *c < to)
+            .collect();
+        inside.dedup();
+        let inside_count = inside.len();
+        let mut left = from;
+        for c in inside.into_iter().chain(std::iter::once(to)) {
+            starts.push(left);
+            widths.push(c - left);
+            left = c;
+        }
+        parts.push(inside_count + 1);
+        from = to;
+    }
+    let mut spans = vec![0usize; n];
+    for s in &starts {
+        let piece = (0..n).rev().find(|i| *s >= cuts[*i]).unwrap_or(0);
+        spans[piece] += 1;
+    }
+    if spans.iter().any(|s| *s == 0) {
+        return None;
+    }
+    Some((widths, parts, spans))
 }
 
 /// The cut of the merged cell `cp` into `columns` by `rows`, if it can be
@@ -87,16 +139,7 @@ pub(super) fn plan(table: &Table, cp: &CellPos, columns: usize, rows: usize) -> 
         }
     }
     let old: &[Twips] = table.columns.get(cp.column..cp.column + span)?;
-    let (widths, parts, spans) = if columns >= span {
-        if columns == span {
-            (old.to_vec(), vec![1; span], vec![1; columns])
-        } else {
-            let (widths, parts) = halve(old, columns)?;
-            (widths, parts, vec![1; columns])
-        }
-    } else {
-        (old.to_vec(), vec![1; span], share(span, columns))
-    };
+    let (widths, parts, spans) = even_pieces(old, columns)?;
     let new_rows = rows.saturating_sub(height);
     let heights = if rows >= height {
         vec![1; rows]
@@ -150,7 +193,7 @@ pub(super) fn cut(
     let span = cp.span;
     let pieces = plan.spans.len();
 
-    // The cells of the other rows over the grid columns that were halved
+    // The cells of the other rows over the grid columns that were cut
     // grow by the columns added.
     if plan.widths.len() > span {
         let total = table.columns.len();

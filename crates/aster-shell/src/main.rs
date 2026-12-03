@@ -85,6 +85,7 @@ mod writer_borders;
 mod writer_dialogs;
 mod writer_marginal;
 mod writer_nav;
+mod writer_shapes;
 mod writer_styles;
 mod writer_ui;
 
@@ -1976,6 +1977,43 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_pbd_thick(strings.pbd_thick.into());
     s.set_pbd_distance(strings.pbd_distance.into());
     s.set_pbd_mixed_hint(strings.pbd_mixed_hint.into());
+    s.set_menu_shape(strings.menu_shape.into());
+    s.set_shape_triangle(strings.shape_triangle.into());
+    s.set_shape_right_arrow(strings.shape_right_arrow.into());
+    s.set_shape_arrow(strings.shape_arrow.into());
+    s.set_menu_shape_fill(strings.menu_shape_fill.into());
+    s.set_menu_shape_outline(strings.menu_shape_outline.into());
+    s.set_shape_no_line(strings.shape_no_line.into());
+    s.set_shape_line_color(strings.shape_line_color.into());
+    s.set_shape_line_width(strings.shape_line_width.into());
+    s.set_shape_line_dash(strings.shape_line_dash.into());
+    s.set_dash_solid(strings.dash_solid.into());
+    s.set_dash_dot(strings.dash_dot.into());
+    s.set_dash_dash(strings.dash_dash.into());
+    s.set_dash_dash_dot(strings.dash_dash_dot.into());
+    s.set_dash_long(strings.dash_long.into());
+    s.set_dash_long_dot(strings.dash_long_dot.into());
+    s.set_menu_shape_text(strings.menu_shape_text.into());
+    s.set_color_white(strings.color_white.into());
+    s.set_color_light_gray(strings.color_light_gray.into());
+    s.set_color_gray(strings.color_gray.into());
+    s.set_color_pale_orange(strings.color_pale_orange.into());
+    s.set_color_pale_yellow(strings.color_pale_yellow.into());
+    s.set_color_pale_green(strings.color_pale_green.into());
+    s.set_color_pale_blue(strings.color_pale_blue.into());
+    s.set_color_black(strings.color_black.into());
+    s.set_color_dark_red(strings.color_dark_red.into());
+    s.set_color_red(strings.color_red.into());
+    s.set_color_orange(strings.color_orange.into());
+    s.set_color_yellow(strings.color_yellow.into());
+    s.set_color_light_green(strings.color_light_green.into());
+    s.set_color_green(strings.color_green.into());
+    s.set_color_blue(strings.color_blue.into());
+    s.set_color_purple(strings.color_purple.into());
+    s.set_shape_rect(strings.shape_rect.into());
+    s.set_shape_round_rect(strings.shape_round_rect.into());
+    s.set_shape_ellipse(strings.shape_ellipse.into());
+    s.set_shape_line(strings.shape_line.into());
     // Japanese text must not be drawn with Simplified Chinese letterforms, nor
     // the other way round.
     host::configure_shell_fonts_for(language.tag());
@@ -13657,5 +13695,6 @@ mod ui_tests {
     mod writer_dialog_tests;
     mod writer_nav_tests;
     mod writer_object_tests;
+    mod writer_shape_tests;
     mod writer_style_tests;
 }

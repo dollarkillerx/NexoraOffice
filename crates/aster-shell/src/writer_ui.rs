@@ -34,7 +34,7 @@ use super::{
     AfterSave, AppWindow, CommentItem, Content, OutlineItem, Prompt, Shell, deliver, files, host,
     i18n, model, present, refresh_chrome, refresh_sidebar, refresh_status, refresh_tabs,
     refresh_toolbar, show_dialog, show_prompt, writer_borders, writer_dialogs, writer_marginal,
-    writer_nav, writer_styles,
+    writer_nav, writer_shapes, writer_styles,
 };
 
 /// How deep outline rows are indented at most, as levels.
@@ -112,6 +112,7 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     ui.set_mark_fmarks(ui.get_doc_marks());
     writer_marginal::sync_marks(ui);
     writer_styles::sync_marks(ui);
+    writer_shapes::sync_marks(ui);
     let wrap = ui.get_doc_wrap();
     ui.set_mark_wrap_0(wrap == 0);
     ui.set_mark_wrap_1(wrap == 1);
@@ -258,6 +259,7 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
         writer_nav::clear(ui);
         writer_styles::clear(ui);
         writer_borders::clear(ui);
+        writer_shapes::clear(ui);
         sync_menu_marks(ui, false);
         return;
     };
@@ -373,8 +375,9 @@ pub(crate) fn sync_flags(ui: &AppWindow, shell: &mut Shell) {
     writer_nav::sync(ui, tab);
     writer_styles::sync(ui, tab);
     writer_borders::sync(ui, tab);
+    writer_shapes::sync(ui, tab);
     sync_menu_marks(ui, false);
-    let boxed = view.selected_text_box().is_some();
+    let boxed = selected_name(strings, view);
     let marginal = writer_marginal::shown_key(tab);
     // The tracked change the caret is on, named in the status bar. Looked for
     // only where the document has changes at all.
@@ -945,6 +948,16 @@ pub(crate) fn format_menu(ui: &AppWindow, shell: &mut Shell, code: i32) {
     }
 }
 
+/// What the status bar calls the object that is selected as one: a text
+/// box, shape, line, group or chart.
+fn selected_name(strings: &'static i18n::Strings, view: &DocView) -> Option<&'static str> {
+    if view.selected_text_box().is_some() {
+        return Some(strings.story_textbox);
+    }
+    view.selected_graphic()
+        .map(|kind| writer_shapes::graphic_name(strings, kind))
+}
+
 /// The status bar's zoom, format and notice for a Word document.
 pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocTab) {
     ui.set_status_zoom(format!("{}%", tab.view.zoom_percent() as u32).into());
@@ -967,11 +980,7 @@ pub(crate) fn status(ui: &AppWindow, strings: &'static i18n::Strings, tab: &DocT
         Place::TextBox => strings.story_textbox,
     };
     // A text box that is selected as an object.
-    let boxed = tab
-        .view
-        .selected_text_box()
-        .is_some()
-        .then_some(strings.story_textbox);
+    let boxed = selected_name(strings, &tab.view);
     let tracking = tab.view.is_tracking().then_some(strings.status_tracking);
     // Whose tracked change the caret is on, and what kind.
     let change = if tab.view.has_tracked_changes() {
@@ -1269,6 +1278,7 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
         122 => return writer_nav::open_bookmarks(ui, shell),
         123..=143 => return writer_styles::command(ui, shell, code),
         144 => return writer_borders::open(ui, shell),
+        145..=201 => return writer_shapes::command(ui, shell, code),
         65 => return writer_dialogs::open_paragraph(ui, shell),
         66 => return writer_dialogs::open_font(ui, shell),
         67 => return writer_dialogs::toggle_marks(ui, shell),

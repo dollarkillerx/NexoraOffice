@@ -272,6 +272,45 @@ fn going_to_a_change_or_comment_scrolls_only_when_it_is_not_in_view() {
 }
 
 #[test]
+fn a_neighbour_that_only_touches_the_selected_change_is_not_resolved() {
+    // "Second " + insertion + deletion, directly adjacent, ending the paragraph.
+    let make = || {
+        let mut view = DocView::new(Document {
+            body: Story {
+                blocks: vec![para(vec![
+                    text("Second "),
+                    inserted("你好", "Ann"),
+                    deleted("point", "Ann"),
+                ])],
+                part: None,
+            },
+            ..Document::default()
+        });
+        view.resize(600, 500, 1.0);
+        view.set_zoom(Zoom::Percent(100.0));
+        view.set_selection(pos(0, 0), pos(0, 0));
+        assert!(view.next_change());
+        assert_eq!(view.selected_text(), "你好");
+        view
+    };
+    let mut rejected = make();
+    assert!(rejected.reject_changes());
+    assert_eq!(texts(&rejected)[0], "Second ");
+    // The deletion is still a change of its own, not brought back.
+    assert_eq!(rejected.changes().len(), 1);
+    let mut view = make();
+    assert!(view.accept_changes());
+    assert_eq!(texts(&view)[0], "Second 你好");
+    assert_eq!(view.changes().len(), 1);
+    // A caret at the end of the insertion takes both, as before.
+    let mut view = make();
+    view.set_selection(pos(0, 13), pos(0, 13));
+    assert!(view.reject_changes());
+    assert_eq!(texts(&view)[0], "Second point");
+    assert!(view.changes().is_empty());
+}
+
+#[test]
 fn accepting_and_rejecting_by_selection_are_one_step_of_undo_each() {
     let mut view = view();
     view.set_selection(pos(0, 4), pos(0, 8));

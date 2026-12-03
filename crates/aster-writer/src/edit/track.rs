@@ -73,11 +73,16 @@ fn ordered(from: &Pos, to: &Pos) -> Option<(Pos, Pos)> {
 }
 
 /// Does the stretch `a..b` of the paragraph at `path` (`len` long) lie in
-/// the range? A caret touches what it is in or at the edge of. A stretch
-/// with no width (a deletion, a paragraph mark) is touched by a range that
-/// goes over it; at the edge of the range only a paragraph mark counts, and a
-/// deletion at the very start or end of its paragraph when the range goes up
-/// to there (selecting "two " does not accept the deletion after it).
+/// the range? A caret touches what it is in or at the edge of. With a
+/// selection, a stretch with width is touched when it shares at least one
+/// character with the range: a change that merely begins where the range
+/// ends, or ends where it begins, is not. A stretch with no width is
+/// touched by a range that goes over it: a deletion strictly inside the
+/// range, a paragraph mark the range contains (the mark is at the end of
+/// the paragraph, so a range that ends there does not contain it). A
+/// deletion at the very edge of the range counts only when the range covers
+/// all of its paragraph (select all, or the paragraph); selecting "two "
+/// does not accept the deletion after it, nor the insertion next to it.
 fn touched(
     range: &Option<(Pos, Pos)>,
     path: &Path,
@@ -94,9 +99,14 @@ fn touched(
     if f == t {
         start <= *f && *f <= end
     } else if a == b {
-        (*f < start && start < *t)
-            || (start == *f && (mark || a == 0))
-            || (start == *t && (mark || a == len))
+        if mark {
+            *f <= start && start < *t
+        } else {
+            let whole = *f <= Pos::new(path.clone(), 0) && Pos::new(path.clone(), len) <= *t;
+            (*f < start && start < *t)
+                || (start == *f && a == 0 && whole)
+                || (start == *t && a == len && whole)
+        }
     } else {
         start < *t && end > *f
     }

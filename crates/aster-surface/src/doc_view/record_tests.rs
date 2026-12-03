@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use aster_writer::{
-    Block, Comment, Document, Margins, Paragraph, Path, Pos, Run, RunLook, Section, Story,
+    Annotation, Block, Comment, Document, Margins, Paragraph, Path, Pos, Run, RunLook, Section,
+    Story,
 };
 
 use super::*;
@@ -269,4 +270,82 @@ fn a_comment_with_more_than_text_is_not_edited_but_can_go() {
     assert!(!c.can_edit && c.can_delete);
     assert!(!view.edit_comment(7, "x"));
     assert!(view.delete_comment(7));
+}
+
+/// Carets next to the start of an underlined run differ by a pixel or two
+/// from the one before it (side bearings); the shift this guards against is
+/// the width of the struck word.
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 4.0
+}
+
+fn caret_x(view: &DocView) -> f64 {
+    view.caret_rect().expect("a caret").0
+}
+
+/// Compose `text` at the caret of a view that tracks: the caret's x at the
+/// start and at the end of the composing text, then the caret's x after the
+/// text is committed; the composing text must be drawn where it lands.
+fn compose_then_commit(view: &mut DocView, text: &str) -> (f64, f64, f64, f64) {
+    let before = caret_x(view);
+    view.ime(ImeEvent::Preedit {
+        text: text.into(),
+        cursor: Some((0, 0)),
+    });
+    let start = caret_x(view);
+    view.ime(ImeEvent::Preedit {
+        text: text.into(),
+        cursor: Some((text.len(), text.len())),
+    });
+    let end = caret_x(view);
+    assert!(view.ime(ImeEvent::Commit(text.into())));
+    (before, start, end, caret_x(view))
+}
+
+#[test]
+fn composing_text_next_to_a_tracked_deletion_is_drawn_where_it_lands() {
+    // The deletion ends the paragraph, starts it, or is in the middle; after
+    // Backspace (or Delete) the caret is at its edge, and the text typed
+    // lands before it.
+    for (text, caret_at, backspaces, deletes) in [
+        ("Second point", 12, 5, 0),
+        ("Second point more", 12, 5, 0),
+        ("pointer", 5, 5, 0),
+        ("Second point", 7, 0, 5),
+    ] {
+        let mut view = view_of(Document {
+            body: Story {
+                blocks: vec![para(text)],
+                part: None,
+            },
+            last_section: section(),
+            ..Document::default()
+        });
+        view.set_tracking(true);
+        view.set_selection(pos(0, caret_at), pos(0, caret_at));
+        for _ in 0..backspaces {
+            assert!(view.backspace(Unit::Cluster));
+        }
+        for _ in 0..deletes {
+            assert!(view.delete_forward(Unit::Cluster));
+        }
+        let (before, start, end, after) = compose_then_commit(&mut view, "你好");
+        assert!(near(before, start), "{text}: starts where the caret was");
+        assert!(end > start, "{text}");
+        assert_eq!(end, after, "{text}: the caret is where it will be");
+        // The struck text is after the committed text, not before it.
+        let p = view.document().paragraph(&Path::body(0)).unwrap();
+        let first_text = p.runs.iter().position(|r| r.text.contains("你好")).unwrap();
+        let struck = p
+            .runs
+            .iter()
+            .position(|r| matches!(r.annotation, Some(Annotation::Deleted(_))))
+            .unwrap();
+        assert!(first_text < struck, "{text}");
+        // A second composition at the new caret: the same.
+        let (before, start, end, after) = compose_then_commit(&mut view, "吗");
+        assert!(near(before, start), "{text}: second, start");
+        assert_eq!(end, after, "{text}: second, caret");
+        assert!(plain(&view)[0].contains("你好吗"), "{text}");
+    }
 }

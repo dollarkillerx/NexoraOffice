@@ -50,8 +50,8 @@ pub use link::{insert_link, link_range, set_link};
 pub use page::{
     ColumnSetup, MAX_COLUMNS, MAX_PAPER, MIN_COLUMN_WIDTH, MIN_PAPER, MIN_TEXT, MarginSide,
     Orientation, PageScope, PageSetup, PageSetupError, SectionBreak, has_section_break,
-    insert_section_break, page_setup, remove_section_break, section_at, set_page_setup,
-    validate as validate_page_setup,
+    insert_section_break, page_setup, remove_section_break, section_at, section_break_for,
+    set_page_setup, validate as validate_page_setup,
 };
 pub use para::{MAX_SPACING, SpacingState, set_page_break_before, spacing_state};
 pub use picture::{
@@ -197,9 +197,21 @@ fn split_run(p: &mut Paragraph, offset: usize) -> usize {
 
 /// Where a new run typed at `offset` goes: at the cut. After a page number
 /// (the result of a field) the field's end is zero-width and comes next;
-/// the new run goes behind it, not into the result.
+/// the new run goes behind it, not into the result. At the end of the
+/// paragraph the run still goes before tracked deletions that end it, as it
+/// does anywhere else: after Backspace over the last word the text typed
+/// next is before the struck word (as in Word), whatever its look; text of
+/// the look of the run before joins that run and so lands there too.
 fn insert_index(p: &mut Paragraph, offset: usize) -> usize {
     let mut index = split_run(p, offset);
+    if offset >= p.len() {
+        let is_deletion = |run: &Run| {
+            run.text.is_empty() && matches!(run.annotation, Some(crate::Annotation::Deleted(_)))
+        };
+        while index > 0 && is_deletion(&p.runs[index - 1]) {
+            index -= 1;
+        }
+    }
     if index > 0 && matches!(p.runs[index - 1].kind, Inline::PageNumber(_)) {
         while index < p.runs.len() && p.runs[index].text.is_empty() {
             index += 1;
@@ -411,6 +423,17 @@ fn insert_plain(doc: &mut Document, at: &Pos, text: &str, look: Option<&RunLook>
         start = end;
     }
     let result = Pos::new(at.path.clone(), offset + text.len());
+    // Text typed before a tracked deletion stays before it: it does not join
+    // the run that starts behind the deletion.
+    if let Some((i, _)) = after {
+        let cut = cut_index(p, offset);
+        if p.runs[cut.min(i)..i]
+            .iter()
+            .any(|run| matches!(run.annotation, Some(crate::Annotation::Deleted(_))))
+        {
+            after = None;
+        }
+    }
     if let Some((i, run_start)) = before
         && p.runs[i].is_text()
         && p.runs[i].look == want

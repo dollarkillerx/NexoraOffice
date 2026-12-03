@@ -25,6 +25,7 @@ import { FontDialog } from "font_dialog.slint";
 import { BordersDialog, SizeDialog } from "cell_dialogs.slint";
 import { PageDialog } from "page_dialog.slint";
 import { PageNumberDialog } from "numbering_dialog.slint";
+import { TocDialog } from "toc_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
@@ -246,6 +247,14 @@ export component AppWindow inherits Window {
     callback pn-mode-chosen(int);
     callback pn-accept();
     callback pn-cancel();
+    // The table of contents dialog of a Word document: the first and the
+    // last heading level, and what is wrong.
+    in property <bool> toc-open;
+    in-out property <string> toc-first;
+    in-out property <string> toc-last;
+    in property <string> toc-problem;
+    callback toc-accept();
+    callback toc-cancel();
     callback file-page-setup();
     // What the Word document in front allows, for its menus: where the
     // caret is (0 body, 1 header or footer, 2 note, 3 text box), whether the selected
@@ -307,6 +316,8 @@ export component AppWindow inherits Window {
     in property <bool> doc-can-remove-header;
     in property <bool> doc-can-remove-footer;
     // A page number field can be put in at the caret (not in a note).
+    // The document has a table of contents.
+    in property <bool> doc-has-toc;
     in property <bool> doc-can-page-field;
     // The numbering of the caret's section can be set.
     in property <bool> doc-can-page-numbering;
@@ -455,7 +466,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.crop-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.crop-open;
     // Its source is on screen, so the Format menu can write into it.
     property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1638,11 +1649,51 @@ export component AppWindow inherits Window {
                 }
             }
 
-            MenuItem {
+            if root.viewer != 4: MenuItem {
                 title: Strings.format-toc;
                 enabled: root.formatting;
                 activated => {
                     root.format(13);
+                }
+            }
+
+            // A Word document's table of contents (codes 118 to 121 of
+            // `format`); Markdown has its own, one item.
+            if root.viewer == 4: Menu {
+                title: Strings.format-toc;
+
+                MenuItem {
+                    title: Strings.toc-insert;
+                    enabled: root.doc-editing;
+                    activated => {
+                        root.format(118);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.toc-insert-levels;
+                    enabled: root.doc-editing;
+                    activated => {
+                        root.format(119);
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.toc-update;
+                    enabled: root.doc-editing && root.doc-has-toc;
+                    activated => {
+                        root.format(120);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.toc-update-all;
+                    enabled: root.doc-editing && root.doc-has-toc;
+                    activated => {
+                        root.format(121);
+                    }
                 }
             }
 
@@ -3539,6 +3590,18 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.crop-cancel();
+        }
+    }
+
+    if root.toc-open: TocDialog {
+        first-level <=> root.toc-first;
+        last-level <=> root.toc-last;
+        problem: root.toc-problem;
+        confirmed => {
+            root.toc-accept();
+        }
+        dismissed => {
+            root.toc-cancel();
         }
     }
 

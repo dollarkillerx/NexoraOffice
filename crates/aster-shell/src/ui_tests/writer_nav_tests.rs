@@ -392,3 +392,241 @@ fn the_page_setup_dialog_has_mirror_margins_and_a_gutter_at_the_top_for_the_whol
         assert!(!setup.mirror && !setup.gutter_at_top);
     });
 }
+
+fn tocs(app: &App) -> Vec<aster_writer::edit::Toc> {
+    with_doc(app, |tab| tab.view.document().tocs())
+}
+
+/// The message dialog's text, and the dialog closed.
+fn dialog_text(ui: &AppWindow) -> (String, String) {
+    assert_eq!(ui.get_dialog_kind(), 2, "a message is shown");
+    let said = (
+        ui.get_dialog_title().to_string(),
+        ui.get_dialog_body().to_string(),
+    );
+    ui.invoke_dialog_cancel();
+    assert_eq!(ui.get_dialog_kind(), 0);
+    said
+}
+
+fn count(text: &str, part: &str) -> usize {
+    text.matches(part).count()
+}
+
+#[test]
+fn the_table_of_contents_menu_inserts_updates_and_says_why_not() {
+    let app = app();
+    let ui = &app.ui;
+    open_document(&app);
+    ui.invoke_focus_document();
+    let zh = i18n::Language::ZhHans.strings();
+    assert!(tocs(&app).is_empty() && !ui.get_doc_has_toc());
+    // Insert: levels 1 to 3 at the caret, one step, the caret in it.
+    let doc = with_doc(&app, |tab| tab.view.document().clone());
+    let before = revision(&app);
+    ui.invoke_format(118);
+    assert_eq!(ui.get_dialog_kind(), 0);
+    let made = tocs(&app);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].levels, 1..=3);
+    assert!(ui.get_doc_has_toc());
+    assert!(with_doc(&app, |tab| tab.view.toc_at_caret()));
+    assert!(revision(&app) > before);
+    // The entries show the headings.
+    let text = with_doc(&app, |tab| tab.view.document().plain_text());
+    assert_eq!(count(&text, "Heading two"), 2, "{text}");
+    // Inside it another cannot be inserted: the reason is told, nothing changes.
+    let inside = with_doc(&app, |tab| tab.view.document().clone());
+    for code in [118, 119] {
+        ui.invoke_format(code);
+        assert_eq!(
+            dialog_text(ui),
+            (zh.format_toc.to_owned(), zh.toc_err_inside.to_owned())
+        );
+        assert!(!ui.get_toc_open());
+    }
+    assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), inside);
+    // A heading is changed; Update (and Update All) bring the entry along.
+    let heading = with_doc(&app, |tab| {
+        aster_writer::paragraphs_of(&tab.view.document().body.blocks)
+            .into_iter()
+            .find(|(_, p)| p.text() == "第一章 Introduction")
+            .map(|(path, _)| path)
+            .unwrap()
+    });
+    with_doc(&app, |tab| {
+        tab.view.go_to(&aster_writer::Pos::new(heading.clone(), 0));
+    });
+    writer_ui::after_move(ui, &mut app.shell.borrow_mut());
+    type_text(ui, "Z");
+    let text = with_doc(&app, |tab| tab.view.document().plain_text());
+    assert_eq!(count(&text, "Z第一章"), 1);
+    ui.invoke_format(120);
+    assert_eq!(ui.get_dialog_kind(), 0);
+    let text = with_doc(&app, |tab| tab.view.document().plain_text());
+    assert_eq!(count(&text, "Z第一章"), 2, "updated");
+    type_text(ui, "Y");
+    ui.invoke_format(121);
+    let text = with_doc(&app, |tab| tab.view.document().plain_text());
+    assert_eq!(count(&text, "ZY第一章"), 2, "all updated");
+    // Not in the body: the reason is told.
+    ui.invoke_format(40);
+    ui.invoke_format(118);
+    assert_eq!(dialog_text(ui).1, zh.toc_err_not_body);
+    ui.invoke_format(119);
+    assert_eq!(dialog_text(ui).1, zh.toc_err_not_body);
+    ui.invoke_format(42);
+    // Undo takes the table of contents away again.
+    for _ in 0..12 {
+        ui.invoke_edit_undo();
+    }
+    assert!(tocs(&app).is_empty() && !ui.get_doc_has_toc());
+    assert_eq!(
+        with_doc(&app, |tab| tab.view.document().plain_text()),
+        doc.plain_text()
+    );
+}
+
+#[test]
+fn a_table_of_contents_without_headings_or_to_update_is_refused_with_words() {
+    let app = app();
+    let ui = &app.ui;
+    new_writer(&app);
+    type_text(ui, "no headings here");
+    let zh = i18n::Language::ZhHans.strings();
+    let doc = with_doc(&app, |tab| tab.view.document().clone());
+    ui.invoke_format(118);
+    assert_eq!(
+        dialog_text(ui),
+        (zh.format_toc.to_owned(), zh.toc_err_no_headings.to_owned())
+    );
+    // From the dialog too: the dialog closes, then the message.
+    ui.invoke_format(119);
+    assert!(ui.get_toc_open());
+    ui.invoke_toc_accept();
+    assert!(!ui.get_toc_open());
+    assert_eq!(dialog_text(ui).1, zh.toc_err_no_headings);
+    // Nothing to update (the item is greyed out; the command still answers).
+    assert!(!ui.get_doc_has_toc());
+    ui.invoke_format(120);
+    assert_eq!(dialog_text(ui).1, zh.toc_err_no_toc);
+    ui.invoke_format(121);
+    assert_eq!(dialog_text(ui).1, zh.toc_err_no_toc);
+    assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), doc);
+    // The words are in every language and never leave a marker.
+    for language in i18n::Language::ALL {
+        let s = language.strings();
+        for error in [
+            aster_surface::doc_view::TocError::NoHeadings,
+            aster_surface::doc_view::TocError::NotSupported('t'),
+            aster_surface::doc_view::TocError::NotSupportedLayout,
+            aster_surface::doc_view::TocError::NoToc,
+            aster_surface::doc_view::TocError::NotInBody,
+            aster_surface::doc_view::TocError::InsideToc,
+        ] {
+            let text = writer_nav::toc_message(s, &error);
+            assert!(
+                !text.is_empty() && !text.contains('{'),
+                "{}",
+                language.tag()
+            );
+        }
+        assert!(
+            writer_nav::toc_message(s, &aster_surface::doc_view::TocError::NotSupported('t'))
+                .contains("\\t")
+        );
+    }
+}
+
+#[test]
+fn the_table_of_contents_dialog_takes_levels_from_one_to_nine() {
+    let app = app();
+    let ui = &app.ui;
+    open_document(&app);
+    ui.invoke_focus_document();
+    let zh = i18n::Language::ZhHans.strings();
+    ui.invoke_format(119);
+    assert!(ui.get_toc_open());
+    assert_eq!(
+        (ui.get_toc_first().as_str(), ui.get_toc_last().as_str()),
+        ("1", "3")
+    );
+    // Levels that are not 1 to 9, or backwards, keep the dialog open.
+    for (first, last) in [
+        ("0", "3"),
+        ("1", "10"),
+        ("x", "2"),
+        ("", "2"),
+        ("3", "2"),
+        ("1", "-1"),
+    ] {
+        ui.set_toc_first(first.into());
+        ui.set_toc_last(last.into());
+        ui.invoke_toc_accept();
+        assert!(ui.get_toc_open(), "{first}-{last}");
+        assert_eq!(ui.get_toc_problem().as_str(), zh.toc_err_levels);
+    }
+    assert!(tocs(&app).is_empty());
+    // Cancel leaves the document alone.
+    ui.invoke_toc_cancel();
+    assert!(!ui.get_toc_open() && tocs(&app).is_empty());
+    // Levels 1 to 2: the third level's heading is not listed.
+    ui.invoke_format(119);
+    ui.set_toc_first(" 1 ".into());
+    ui.set_toc_last("2".into());
+    ui.invoke_toc_accept();
+    assert!(!ui.get_toc_open());
+    let made = tocs(&app);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].levels, 1..=2);
+    let text = with_doc(&app, |tab| tab.view.document().plain_text());
+    assert_eq!(count(&text, "Heading two"), 2);
+    assert_eq!(count(&text, "Heading three"), 1);
+    assert_eq!(writer_nav::levels_of("2", "9"), Some(2..=9));
+    assert_eq!(writer_nav::levels_of("5", "5"), Some(5..=5));
+}
+
+#[test]
+fn a_table_of_contents_that_cannot_be_rebuilt_names_the_switch() {
+    let app = app();
+    let ui = &app.ui;
+    let mut parts = docx_sample::parts();
+    for (name, data) in &mut parts {
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(std::mem::take(data)).unwrap();
+            let field = concat!(
+                r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r#"<w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \t "Heading 9,1" </w:instrText></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>entry</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+            );
+            *data = xml
+                .replacen("<w:body>", &format!("<w:body>{field}"), 1)
+                .into_bytes();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("switch.docx");
+    std::fs::write(&path, docx_sample::zip(&parts)).unwrap();
+    let loaded = office::load(&path).expect("the document loads");
+    {
+        let mut shell = app.shell.borrow_mut();
+        shell.open_office(path, loaded);
+        after_tab_change(ui, &mut shell);
+    }
+    ui.invoke_focus_document();
+    assert!(ui.get_doc_has_toc());
+    let doc = with_doc(&app, |tab| tab.view.document().clone());
+    ui.invoke_format(120);
+    let (title, body) = dialog_text(ui);
+    assert_eq!(title, i18n::Language::ZhHans.strings().format_toc);
+    assert_eq!(
+        body,
+        i18n::fill(
+            i18n::Language::ZhHans.strings().toc_err_switch,
+            "switch",
+            "\\t"
+        )
+    );
+    assert_eq!(with_doc(&app, |tab| tab.view.document().clone()), doc);
+}

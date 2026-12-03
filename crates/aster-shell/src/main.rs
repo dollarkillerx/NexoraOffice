@@ -83,6 +83,7 @@ mod agent;
 mod slides_ui;
 mod writer_dialogs;
 mod writer_marginal;
+mod writer_nav;
 mod writer_ui;
 
 #[cfg(target_os = "macos")]
@@ -310,6 +311,8 @@ struct Shell {
     doc_page: Option<writer_ui::PageDialogState>,
     /// The page number format dialog is open for this Word document.
     doc_numbering: Option<writer_marginal::NumberState>,
+    /// The table of contents dialog is open for this Word document.
+    doc_toc: Option<writer_nav::TocState>,
     /// The paragraph, font, borders and shading, and row height and column
     /// width dialogs are open for a Word document, with what they were
     /// opened with.
@@ -400,6 +403,7 @@ impl Shell {
             doc_split_for: None,
             doc_page: None,
             doc_numbering: None,
+            doc_toc: None,
             doc_para: None,
             doc_font: None,
             doc_borders: None,
@@ -1816,6 +1820,20 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_valign_top(strings.valign_top.into());
     s.set_valign_center(strings.valign_center.into());
     s.set_valign_bottom(strings.valign_bottom.into());
+    s.set_toc_insert(strings.toc_insert.into());
+    s.set_toc_insert_levels(strings.toc_insert_levels.into());
+    s.set_toc_update(strings.toc_update.into());
+    s.set_toc_update_all(strings.toc_update_all.into());
+    s.set_toc_dialog_title(strings.toc_dialog_title.into());
+    s.set_toc_level_from(strings.toc_level_from.into());
+    s.set_toc_level_to(strings.toc_level_to.into());
+    s.set_toc_err_levels(strings.toc_err_levels.into());
+    s.set_toc_err_no_headings(strings.toc_err_no_headings.into());
+    s.set_toc_err_inside(strings.toc_err_inside.into());
+    s.set_toc_err_switch(strings.toc_err_switch.into());
+    s.set_toc_err_layout(strings.toc_err_layout.into());
+    s.set_toc_err_no_toc(strings.toc_err_no_toc.into());
+    s.set_toc_err_not_body(strings.toc_err_not_body.into());
     s.set_page_mirror(strings.page_mirror.into());
     s.set_page_gutter_top(strings.page_gutter_top.into());
     s.set_page_whole_group(strings.page_whole_group.into());
@@ -6981,6 +6999,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_pn_cancel(handler!(|ui, shell| {
         writer_marginal::cancel_number(&ui, shell);
+    }));
+    ui.on_toc_accept(handler!(|ui, shell| {
+        writer_nav::accept_toc(&ui, shell);
+    }));
+    ui.on_toc_cancel(handler!(|ui, shell| {
+        writer_nav::cancel_toc(&ui, shell);
     }));
     ui.on_encoding_accept(handler!(|ui, shell| {
         accept_encoding(&ui, shell);

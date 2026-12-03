@@ -226,9 +226,10 @@ fn flatten_in<'n, 'a>(
                     // The picture the file gives for a chart of the newer
                     // kind, for the reader to take when it cannot draw it.
                     let fallback = if branch.is("Choice")
-                        && branch.attr("Requires").is_some_and(|req| {
-                            req.split_whitespace().any(|p| p.starts_with("cx"))
-                        }) {
+                        && branch
+                            .attr("Requires")
+                            .is_some_and(|req| req.split_whitespace().any(|p| p.starts_with("cx")))
+                    {
                         child.child("Fallback").or(fallback)
                     } else {
                         fallback

@@ -289,8 +289,16 @@ impl DocView {
         })
     }
 
+    /// Take out the table the caret is in. While tracking, the table stays
+    /// as a deletion of all its rows (one change to the user); it is refused
+    /// ([`DocView::can_delete_table`]) when it holds something a tracked
+    /// deletion cannot keep, rather than deleted without a record.
     pub fn delete_table(&mut self) -> bool {
-        self.table_edit(|document, from, _| edit::delete_table(document, from))
+        if !self.can_delete_table() {
+            return false;
+        }
+        let who = self.recorder();
+        self.table_edit(move |document, from, _| record::delete_table(document, who.as_ref(), from))
     }
 
     /// Tab in the last cell of a table: a row is added below and the caret

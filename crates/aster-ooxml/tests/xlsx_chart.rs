@@ -271,7 +271,10 @@ fn a_chart_of_the_newer_kind_follows_its_sheet_like_a_classic_one() {
     assert_eq!(chart.references().len(), 2);
     // Its values come from the cells, not from the saved ones.
     let drawn = book.resolve_chart(&chart);
-    assert_eq!(drawn.ex.as_ref().unwrap().series[0].values, [10.0, 30.0, 20.0]);
+    assert_eq!(
+        drawn.ex.as_ref().unwrap().series[0].values,
+        [10.0, 30.0, 20.0]
+    );
     // Renaming the sheet changes the chart in the model and in the file.
     let mut changes = Changes::default();
     for cell in book.rename_sheet(0, "Q1 data") {

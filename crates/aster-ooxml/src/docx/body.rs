@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use aster_writer::{
     Annotation, Block, Break, Change, Deleted, DrawingContent, Inline, Link, OBJECT, PageField,
-    ParaChanges,
-    ParaSource, Paragraph, Ruby, Run, RunLook, RunSource,
+    ParaChanges, ParaSource, Paragraph, Ruby, Run, RunLook, RunSource,
     track::{ParaWas, RunWas},
 };
 

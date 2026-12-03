@@ -69,8 +69,10 @@ fn chartex_part(kind: &str) -> String {
 fn a_chart_of_the_newer_kind_that_is_not_drawn_shows_the_fallback_picture() {
     // A kind we draw: the chart.
     let mut d = chartex_doc("");
-    d.parts
-        .push(("word/charts/chartEx1.xml".to_owned(), chartex_part("waterfall")));
+    d.parts.push((
+        "word/charts/chartEx1.xml".to_owned(),
+        chartex_part("waterfall"),
+    ));
     let read = d.read();
     let found = drawings(&read);
     assert_eq!(found.len(), 1);
@@ -94,7 +96,10 @@ fn a_chart_of_the_newer_kind_that_is_not_drawn_shows_the_fallback_picture() {
         );
         // Saving without an edit gives the file's own part back.
         let saved = save(bytes.clone(), &read).unwrap();
-        assert_eq!(parts(&saved)["word/document.xml"], parts(&bytes)["word/document.xml"]);
+        assert_eq!(
+            parts(&saved)["word/document.xml"],
+            parts(&bytes)["word/document.xml"]
+        );
     }
     // No chart part at all: the picture too.
     let d = chartex_doc("");
@@ -103,4 +108,55 @@ fn a_chart_of_the_newer_kind_that_is_not_drawn_shows_the_fallback_picture() {
         drawings(&read)[0].content,
         DrawingContent::Picture(_)
     ));
+}
+
+const TABLE: &str = r#"<w:p><w:r><w:t>alpha</w:t></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>one</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>two</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>three</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>four</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>beta</w:t></w:r></w:p>"#;
+
+fn kinds(d: &Document) -> Vec<aster_writer::track::ChangeKind> {
+    d.changes().into_iter().map(|c| c.kind).collect()
+}
+
+fn revisions(bytes: &[u8]) -> (usize, usize) {
+    let xml = String::from_utf8(parts(bytes)["word/document.xml"].clone()).unwrap();
+    (
+        xml.matches("<w:del ").count(),
+        xml.matches("<w:ins ").count(),
+    )
+}
+
+/// Deleting a table while tracking, saving and reading it back: the rows are
+/// deletions of one author and date, so the table is one change again;
+/// accepting takes it away and rejecting brings it back, and the saved files
+/// have no revision left.
+#[test]
+fn a_tracked_deleted_table_is_one_change_after_saving_and_reading_it_back() {
+    use aster_writer::edit::{accept_all, record, reject_all, same_content};
+    use aster_writer::track::{ChangeKind, Reviewer};
+    use aster_writer::{Path, Pos};
+    let bytes = doc(TABLE).bytes();
+    let original = Docx.read(bytes.clone()).unwrap();
+    let mut edited = original.clone();
+    let who = Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let at = Pos::new(Path::body(1).cell_block(1, 1, 0), 0);
+    record::delete_table(&mut edited, Some(&who), &at);
+    assert_eq!(kinds(&edited), [ChangeKind::TableDeleted]);
+    let saved = save(bytes.clone(), &edited).unwrap();
+    let (deleted, _) = revisions(&saved);
+    assert!(deleted >= 2, "rows and text are deletions: {deleted}");
+    let again = Docx.read(saved.clone()).unwrap();
+    assert_eq!(kinds(&again), [ChangeKind::TableDeleted]);
+    // Accepted: no table, no revision in the saved file.
+    let mut accepted = again.clone();
+    accept_all(&mut accepted);
+    let out = save(bytes.clone(), &accepted).unwrap();
+    assert_eq!(revisions(&out), (0, 0));
+    let reread = Docx.read(out).unwrap();
+    assert!(reread.body.blocks.iter().all(|b| b.as_table().is_none()));
+    // Rejected: the table of the file again.
+    let mut rejected = again;
+    reject_all(&mut rejected);
+    assert!(same_content(&rejected, &original));
+    let out = save(bytes, &rejected).unwrap();
+    assert_eq!(revisions(&out), (0, 0));
+    assert!(Docx.read(out).unwrap().body.blocks[1].as_table().is_some());
 }

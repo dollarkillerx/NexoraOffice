@@ -1159,6 +1159,7 @@ strings! {
     change_cells_merged,
     change_cells_split,
     change_table_inserted,
+    change_table_deleted,
     change_table_formatting,
     change_section_formatting,
 }
@@ -2100,6 +2101,7 @@ pub const ZH_HANS: Strings = Strings {
     change_cells_merged: "合并了若干单元格",
     change_cells_split: "拆分了单元格",
     change_table_inserted: "插入了表格",
+    change_table_deleted: "删除了表格",
     change_table_formatting: "更改了表格的格式",
     change_section_formatting: "更改了节的页面设置",
 };
@@ -2985,6 +2987,7 @@ pub const JA: Strings = Strings {
     change_cells_merged: "複数のセルを結合",
     change_cells_split: "セルを分割",
     change_table_inserted: "表を挿入",
+    change_table_deleted: "表を削除",
     change_table_formatting: "表の書式を変更",
     change_section_formatting: "セクションのページ設定を変更",
 };
@@ -3870,6 +3873,7 @@ pub const EN: Strings = Strings {
     change_cells_merged: "merged several cells",
     change_cells_split: "split a cell",
     change_table_inserted: "inserted a table",
+    change_table_deleted: "deleted a table",
     change_table_formatting: "changed a table’s formatting",
     change_section_formatting: "changed a section’s page setup",
 };
@@ -4748,6 +4752,7 @@ pub const ZH_HANT: Strings = Strings {
     change_cells_merged: "合併了多個儲存格",
     change_cells_split: "分割了儲存格",
     change_table_inserted: "插入了表格",
+    change_table_deleted: "刪除了表格",
     change_table_formatting: "變更了表格的格式",
     change_section_formatting: "變更了節的頁面設定",
 };
@@ -5626,6 +5631,7 @@ pub const FR: Strings = Strings {
     change_cells_merged: "a fusionné plusieurs cellules",
     change_cells_split: "a fractionné une cellule",
     change_table_inserted: "a inséré un tableau",
+    change_table_deleted: "a supprimé un tableau",
     change_table_formatting: "a modifié la mise en forme d’un tableau",
     change_section_formatting: "a modifié la mise en page d’une section",
 };
@@ -6504,6 +6510,7 @@ pub const DE: Strings = Strings {
     change_cells_merged: "mehrere Zellen zusammengeführt",
     change_cells_split: "Zelle geteilt",
     change_table_inserted: "Tabelle eingefügt",
+    change_table_deleted: "Tabelle gelöscht",
     change_table_formatting: "Tabellenformatierung geändert",
     change_section_formatting: "Seiteneinrichtung eines Abschnitts geändert",
 };
@@ -7382,6 +7389,7 @@ pub const ES: Strings = Strings {
     change_cells_merged: "combinó varias celdas",
     change_cells_split: "dividió una celda",
     change_table_inserted: "insertó una tabla",
+    change_table_deleted: "eliminó una tabla",
     change_table_formatting: "cambió el formato de una tabla",
     change_section_formatting: "cambió la configuración de página de una sección",
 };
@@ -8260,6 +8268,7 @@ pub const KO: Strings = Strings {
     change_cells_merged: "여러 셀을 병합함",
     change_cells_split: "셀을 분할함",
     change_table_inserted: "표를 삽입함",
+    change_table_deleted: "표를 삭제함",
     change_table_formatting: "표 서식을 변경함",
     change_section_formatting: "구역의 페이지 설정을 변경함",
 };

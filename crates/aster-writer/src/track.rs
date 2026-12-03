@@ -288,6 +288,9 @@ pub enum ChangeKind {
     /// A whole table was inserted (every row is an insertion by one author
     /// at one date); at the table's first place.
     TableInserted,
+    /// A whole table was deleted (every row is a deletion by one author at
+    /// one date); at the table's first place.
+    TableDeleted,
 }
 
 /// A change in the text, for stepping through them and listing them.

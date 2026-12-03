@@ -275,6 +275,18 @@ export component AppWindow inherits Window {
     in property <int> doc-borders;
     in property <int> doc-talign: -1;
     in property <bool> doc-marks;
+    // Header and footer options: the section's first page has its own, even
+    // pages have their own, the header or footer being edited is the same as
+    // the section before's; each can be changed now; a header and a footer can
+    // be taken out.
+    in property <bool> doc-hf-title-page;
+    in property <bool> doc-hf-odd-even;
+    in property <bool> doc-hf-linked;
+    in property <bool> doc-can-hf-title-page;
+    in property <bool> doc-can-hf-odd-even;
+    in property <bool> doc-can-hf-link;
+    in property <bool> doc-can-remove-header;
+    in property <bool> doc-can-remove-footer;
     // The Review menu: 0 show markup, 1 previous change, 2 next, 3 accept
     // this one, 4 reject it, 5 accept all, 6 reject all, 7 the comments panel,
     // 8 track changes, 9 a new comment, 10 the reviewer dialog, 11 answer the
@@ -319,6 +331,9 @@ export component AppWindow inherits Window {
     in-out property <bool> mark-talign-1;
     in-out property <bool> mark-talign-2;
     in-out property <bool> mark-fmarks;
+    in-out property <bool> mark-hf-title-page;
+    in-out property <bool> mark-hf-odd-even;
+    in-out property <bool> mark-hf-link;
     in-out property <bool> mark-comments;
     in-out property <bool> mark-wrap-0;
     in-out property <bool> mark-wrap-1;
@@ -1621,6 +1636,66 @@ export component AppWindow inherits Window {
                 enabled: root.doc-editing && root.doc-can-endnote;
                 activated => {
                     root.format(15);
+                }
+            }
+
+            // A Word document's options for headers and footers (codes 110 to
+            // 114 of `format`).
+            if root.viewer == 4: Menu {
+                title: Strings.menu-header-footer;
+
+                MenuItem {
+                    title: Strings.hf-title-page;
+                    checkable: true;
+                    checked <=> root.mark-hf-title-page;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-hf-title-page;
+                    activated => {
+                        root.format(110);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.hf-odd-even;
+                    checkable: true;
+                    checked <=> root.mark-hf-odd-even;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-hf-odd-even;
+                    activated => {
+                        root.format(111);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.hf-link-previous;
+                    checkable: true;
+                    checked <=> root.mark-hf-link;
+                    icon: root.menu-epoch;
+                    enabled: root.doc-editing && root.doc-can-hf-link;
+                    activated => {
+                        root.format(112);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.hf-remove-header;
+                    enabled: root.doc-editing && root.doc-can-remove-header;
+                    activated => {
+                        root.format(113);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.hf-remove-footer;
+                    enabled: root.doc-editing && root.doc-can-remove-footer;
+                    activated => {
+                        root.format(114);
+                    }
                 }
             }
 

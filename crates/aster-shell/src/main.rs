@@ -82,6 +82,7 @@ mod docx_sample;
 mod agent;
 mod slides_ui;
 mod writer_dialogs;
+mod writer_marginal;
 mod writer_ui;
 
 #[cfg(target_os = "macos")]
@@ -1812,6 +1813,19 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_valign_top(strings.valign_top.into());
     s.set_valign_center(strings.valign_center.into());
     s.set_valign_bottom(strings.valign_bottom.into());
+    s.set_menu_header_footer(strings.menu_header_footer.into());
+    s.set_hf_title_page(strings.hf_title_page.into());
+    s.set_hf_odd_even(strings.hf_odd_even.into());
+    s.set_hf_link_previous(strings.hf_link_previous.into());
+    s.set_hf_remove_header(strings.hf_remove_header.into());
+    s.set_hf_remove_footer(strings.hf_remove_footer.into());
+    s.set_notice_unlink_refused(strings.notice_unlink_refused.into());
+    s.set_story_header_first(strings.story_header_first.into());
+    s.set_story_header_even(strings.story_header_even.into());
+    s.set_story_footer_first(strings.story_footer_first.into());
+    s.set_story_footer_even(strings.story_footer_even.into());
+    s.set_story_in_section(strings.story_in_section.into());
+    s.set_story_same_as_previous(strings.story_same_as_previous.into());
     ui.set_heading_names(model(
         toolbar::heading_names(strings)
             .into_iter()
@@ -13393,5 +13407,6 @@ mod ui_tests {
 
     mod toolbar_tests;
     mod writer_dialog_tests;
+    mod writer_nav_tests;
     mod writer_object_tests;
 }

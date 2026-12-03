@@ -1015,6 +1015,19 @@ strings! {
     valign_top,
     valign_center,
     valign_bottom,
+    menu_header_footer,
+    hf_title_page,
+    hf_odd_even,
+    hf_link_previous,
+    hf_remove_header,
+    hf_remove_footer,
+    notice_unlink_refused,
+    story_header_first,
+    story_header_even,
+    story_footer_first,
+    story_footer_even,
+    story_in_section,
+    story_same_as_previous,
 }
 
 impl Strings {
@@ -1810,6 +1823,19 @@ pub const ZH_HANS: Strings = Strings {
     valign_top: "靠上",
     valign_center: "居中",
     valign_bottom: "靠下",
+    menu_header_footer: "页眉和页脚",
+    hf_title_page: "首页不同",
+    hf_odd_even: "奇偶页不同",
+    hf_link_previous: "链接到前一节",
+    hf_remove_header: "删除页眉",
+    hf_remove_footer: "删除页脚",
+    notice_unlink_refused: "这个页眉或页脚里有无法复制的图形，不能取消与上一节的链接",
+    story_header_first: "首页页眉",
+    story_header_even: "偶数页页眉",
+    story_footer_first: "首页页脚",
+    story_footer_even: "偶数页页脚",
+    story_in_section: "第 {n} 节",
+    story_same_as_previous: "与上一节相同",
 };
 
 pub const JA: Strings = Strings {
@@ -2549,6 +2575,19 @@ pub const JA: Strings = Strings {
     valign_top: "上揃え",
     valign_center: "中央揃え",
     valign_bottom: "下揃え",
+    menu_header_footer: "ヘッダーとフッター",
+    hf_title_page: "先頭ページのみ別指定",
+    hf_odd_even: "奇数／偶数ページ別指定",
+    hf_link_previous: "前のセクションと同じ",
+    hf_remove_header: "ヘッダーを削除",
+    hf_remove_footer: "フッターを削除",
+    notice_unlink_refused: "このヘッダー／フッターにはコピーできない図形があるため、前のセクションとのリンクを解除できません",
+    story_header_first: "先頭ページのヘッダー",
+    story_header_even: "偶数ページのヘッダー",
+    story_footer_first: "先頭ページのフッター",
+    story_footer_even: "偶数ページのフッター",
+    story_in_section: "セクション {n}",
+    story_same_as_previous: "前のセクションと同じ",
 };
 
 pub const EN: Strings = Strings {
@@ -3288,6 +3327,19 @@ pub const EN: Strings = Strings {
     valign_top: "Top",
     valign_center: "Center",
     valign_bottom: "Bottom",
+    menu_header_footer: "Header and Footer",
+    hf_title_page: "Different First Page",
+    hf_odd_even: "Different Odd and Even Pages",
+    hf_link_previous: "Link to Previous Section",
+    hf_remove_header: "Remove Header",
+    hf_remove_footer: "Remove Footer",
+    notice_unlink_refused: "This header or footer holds a graphic that cannot be copied, so it cannot be unlinked",
+    story_header_first: "First-Page Header",
+    story_header_even: "Even-Page Header",
+    story_footer_first: "First-Page Footer",
+    story_footer_even: "Even-Page Footer",
+    story_in_section: "Section {n}",
+    story_same_as_previous: "Same as Previous",
 };
 
 pub const ZH_HANT: Strings = Strings {
@@ -4020,6 +4072,19 @@ pub const ZH_HANT: Strings = Strings {
     valign_top: "靠上",
     valign_center: "置中",
     valign_bottom: "靠下",
+    menu_header_footer: "頁首和頁尾",
+    hf_title_page: "首頁不同",
+    hf_odd_even: "奇偶頁不同",
+    hf_link_previous: "連結到前一節",
+    hf_remove_header: "刪除頁首",
+    hf_remove_footer: "刪除頁尾",
+    notice_unlink_refused: "這個頁首或頁尾裡有無法複製的圖形，不能取消與前一節的連結",
+    story_header_first: "首頁頁首",
+    story_header_even: "偶數頁頁首",
+    story_footer_first: "首頁頁尾",
+    story_footer_even: "偶數頁頁尾",
+    story_in_section: "第 {n} 節",
+    story_same_as_previous: "與前一節相同",
 };
 
 pub const FR: Strings = Strings {
@@ -4752,6 +4817,19 @@ pub const FR: Strings = Strings {
     valign_top: "Haut",
     valign_center: "Centré",
     valign_bottom: "Bas",
+    menu_header_footer: "En-tête et pied de page",
+    hf_title_page: "Première page différente",
+    hf_odd_even: "Pages paires et impaires différentes",
+    hf_link_previous: "Lier à la section précédente",
+    hf_remove_header: "Supprimer l'en-tête",
+    hf_remove_footer: "Supprimer le pied de page",
+    notice_unlink_refused: "Cet en-tête ou pied de page contient un objet qui ne peut pas être copié : impossible de rompre le lien",
+    story_header_first: "En-tête de première page",
+    story_header_even: "En-tête de page paire",
+    story_footer_first: "Pied de page de première page",
+    story_footer_even: "Pied de page de page paire",
+    story_in_section: "Section {n}",
+    story_same_as_previous: "Identique au précédent",
 };
 
 pub const DE: Strings = Strings {
@@ -5484,6 +5562,19 @@ pub const DE: Strings = Strings {
     valign_top: "Oben",
     valign_center: "Zentriert",
     valign_bottom: "Unten",
+    menu_header_footer: "Kopf- und Fußzeile",
+    hf_title_page: "Erste Seite anders",
+    hf_odd_even: "Gerade und ungerade Seiten unterschiedlich",
+    hf_link_previous: "Mit vorherigem Abschnitt verknüpfen",
+    hf_remove_header: "Kopfzeile entfernen",
+    hf_remove_footer: "Fußzeile entfernen",
+    notice_unlink_refused: "Diese Kopf- oder Fußzeile enthält eine Grafik, die sich nicht kopieren lässt; die Verknüpfung kann nicht gelöst werden",
+    story_header_first: "Kopfzeile der ersten Seite",
+    story_header_even: "Kopfzeile gerader Seiten",
+    story_footer_first: "Fußzeile der ersten Seite",
+    story_footer_even: "Fußzeile gerader Seiten",
+    story_in_section: "Abschnitt {n}",
+    story_same_as_previous: "Wie vorherige",
 };
 
 pub const ES: Strings = Strings {
@@ -6216,6 +6307,19 @@ pub const ES: Strings = Strings {
     valign_top: "Arriba",
     valign_center: "Centrado",
     valign_bottom: "Abajo",
+    menu_header_footer: "Encabezado y pie de página",
+    hf_title_page: "Primera página diferente",
+    hf_odd_even: "Páginas pares e impares diferentes",
+    hf_link_previous: "Vincular a la sección anterior",
+    hf_remove_header: "Quitar encabezado",
+    hf_remove_footer: "Quitar pie de página",
+    notice_unlink_refused: "Este encabezado o pie contiene un gráfico que no se puede copiar, por lo que no se puede desvincular",
+    story_header_first: "Encabezado de primera página",
+    story_header_even: "Encabezado de páginas pares",
+    story_footer_first: "Pie de página de primera página",
+    story_footer_even: "Pie de página de páginas pares",
+    story_in_section: "Sección {n}",
+    story_same_as_previous: "Igual que el anterior",
 };
 
 pub const KO: Strings = Strings {
@@ -6948,6 +7052,19 @@ pub const KO: Strings = Strings {
     valign_top: "위쪽",
     valign_center: "가운데",
     valign_bottom: "아래쪽",
+    menu_header_footer: "머리글 및 바닥글",
+    hf_title_page: "첫 페이지 다르게",
+    hf_odd_even: "홀수/짝수 페이지 다르게",
+    hf_link_previous: "이전 구역과 연결",
+    hf_remove_header: "머리글 삭제",
+    hf_remove_footer: "바닥글 삭제",
+    notice_unlink_refused: "이 머리글/바닥글에 복사할 수 없는 그래픽이 있어 연결을 끊을 수 없습니다",
+    story_header_first: "첫 페이지 머리글",
+    story_header_even: "짝수 페이지 머리글",
+    story_footer_first: "첫 페이지 바닥글",
+    story_footer_even: "짝수 페이지 바닥글",
+    story_in_section: "{n}구역",
+    story_same_as_previous: "이전과 동일",
 };
 
 #[cfg(test)]
@@ -7038,6 +7155,9 @@ mod tests {
             "page_portrait",
             // "Multiple" in French too.
             "para_line_multiple",
+            // "Section" and "Page" are the same word in French.
+            "story_in_section",
+            "bm_page",
         ];
         let english = EN.fields();
         for language in Language::ALL {

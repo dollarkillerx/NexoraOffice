@@ -15,7 +15,7 @@ use aster_surface::Action;
 use aster_surface::doc_pdf::{DocPdfInfo, export_document_with};
 use aster_surface::doc_view::{
     Align, CountScope, DocCommand, DocQuery, DocStyle, DocView, FormatState, LineSpacing, LinkInfo,
-    MarkLabels, Move, Tri, Unit, Zoom,
+    MarginalPlace, MarkLabels, Move, Tri, Unit, Zoom,
 };
 use aster_writer::edit::Selection;
 use aster_writer::{Break, Document, MarginalKind, StoryId};
@@ -75,6 +75,9 @@ pub struct DocTab {
     pub shown_tracking: bool,
     /// Whether the status bar was last told that a text box is selected.
     pub shown_box: bool,
+    /// The header or footer the status bar was last told the caret is in,
+    /// with the section and the number of sections.
+    pub shown_marginal: Option<(MarginalPlace, usize, usize)>,
 }
 
 /// One row of the comments panel.
@@ -374,6 +377,7 @@ impl DocTab {
             comment_current: None,
             shown_tracking: false,
             shown_box: false,
+            shown_marginal: None,
         }
     }
 

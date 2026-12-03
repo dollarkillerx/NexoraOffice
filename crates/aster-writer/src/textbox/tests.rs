@@ -60,6 +60,7 @@ fn boxed(blocks: Vec<Block>) -> TextBox {
         insets: [0; 4],
         autofit: false,
         shape: None,
+        direction: Default::default(),
     }
 }
 

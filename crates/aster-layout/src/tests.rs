@@ -1437,6 +1437,7 @@ fn text_boxes_hold_blocks_and_other_drawings_are_placeholders() {
             insets: [0; 4],
             autofit: false,
             shape: None,
+            direction: Default::default(),
         }),
         float: Some(float_at(Wrap::None, false)),
         alt: None,
@@ -2092,6 +2093,7 @@ fn several_floats_in_one_paragraph_keep_their_own_places() {
             insets: [0; 4],
             autofit: false,
             shape: None,
+            direction: Default::default(),
         }),
         float: Some(float(100, 100)),
         alt: None,
@@ -3376,6 +3378,7 @@ fn boxed_float(x_from: FloatFrom, y_from: FloatFrom, wrap: Wrap) -> Run {
                 insets: [0; 4],
                 autofit: false,
                 shape: None,
+                direction: Default::default(),
             }),
             float: Some(float),
             alt: None,
@@ -3491,6 +3494,9 @@ fn the_caret_in_the_empty_anchor_paragraph_is_where_the_mark_is() {
 
 #[path = "outline_tests.rs"]
 mod outline_tests;
+
+#[path = "through_tests.rs"]
+mod through_tests;
 
 #[path = "marks_tests.rs"]
 mod marks_tests;

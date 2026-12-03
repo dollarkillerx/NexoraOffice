@@ -54,6 +54,7 @@ fn text_box(float: Option<Float>) -> Run {
             insets: [0; 4],
             autofit: false,
             shape: None,
+            direction: aster_writer::TextDir::Horizontal,
         }),
         float,
         alt: None,

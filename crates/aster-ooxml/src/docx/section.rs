@@ -189,6 +189,12 @@ impl Reader<'_> {
             node.child("textDirection").and_then(Node::val).as_deref(),
             Some("tbRl" | "tbRlV" | "btLr" | "tbLrV" | "lrTbV")
         );
+        section.direction = node
+            .child("textDirection")
+            .and_then(Node::val)
+            .map_or(aster_writer::TextDir::Horizontal, |v| {
+                aster_writer::TextDir::from_cell(&v)
+            });
 
         section
     }

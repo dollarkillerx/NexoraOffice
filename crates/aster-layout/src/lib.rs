@@ -32,11 +32,12 @@ mod shape;
 mod struck;
 mod table;
 mod textbox;
+mod turned;
 
 pub use cx::Layouter;
 pub use display::{
     ChartItem, FrameItem, Item, LeaderItem, MARK_COLOR, MarkItem, MarkKind, ObjectItem, Page,
-    PictureItem, PictureSource, Rect, Rgba, RuleStyle, ShapeItem, StrokeItem, TextItem,
+    PictureItem, PictureSource, Rect, Rgba, RuleStyle, ShapeItem, StrokeItem, TextItem, Turn,
 };
 pub use marks::MarkLabels;
 pub use query::{Caret, GridRow, Layout, LinkRect, OutlineEntry, PageInfo, TableBorder, TableGrid};
@@ -63,3 +64,7 @@ mod struck_tests;
 mod tests;
 #[cfg(test)]
 mod textbox_tests;
+#[cfg(test)]
+mod turned_tests;
+#[cfg(test)]
+mod vsection_tests;

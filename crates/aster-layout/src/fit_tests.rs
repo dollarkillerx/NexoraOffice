@@ -89,6 +89,7 @@ fn boxed(
                 insets,
                 autofit,
                 shape: None,
+                direction: Default::default(),
             }),
             float,
             alt: None,

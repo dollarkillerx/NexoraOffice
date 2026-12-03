@@ -12870,6 +12870,7 @@ mod ui_tests {
                 insets: [0; 4],
                 autofit: false,
                 shape: None,
+                direction: Default::default(),
             }),
             float: Some(Float {
                 wrap_text: WrapText::BothSides,

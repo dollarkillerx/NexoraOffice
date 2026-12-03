@@ -337,24 +337,101 @@ impl Writer {
         let ranges = paragraph.line_ranges();
         let lines = paragraph.lines();
         let end = item.lines.end.min(lines.len());
-        let (x, y) = (f64::from(item.x), f64::from(item.y));
+        let turn = item.turn;
+        // Turned text is written in the paragraph's own coordinates under a
+        // transform that turns them about the origin: still real text.
+        let (x, y) = if turn.is_turned() {
+            (0.0, 0.0)
+        } else {
+            (f64::from(item.x), f64::from(item.y))
+        };
+        let clockwise = turn == aster_layout::Turn::Cw;
+        if turn.is_turned() {
+            let (ox, oy) = (item.x, item.y);
+            surface.push_transform(&if clockwise {
+                Transform::from_row(0.0, 1.0, -1.0, 0.0, ox, oy)
+            } else {
+                Transform::from_row(0.0, -1.0, 1.0, 0.0, ox, oy)
+            });
+        }
         for index in item.lines.start.min(end)..end {
             let line = &lines[index];
             let middle = line.top + line.height / 2.0;
-            let runs = paragraph.draw_runs_in(index..index + 1);
+            let runs = if turn.is_turned() && item.upright {
+                paragraph.draw_runs_vertical_in(index..index + 1)
+            } else {
+                paragraph.draw_runs_in(index..index + 1)
+            };
             let clusters = clusters(paragraph, &runs, middle, ranges[index].clone());
-            draw_runs(
-                surface,
-                &mut self.fonts,
-                paragraph.text(),
-                &runs,
-                &clusters,
-                x,
-                y,
-            );
+            if !runs.iter().any(|run| run.upright) {
+                draw_runs(
+                    surface,
+                    &mut self.fonts,
+                    paragraph.text(),
+                    &runs,
+                    &clusters,
+                    x,
+                    y,
+                );
+                continue;
+            }
+            // Upright characters are turned back about the middle of their
+            // box, one at a time.
+            let mut next = 0;
+            for run in &runs {
+                let count = run.glyphs.len();
+                if !run.upright {
+                    draw_runs(
+                        surface,
+                        &mut self.fonts,
+                        paragraph.text(),
+                        std::slice::from_ref(run),
+                        &clusters[next..next + count],
+                        x,
+                        y,
+                    );
+                    next += count;
+                    continue;
+                }
+                let em = run.face.size;
+                for (k, (g, advance)) in run.glyphs.iter().zip(&run.advances).enumerate() {
+                    let (cx, cy) = (g.x + advance / 2.0, g.y - run.mid);
+                    let (shift_x, shift_y) = match (run.corner, clockwise) {
+                        (false, _) => (0.0, 0.0),
+                        (true, true) => (-0.5 * em, -0.5 * em),
+                        (true, false) => (0.5 * em, 0.5 * em),
+                    };
+                    // A quarter turn back about (cx, cy).
+                    let back = if clockwise {
+                        Transform::from_row(0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx)
+                    } else {
+                        Transform::from_row(0.0, 1.0, -1.0, 0.0, cx + cy, cy - cx)
+                    };
+                    let mut one = run.clone();
+                    one.glyphs = vec![*g];
+                    one.advances = vec![*advance];
+                    surface.push_transform(&Transform::from_translate(shift_x, shift_y));
+                    surface.push_transform(&back);
+                    draw_runs(
+                        surface,
+                        &mut self.fonts,
+                        paragraph.text(),
+                        &[one],
+                        &clusters[next + k..next + k + 1],
+                        x,
+                        y,
+                    );
+                    surface.pop();
+                    surface.pop();
+                }
+                next += count;
+            }
         }
         for decoration in paragraph.decorations_in(item.lines.clone(), 0.5) {
             decorate(surface, &decoration, x, y);
+        }
+        if turn.is_turned() {
+            surface.pop();
         }
     }
 
@@ -704,3 +781,7 @@ fn placeholder(surface: &mut Surface<'_>, rect: &Rect) {
         line(surface, a, b, 0.75, PLACEHOLDER_LINE, None);
     }
 }
+
+#[cfg(test)]
+#[path = "doc_pdf/turned_tests.rs"]
+mod turned_tests;

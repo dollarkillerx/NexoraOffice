@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use aster_writer::{Document, MarginalSlot, Path, Pos, StoryId};
 
 use crate::cx::Frag;
-use crate::display::{Page, Rect};
+use crate::display::{Page, Rect, Turn};
 
 /// A heading: a paragraph with an outline level.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,13 +40,25 @@ pub struct LinkRect {
     pub target: String,
 }
 
-/// Where the caret goes: a bar `height` tall from `top`, at `x`.
+/// Where the caret goes: a bar `height` tall from `top`, at `x`. In text
+/// that runs down or up the page ([`aster_writer::TextDir`]) the bar is
+/// horizontal: `width` is how long it is, it runs from `x` to the right at
+/// `top`, and `height` is 0. `width` is 0 for an ordinary, upright caret.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Caret {
     pub page: usize,
     pub x: f32,
     pub top: f32,
     pub height: f32,
+    pub width: f32,
+}
+
+impl Caret {
+    /// The caret is a horizontal bar (in text that runs down or up the
+    /// page).
+    pub fn is_flat(&self) -> bool {
+        self.width > 0.0
+    }
 }
 
 /// What a page shows around its body.
@@ -140,6 +152,17 @@ pub enum TableBorder {
 /// `caret` kept inside a text box's frame: a place in text the frame cuts
 /// off gets a thin bar on the frame's bottom edge.
 fn clip_caret(caret: Caret, clip: &Rect) -> Caret {
+    if caret.is_flat() {
+        // A horizontal bar: kept inside the frame, along its length too.
+        let x0 = caret.x.clamp(clip.x0, clip.x1);
+        let x1 = (caret.x + caret.width).clamp(x0, clip.x1);
+        return Caret {
+            x: x0,
+            top: caret.top.clamp(clip.y0, clip.y1),
+            width: (x1 - x0).max(1.0),
+            ..caret
+        };
+    }
     let x = caret.x.clamp(clip.x0, clip.x1);
     let top = caret.top.clamp(clip.y0, (clip.y1 - 1.0).max(clip.y0));
     let bottom = (caret.top + caret.height).min(clip.y1).max(top + 1.0);
@@ -148,6 +171,7 @@ fn clip_caret(caret: Caret, clip: &Rect) -> Caret {
         x,
         top,
         height: bottom - top,
+        width: 0.0,
     }
 }
 
@@ -155,10 +179,35 @@ fn clip_caret(caret: Caret, clip: &Rect) -> Caret {
 fn hidden(frag: &Frag) -> bool {
     frag.clip.is_some_and(|clip| {
         let lines = frag.shaped.paragraph.lines();
-        lines
-            .get(frag.lines.start)
-            .is_some_and(|first| frag.y + first.top >= clip.y1 - 0.01)
+        lines.get(frag.lines.start).is_some_and(|first| {
+            if frag.turn.is_turned() {
+                // Turned text is cut off at the sides: nothing of the first
+                // line is in the frame.
+                let a = frag.at(0.0, first.top).0;
+                let b = frag.at(0.0, first.top + first.height).0;
+                return a.max(b) <= clip.x0 + 0.01 || a.min(b) >= clip.x1 - 0.01;
+            }
+            frag.y + first.top >= clip.y1 - 0.01
+        })
     })
+}
+
+impl Frag {
+    /// The page point of a point of the paragraph's own coordinates.
+    pub(crate) fn at(&self, lx: f32, ly: f32) -> (f32, f32) {
+        self.turn.map((self.x, self.y), (lx, ly))
+    }
+
+    /// The page rectangle of a rectangle `[x0, y0, x1, y1]` of the
+    /// paragraph's own coordinates.
+    pub(crate) fn page_rect(&self, r: [f32; 4]) -> Rect {
+        self.turn.rect((self.x, self.y), r)
+    }
+
+    /// The paragraph's own point under a page point.
+    pub(crate) fn local(&self, x: f32, y: f32) -> (f32, f32) {
+        self.turn.unmap((self.x, self.y), (x, y))
+    }
 }
 
 /// `rect` cut to the frame of a text box's fragment, `None` when nothing is
@@ -525,11 +574,25 @@ impl Layout {
             let l = &paragraph.lines()[line];
             (l.left, l)
         };
-        let caret = Caret {
-            page: frag.page,
-            x: frag.x + x,
-            top: frag.y + line_box.top,
-            height: line_box.height,
+        let caret = if frag.turn.is_turned() {
+            // A bar across the line, which is turned: horizontal.
+            let a = frag.at(x, line_box.top);
+            let b = frag.at(x, line_box.top + line_box.height);
+            Caret {
+                page: frag.page,
+                x: a.0.min(b.0),
+                top: a.1,
+                height: 0.0,
+                width: (a.0 - b.0).abs().max(1.0),
+            }
+        } else {
+            Caret {
+                page: frag.page,
+                x: frag.x + x,
+                top: frag.y + line_box.top,
+                height: line_box.height,
+                width: 0.0,
+            }
         };
         Some(match frag.clip {
             Some(clip) => clip_caret(caret, &clip),
@@ -572,8 +635,9 @@ impl Layout {
         let lines = frag.shaped.paragraph.lines();
         let first = &lines[frag.lines.start];
         let last = &lines[frag.lines.end - 1];
-        let local_y = (y - frag.y).clamp(first.top, (last.top + last.height - 0.01).max(first.top));
-        let off = frag.shaped.paragraph.hit(x - frag.x, local_y);
+        let (local_x, local_y) = frag.local(x, y);
+        let local_y = local_y.clamp(first.top, (last.top + last.height - 0.01).max(first.top));
+        let off = frag.shaped.paragraph.hit(local_x, local_y);
         Pos::new(frag.path.clone(), frag.shaped.to_orig(off))
     }
 
@@ -613,7 +677,7 @@ impl Layout {
             };
             let paragraph = &shaped.paragraph;
             for r in paragraph.rects_in(start..end, frag.lines.clone()) {
-                let rect = Rect::new(frag.x + r[0], frag.y + r[1], frag.x + r[2], frag.y + r[3]);
+                let rect = frag.page_rect(r);
                 if let Some(rect) = within(frag, rect) {
                     out.push((frag.page, rect));
                 }
@@ -622,13 +686,7 @@ impl Layout {
             if through && frag.lines.end >= paragraph.lines().len() {
                 let line = &paragraph.lines()[frag.lines.end - 1];
                 let (_, x) = paragraph.caret(paragraph.text().len());
-                let x = frag.x + x;
-                let mark = Rect::new(
-                    x,
-                    frag.y + line.top,
-                    x + 4.0,
-                    frag.y + line.top + line.height,
-                );
+                let mark = frag.page_rect([x, line.top, x + 4.0, line.top + line.height]);
                 if let Some(mark) = within(frag, mark) {
                     out.push((frag.page, mark));
                 }
@@ -660,8 +718,7 @@ impl Layout {
                 {
                     let range = shaped.to_shaped(start)..shaped.to_shaped(end);
                     for r in shaped.paragraph.rects_in(range, frag.lines.clone()) {
-                        let rect =
-                            Rect::new(frag.x + r[0], frag.y + r[1], frag.x + r[2], frag.y + r[3]);
+                        let rect = frag.page_rect(r);
                         // The runs of one link are separate runs; one
                         // rectangle serves for the pieces on a line.
                         match out.last_mut() {
@@ -747,10 +804,48 @@ impl Layout {
             self.other_paragraph(index, line, goal_x, up)
         };
         let (target, line) = target?;
+        let from_turned = self.frags[index].turn.is_turned();
         let frag = &self.frags[target];
         let l = &frag.shaped.paragraph.lines()[line];
+        if frag.turn.is_turned() {
+            // The line is a stripe up or down the page; the goal, when it
+            // came from a turned line, is a height on the page. Without one
+            // the place is the start of the line.
+            let along = if from_turned {
+                match frag.turn {
+                    Turn::Ccw => frag.y - goal_x,
+                    _ => goal_x - frag.y,
+                }
+            } else {
+                0.0
+            };
+            let p = frag.at(along, l.top + l.height / 2.0);
+            return Some(self.pos_in(target, p.0, p.1));
+        }
+        if from_turned {
+            let p = (frag.x + l.left, frag.y + l.top + l.height / 2.0);
+            return Some(self.pos_in(target, p.0, p.1));
+        }
         let y = frag.y + l.top + l.height / 2.0;
         Some(self.pos_in(target, goal_x, y))
+    }
+
+    /// What the goal of a move between lines is at `pos`: the caret's x for
+    /// horizontal text, its height on the page for text that is turned
+    /// (the value [`Layout::above_on`] and [`Layout::below_on`] take). The
+    /// same `page` rule as [`Layout::caret_on`].
+    pub fn goal_on(&self, page: Option<usize>, pos: &Pos) -> Option<f32> {
+        let caret = self.caret_on(page, pos)?;
+        Some(if caret.is_flat() { caret.top } else { caret.x })
+    }
+
+    /// How the text at `pos` is turned; [`Turn::None`] for ordinary text.
+    /// With a turn, the lines run down (`Cw`) or up (`Ccw`) the page, the
+    /// caret is a horizontal bar, and the next line is to the left (`Cw`) or
+    /// to the right (`Ccw`): that is [`Layout::below_on`].
+    pub fn turn_at(&self, page: Option<usize>, pos: &Pos) -> Turn {
+        self.locate_on(page, pos)
+            .map_or(Turn::None, |(index, _)| self.frags[index].turn)
     }
 
     /// The line above or below the one at `line` of fragment `index`, in
@@ -773,6 +868,8 @@ impl Layout {
             for (i, g) in self.frags.iter().enumerate() {
                 if i == index
                     || g.repeat
+                    || g.turn.is_turned()
+                    || frag.turn.is_turned()
                     || g.page != frag.page
                     || g.path.story != frag.path.story
                     || !g.path.steps.starts_with(&steps)
@@ -818,7 +915,7 @@ impl Layout {
             if g.repeat
                 || g.path.story != frag.path.story
                 || (frag.path.story.is_marginal() && g.page != frag.page)
-                || inside(g)
+                || (inside(g) && !frag.turn.is_turned())
             {
                 continue;
             }

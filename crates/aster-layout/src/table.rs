@@ -5,12 +5,13 @@
 //! more slices (`Slice`): a row that is taller than a page is cut between
 //! lines of its cells.
 
-use aster_writer::{Align, Border, CellAlign, Path, RowHeight, Table, VMerge};
+use aster_writer::{Align, Border, CellAlign, Path, RowHeight, Table, TextDir, VMerge};
 
 use crate::cx::{Cx, EmitCtx, Entry, Layer, Out, Paths, Stack, border_color, rule_style};
 use crate::display::{Item, MarkItem, MarkKind, Rect, Rgba, RuleStyle};
 use crate::query::{GridRow, TableGrid};
 use crate::shape::pt;
+use crate::turned::{origin_in, turn_of};
 
 /// Most grid columns taken from a table.
 const MAX_COLUMNS: usize = 1_000;
@@ -58,6 +59,14 @@ pub(crate) struct CellLayout {
     align: CellAlign,
     /// Its row and its place in the row's cells.
     at: (usize, usize),
+    /// The way the text runs in it. When it is not horizontal the stack is
+    /// laid out as a turned block (`turned.rs`) whose lines are `line_len`
+    /// long and `voff` is how far the lines are moved from the side they
+    /// start at, across the cell.
+    pub direction: TextDir,
+    pub line_len: f32,
+    /// The cell has text, a table or a drawing.
+    filled: bool,
 }
 
 pub(crate) struct TableLayout {
@@ -137,6 +146,14 @@ impl TableLayout {
                 continue;
             }
             let group = layout.top - self.rows[cell.row0].top;
+            if cell.direction.is_vertical() {
+                // A turned cell is not cut through: it is one piece.
+                out.push((
+                    cell.margins[1] - group,
+                    cell.margins[1] + cell.line_len - group,
+                ));
+                continue;
+            }
             let base = cell.margins[1] + cell.voff - group;
             for (top, bottom) in cell.stack.pieces() {
                 out.push((base + top, base + bottom));
@@ -242,6 +259,8 @@ impl Cx<'_> {
         let nrows = table.rows.len();
         let mut owner: Vec<Vec<Option<usize>>> = vec![vec![None; ncols]; nrows];
         let mut cells: Vec<CellLayout> = Vec::new();
+        // Cells to lay out turned: the cell, its row and its place in it.
+        let mut turned: Vec<(usize, usize, usize)> = Vec::new();
         for (r, row) in table.rows.iter().enumerate() {
             let mut col = (row.grid_before as usize).min(ncols);
             for (c, cell) in row.cells.iter().enumerate() {
@@ -278,7 +297,23 @@ impl Cx<'_> {
                     };
                     let outer = self.background;
                     self.background = cell.shading.or(outer);
-                    let stack = self.layout_stack(&cell.blocks, &paths, inner, depth);
+                    // A cell whose text runs down or up the page is laid out
+                    // once the rows have their heights; nothing is turned
+                    // inside what is turned already.
+                    let direction = if self.turned || self.vsection {
+                        TextDir::Horizontal
+                    } else {
+                        cell.direction
+                    };
+                    let stack = if direction.is_vertical() {
+                        turned.push((cells.len(), r, c));
+                        Stack {
+                            entries: Vec::new(),
+                            height: 0.0,
+                        }
+                    } else {
+                        self.layout_stack(&cell.blocks, &paths, inner, depth)
+                    };
                     self.background = outer;
                     cells.push(CellLayout {
                         row0: r,
@@ -314,6 +349,9 @@ impl Cx<'_> {
                         }),
                         align: cell.align,
                         at: (r, c),
+                        direction,
+                        line_len: 0.0,
+                        filled: has_content(&cell.blocks),
                     });
                     cells.len() - 1
                 };
@@ -328,7 +366,7 @@ impl Cx<'_> {
         // the cells merged over several rows still lack.
         let mut heights = vec![0.0f32; nrows];
         for cell in &cells {
-            if cell.rows == 1 {
+            if cell.rows == 1 && !cell.direction.is_vertical() {
                 let need = cell.stack.height + cell.margins[1] + cell.margins[3];
                 heights[cell.row0] = heights[cell.row0].max(need);
             }
@@ -341,8 +379,30 @@ impl Cx<'_> {
             }
             .min(MAX_ROW);
         }
+        // The text of a turned cell in a row that has no height of its own
+        // and no other text sets the row: its longest paragraph on one line,
+        // as far as the page is tall.
+        for &(index, r, c) in &turned {
+            let (rows, filled, margins) = {
+                let cell = &cells[index];
+                (cell.rows, cell.filled, cell.margins)
+            };
+            if rows != 1 || !matches!(table.rows[r].height, RowHeight::Auto) {
+                continue;
+            }
+            let others = cells.iter().any(|o| {
+                o.row0 <= r && r < o.row0 + o.rows && !o.direction.is_vertical() && o.filled
+            });
+            if others || !filled {
+                continue;
+            }
+            let longest = self.one_line(&table.rows[r].cells[c].blocks);
+            let cap = self.max_object.max(1.0);
+            let need = (longest + margins[1] + margins[3]).min(cap);
+            heights[r] = heights[r].max(need).min(MAX_ROW);
+        }
         for cell in &cells {
-            if cell.rows > 1 {
+            if cell.rows > 1 && !cell.direction.is_vertical() {
                 let need = cell.stack.height + cell.margins[1] + cell.margins[3];
                 let have: f32 = heights[cell.row0..cell.row0 + cell.rows].iter().sum();
                 if need > have {
@@ -382,13 +442,55 @@ impl Cx<'_> {
                 top,
                 height: heights[r],
                 exact: matches!(row.height, RowHeight::Exactly(_)),
-                cant_split: row.cant_split,
+                // A row with a turned cell is not cut through (unless it is
+                // taller than a page).
+                cant_split: row.cant_split
+                    || cells
+                        .iter()
+                        .any(|c| c.direction.is_vertical() && c.row0 <= r && r < c.row0 + c.rows),
                 header: row.header,
                 tracked,
             });
             top += heights[r];
         }
+        // Turned cells, now that the height of their lines is known.
+        for &(index, r, c) in &turned {
+            let (group, margins, span) = {
+                let cell = &cells[index];
+                let last = &rows[cell.row0 + cell.rows - 1];
+                (
+                    last.top + last.height - rows[cell.row0].top,
+                    cell.margins,
+                    cols[cell.col0 + cell.cols] - cols[cell.col0],
+                )
+            };
+            let line_len = (group - margins[1] - margins[3]).max(1.0);
+            let inner = (span - margins[0] - margins[2]).max(1.0);
+            let paths = match path {
+                Some(table_path) => Paths::Cell(table_path.clone(), r, c),
+                None => Paths::None,
+            };
+            let shading = cells[index].shading;
+            let outer = self.background;
+            self.background = shading.or(outer);
+            let stack = self.layout_turned(&table.rows[r].cells[c].blocks, &paths, line_len, depth);
+            self.background = outer;
+            let cell = &mut cells[index];
+            cell.stack = stack;
+            cell.line_len = line_len;
+            // How far the lines are moved from the side they start at.
+            let room = inner - cell.stack.height;
+            cell.voff = match cell.align {
+                CellAlign::Top => 0.0,
+                CellAlign::Center => room / 2.0,
+                CellAlign::Bottom => room,
+            }
+            .max(0.0);
+        }
         for cell in &mut cells {
+            if cell.direction.is_vertical() {
+                continue;
+            }
             let group = rows[cell.row0 + cell.rows - 1].top
                 + rows[cell.row0 + cell.rows - 1].height
                 - rows[cell.row0].top;
@@ -517,6 +619,38 @@ impl Cx<'_> {
                 }
                 let group = row.top - table.rows[cell.row0].top;
                 let (c0g, c1g) = (group + slice.c0, group + slice.c1);
+                if cell.direction.is_vertical() {
+                    // The cell's text runs down or up the page: the block is
+                    // put as a whole and clipped to the cell.
+                    let (turn, upright) = turn_of(cell.direction);
+                    let content = Rect::new(
+                        x0 + cell.margins[0],
+                        y_top - c0g + cell.margins[1],
+                        (x1 - cell.margins[2]).max(x0 + cell.margins[0]),
+                        y_top - c0g + cell.margins[1] + cell.line_len,
+                    );
+                    let origin = origin_in(turn, content, cell.voff);
+                    let cell_ec = EmitCtx {
+                        bounds: Some(rect),
+                        column: content,
+                        repeat: ec.repeat || slice.repeat,
+                        cell_end: true,
+                        ..*ec
+                    };
+                    out.layers.body.push(Item::PushClip(rect));
+                    self.emit_turned(
+                        &cell.stack,
+                        turn,
+                        upright,
+                        origin,
+                        cell.line_len,
+                        content.x1 - content.x0,
+                        &cell_ec,
+                        out,
+                    );
+                    out.layers.body.push(Item::PopClip);
+                    continue;
+                }
                 let shift = cell.margins[1] + cell.voff;
                 let s0 = if c0g <= 0.01 {
                     f32::NEG_INFINITY
@@ -585,6 +719,7 @@ impl Cx<'_> {
             }
             if let Some(color) = bar
                 && ec.depth == 0
+                && !self.turned
             {
                 let x = (ec.margin.x0 - 5.0).max(1.5);
                 out.layers.rules.push(Item::Rule {
@@ -752,6 +887,31 @@ impl Cx<'_> {
             color: border_color(border),
             style: rule_style(border.style),
         });
+    }
+}
+
+/// Whether blocks have text, a table or a drawing.
+fn has_content(blocks: &[aster_writer::Block]) -> bool {
+    blocks.iter().any(|block| match block {
+        aster_writer::Block::Paragraph(p) => p
+            .runs
+            .iter()
+            .any(|run| !run.text.is_empty() || !matches!(run.kind, aster_writer::Inline::Text)),
+        aster_writer::Block::Table(_) => true,
+    })
+}
+
+impl Cx<'_> {
+    /// How long the longest paragraph of `blocks` is set on one line.
+    fn one_line(&mut self, blocks: &[aster_writer::Block]) -> f32 {
+        let mut longest = 0.0f32;
+        for block in blocks {
+            if let aster_writer::Block::Paragraph(p) = block {
+                let shaped = self.shaped(p, 20_000.0);
+                longest = longest.max(shaped.paragraph.width() + pt(p.props.indent_left));
+            }
+        }
+        longest
     }
 }
 

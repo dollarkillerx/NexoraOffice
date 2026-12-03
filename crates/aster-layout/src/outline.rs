@@ -6,8 +6,13 @@
 //! are ordinary rectangular obstacles, so a line sees the widest stretch
 //! the outline covers over its own height.
 //!
-//! A through wrap is treated as a tight one: text does not go into open
-//! areas inside the outline (the model does not tell the two apart).
+//! A through wrap (`wp:wrapThrough`, [`WrapPolygon::is_through`]) keeps clear
+//! only what the outline covers: in each slab the edges that cross it are
+//! taken in pairs from left to right (even-odd), so a slab has any number of
+//! obstacles and a notch or a hole in the outline is free for text, in a
+//! line of several stretches like text around a picture in the middle of a
+//! line. A tight wrap keeps clear the whole stretch between the outermost
+//! edges.
 
 use aster_writer::{Float, Wrap, WrapPolygon, WrapText};
 
@@ -97,9 +102,14 @@ impl Outline {
         if let Some(&last) = ys.last() {
             cuts.push(last);
         }
+        let through = self.polygon.is_through();
+        // The slabs of the band before (indexes into `out`).
+        let mut before: Vec<usize> = Vec::new();
         for pair in cuts.windows(2) {
             let (ya, yb) = (pair[0], pair[1]);
-            let mut span: Option<(f32, f32)> = None;
+            // The edges that cross the band, each with where it is in the
+            // middle of it and the stretch of x it covers over the band.
+            let mut edges: Vec<(f32, f32, f32)> = Vec::new();
             for i in 0..pts.len() {
                 let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
                 if (p.1 - q.1).abs() < 1e-6 {
@@ -110,27 +120,65 @@ impl Outline {
                     continue;
                 }
                 let at = |y: f32| lo.0 + (hi.0 - lo.0) * (y - lo.1) / (hi.1 - lo.1);
-                for x in [at(ya.max(lo.1)), at(yb.min(hi.1))] {
-                    span = Some(span.map_or((x, x), |(a, b)| (a.min(x), b.max(x))));
+                let (xa, xb) = (at(ya.max(lo.1)), at(yb.min(hi.1)));
+                edges.push(((xa + xb) / 2.0, xa.min(xb), xa.max(xb)));
+            }
+            if edges.is_empty() {
+                continue;
+            }
+            // A tight wrap keeps clear everything between the outermost
+            // edges. A through wrap keeps clear what the outline covers
+            // (even-odd: the edges in pairs, left to right) and lets text
+            // into the places between the pairs.
+            let mut spans: Vec<(f32, f32)> =
+                if through && edges.len() >= 4 && edges.len().is_multiple_of(2) {
+                    edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    edges.chunks(2).map(|pair| (pair[0].1, pair[1].2)).collect()
+                } else {
+                    let a = edges.iter().map(|e| e.1).fold(f32::INFINITY, f32::min);
+                    let b = edges.iter().map(|e| e.2).fold(f32::NEG_INFINITY, f32::max);
+                    vec![(a, b)]
+                };
+            spans.iter_mut().for_each(|(a, b)| {
+                *a = f.x0 + *a * f.width() - dl;
+                *b = f.x0 + *b * f.width() + dr;
+            });
+            // Spans that the distances make touch are one.
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut merged: Vec<(f32, f32)> = Vec::with_capacity(spans.len());
+            for span in spans {
+                match merged.last_mut() {
+                    Some(last) if span.0 <= last.1 => last.1 = last.1.max(span.1),
+                    _ => merged.push(span),
                 }
             }
-            let Some((a, b)) = span else { continue };
-            let rect = Rect::new(
-                f.x0 + a * f.width() - dl,
-                f.y0 + ya * f.height() - dt,
-                f.x0 + b * f.width() + dr,
-                f.y0 + yb * f.height() + db,
-            );
-            match out.last_mut() {
-                Some(last)
-                    if (last.x0 - rect.x0).abs() < 0.05
+            let mut now: Vec<usize> = Vec::with_capacity(merged.len());
+            for (x0, x1) in merged {
+                let rect = Rect::new(
+                    x0,
+                    f.y0 + ya * f.height() - dt,
+                    x1,
+                    f.y0 + yb * f.height() + db,
+                );
+                // The same stretch as in the band above goes on down.
+                let above = before.iter().copied().find(|&i| {
+                    let last = &out[i];
+                    (last.x0 - rect.x0).abs() < 0.05
                         && (last.x1 - rect.x1).abs() < 0.05
-                        && rect.y0 <= last.y1 + 0.05 =>
-                {
-                    last.y1 = rect.y1;
+                        && rect.y0 <= last.y1 + 0.05
+                });
+                match above {
+                    Some(i) => {
+                        out[i].y1 = rect.y1;
+                        now.push(i);
+                    }
+                    None => {
+                        out.push(rect);
+                        now.push(out.len() - 1);
+                    }
                 }
-                _ => out.push(rect),
             }
+            before = now;
         }
         out
     }

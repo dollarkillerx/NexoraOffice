@@ -482,6 +482,19 @@ pub struct DrawRun<'a> {
     /// already stretched).
     pub x_scale: f32,
     pub glyphs: Vec<Glyph>,
+    /// The glyphs are East Asian characters that stand upright in a line
+    /// that runs down the page ([`Paragraph::draw_runs_vertical_in`]); the
+    /// drawing turns each back about the middle of its box. Always false in
+    /// the other runs.
+    pub upright: bool,
+    /// With `upright`: the glyphs are commas and full stops, which stand in
+    /// the top right of their box in a vertical line.
+    pub corner: bool,
+    /// With `upright`: how far above the baseline the middle of an em box
+    /// is, and each glyph's advance (same length as `glyphs`); empty
+    /// otherwise.
+    pub mid: f32,
+    pub advances: Vec<f32>,
 }
 
 /// An underline or strikethrough, in paragraph coordinates.
@@ -1508,12 +1521,20 @@ impl Paragraph {
     /// The glyphs on the lines that overlap `top..bottom`, grouped by face,
     /// colour and slant.
     pub fn draw_runs(&self, top: f32, bottom: f32) -> Vec<DrawRun<'_>> {
-        self.runs_of(self.visible_lines(top, bottom))
+        self.runs_of(self.visible_lines(top, bottom), false)
     }
 
     /// The glyphs of lines `lines`.
     pub fn draw_runs_in(&self, lines: Range<usize>) -> Vec<DrawRun<'_>> {
-        self.runs_of(self.lines_in(lines))
+        self.runs_of(self.lines_in(lines), false)
+    }
+
+    /// The glyphs of lines `lines` of a paragraph that is set in lines that
+    /// run down or up the page: East Asian characters (see
+    /// [`class::is_upright`](crate::class::is_upright)) are in runs of their
+    /// own, marked `upright`.
+    pub fn draw_runs_vertical_in(&self, lines: Range<usize>) -> Vec<DrawRun<'_>> {
+        self.runs_of(self.lines_in(lines), true)
     }
 
     fn lines_in(&self, lines: Range<usize>) -> impl Iterator<Item = &LineBox> {
@@ -1522,7 +1543,11 @@ impl Paragraph {
         self.lines[start..end].iter()
     }
 
-    fn runs_of<'a>(&'a self, lines: impl Iterator<Item = &'a LineBox>) -> Vec<DrawRun<'a>> {
+    fn runs_of<'a>(
+        &'a self,
+        lines: impl Iterator<Item = &'a LineBox>,
+        vertical: bool,
+    ) -> Vec<DrawRun<'a>> {
         let mut runs: Vec<DrawRun<'_>> = Vec::new();
         for line in lines {
             for placed in &line.placed {
@@ -1536,11 +1561,24 @@ impl Paragraph {
                 let face = &self.faces[face_index];
                 let color = self.styles[look.style].color;
                 let skew = self.skew(look, face);
+                let first = self.text[self.clusters[placed.index].text.clone()]
+                    .chars()
+                    .next();
+                let upright = vertical && first.is_some_and(crate::class::is_upright);
+                let corner = upright
+                    && first.is_some_and(|c| {
+                        matches!(
+                            crate::class::classify(c),
+                            crate::class::Class::Comma | crate::class::Class::FullStop
+                        )
+                    });
                 let same = runs.last().is_some_and(|run| {
                     std::ptr::eq(run.face, face)
                         && run.color == color
                         && run.skew == skew
                         && run.x_scale == look.xscale
+                        && run.upright == upright
+                        && run.corner == corner
                 });
                 if !same {
                     runs.push(DrawRun {
@@ -1549,6 +1587,14 @@ impl Paragraph {
                         skew,
                         x_scale: look.xscale,
                         glyphs: Vec::new(),
+                        upright,
+                        corner,
+                        mid: if upright {
+                            (face.ascent - face.descent) / 2.0
+                        } else {
+                            0.0
+                        },
+                        advances: Vec::new(),
                     });
                 }
                 let run = runs.last_mut().expect("pushed above");
@@ -1560,6 +1606,9 @@ impl Paragraph {
                         x: pen + glyph.x * look.xscale,
                         y: baseline + glyph.y,
                     });
+                    if upright {
+                        run.advances.push(glyph.advance * look.xscale);
+                    }
                     pen += glyph.advance * look.xscale;
                 }
             }

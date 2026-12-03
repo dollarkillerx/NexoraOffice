@@ -55,6 +55,60 @@ pub enum RuleStyle {
     Dashed,
 }
 
+/// A quarter turn of a block of text: a table cell or a text box whose
+/// lines run down or up the page, or a section set that way.
+///
+/// The block is laid out as if it were horizontal, then put on the page
+/// with its origin (the top-left corner of the horizontal block) at a point
+/// and turned about it: along-the-line distances `lx` run down the page for
+/// [`Turn::Cw`] and up for [`Turn::Ccw`], and the lines, which stack
+/// downwards (`ly`), stack from the right to the left for `Cw` and from the
+/// left to the right for `Ccw`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Turn {
+    /// Not turned.
+    #[default]
+    None,
+    /// A quarter turn clockwise: the tops of the letters face right.
+    Cw,
+    /// A quarter turn counter-clockwise: the tops of the letters face left.
+    Ccw,
+}
+
+impl Turn {
+    /// The page point of the block's own point `(lx, ly)` for a block whose
+    /// origin is at `origin` on the page.
+    pub fn map(self, origin: (f32, f32), (lx, ly): (f32, f32)) -> (f32, f32) {
+        match self {
+            Turn::None => (origin.0 + lx, origin.1 + ly),
+            Turn::Cw => (origin.0 - ly, origin.1 + lx),
+            Turn::Ccw => (origin.0 + ly, origin.1 - lx),
+        }
+    }
+
+    /// The block's own point for a page point (the reverse of [`Turn::map`]).
+    pub fn unmap(self, origin: (f32, f32), (px, py): (f32, f32)) -> (f32, f32) {
+        let (dx, dy) = (px - origin.0, py - origin.1);
+        match self {
+            Turn::None => (dx, dy),
+            Turn::Cw => (dy, -dx),
+            Turn::Ccw => (-dy, dx),
+        }
+    }
+
+    /// The rectangle on the page that the block's rectangle
+    /// `[x0, y0, x1, y1]` takes.
+    pub fn rect(self, origin: (f32, f32), r: [f32; 4]) -> Rect {
+        let a = self.map(origin, (r[0], r[1]));
+        let b = self.map(origin, (r[2], r[3]));
+        Rect::new(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
+    }
+
+    pub fn is_turned(self) -> bool {
+        self != Turn::None
+    }
+}
+
 /// A paragraph's lines, shared with the layout's cache.
 #[derive(Clone, Debug)]
 pub struct TextItem {
@@ -65,6 +119,12 @@ pub struct TextItem {
     pub y: f32,
     /// Which lines of the paragraph are drawn here.
     pub lines: Range<usize>,
+    /// The paragraph is turned about its origin (see [`Turn`]); the
+    /// painters turn the page about `(x, y)` before they draw it.
+    pub turn: Turn,
+    /// With `turn`: East Asian characters stand upright
+    /// ([`aster_text::Paragraph::draw_runs_vertical_in`]).
+    pub upright: bool,
 }
 
 /// The dots, hyphens or line that fill a tab.

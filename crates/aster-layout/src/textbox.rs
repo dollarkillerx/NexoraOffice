@@ -28,8 +28,9 @@ use std::sync::Arc;
 use aster_writer::{DrawingContent, Inline, Paragraph, Path, StoryId, TextBox};
 
 use crate::cx::{Cx, EmitCtx, Layer, Layers, Out, Paths, border_color};
-use crate::display::{FrameItem, Item, Rect};
+use crate::display::{FrameItem, Item, Rect, Turn};
 use crate::shape::emu_pt;
+use crate::turned::{origin_in, turn_of};
 
 /// The most a box is made tall: about 220 metres, as the reader takes sizes.
 const MAX_EMU: i64 = 200_000_000;
@@ -62,6 +63,17 @@ impl Cx<'_> {
         ((points * 12_700.0).round() as i64).clamp(1, MAX_EMU)
     }
 
+    /// How wide a box `height` EMU tall whose text runs down or up the page
+    /// and that fits its text is, EMU: the lines stack to the depth the
+    /// text needs, and the insets are added at both sides.
+    fn fitting_width(&mut self, height: i64, text_box: &TextBox) -> i64 {
+        let [l, t, r, b] = text_box.insets.map(emu_pt);
+        let line_len = (emu_pt(height).max(0.0) - t - b).max(1.0);
+        let stack = self.layout_turned(&text_box.blocks, &Paths::None, line_len, 1);
+        let points = f64::from(stack.height + l + r);
+        ((points * 12_700.0).round() as i64).clamp(1, MAX_EMU)
+    }
+
     /// `para` with every text box in it that fits its text given the height
     /// the text needs. The same `Arc` is given back for the same paragraph
     /// of the document for as long as the layouter is used on it, so that
@@ -82,6 +94,15 @@ impl Cx<'_> {
                 continue;
             };
             if !text_box.autofit {
+                continue;
+            }
+            // A box whose lines run down the page grows across them, not
+            // along them.
+            if text_box.direction.is_vertical() && !self.turned && !self.vsection {
+                let width = self.fitting_width(drawing.size.1, text_box);
+                if width != drawing.size.0 {
+                    Arc::make_mut(drawing).size.0 = width;
+                }
                 continue;
             }
             let height = self.fitting_height(drawing.size.0, text_box);
@@ -154,23 +175,36 @@ impl Cx<'_> {
             (base.y1 - b).max(base.y0 + t),
         );
         let story = source.and_then(|(path, offset)| self.text_box_story(path, offset));
+        // Text that runs down or up the page: a turned block (`turned.rs`);
+        // inside one, nothing is turned again.
+        let (turn, upright) = if self.turned || self.vsection {
+            (Turn::None, false)
+        } else {
+            turn_of(text_box.direction)
+        };
         if text_box.autofit
+            && !turn.is_turned()
             && let Some(id) = story
         {
             self.lay.fitted.push((id, rect.height()));
         }
-        let record = story.is_some() && ec.record;
+        let record = story.is_some() && ec.record && !self.turned;
         let paths = match story {
             Some(id) => Paths::Story(id),
             None => Paths::None,
         };
-        let stack = self.layout_stack(&text_box.blocks, &paths, inner.width(), ec.depth + 1);
+        let stack = if turn.is_turned() {
+            self.layout_turned(&text_box.blocks, &paths, inner.height(), ec.depth + 1)
+        } else {
+            self.layout_stack(&text_box.blocks, &paths, inner.width(), ec.depth + 1)
+        };
         let inner_ec = EmitCtx {
             record,
             depth: ec.depth + 1,
             bounds: None,
             column: if record { inner } else { ec.column },
             clip: record.then_some(rect),
+            real: None,
             ..*ec
         };
         // The box's content has layers of its own so that it stays together
@@ -192,15 +226,30 @@ impl Cx<'_> {
                     grids: &mut grids,
                 }
             };
-            self.emit_stack(
-                &stack,
-                inner.x0,
-                inner.y0,
-                f32::NEG_INFINITY,
-                f32::INFINITY,
-                &inner_ec,
-                &mut sub,
-            );
+            if turn.is_turned() {
+                // The lines stack from the side they start at: the first
+                // one is at the right (down) or at the left (up).
+                self.emit_turned(
+                    &stack,
+                    turn,
+                    upright,
+                    origin_in(turn, inner, 0.0),
+                    inner.height(),
+                    inner.width(),
+                    &inner_ec,
+                    &mut sub,
+                );
+            } else {
+                self.emit_stack(
+                    &stack,
+                    inner.x0,
+                    inner.y0,
+                    f32::NEG_INFINITY,
+                    f32::INFINITY,
+                    &inner_ec,
+                    &mut sub,
+                );
+            }
         }
         let target = layer.of(out.layers);
         target.push(Item::PushClip(rect));

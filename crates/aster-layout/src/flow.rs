@@ -4,6 +4,13 @@
 //! current page. A paragraph is placed in fragments of whole lines; a table
 //! row by row; when the column is full the cursor moves to the next column,
 //! and after the last to a new page.
+//!
+//! The pages of a vertical section (`Section::direction`) are laid out as
+//! horizontal pages with width and height exchanged (`virtual_geom`), and
+//! turned onto the real page in `finish` with the machinery of `turned.rs`:
+//! the headers and footers are put on the real page afterwards, floating
+//! pictures are placed on the real page (`Cx::float_rect`) and text does not
+//! wrap around them, and the lines of tables are not recorded.
 
 use std::collections::hash_map::Entry as MapEntry;
 use std::sync::Arc;
@@ -15,10 +22,10 @@ use aster_writer::{
 };
 
 use crate::cx::{
-    Cx, EmitCtx, Entry, Frag, Layers, Layouter, Out, ParaBox, ParaEntry, Paths, Stack, gap, pads,
-    space_before,
+    Cx, EmitCtx, Entry, Frag, Layers, Layouter, Out, ParaBox, ParaEntry, Paths, RealPage, Stack,
+    gap, pads, space_before,
 };
-use crate::display::{Item, Page, Rect, RuleStyle};
+use crate::display::{Item, Page, Rect, RuleStyle, Turn};
 use crate::outline::Clearance;
 use crate::query::{Layout, OutlineEntry, PageInfo, TableGrid};
 use crate::shape::{NoteNumbers, Obstacle, PageValues, emu_pt, outline_text, pt};
@@ -86,6 +93,9 @@ struct PageState {
     wraps: Vec<Obstacle>,
     used: bool,
     page_in_section: usize,
+    /// A page of a vertical section: what the page was laid out as is
+    /// turned onto this real page when the layout is finished.
+    real: Option<RealPage>,
 }
 
 /// A footnote, or the part of one that is on a page: the lines of `stack`
@@ -173,6 +183,10 @@ impl PageState {
     /// `side` says which sides of it text goes on; `column` is the column
     /// it is in, which a side taken away is taken to the end of.
     fn keep_clear(&mut self, clear: &Clearance, column: (f32, f32)) {
+        // Text does not wrap around floating drawings in a vertical section.
+        if self.real.is_some() {
+            return;
+        }
         match clear.wrap {
             Wrap::Square | Wrap::Tight => {
                 let (x0, x1) = (column.0, column.0 + column.1);
@@ -294,6 +308,61 @@ impl Geom {
     }
 }
 
+/// The geometry a vertical section's pages are laid out with: the page
+/// turned a quarter turn, so that the lines run along its width and stack
+/// down its height. `real` is the geometry of the page as it is printed;
+/// the columns of the section divide the line length (they stack from the
+/// top of the real page down).
+fn virtual_geom(sec: &Section, real: &Geom, turn: Turn) -> Geom {
+    let (w, h) = (real.width, real.height);
+    let m = real.margin;
+    let (left, top, right, bottom) = match turn {
+        // The first line is at the right edge of the real page.
+        Turn::Cw => (m.y0, w - m.x1, m.y1, w - m.x0),
+        _ => (h - m.y1, m.x0, h - m.y0, m.x1),
+    };
+    let text = right - left;
+    let n = (sec.columns.count.max(1) as usize).min(64);
+    let mut cols = Vec::new();
+    if sec.columns.widths.is_empty() || n == 1 {
+        let space = pt(sec.columns.space).max(0.0);
+        let each = ((text - space * (n - 1) as f32) / n as f32).max(1.0);
+        for i in 0..n {
+            cols.push((left + i as f32 * (each + space), each));
+        }
+    } else {
+        let mut x = left;
+        for (cw, space) in sec.columns.widths.iter().take(n) {
+            let cw = pt(*cw).max(1.0);
+            cols.push((x, cw));
+            x += cw + pt(*space).max(0.0);
+        }
+    }
+    let shape_width = cols
+        .iter()
+        .map(|c| c.1)
+        .fold(f32::INFINITY, f32::min)
+        .max(1.0);
+    Geom {
+        width: h,
+        height: w,
+        margin: Rect::new(left, top, right, bottom),
+        cols,
+        separator: sec.columns.separator && n > 1,
+        shape_width,
+    }
+}
+
+/// A vertical section being laid out.
+#[derive(Clone)]
+struct VSec {
+    turn: Turn,
+    upright: bool,
+    /// Where the laid-out page's origin is on the real page.
+    origin: (f32, f32),
+    real: Geom,
+}
+
 struct Flow<'a, 'b> {
     cx: &'b mut Cx<'a>,
     doc: &'a Document,
@@ -304,6 +373,8 @@ struct Flow<'a, 'b> {
     section: usize,
     sec: Arc<Section>,
     geom: Geom,
+    /// The section being placed is vertical.
+    vsec: Option<VSec>,
     col: usize,
     y: f32,
     col_empty: bool,
@@ -463,6 +534,10 @@ impl Layouter {
             markup,
             boxes: None,
             section_breaks,
+            turned: false,
+            vsection: false,
+            turn_depth: 0.0,
+            turn_marks: Vec::new(),
         };
         let mut flow = Flow {
             cx: &mut cx,
@@ -474,6 +549,7 @@ impl Layouter {
             section: 0,
             sec: first_section,
             geom,
+            vsec: None,
             col: 0,
             y: 0.0,
             col_empty: true,
@@ -515,6 +591,7 @@ impl Flow<'_, '_> {
             // break ends, and only of such a section.
             let balanced = next.is_some_and(|n| {
                 n.start == SectionStart::Continuous
+                    && !sec.direction.is_vertical()
                     && n.page == sec.page
                     && geometry(sec, self.doc.settings.gutter_at_top).cols.len() > 1
             });
@@ -706,12 +783,31 @@ impl Flow<'_, '_> {
         self.section = index;
         self.sec = sec.clone();
         self.geom = geometry(sec, self.doc.settings.gutter_at_top);
+        let (turn, upright) = crate::turned::turn_of(sec.direction);
+        self.vsec = turn.is_turned().then(|| {
+            let real = self.geom.clone();
+            let origin = match turn {
+                Turn::Cw => (real.width, 0.0),
+                _ => (0.0, real.height),
+            };
+            self.geom = virtual_geom(sec, &real, turn);
+            VSec {
+                turn,
+                upright,
+                origin,
+                real,
+            }
+        });
+        self.cx.vsection = self.vsec.is_some();
         self.cx.grid = sec.grid.map(|g| pt(g.line_pitch)).filter(|p| *p > 0.0);
         self.cx.max_object = (self.geom.margin.height() * 0.95).max(1.0);
         self.sections_pages.push(0);
         self.pending_start = sec.page_number_start;
+        let turn_now = self.vsec.as_ref().map(|v| v.turn);
         let same_size = self.pages.last().is_some_and(|p| {
-            (p.width - self.geom.width).abs() < 0.5 && (p.height - self.geom.height).abs() < 0.5
+            (p.width - self.geom.width).abs() < 0.5
+                && (p.height - self.geom.height).abs() < 0.5
+                && p.real.map(|r| r.turn) == turn_now
         });
         match sec.start {
             _ if first => self.new_page(),
@@ -822,7 +918,7 @@ impl Flow<'_, '_> {
     /// the even pages have the left and right margins swapped (the parity is
     /// that of the number shown, which the even headers go by too).
     fn page_geom(&self, number: u32) -> Geom {
-        if self.doc.settings.mirror_margins && number.is_multiple_of(2) {
+        if self.vsec.is_none() && self.doc.settings.mirror_margins && number.is_multiple_of(2) {
             self.geom
                 .mirrored(&self.sec, self.doc.settings.gutter_at_top)
         } else {
@@ -846,8 +942,26 @@ impl Flow<'_, '_> {
         let header = self.pick(&sec.headers, number, first);
         let footer = self.pick(&sec.footers, number, first);
         let values = self.page_values(number, 1, 1, &sec);
-        let header_stack = self.marginal_stack(header, text_w, &values);
-        let footer_stack = self.marginal_stack(footer, text_w, &values);
+        // On a page of a vertical section the headers and footers are put
+        // on the real page when the layout is finished.
+        let vertical = self.vsec.is_some();
+        let header_stack = if vertical {
+            None
+        } else {
+            self.marginal_stack(header, text_w, &values)
+        };
+        let footer_stack = if vertical {
+            None
+        } else {
+            self.marginal_stack(footer, text_w, &values)
+        };
+        let real = self.vsec.as_ref().map(|v| RealPage {
+            turn: v.turn,
+            upright: v.upright,
+            origin: v.origin,
+            page: Rect::new(0.0, 0.0, v.real.width, v.real.height),
+            margin: v.real.margin,
+        });
         let header_height = header_stack.as_ref().map_or(0.0, |s| s.height);
         let footer_height = footer_stack.as_ref().map_or(0.0, |s| s.height);
         let m = &sec.margins;
@@ -885,6 +999,7 @@ impl Flow<'_, '_> {
             wraps: Vec::new(),
             used: false,
             page_in_section,
+            real,
         });
         self.y = body_top;
         self.col = 0;
@@ -978,6 +1093,7 @@ impl Flow<'_, '_> {
             depth: 0,
             clip: None,
             cell_end: false,
+            real: page.real,
         }
     }
 
@@ -1814,6 +1930,83 @@ impl Flow<'_, '_> {
 
     /// Headers, footers, footnotes and column separators, now that the
     /// numbers of pages are known; then the pages.
+    /// Put the header and footer of a page on it: `x0` is the left edge of
+    /// the text, `height` the page's height.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_marginals(
+        &mut self,
+        header: &Option<Stack>,
+        footer: &Option<Stack>,
+        sec: &Section,
+        x0: f32,
+        height: f32,
+        ec: &EmitCtx,
+        out: &mut Out<'_>,
+    ) {
+        if let Some(stack) = header {
+            let y = pt(sec.margins.header).max(0.0);
+            self.cx
+                .emit_stack(stack, x0, y, f32::NEG_INFINITY, f32::INFINITY, ec, out);
+        }
+        if let Some(stack) = footer {
+            let y = height - pt(sec.margins.footer).max(0.0) - stack.height;
+            self.cx
+                .emit_stack(stack, x0, y, f32::NEG_INFINITY, f32::INFINITY, ec, out);
+        }
+    }
+
+    /// Put the notes of a page, with their separator, and the rules between
+    /// its columns, on it.
+    fn emit_notes_and_rules(
+        &mut self,
+        state: &PageState,
+        width: f32,
+        ec: &EmitCtx,
+        out: &mut Out<'_>,
+    ) {
+        if !state.notes.is_empty() {
+            let total = state.note_height;
+            let mut y = state.body_bottom - total + NOTE_GAP;
+            let rule_y = y - NOTE_GAP / 2.0;
+            out.layers.rules.push(Item::Rule {
+                from: (state.margin.x0, rule_y),
+                to: (state.margin.x0 + (width / 3.0).min(144.0), rule_y),
+                width: 0.5,
+                color: [0, 0, 0, 255],
+                style: RuleStyle::Single,
+            });
+            for note in &state.notes {
+                let from = if note.from <= 0.0 {
+                    f32::NEG_INFINITY
+                } else {
+                    note.from
+                };
+                let to = if note.is_whole() || note.to >= note.stack.height - EPS {
+                    f32::INFINITY
+                } else {
+                    note.to
+                };
+                self.cx
+                    .emit_stack(&note.stack, state.margin.x0, y, from, to, ec, out);
+                y += note.height();
+            }
+        }
+        for region in &state.regions {
+            if region.separator && region.cols.len() > 1 {
+                for pair in region.cols.windows(2) {
+                    let x = (pair[0].0 + pair[0].1 + pair[1].0) / 2.0;
+                    out.layers.rules.push(Item::Rule {
+                        from: (x, region.top),
+                        to: (x, region.used_bottom.max(region.top + 1.0)),
+                        width: 0.5,
+                        color: [0, 0, 0, 255],
+                        style: RuleStyle::Single,
+                    });
+                }
+            }
+        }
+    }
+
     fn finish(mut self) -> Layout {
         if self.pages.is_empty() {
             self.new_page();
@@ -1850,23 +2043,37 @@ impl Flow<'_, '_> {
                 depth: 0,
                 clip: None,
                 cell_end: false,
+                real: None,
+            };
+            // The page as printed: a vertical section's page is turned onto
+            // it.
+            let (page_w, page_h, page_margin) = match &state.real {
+                Some(real) => (real.page.width(), real.page.height(), real.margin),
+                None => (state.width, state.height, state.margin),
             };
             infos.push(PageInfo {
                 section: state.section,
                 header: state.header,
                 footer: state.footer,
                 slot: self.slot(&sec, state.number, state.page_in_section == 0),
-                header_area: Rect::new(0.0, 0.0, state.width, state.body_top),
-                footer_area: Rect::new(0.0, state.body_bottom, state.width, state.height),
-                margin: state.margin,
+                header_area: match &state.real {
+                    Some(_) => Rect::new(0.0, 0.0, page_w, page_margin.y0),
+                    None => Rect::new(0.0, 0.0, state.width, state.body_top),
+                },
+                footer_area: match &state.real {
+                    Some(_) => Rect::new(0.0, page_margin.y1, page_w, page_h),
+                    None => Rect::new(0.0, state.body_bottom, state.width, state.height),
+                },
+                margin: page_margin,
             });
             self.cx.grid = sections
                 .get(state.section)
                 .and_then(|(_, s)| s.grid)
                 .map(|g| pt(g.line_pitch))
                 .filter(|p| *p > 0.0);
-            let header = self.marginal_stack(state.header, width, &values);
-            let footer = self.marginal_stack(state.footer, width, &values);
+            let marginal_width = page_margin.width();
+            let header = self.marginal_stack(state.header, marginal_width, &values);
+            let footer = self.marginal_stack(state.footer, marginal_width, &values);
             let mut layers = std::mem::take(&mut state.layers);
             // Text that does not fill the page sits in the middle or at the
             // bottom, if the section says so.
@@ -1903,84 +2110,67 @@ impl Flow<'_, '_> {
                     }
                 }
             }
-            {
+            if let Some(real) = state.real {
+                // A vertical section's page: what it holds is turned onto
+                // the real page, the headers and footers are put on it as
+                // they are.
+                let frags_from = marginal_frags.len();
+                let grids_from = marginal_grids.len();
+                {
+                    let mut out = Out {
+                        layers: &mut layers,
+                        frags: &mut marginal_frags,
+                        grids: &mut marginal_grids,
+                    };
+                    self.emit_notes_and_rules(&state, width, &ec, &mut out);
+                }
+                layers = crate::turned::turn_layers(layers, &real);
+                for frag in self.frags.iter_mut().filter(|f| f.page == index) {
+                    crate::turned::turn_frag(frag, real.turn, real.origin);
+                }
+                for frag in &mut marginal_frags[frags_from..] {
+                    crate::turned::turn_frag(frag, real.turn, real.origin);
+                }
+                // Where the lines of a table are is not recorded on these
+                // pages.
+                self.grids.retain(|g| g.page != index);
+                marginal_grids.truncate(grids_from);
+                let real_ec = EmitCtx {
+                    page_rect: real.page,
+                    margin: real.margin,
+                    column: real.margin,
+                    ..ec
+                };
                 let mut out = Out {
                     layers: &mut layers,
                     frags: &mut marginal_frags,
                     grids: &mut marginal_grids,
                 };
-                if let Some(stack) = &header {
-                    let y = pt(sec.margins.header).max(0.0);
-                    self.cx.emit_stack(
-                        stack,
-                        state.margin.x0,
-                        y,
-                        f32::NEG_INFINITY,
-                        f32::INFINITY,
-                        &ec,
-                        &mut out,
-                    );
-                }
-                if let Some(stack) = &footer {
-                    let y = state.height - pt(sec.margins.footer).max(0.0) - stack.height;
-                    self.cx.emit_stack(
-                        stack,
-                        state.margin.x0,
-                        y,
-                        f32::NEG_INFINITY,
-                        f32::INFINITY,
-                        &ec,
-                        &mut out,
-                    );
-                }
-                if !state.notes.is_empty() {
-                    let total = state.note_height;
-                    let mut y = state.body_bottom - total + NOTE_GAP;
-                    let rule_y = y - NOTE_GAP / 2.0;
-                    out.layers.rules.push(Item::Rule {
-                        from: (state.margin.x0, rule_y),
-                        to: (state.margin.x0 + (width / 3.0).min(144.0), rule_y),
-                        width: 0.5,
-                        color: [0, 0, 0, 255],
-                        style: RuleStyle::Single,
-                    });
-                    for note in &state.notes {
-                        let from = if note.from <= 0.0 {
-                            f32::NEG_INFINITY
-                        } else {
-                            note.from
-                        };
-                        let to = if note.is_whole() || note.to >= note.stack.height - EPS {
-                            f32::INFINITY
-                        } else {
-                            note.to
-                        };
-                        self.cx.emit_stack(
-                            &note.stack,
-                            state.margin.x0,
-                            y,
-                            from,
-                            to,
-                            &ec,
-                            &mut out,
-                        );
-                        y += note.height();
-                    }
-                }
-                for region in &state.regions {
-                    if region.separator && region.cols.len() > 1 {
-                        for pair in region.cols.windows(2) {
-                            let x = (pair[0].0 + pair[0].1 + pair[1].0) / 2.0;
-                            out.layers.rules.push(Item::Rule {
-                                from: (x, region.top),
-                                to: (x, region.used_bottom.max(region.top + 1.0)),
-                                width: 0.5,
-                                color: [0, 0, 0, 255],
-                                style: RuleStyle::Single,
-                            });
-                        }
-                    }
-                }
+                self.emit_marginals(
+                    &header,
+                    &footer,
+                    &sec,
+                    real.margin.x0,
+                    real.page.height(),
+                    &real_ec,
+                    &mut out,
+                );
+            } else {
+                let mut out = Out {
+                    layers: &mut layers,
+                    frags: &mut marginal_frags,
+                    grids: &mut marginal_grids,
+                };
+                self.emit_marginals(
+                    &header,
+                    &footer,
+                    &sec,
+                    state.margin.x0,
+                    state.height,
+                    &ec,
+                    &mut out,
+                );
+                self.emit_notes_and_rules(&state, width, &ec, &mut out);
             }
             if let Some(borders) = &sec.page_borders {
                 crate::page_border::emit(
@@ -1999,8 +2189,8 @@ impl Flow<'_, '_> {
                 emu_pt(0),
             );
             pages.push(Page {
-                width: state.width,
-                height: state.height,
+                width: page_w,
+                height: page_h,
                 number: state.number,
                 label,
                 section: state.section,

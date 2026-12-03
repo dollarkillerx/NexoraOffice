@@ -13,7 +13,7 @@ use aster_writer::{
 };
 
 use crate::display::{
-    Item, LeaderItem, ObjectItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem,
+    Item, LeaderItem, ObjectItem, PictureItem, PictureSource, Rect, Rgba, RuleStyle, TextItem, Turn,
 };
 use crate::fonts::Families;
 use crate::marks::MarkLabels;
@@ -66,6 +66,10 @@ pub(crate) struct Frag {
     /// For a paragraph of a text box: the box's frame, which cuts the text
     /// off (see `textbox.rs`).
     pub clip: Option<Rect>,
+    /// Inside a block that is turned (`turned.rs`): `x` and `y` are where
+    /// the block's own origin is on the page, and the paragraph's own
+    /// coordinates are turned about it. `bounds` and `clip` are on the page.
+    pub turn: Turn,
 }
 
 pub(crate) struct Out<'a> {
@@ -92,6 +96,22 @@ pub(crate) struct EmitCtx {
     /// The paragraph being put on the page is the last of a table cell: its
     /// end is the cell's (for formatting marks).
     pub cell_end: bool,
+    /// On a page of a vertical section: where that page really is.
+    pub real: Option<RealPage>,
+}
+
+/// A page of a vertical section is laid out as a horizontal page whose
+/// width is the height of the real page's text area and whose height is its
+/// width, and turned onto the real page when the layout is finished
+/// (`flow.rs`). This is what it takes to get back to the real page.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RealPage {
+    pub turn: Turn,
+    pub upright: bool,
+    /// Where the laid-out page's origin is on the real page.
+    pub origin: (f32, f32),
+    pub page: Rect,
+    pub margin: Rect,
 }
 
 /// The box around paragraphs with borders or shading.
@@ -307,6 +327,20 @@ pub(crate) struct Cx<'a> {
     /// With formatting marks: how the section a paragraph ends is followed
     /// (by the address of its properties).
     pub section_breaks: Vec<(usize, aster_writer::SectionStart)>,
+    /// A turned block is being laid out or put on the page (`turned.rs`):
+    /// what is in it is not turned again, its floating drawings do not move
+    /// text and it has no formatting marks.
+    pub turned: bool,
+    /// The blocks being laid out are in a vertical section (`flow.rs`): a
+    /// cell or box in them runs horizontally in the laid-out page, which is
+    /// turned as a whole.
+    pub vsection: bool,
+    /// How deep the turned block being put on the page is (across its
+    /// lines): the floating drawings in it are kept inside.
+    pub turn_depth: f32,
+    /// The change bars and comment marks the paragraphs of the turned
+    /// block being emitted ask for: the colour and whether it is a comment.
+    pub turn_marks: Vec<(Rgba, bool)>,
 }
 
 /// Space a paragraph's borders take above and below the text.
@@ -570,6 +604,34 @@ impl Cx<'_> {
             emu_pt(drawing.size.1).max(0.0),
         );
         let (anchor_x, line_top, line_bottom) = anchor;
+        if let Some(real) = ec.real {
+            // A page of a vertical section: the drawing is where the file
+            // puts it on the real page, upright. Its rectangle is given in
+            // the page as laid out, such that turning the page puts it
+            // there.
+            let at = real.turn.map(real.origin, (anchor_x, line_top));
+            let real_ec = EmitCtx {
+                page_rect: real.page,
+                margin: real.margin,
+                column: real.margin,
+                real: None,
+                ..*ec
+            };
+            let rect = self.float_rect(
+                drawing,
+                float,
+                &real_ec,
+                (at.0, at.1, at.1 + (line_bottom - line_top)),
+                at.1,
+                at.1,
+            );
+            let (cx, cy) = real.turn.unmap(
+                real.origin,
+                ((rect.x0 + rect.x1) / 2.0, (rect.y0 + rect.y1) / 2.0),
+            );
+            let (hw, hh) = (rect.width() / 2.0, rect.height() / 2.0);
+            return Rect::new(cx - hw, cy - hh, cx + hw, cy + hh);
+        }
         let place = |from: FloatFrom, at: FloatAt, size: f32, horizontal: bool| -> f32 {
             let (start, end) = match (from, horizontal) {
                 (FloatFrom::Page, true) => (ec.page_rect.x0, ec.page_rect.x1),
@@ -593,6 +655,43 @@ impl Cx<'_> {
         };
         let x = place(float.x.from, float.x.at, w, true);
         let y = place(float.y.from, float.y.at, h, false);
+        Rect::new(x, y, x + w, y + h)
+    }
+
+    /// Where a floating drawing is in a turned block, in the block's own
+    /// coordinates: its offsets count from the start of the block's lines
+    /// and of its first paragraph (from the anchor for a drawing placed
+    /// relative to the text), `Center` and `End` use the block's size, and
+    /// the rectangle is kept inside the block. Text does not move for it.
+    fn turned_float_rect(
+        &self,
+        drawing: &Drawing,
+        float: &Float,
+        ec: &EmitCtx,
+        anchor: (f32, f32),
+        para_top: f32,
+    ) -> Rect {
+        let (w, h) = (
+            emu_pt(drawing.size.0).max(0.0),
+            emu_pt(drawing.size.1).max(0.0),
+        );
+        let (length, depth) = (ec.column.x1, self.turn_depth);
+        let place = |from: FloatFrom, at: FloatAt, size: f32, start: f32, end: f32, text: f32| {
+            let base = match from {
+                FloatFrom::Text => text,
+                _ => start,
+            };
+            match at {
+                FloatAt::Offset(emu) => base + emu_pt(emu),
+                FloatAt::Start => start,
+                FloatAt::Center => (start + end - size) / 2.0,
+                FloatAt::End => end - size,
+            }
+        };
+        let x = place(float.x.from, float.x.at, w, 0.0, length, anchor.0);
+        let y = place(float.y.from, float.y.at, h, para_top, depth, anchor.1);
+        let x = x.min(length - w).max(0.0);
+        let y = y.min(depth - h).max(0.0);
         Rect::new(x, y, x + w, y + h)
     }
 
@@ -689,17 +788,21 @@ impl Cx<'_> {
             x,
             y,
             lines: lines.clone(),
+            turn: Turn::None,
+            upright: false,
         }));
         self.emit_markup(entry, &lines, y, ec, out);
-        self.emit_marks(
-            entry,
-            &lines,
-            x,
-            y,
-            cell_end && lines.end == all.len(),
-            ec,
-            out,
-        );
+        if !self.turned {
+            self.emit_marks(
+                entry,
+                &lines,
+                x,
+                y,
+                cell_end && lines.end == all.len(),
+                ec,
+                out,
+            );
+        }
         for (range, color) in &shaped.backs {
             for r in paragraph.text_rects_in(range.clone(), lines.clone()) {
                 out.layers.shade.push(Item::Fill {
@@ -708,7 +811,7 @@ impl Cx<'_> {
                 });
             }
         }
-        if shaped.has_tabs {
+        if shaped.has_tabs && !self.turned {
             for gap in paragraph.tab_gaps() {
                 if lines.contains(&gap.line) && gap.leader != aster_text::Leader::None {
                     out.layers.body.push(Item::Leader(LeaderItem {
@@ -771,6 +874,8 @@ impl Cx<'_> {
                 x: centre - w / 2.0,
                 y: y + r[1] - h,
                 lines: 0..1,
+                turn: Turn::None,
+                upright: false,
             }));
         }
         let mut keep_clear = Vec::new();
@@ -787,6 +892,13 @@ impl Cx<'_> {
             };
             let line = &all[line_index];
             let rect = match entry.floats.iter().find(|(i, _)| *i == n) {
+                _ if self.turned => self.turned_float_rect(
+                    drawing,
+                    &float,
+                    ec,
+                    (x + caret_x, y + line.top),
+                    y + first.top,
+                ),
                 Some((_, rect)) => *rect,
                 None => self.float_rect(
                     drawing,
@@ -824,6 +936,7 @@ impl Cx<'_> {
                 bounds,
                 repeat: ec.repeat,
                 clip: ec.clip,
+                turn: Turn::None,
             });
         }
         keep_clear
@@ -928,6 +1041,19 @@ impl Cx<'_> {
         }
         if let Some(color) = shaped.bar_last {
             bar(all.len().saturating_sub(1), color);
+        }
+        if self.turned {
+            // The bars and marks are put beside the turned block as a whole.
+            if bars_wanted {
+                self.turn_marks
+                    .extend(bars.iter().map(|(_, color)| (*color, false)));
+            }
+            for (offset, color) in &shaped.comment_marks {
+                if lines.contains(&paragraph.caret(*offset).0) {
+                    self.turn_marks.push((*color, true));
+                }
+            }
+            return;
         }
         let bar_x = (ec.margin.x0 - 5.0).max(1.5);
         if !bars_wanted {

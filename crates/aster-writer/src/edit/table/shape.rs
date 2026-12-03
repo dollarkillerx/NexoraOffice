@@ -357,6 +357,7 @@ fn blank_like(template: &Cell, p: Paragraph, span: u32, merge: VMerge) -> Cell {
         layer: template.layer.clone(),
         track: Default::default(),
         source: None,
+        direction: Default::default(),
     }
 }
 

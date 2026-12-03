@@ -100,6 +100,8 @@ impl Cx<'_> {
                 y: baseline - laid.lines().first().map_or(0.0, |l| l.baseline),
                 lines: 0..laid.lines().len().max(1),
                 paragraph: laid,
+                turn: crate::display::Turn::None,
+                upright: false,
             })
         };
         Item::Mark(MarkItem {

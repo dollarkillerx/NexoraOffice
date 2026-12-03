@@ -483,6 +483,7 @@ pub fn add_shape_text(doc: &mut Document, at: &Pos) -> Option<StoryId> {
             insets: INSETS,
             autofit: false,
             shape: Some(shape.clone()),
+            direction: crate::TextDir::Horizontal,
         };
         drawing.content = DrawingContent::TextBox(text_box);
         true

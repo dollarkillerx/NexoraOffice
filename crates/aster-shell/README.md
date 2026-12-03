@@ -1807,7 +1807,7 @@ Writer 标签现在是真的 Word 文档：`.docx` 和 `.docm` 文件可以打�
 `aster_surface::doc_view::DocView`（编辑的部分在 `modify.rs`、`format.rs`、`compose.rs`）。位置是 `Pos`（正文某一段的 `Path` 加这一段文字里的字节偏移，总落在 `char` 边界上）。每次编辑都走一个入口：在文档的一份拷贝上做，记一步撤销，重新排版（排版器只重排改过的块），再把光标滚进视野。已经画好的页按“这一页的内容”的指纹判断要不要重画，所以改一页只重画这一页（指纹里保存着页里的段落，防止地址被别的段落重用）。
 
 - 输入：`type_text`、`enter`、`insert_break`、`backspace(Unit)`、`delete_forward(Unit)`、`tab`；输入法 `ime(ImeEvent)`、`cancel_composition`、`is_composing`、`ime_cursor_area`。
-- 剪贴板：`selected_fragment`、`cut`、`paste_text`、`paste_fragment`。
+- 剪贴板：`selected_fragment`、`cut`、`paste_text`、`paste_fragment`、`paste_foreign_fragment`。壳里的 `doc_clip` 记着片段来自哪个标签页：粘贴回同一个标签页走 `paste_fragment`（图、图表、群组带着原文件的字节，保存时原样再写）；粘贴到另一个文档走 `paste_foreign_fragment`，先过 `aster_writer::edit::for_other_document`：保存器从模型写不出来的对象（群组、图表、`Other` 绘图、自定义轮廓或渐变填充的形状、竖排文本框、不认识格式的图片、脚注引用）不粘贴，注音只留下底字，状态栏用 `paste_left_out` 说“有 N 个对象不能粘贴到另一个文档，已略过”（`DocNotice::PasteLeftOut`，下一次移动或编辑时消失）。关掉再打开的文档是另一个标签页，算另一个文档。
 - 格式：`command(DocCommand)`、`format_state()`（给工具栏的状态）、`paragraph_styles()`。
 - 历史和状态：`undo`、`redo`、`can_undo/redo`、`seal_history`、`revision`、`is_modified`（和存盘时的文档比，同一份 `Arc` 的块不逐个比，一个修订号只算一次）、`mark_saved`、`mark_saved_as(文档, 修订号)`（存盘完成时用：存下去的是开始写时的那份文档，不动历史）、`mark_unsaved`、`set_document`（换文档、清历史、光标和滚动尽量不动）。
 - 表格：`in_table`、`insert_table(行, 列)`、`insert_rows(above)`、`insert_columns(left)`、`delete_rows`、`delete_columns`、`delete_table`，也可以走 `command(DocCommand::InsertTable { .. })` 等；Tab 在最后一格新增一行（`tab`）。宽度的算法在 `aster_writer::edit`：`available_width`、`space_for_block`、`fit_table`。

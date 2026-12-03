@@ -654,6 +654,21 @@ impl DocView {
         })
     }
 
+    /// Paste a fragment that was copied in another document: what that
+    /// document's file alone holds and this saver cannot write is left out
+    /// first ([`edit::for_other_document`]). Returns whether anything was
+    /// pasted and how many objects were left out; `(false, 0)` while an input
+    /// method composes (the command is refused). A fragment with nothing left
+    /// pastes nothing and does not touch the selection.
+    pub fn paste_foreign_fragment(&mut self, blocks: &[Block]) -> (bool, usize) {
+        if self.compose.is_some() {
+            return (false, 0);
+        }
+        let made = edit::for_other_document(blocks);
+        let pasted = self.paste_fragment(&made.blocks);
+        (pasted, made.removed)
+    }
+
     // --- Undo ---
 
     pub fn undo(&mut self) -> bool {

@@ -298,7 +298,7 @@ fn a_shape_is_cut_copied_and_pasted_like_a_picture_and_inserted_tracked() {
         .borrow()
         .doc_clip
         .as_ref()
-        .map(|(_, blocks)| blocks.clone())
+        .map(|(_, blocks, _)| blocks.clone())
         .expect("the cut kept the shape");
     assert!(with_doc(&app, |tab| tab.view.paste_fragment(&blocks)));
     assert!(has_drawing(&app));

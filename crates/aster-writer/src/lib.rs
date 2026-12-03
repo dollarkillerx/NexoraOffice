@@ -142,6 +142,13 @@ pub struct Settings {
     /// of the compatibility settings; Word before 2013 wrote it). Without
     /// it the mark stays on the page of the break.
     pub split_page_break_and_mark: bool,
+    /// How footnotes are numbered where a section does not say
+    /// (`footnotePr` of the settings): decimal unless the file says
+    /// otherwise.
+    pub footnote_format: NumberFormat,
+    /// The same for endnotes: lower-case roman (i, ii, iii) unless the file
+    /// says otherwise, as Word does.
+    pub endnote_format: NumberFormat,
 }
 
 impl Default for Settings {
@@ -154,6 +161,8 @@ impl Default for Settings {
             compress_punctuation: false,
             track_changes: false,
             split_page_break_and_mark: false,
+            footnote_format: NumberFormat::Decimal,
+            endnote_format: NumberFormat::LowerRoman,
         }
     }
 }
@@ -1554,6 +1563,12 @@ pub struct Section {
     /// Text runs top to bottom in columns from the right. Not laid out in
     /// this version: shown horizontally.
     pub vertical_text: bool,
+    /// How the footnotes referred to in this section are numbered
+    /// (`footnotePr` of the section); `None`: as
+    /// [`Settings::footnote_format`] says.
+    pub footnote_format: Option<NumberFormat>,
+    /// The same for endnotes ([`Settings::endnote_format`]).
+    pub endnote_format: Option<NumberFormat>,
     /// The `<w:sectPr>` element, in the bytes of the main part.
     pub source: Option<Range<usize>>,
 }
@@ -1574,6 +1589,8 @@ impl Default for Section {
             grid: None,
             vertical_align: CellAlign::Top,
             vertical_text: false,
+            footnote_format: None,
+            endnote_format: None,
             source: None,
         }
     }

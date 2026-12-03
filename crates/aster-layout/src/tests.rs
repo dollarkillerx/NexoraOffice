@@ -3224,3 +3224,111 @@ fn the_mark_after_a_page_break_stays_unless_the_file_moves_it() {
     let c = layout.caret(&Pos::new(Path::body(1), 0)).unwrap();
     assert!(c.top > 30.0 && c.page == 0);
 }
+
+// ---------------------------------------------------------------------------
+// Number formats of notes
+// ---------------------------------------------------------------------------
+
+/// A document of paragraphs that refer to notes, each of the kinds in
+/// order, with the notes as they are made in the editor: the reference mark
+/// and a body.
+fn with_notes(kinds: &[(bool, i32)]) -> Document {
+    let mut blocks = Vec::new();
+    let mut foot = Vec::new();
+    let mut end = Vec::new();
+    for (endnote, id) in kinds {
+        let mark = if *endnote {
+            Inline::Endnote(*id)
+        } else {
+            Inline::Footnote(*id)
+        };
+        let mut p = paragraph("");
+        p.runs = vec![Run::text("text", look()), Run::object(mark.clone(), look())];
+        blocks.push(Block::paragraph(p));
+        let mut body = paragraph("");
+        body.runs = vec![
+            Run::object(mark, look()),
+            Run::text(&format!(" body{id}"), look()),
+        ];
+        let note = Note {
+            id: *id,
+            blocks: vec![Block::paragraph(body)],
+        };
+        if *endnote {
+            end.push(note);
+        } else {
+            foot.push(note);
+        }
+    }
+    let mut document = doc(blocks);
+    document.footnotes = Notes {
+        notes: foot,
+        part: None,
+    };
+    document.endnotes = Notes {
+        notes: end,
+        part: None,
+    };
+    document
+}
+
+/// Every paragraph text on every page.
+fn all_text(layout: &Layout) -> Vec<String> {
+    layout.pages.iter().flat_map(page_texts).collect()
+}
+
+#[test]
+fn endnotes_are_numbered_in_lower_roman_and_footnotes_in_decimal() {
+    let document = with_notes(&[(true, 1), (false, 2), (true, 3), (false, 4)]);
+    let all = all_text(&lay(&document));
+    // The marks in the text, then the marks in front of the notes.
+    for expected in [
+        "texti", "text1", "textii", "text2", "i body1", "ii body3", "1 body2", "2 body4",
+    ] {
+        assert!(
+            all.iter().any(|t| t.contains(expected)),
+            "{expected}: {all:?}"
+        );
+    }
+}
+
+#[test]
+fn the_settings_and_the_section_decide_the_format_of_the_notes() {
+    let kinds = [(true, 1), (true, 2), (false, 3), (false, 4)];
+    let mut document = with_notes(&kinds);
+    document.settings.endnote_format = NumberFormat::UpperRoman;
+    document.settings.footnote_format = NumberFormat::LowerLetter;
+    let all = all_text(&lay(&document));
+    for expected in ["textII", "II body2", "texta", "b body4"] {
+        assert!(
+            all.iter().any(|t| t.contains(expected)),
+            "{expected}: {all:?}"
+        );
+    }
+    // A section that says its own format wins over the settings.
+    let mut section = small();
+    section.endnote_format = Some(NumberFormat::UpperLetter);
+    section.footnote_format = Some(NumberFormat::Decimal);
+    document.last_section = Arc::new(section);
+    let all = all_text(&lay(&document));
+    for expected in ["textB", "B body2", "text1", "2 body4"] {
+        assert!(
+            all.iter().any(|t| t.contains(expected)),
+            "{expected}: {all:?}"
+        );
+    }
+}
+
+#[test]
+fn each_section_numbers_its_own_references_in_its_own_format() {
+    let mut first = small();
+    first.endnote_format = Some(NumberFormat::UpperLetter);
+    let mut document = with_notes(&[(true, 1), (true, 2)]);
+    // The first reference is in the first section.
+    if let Block::Paragraph(p) = &mut document.body.blocks[0] {
+        Arc::make_mut(p).section = Some(Arc::new(first));
+    }
+    let all = all_text(&lay(&document));
+    assert!(all.iter().any(|t| t.contains("textA")), "{all:?}");
+    assert!(all.iter().any(|t| t.contains("textii")), "{all:?}");
+}

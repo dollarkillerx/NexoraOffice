@@ -112,6 +112,8 @@ impl Reader<'_> {
                 section.page_number_format = number_format(&fmt);
             }
         }
+        section.footnote_format = super::note_format(node, "footnotePr");
+        section.endnote_format = super::note_format(node, "endnotePr");
         if let Some(kind) = node.child("docGrid").and_then(|g| g.attr("type")) {
             let kind = match kind.as_str() {
                 "lines" => Some(GridKind::Lines),

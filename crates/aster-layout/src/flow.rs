@@ -5,12 +5,13 @@
 //! row by row; when the column is full the cursor moves to the next column,
 //! and after the last to a new page.
 
+use std::collections::hash_map::Entry as MapEntry;
 use std::sync::Arc;
 
 use aster_writer::numbering::format_number;
 use aster_writer::{
-    Block, Break, Document, Inline, MarginalSlot, Marginals, Paragraph, Path, Pos, Section,
-    SectionStart, StoryId, Table, Wrap, WrapText,
+    Block, Break, Document, Inline, MarginalSlot, Marginals, NumberFormat, Paragraph, Path, Pos,
+    Section, SectionStart, StoryId, Table, Wrap, WrapText,
 };
 
 use crate::cx::{
@@ -315,7 +316,26 @@ struct Snapshot {
 
 fn collect_notes(doc: &Document) -> NoteNumbers {
     let mut numbers = NoteNumbers::default();
-    fn scan(blocks: &[Block], numbers: &mut NoteNumbers) {
+    // Where the scan is: references are numbered in the format of the
+    // section they are in.
+    struct Scan<'a> {
+        doc: &'a Document,
+        sections: Vec<(usize, &'a Arc<Section>)>,
+        section: usize,
+    }
+    impl Scan<'_> {
+        fn formats(&self) -> (NumberFormat, NumberFormat) {
+            let settings = &self.doc.settings;
+            let sec = self.sections.get(self.section).map(|(_, s)| *s);
+            (
+                sec.and_then(|s| s.footnote_format.clone())
+                    .unwrap_or_else(|| settings.footnote_format.clone()),
+                sec.and_then(|s| s.endnote_format.clone())
+                    .unwrap_or_else(|| settings.endnote_format.clone()),
+            )
+        }
+    }
+    fn scan(blocks: &[Block], numbers: &mut NoteNumbers, at: &mut Scan<'_>, top: bool) {
         for block in blocks {
             match block {
                 Block::Paragraph(p) => {
@@ -323,27 +343,41 @@ fn collect_notes(doc: &Document) -> NoteNumbers {
                         match run.kind {
                             Inline::Footnote(id) => {
                                 let next = numbers.foot.len() as u32 + 1;
-                                numbers.foot.entry(id).or_insert(next);
+                                if let MapEntry::Vacant(e) = numbers.foot.entry(id) {
+                                    e.insert(next);
+                                    numbers.foot_format.insert(id, at.formats().0);
+                                }
                             }
                             Inline::Endnote(id) => {
                                 let next = numbers.end.len() as u32 + 1;
-                                numbers.end.entry(id).or_insert(next);
+                                if let MapEntry::Vacant(e) = numbers.end.entry(id) {
+                                    e.insert(next);
+                                    numbers.end_format.insert(id, at.formats().1);
+                                }
                             }
                             _ => {}
                         }
+                    }
+                    if top && p.section.is_some() {
+                        at.section += 1;
                     }
                 }
                 Block::Table(t) => {
                     for row in &t.rows {
                         for cell in &row.cells {
-                            scan(&cell.blocks, numbers);
+                            scan(&cell.blocks, numbers, at, false);
                         }
                     }
                 }
             }
         }
     }
-    scan(&doc.body.blocks, &mut numbers);
+    let mut at = Scan {
+        doc,
+        sections: doc.sections(),
+        section: 0,
+    };
+    scan(&doc.body.blocks, &mut numbers, &mut at, true);
     numbers
 }
 

@@ -31,6 +31,7 @@
 
 #[cfg(test)]
 mod box_object_tests;
+mod bookmarks;
 mod box_objects;
 #[cfg(test)]
 mod box_tests;
@@ -59,9 +60,12 @@ mod stories;
 mod story_tests;
 mod table_look;
 mod tables;
+mod toc;
 #[cfg(test)]
 mod tests;
 mod text;
+#[cfg(test)]
+mod toc_tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -87,6 +91,7 @@ pub use aster_writer::edit::{
     PageSetup, PageSetupError, ParagraphField, ParagraphFormatError, PictureLayout, SectionBreak,
     margin_limit,
 };
+pub use aster_writer::edit::{BookmarkError, TocError};
 pub use aster_writer::{Align, Break, LineSpacing};
 pub use dialog_format::{
     CharacterDialog, CharacterField, CharacterFormatError, CharacterPatch, LineRule,
@@ -96,6 +101,7 @@ pub use editing::Move;
 pub use format::{DocCommand, FormatState, Tri};
 pub use modify::Unit;
 pub use objects::{Corner, Handle, LinkInfo, ObjectInfo};
+pub use bookmarks::BookmarkInfo;
 pub use review::CommentInfo;
 pub use search::{DocQuery, MAX_MATCHES, Match};
 pub use stories::CountScope;
@@ -260,6 +266,8 @@ pub struct DocView {
     body_sel: Option<Sel>,
     /// What is worked out from the changes and comments of a revision.
     review: review::Review,
+    /// The tables of contents of a revision.
+    toc: toc::TocCache,
 }
 
 impl DocView {
@@ -316,6 +324,7 @@ impl DocView {
             new_marginal: None,
             body_sel: None,
             review: review::Review::default(),
+            toc: toc::TocCache::default(),
         };
         view.lay_out();
         view.saved = Some(view.document.clone());

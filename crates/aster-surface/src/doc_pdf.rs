@@ -34,8 +34,10 @@
 //!
 //! The PDF also has the outline of the document as bookmarks (each heading
 //! at its page and height, nested by level) and link annotations over
-//! linked text of the body that point to an address on the web or to an
-//! e-mail address.
+//! linked text that point to an address on the web, to an e-mail address or
+//! (`#name`) to the page and height of a bookmark of the document. Links in
+//! headers, footers, footnotes, endnotes and text boxes are written like
+//! those of the body.
 //!
 //! Where the PDF differs from the screen:
 //!
@@ -43,10 +45,9 @@
 //! - Dashes, dots and leaders are strokes, not rows of rectangles.
 //! - A JPEG that is damaged past its header is embedded as it is, and
 //!   viewers show what they can of it; the screen shows the placeholder.
-//! - Links to a bookmark inside the document (`#name`) are left out: the
-//!   layout does not know where bookmarks are. Links in headers, footers,
-//!   notes and text boxes are left out too: the layout answers for the
-//!   body's text only.
+//! - A link to a bookmark that is not laid out (one the model does not
+//!   have, such as a bookmark between two paragraphs of the file, or one
+//!   that is not there) is left out.
 //! - The size of the page and the content are in points, as laid out; there
 //!   is no page content outside the paper (the screen clips to the page,
 //!   so does the PDF's media box).
@@ -62,10 +63,10 @@ use aster_layout::{
     FrameItem, Item, Layout, LeaderItem, LinkRect, Page, PictureItem, Rect as PageRect, RuleStyle,
 };
 use aster_text::{Decoration, Leader, LineKind};
-use aster_writer::Document;
+use aster_writer::{Document, Pos};
 use krilla::action::{Action, LinkAction};
 use krilla::annotation::{Annotation, LinkAnnotation, Target};
-use krilla::destination::XyzDestination;
+use krilla::destination::{Destination, XyzDestination};
 use krilla::geom::{PathBuilder, Point, Rect as PdfRect, Size, Transform};
 use krilla::image::Image;
 use krilla::metadata::Metadata;
@@ -146,6 +147,15 @@ fn export(
             page.push(link);
         }
     }
+    // Where each bookmark starts, by name without case (the first of a name).
+    let mut marks: HashMap<String, Pos> = HashMap::new();
+    if links.iter().any(|page| page.iter().any(|l| l.target.starts_with('#'))) {
+        for bookmark in document.bookmarks() {
+            marks
+                .entry(bookmark.name.to_lowercase())
+                .or_insert(bookmark.start);
+        }
+    }
     for (index, page) in layout.pages.iter().enumerate() {
         let settings = PageSettings::from_wh(page.width.max(1.0), page.height.max(1.0))
             .ok_or("the page has no size")?;
@@ -154,7 +164,7 @@ fn export(
         writer.page(&mut surface, page);
         surface.finish();
         for link in &links[index] {
-            if let Some(annotation) = annotation(link) {
+            if let Some(annotation) = annotation(link, layout, &marks) {
                 pdf_page.add_annotation(annotation);
             }
         }
@@ -199,12 +209,25 @@ fn outline(layout: &Layout) -> krilla::outline::Outline {
 }
 
 /// A link over linked text, if it goes anywhere a PDF viewer can follow.
-fn annotation(link: &LinkRect) -> Option<Annotation> {
-    if !aster_platform::links::is_openable(&link.target) {
-        return None;
-    }
+fn annotation(
+    link: &LinkRect,
+    layout: &Layout,
+    marks: &HashMap<String, Pos>,
+) -> Option<Annotation> {
     let area = PdfRect::from_ltrb(link.rect.x0, link.rect.y0, link.rect.x1, link.rect.y1)?;
-    let target = Target::Action(Action::Link(LinkAction::new(link.target.clone())));
+    let target = if let Some(name) = link.target.strip_prefix('#') {
+        // A bookmark of the document: its page and the height of its line.
+        let caret = layout.caret(marks.get(&name.to_lowercase())?)?;
+        if caret.page >= layout.pages.len() {
+            return None;
+        }
+        let at = Point::from_xy(0.0, caret.top.max(0.0));
+        Target::Destination(Destination::Xyz(XyzDestination::new(caret.page, at)))
+    } else if aster_platform::links::is_openable(&link.target) {
+        Target::Action(Action::Link(LinkAction::new(link.target.clone())))
+    } else {
+        return None;
+    };
     Some(Annotation::new_link(
         LinkAnnotation::new(area, target),
         None,

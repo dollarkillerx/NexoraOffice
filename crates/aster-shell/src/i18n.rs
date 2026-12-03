@@ -1246,15 +1246,15 @@ strings! {
     tl_band_cols,
     sd_tab_para,
     sd_tab_char,
-    style_new_char_from,
-    style_linked,
-    style_err_based_self,
     /// The heading above the list of character styles.
     style_list_head_char,
     /// The new-style hint for a character style (it is based on none).
     style_new_hint_char,
     /// The highlight field of the character style page, with its format.
     style_highlight,
+    style_new_char_from,
+    style_linked,
+    style_err_based_self,
     style_err_based_cycle,
     style_err_based_kind,
     style_err_not_char,
@@ -2163,6 +2163,8 @@ pub const ZH_HANS: Strings = Strings {
     style_default_base: "（文档默认）",
     style_east_font: "东亚字体",
     style_size: "字号（磅）",
+    unit_suffix: "（磅）",
+    unit_word: "磅",
     style_color: "文字颜色（RRGGBB，空为自动）",
     style_align: "对齐方式",
     align_left: "左对齐",
@@ -2172,8 +2174,6 @@ pub const ZH_HANS: Strings = Strings {
     style_apply: "应用",
     style_new: "新建样式…",
     style_update: "按所选内容更新",
-    unit_suffix: "（磅）",
-    unit_word: "磅",
     style_create: "创建",
     style_back: "返回",
     style_new_name: "新样式的名称",
@@ -2307,14 +2307,14 @@ pub const ZH_HANS: Strings = Strings {
     tl_band_cols: "镶边列",
     sd_tab_para: "段落样式",
     sd_tab_char: "字符样式",
+    style_list_head_char: "字符样式",
+    style_new_hint_char: "新字符样式不基于其他样式。",
+    style_highlight: "突出显示（RRGGBB，空为无）",
     style_new_char_from: "按光标处文字的格式",
     style_linked: "与“{name}”相连：文字格式的改动会同时作用于它。",
     style_err_based_self: "样式不能基于它自己。",
     style_err_based_cycle: "那个样式已直接或间接基于当前样式，两个样式不能互相依赖。",
     style_err_based_kind: "段落样式只能基于段落样式，字符样式只能基于字符样式。",
-    style_list_head_char: "字符样式",
-    style_new_hint_char: "新字符样式不基于其他样式。",
-    style_highlight: "突出显示（RRGGBB，空为无）",
     style_err_not_char: "这不是字符样式。",
     ll_title: "定义列表级别",
     ll_levels_head: "级别",
@@ -3165,6 +3165,8 @@ pub const JA: Strings = Strings {
     style_default_base: "（文書の既定）",
     style_east_font: "東アジアのフォント",
     style_size: "サイズ（pt）",
+    unit_suffix: "（pt）",
+    unit_word: "pt",
     style_color: "文字色（RRGGBB、空欄は自動）",
     style_align: "配置",
     align_left: "左揃え",
@@ -3179,8 +3181,6 @@ pub const JA: Strings = Strings {
     style_new_name: "新しいスタイルの名前",
     style_from_caret: "カーソル位置の段落の書式にする",
     style_pick_hint: "左の一覧からスタイルを選んでください。",
-    unit_suffix: "（pt）",
-    unit_word: "pt",
     style_new_hint: "新しいスタイルは一覧で選んだスタイルが基準になります。",
     style_applied: "スタイル「{name}」を変更しました。",
     style_made: "新しいスタイル「{name}」を作りました。",
@@ -3309,6 +3309,9 @@ pub const JA: Strings = Strings {
     tl_band_cols: "縞模様（列）",
     sd_tab_para: "段落スタイル",
     sd_tab_char: "文字スタイル",
+    style_list_head_char: "文字スタイル",
+    style_new_hint_char: "新しい文字スタイルは他のスタイルを基準にしません。",
+    style_highlight: "蛍光ペン（RRGGBB、空欄は無し）",
     style_new_char_from: "カーソル位置の文字の書式で作る",
     style_linked: "「{name}」とリンク：文字の書式の変更は両方に反映されます。",
     style_err_based_self: "スタイルを自分自身に基づかせることはできません。",
@@ -3316,9 +3319,6 @@ pub const JA: Strings = Strings {
     style_err_based_kind: "段落スタイルは段落スタイルにだけ、文字スタイルは文字スタイルにだけ基づかせられます。",
     style_err_not_char: "文字スタイルではありません。",
     ll_title: "リストのレベルの定義",
-    style_list_head_char: "文字スタイル",
-    style_new_hint_char: "新しい文字スタイルは他のスタイルを基準にしません。",
-    style_highlight: "蛍光ペン（RRGGBB、空欄は無し）",
     ll_levels_head: "レベル",
     ll_format: "番号の種類",
     ll_text: "番号の書式",
@@ -4167,6 +4167,8 @@ pub const EN: Strings = Strings {
     style_default_base: "(document default)",
     style_east_font: "East Asian font",
     style_size: "Size (pt)",
+    unit_suffix: " (pt)",
+    unit_word: "pt",
     style_color: "Text colour (RRGGBB, empty for automatic)",
     style_align: "Alignment",
     align_left: "Left",
@@ -4186,8 +4188,6 @@ pub const EN: Strings = Strings {
     style_made: "Style “{name}” created.",
     style_updated: "Style “{name}” updated to match the selection.",
     style_unchanged: "Nothing to change.",
-    unit_suffix: " (pt)",
-    unit_word: "pt",
     style_err_empty: "Give the style a name.",
     style_err_long: "A style name is at most {max} characters.",
     style_err_taken: "A style named “{name}” already exists.",
@@ -4311,6 +4311,9 @@ pub const EN: Strings = Strings {
     tl_band_cols: "Banded Columns",
     sd_tab_para: "Paragraph Styles",
     sd_tab_char: "Character Styles",
+    style_list_head_char: "Character styles",
+    style_new_hint_char: "A new character style is not based on another style.",
+    style_highlight: "Highlight (RRGGBB, empty for none)",
     style_new_char_from: "From the formatting of the text at the cursor",
     style_linked: "Linked to “{name}”: changes to the text formatting apply to both.",
     style_err_based_self: "A style cannot be based on itself.",
@@ -4320,9 +4323,6 @@ pub const EN: Strings = Strings {
     ll_title: "Define List Levels",
     ll_levels_head: "Levels",
     ll_format: "Number Style",
-    style_list_head_char: "Character styles",
-    style_new_hint_char: "A new character style is not based on another style.",
-    style_highlight: "Highlight (RRGGBB, empty for none)",
     ll_text: "Number Format",
     ll_text_hint: "%1 stands for the number of level 1, %2 for level 2, and so on. For a bullet, type the symbol here.",
     ll_start: "Start At",
@@ -5162,6 +5162,8 @@ pub const ZH_HANT: Strings = Strings {
     style_default_base: "（文件預設）",
     style_east_font: "東亞字型",
     style_size: "字級（點）",
+    unit_suffix: "（點）",
+    unit_word: "點",
     style_color: "文字顏色（RRGGBB，留空為自動）",
     style_align: "對齊方式",
     align_left: "靠左對齊",
@@ -5186,8 +5188,6 @@ pub const ZH_HANT: Strings = Strings {
     style_err_taken: "已經有名為「{name}」的樣式。",
     style_err_unknown: "文件裡沒有這個樣式，或它不是段落樣式。",
     style_err_no_paragraph: "游標不在段落裡，無法取這裡的格式。",
-    unit_suffix: "（點）",
-    unit_word: "點",
     style_err_next: "後續段落樣式必須是文件裡的段落樣式。",
     tabs_title: "定位點",
     tabs_list_head: "已設定的定位點",
@@ -5306,6 +5306,9 @@ pub const ZH_HANT: Strings = Strings {
     tl_band_cols: "帶狀欄",
     sd_tab_para: "段落樣式",
     sd_tab_char: "字元樣式",
+    style_list_head_char: "字元樣式",
+    style_new_hint_char: "新字元樣式不以其他樣式為基礎。",
+    style_highlight: "醒目提示（RRGGBB，留空為無）",
     style_new_char_from: "依游標處文字的格式",
     style_linked: "與「{name}」相連：文字格式的改動會同時作用於它。",
     style_err_based_self: "樣式不能以它自己為基礎。",
@@ -5317,9 +5320,6 @@ pub const ZH_HANT: Strings = Strings {
     ll_format: "編號樣式",
     ll_text: "編號格式",
     ll_text_hint: "%1 代表第 1 層級的編號，%2 代表第 2 層級的編號，依此類推；項目符號直接輸入在這裡。",
-    style_list_head_char: "字元樣式",
-    style_new_hint_char: "新字元樣式不以其他樣式為基礎。",
-    style_highlight: "醒目提示（RRGGBB，留空為無）",
     ll_start: "起始值",
     ll_restart: "在上一層級之後重新開始編號",
     ll_align: "編號對齊",
@@ -6157,6 +6157,8 @@ pub const FR: Strings = Strings {
     style_default_base: "(défaut du document)",
     style_east_font: "Police asiatique",
     style_size: "Taille (pt)",
+    unit_suffix: " (pt)",
+    unit_word: "pt",
     style_color: "Couleur du texte (RRGGBB, vide pour automatique)",
     style_align: "Alignement",
     align_left: "À gauche",
@@ -6186,8 +6188,6 @@ pub const FR: Strings = Strings {
     tabs_list_head: "Taquets de tabulation",
     tabs_position: "Position (pt)",
     tabs_leader: "Points de suite",
-    unit_suffix: " (pt)",
-    unit_word: "pt",
     tabs_decimal: "Décimal",
     tabs_bar: "Barre",
     tabs_leader_dots: "Points",
@@ -6301,6 +6301,9 @@ pub const FR: Strings = Strings {
     tl_band_cols: "Colonnes à bandes",
     sd_tab_para: "Styles de paragraphe",
     sd_tab_char: "Styles de caractère",
+    style_list_head_char: "Styles de caractère",
+    style_new_hint_char: "Un nouveau style de caractère n’est basé sur aucun autre style.",
+    style_highlight: "Surlignage (RRGGBB, vide pour aucun)",
     style_new_char_from: "D’après la mise en forme du texte au curseur",
     style_linked: "Lié à « {name} » : les changements de mise en forme du texte s’appliquent aux deux.",
     style_err_based_self: "Un style ne peut pas être basé sur lui-même.",
@@ -6314,9 +6317,6 @@ pub const FR: Strings = Strings {
     ll_text_hint: "%1 représente le numéro du niveau 1, %2 celui du niveau 2, etc. Pour une puce, saisissez le symbole ici.",
     ll_start: "Début",
     ll_restart: "Redémarrer après le niveau supérieur",
-    style_list_head_char: "Styles de caractère",
-    style_new_hint_char: "Un nouveau style de caractère n’est basé sur aucun autre style.",
-    style_highlight: "Surlignage (RRGGBB, vide pour aucun)",
     ll_align: "Alignement du numéro",
     ll_position: "Position du numéro",
     ll_indent: "Retrait du texte",
@@ -7152,6 +7152,8 @@ pub const DE: Strings = Strings {
     style_default_base: "(Dokumentstandard)",
     style_east_font: "Ostasiatische Schriftart",
     style_size: "Größe (pt)",
+    unit_suffix: " (pt)",
+    unit_word: "pt",
     style_color: "Textfarbe (RRGGBB, leer für automatisch)",
     style_align: "Ausrichtung",
     align_left: "Linksbündig",
@@ -7186,8 +7188,6 @@ pub const DE: Strings = Strings {
     tabs_leader_dots: "Punkte",
     tabs_leader_hyphens: "Bindestriche",
     tabs_leader_underscore: "Unterstriche",
-    unit_suffix: " (pt)",
-    unit_word: "pt",
     tabs_leader_middle: "Mittelpunkte",
     tabs_add: "Hinzufügen",
     tabs_remove: "Entfernen",
@@ -7296,6 +7296,9 @@ pub const DE: Strings = Strings {
     tl_band_cols: "Gebänderte Spalten",
     sd_tab_para: "Absatzformatvorlagen",
     sd_tab_char: "Zeichenformatvorlagen",
+    style_list_head_char: "Zeichenformatvorlagen",
+    style_new_hint_char: "Eine neue Zeichenformatvorlage basiert auf keiner anderen Vorlage.",
+    style_highlight: "Hervorhebung (RRGGBB, leer für keine)",
     style_new_char_from: "Nach der Formatierung des Texts an der Einfügemarke",
     style_linked: "Verknüpft mit „{name}“: Änderungen der Zeichenformatierung gelten für beide.",
     style_err_based_self: "Eine Formatvorlage kann nicht auf sich selbst basieren.",
@@ -7311,9 +7314,6 @@ pub const DE: Strings = Strings {
     ll_restart: "Nach der höheren Ebene neu beginnen",
     ll_align: "Nummernausrichtung",
     ll_position: "Nummernposition",
-    style_list_head_char: "Zeichenformatvorlagen",
-    style_new_hint_char: "Eine neue Zeichenformatvorlage basiert auf keiner anderen Vorlage.",
-    style_highlight: "Hervorhebung (RRGGBB, leer für keine)",
     ll_indent: "Texteinzug",
     ll_follow: "Nach der Nummer",
     ll_follow_tab: "Tabulator",
@@ -8147,6 +8147,8 @@ pub const ES: Strings = Strings {
     style_default_base: "(predeterminado del documento)",
     style_east_font: "Fuente de Asia oriental",
     style_size: "Tamaño (pt)",
+    unit_suffix: " (pt)",
+    unit_word: "pt",
     style_color: "Color del texto (RRGGBB, vacío para automático)",
     style_align: "Alineación",
     align_left: "Izquierda",
@@ -8186,8 +8188,6 @@ pub const ES: Strings = Strings {
     tabs_remove: "Quitar",
     tabs_clear: "Borrar todo",
     tabs_default: "Tabulaciones predeterminadas cada (pt)",
-    unit_suffix: " (pt)",
-    unit_word: "pt",
     tabs_none: "Sin tabulaciones.",
     tabs_mixed: "Los párrafos seleccionados tienen tabulaciones distintas; definirlas aquí las sustituye.",
     tabs_err_many: "Como máximo {max} tabulaciones.",
@@ -8291,6 +8291,9 @@ pub const ES: Strings = Strings {
     tl_band_cols: "Columnas con bandas",
     sd_tab_para: "Estilos de párrafo",
     sd_tab_char: "Estilos de carácter",
+    style_list_head_char: "Estilos de carácter",
+    style_new_hint_char: "Un estilo de carácter nuevo no se basa en otro estilo.",
+    style_highlight: "Resaltado (RRGGBB, vacío para ninguno)",
     style_new_char_from: "Según el formato del texto en el cursor",
     style_linked: "Vinculado a «{name}»: los cambios del formato de texto se aplican a ambos.",
     style_err_based_self: "Un estilo no puede basarse en sí mismo.",
@@ -8308,9 +8311,6 @@ pub const ES: Strings = Strings {
     ll_position: "Posición del número",
     ll_indent: "Sangría del texto",
     ll_follow: "Después del número",
-    style_list_head_char: "Estilos de carácter",
-    style_new_hint_char: "Un estilo de carácter nuevo no se basa en otro estilo.",
-    style_highlight: "Resaltado (RRGGBB, vacío para ninguno)",
     ll_follow_tab: "Tabulación",
     ll_follow_space: "Espacio",
     ll_follow_nothing: "Nada",
@@ -9142,6 +9142,8 @@ pub const KO: Strings = Strings {
     style_default_base: "(문서 기본값)",
     style_east_font: "동아시아 글꼴",
     style_size: "크기(pt)",
+    unit_suffix: "(pt)",
+    unit_word: "pt",
     style_color: "글자 색(RRGGBB, 비우면 자동)",
     style_align: "맞춤",
     align_left: "왼쪽",
@@ -9186,8 +9188,6 @@ pub const KO: Strings = Strings {
     tabs_err_many: "탭은 최대 {max}개입니다.",
     tabs_err_close: "탭 위치는 {min}pt 이상 떨어져야 합니다.",
     status_change: "변경 내용: {author} · {what}",
-    unit_suffix: "(pt)",
-    unit_word: "pt",
     status_change_anonymous: "변경 내용: {what}",
     status_no_changes: "추적된 변경 내용이 없습니다",
     change_inserted: "텍스트를 삽입함",
@@ -9286,6 +9286,9 @@ pub const KO: Strings = Strings {
     tl_band_cols: "줄무늬 열",
     sd_tab_para: "단락 스타일",
     sd_tab_char: "글자 스타일",
+    style_list_head_char: "글자 스타일",
+    style_new_hint_char: "새 글자 스타일은 다른 스타일을 기준으로 하지 않습니다.",
+    style_highlight: "강조 표시(RRGGBB, 비우면 없음)",
     style_new_char_from: "커서 위치 텍스트의 서식으로",
     style_linked: "“{name}”과(와) 연결됨: 글자 서식 변경이 둘 다에 적용됩니다.",
     style_err_based_self: "스타일은 자기 자신을 기반으로 할 수 없습니다.",
@@ -9305,9 +9308,6 @@ pub const KO: Strings = Strings {
     ll_follow: "번호 뒤",
     ll_follow_tab: "탭",
     ll_follow_space: "공백",
-    style_list_head_char: "글자 스타일",
-    style_new_hint_char: "새 글자 스타일은 다른 스타일을 기준으로 하지 않습니다.",
-    style_highlight: "강조 표시(RRGGBB, 비우면 없음)",
     ll_follow_nothing: "없음",
     ll_scope: "변경 내용은 이 정의로 만든 모든 목록에 적용됩니다.",
     ll_applied: "{level}수준을 업데이트했습니다.",
@@ -9429,6 +9429,9 @@ mod tests {
             // Spanish.
             "shape_triangle",
             "chart_total",
+            // The point unit is "pt" in most languages.
+            "unit_suffix",
+            "unit_word",
         ];
         let english = EN.fields();
         for language in Language::ALL {
@@ -9442,6 +9445,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_point_unit_is_written_the_way_each_language_already_writes_it() {
+        for language in Language::ALL {
+            let strings = language.strings();
+            assert!(
+                strings.unit_suffix.contains(strings.unit_word),
+                "{language:?}"
+            );
+            // The labels that were translated whole end with the same suffix
+            // that Slint appends to the others.
+            for label in [strings.style_size, strings.tabs_position] {
+                assert!(label.ends_with(strings.unit_suffix), "{language:?} {label}");
+            }
+        }
+        assert_eq!(ZH_HANS.unit_suffix, "（磅）");
+        assert_eq!(ZH_HANS.unit_word, "磅");
     }
 
     #[test]
@@ -9478,9 +9499,6 @@ mod tests {
                 if kind.planned_phase().is_some() {
                     assert!(plan.contains(kind.name()), "{language:?} {kind:?}: {plan}");
                 }
-            // The point unit is "pt" in most languages.
-            "unit_suffix",
-            "unit_word",
             }
         }
     }
@@ -9496,24 +9514,6 @@ mod tests {
             labels.sort_unstable();
             labels.dedup();
             assert_eq!(labels.len(), DocKind::ALL.len(), "{language:?} labels");
-    #[test]
-    fn the_point_unit_is_written_the_way_each_language_already_writes_it() {
-        for language in Language::ALL {
-            let strings = language.strings();
-            assert!(
-                strings.unit_suffix.contains(strings.unit_word),
-                "{language:?}"
-            );
-            // The labels that were translated whole end with the same suffix
-            // that Slint appends to the others.
-            for label in [strings.style_size, strings.tabs_position] {
-                assert!(label.ends_with(strings.unit_suffix), "{language:?} {label}");
-            }
-        }
-        assert_eq!(ZH_HANS.unit_suffix, "（磅）");
-        assert_eq!(ZH_HANS.unit_word, "磅");
-    }
-
             let mut stems: Vec<_> = DocKind::ALL
                 .into_iter()
                 .map(|kind| strings.untitled(kind))

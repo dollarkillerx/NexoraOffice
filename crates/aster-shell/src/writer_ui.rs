@@ -800,15 +800,6 @@ pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
         None => 0,
     };
     let hint_changed = tab.hover_link != link;
-    if hint_changed {
-        tab.hover_link = link;
-    }
-    if cursor != ui.get_resize_cursor() {
-        ui.set_resize_cursor(cursor);
-    }
-    if hint_changed || stale {
-        refresh_status(ui, shell);
-    }
     // What a click on a link left in the status bar goes when the pointer
     // is over another link, or over none: the hint of the link under the
     // pointer replaces it.
@@ -819,8 +810,17 @@ pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
         tab.notice = None;
         stale = true;
     }
-}
+    if hint_changed {
         stale |= std::mem::take(&mut tab.link_refused);
+        tab.hover_link = link;
+    }
+    if cursor != ui.get_resize_cursor() {
+        ui.set_resize_cursor(cursor);
+    }
+    if hint_changed || stale {
+        refresh_status(ui, shell);
+    }
+}
 
 /// Open a link's address: web pages and e-mail only, as in the Markdown
 /// preview; `#name` (a bookmark of the document) goes nowhere yet. Returns
@@ -835,15 +835,6 @@ pub(crate) fn open_address(url: &str) -> Result<(), aster_platform::links::OpenE
 /// The wheel or trackpad, in physical pixels.
 pub(crate) fn scrolled(ui: &AppWindow, shell: &mut Shell, dx: f64, dy: f64) {
     if shell.active_doc().is_some_and(|tab| tab.view.wheel(dx, dy)) {
-        present(ui, shell);
-    }
-}
-
-/// What may go on the clipboard: control and format characters that change
-/// how text reads without being seen stay off it; tabs and line breaks stay.
-fn clean(text: &str) -> String {
-    text.chars()
-        .filter(|c| matches!(c, '\n' | '\t') || !aster_pdf::clean::is_unwanted(*c))
         // The page moved under the pointer: what a click on a link said is
         // about a place that is no longer under it.
         if let Some(tab) = shell.active_doc() {
@@ -858,6 +849,15 @@ fn clean(text: &str) -> String {
                 refresh_status(ui, shell);
             }
         }
+        present(ui, shell);
+    }
+}
+
+/// What may go on the clipboard: control and format characters that change
+/// how text reads without being seen stay off it; tabs and line breaks stay.
+fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !aster_pdf::clean::is_unwanted(*c))
         .collect()
 }
 
@@ -1555,6 +1555,9 @@ pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
         5 => (view.accept_all_changes(), true),
         6 => (view.reject_all_changes(), true),
         8 => {
+            // Switching the recording on or off is an edit of the settings
+            // only, and the view shows the caret after every edit: the page
+            // stays where the reader has it.
             let on = !view.is_tracking();
             let (offset, _) = view.scroll_range();
             let done = view.set_tracking(on);
@@ -1567,9 +1570,6 @@ pub(crate) fn review(ui: &AppWindow, shell: &mut Shell, code: i32) {
     let none = !done && matches!(code, 1 | 2) && !view.is_composing() && view.changes().is_empty();
     if done {
         if edits {
-            // Switching the recording on or off is an edit of the settings
-            // only, and the view shows the caret after every edit: the page
-            // stays where the reader has it.
             after_edit(ui, shell);
         } else {
             after_move(ui, shell);

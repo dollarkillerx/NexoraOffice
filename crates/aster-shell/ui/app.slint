@@ -2359,6 +2359,7 @@ export component AppWindow inherits Window {
                     enabled: root.doc-editing && root.doc-can-char-style;
                     activated => {
                         root.format(202);
+                        root.menu-marks();
                     }
                 }
 

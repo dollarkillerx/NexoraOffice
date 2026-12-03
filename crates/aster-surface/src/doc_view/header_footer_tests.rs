@@ -391,3 +391,58 @@ fn the_commands_refuse_outside_the_body_and_strips_and_while_composing() {
     );
     assert!(!view.document().settings.even_and_odd_headers);
 }
+
+#[test]
+fn what_lives_in_the_section_is_recorded_while_tracking_and_the_strips_are_not() {
+    use aster_writer::track::ChangeKind;
+    let mut view = view_of(two_sections());
+    view.set_reviewer("Rae Reviewer", "RR");
+    assert!(view.set_tracking(true));
+    view.go_to(&body(30, 0));
+    let numbering = PageNumbering {
+        format: NumberFormat::UpperRoman,
+        start: Some(3),
+    };
+    assert!(view.set_title_page(true));
+    assert_eq!(view.set_page_numbering(numbering.clone()), Ok(true));
+    // One record of the section for both.
+    let kinds: Vec<ChangeKind> = view.document().changes().iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, [ChangeKind::SectionFormatting], "{kinds:?}");
+    // The strips and the setting of the document are not recorded.
+    assert!(view.set_different_odd_even(true));
+    assert!(view.enter_header());
+    assert!(view.unlink());
+    assert!(view.remove_header());
+    assert_eq!(view.document().changes().len(), 1);
+    let sound = |view: &DocView| {
+        let document = view.document();
+        let count = document.marginals.len();
+        document.sections().iter().all(|(_, s)| {
+            [s.headers.default, s.headers.first, s.headers.even]
+                .into_iter()
+                .chain([s.footers.default, s.footers.first, s.footers.even])
+                .flatten()
+                .all(|i| i < count)
+        })
+    };
+    assert!(sound(&view));
+    // Rejecting gives the old section values back, never a half state: the
+    // header changes stay (they were not tracked) and name stories that
+    // exist.
+    assert!(view.reject_all_changes());
+    assert!(view.document().changes().is_empty());
+    assert_eq!(edit::title_page(view.document(), 1), Some(false));
+    assert_eq!(
+        edit::page_numbering(view.document(), 1).unwrap().start,
+        None
+    );
+    assert!(edit::different_odd_even(view.document()));
+    assert!(sound(&view));
+    // Undo the rejection; accepting keeps the new values.
+    assert!(view.undo());
+    assert!(view.accept_all_changes());
+    assert!(view.document().changes().is_empty());
+    assert!(edit::title_page(view.document(), 1).unwrap());
+    assert_eq!(edit::page_numbering(view.document(), 1), Some(numbering));
+    assert!(sound(&view));
+}

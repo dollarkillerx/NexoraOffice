@@ -171,7 +171,14 @@ impl DocView {
     /// Turn "different first page" of the section on or off. False where
     /// [`DocView::can_set_title_page`] is, or when it is so already.
     pub fn set_title_page(&mut self, on: bool) -> bool {
-        self.marginal_command(|document, ctx| edit::set_title_page(document, ctx.section, on))
+        // What lives in the section's properties is recorded while tracking
+        // (one change of the section); the strips themselves are not.
+        let who = self.recorder();
+        self.marginal_command(|document, ctx| {
+            edit::record::tracked(document, who.as_ref(), |d| {
+                edit::set_title_page(d, ctx.section, on)
+            })
+        })
     }
 
     /// "Different odd and even pages" can be turned on or off.
@@ -296,11 +303,14 @@ impl DocView {
         };
         let mut probe = self.document.clone();
         edit::set_page_numbering(&mut probe, ctx.section, &numbering)?;
+        let who = self.recorder();
         Ok(self.marginal_command(|document, ctx| {
-            matches!(
-                edit::set_page_numbering(document, ctx.section, &numbering),
-                Ok(true)
-            )
+            edit::record::tracked(document, who.as_ref(), |d| {
+                matches!(
+                    edit::set_page_numbering(d, ctx.section, &numbering),
+                    Ok(true)
+                )
+            })
         }))
     }
 

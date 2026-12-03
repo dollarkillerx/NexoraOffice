@@ -550,3 +550,45 @@ fn removing_a_header_takes_the_images_only_it_used_and_keeps_the_shared_one() {
     );
     assert!(story_text(&back, 1, H, DEF).is_some());
 }
+
+#[test]
+fn a_tracked_section_change_with_a_removed_header_saves_without_a_dangling_reference() {
+    let source = three();
+    let mut d = read(&source);
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    record::tracked(&mut d, Some(&who), |d| {
+        assert!(set_title_page(d, 2, true));
+        let numbering = PageNumbering {
+            format: NumberFormat::UpperRoman,
+            start: Some(3),
+        };
+        assert_eq!(set_page_numbering(d, 2, &numbering), Ok(true));
+    });
+    // Not tracked: the header of the first section goes.
+    assert!(remove_marginal(&mut d, 0, H, DEF));
+    let (out, back) = saved(&source, &d);
+    let xml = part(&out, "word/document.xml");
+    assert_eq!(xml.matches("<w:sectPrChange").count(), 1, "{xml}");
+    let rels = part(&out, "word/_rels/document.xml.rels");
+    for piece in xml.split("headerReference").skip(1) {
+        let id = piece
+            .split("r:id=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next());
+        let id = id.expect("a relationship id");
+        assert!(
+            rels.contains(&format!("Id=\"{id}\"")),
+            "{id} is not in {rels}"
+        );
+    }
+    assert_eq!(back.changes().len(), 1);
+    // Rejecting what was read back leaves the old section values and a
+    // file that saves again.
+    let mut rejected = back.clone();
+    reject_all(&mut rejected);
+    assert_eq!(title_page(&rejected, 2), Some(false));
+    assert_eq!(page_numbering(&rejected, 2).unwrap().start, None);
+    let again = save(out, &rejected).unwrap();
+    assert_well_formed(&again);
+    assert!(!read(&again).has_changes());
+}

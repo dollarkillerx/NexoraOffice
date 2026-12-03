@@ -252,7 +252,9 @@ fn resolve_formatting(
     let mut at = 0;
     let mut before: Option<Option<i64>> = None;
     for run in &mut p.runs {
-        if run.text.is_empty() {
+        // A place (a field mark, a bookmark) has no text but can carry the
+        // record of a formatting change like any other run.
+        if run.text.is_empty() && run.was.is_none() {
             continue;
         }
         let end = at + run.text.len();

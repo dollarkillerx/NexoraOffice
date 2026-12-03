@@ -45,6 +45,7 @@ use crate::{
     Numbering, ParaProps, Paragraph, Path, Pos, Run, RunLook, RunPatch, StoryId, Suffix, Twips,
 };
 
+pub use bookmark::{Bookmark, BookmarkError, add_bookmark, remove_bookmark};
 pub use comment::{
     add_comment, can_comment, can_edit_comment, can_reply_comment, delete_comment, reply_comment,
     set_comment_resolved, set_comment_text,
@@ -85,6 +86,7 @@ pub use table::{
 pub use text_box::{
     TEXT_BOX_SIZE, can_insert_text_box, can_select_text_box, insert_text_box, text_box_story_at,
 };
+pub use toc::{Toc, TocEntry, TocError, insert_toc, toc_entries, update_toc};
 pub use track::{accept_all, accept_in, reject_all, reject_in};
 
 /// How far one step of indenting moves a paragraph, in twips (half an inch).
@@ -1895,6 +1897,7 @@ impl History {
     }
 }
 
+pub mod bookmark;
 mod comment;
 mod link;
 mod page;
@@ -1906,8 +1909,11 @@ mod record_table;
 mod story;
 mod table;
 mod text_box;
+pub mod toc;
 mod track;
 
+#[cfg(test)]
+mod bookmark_tests;
 #[cfg(test)]
 mod comment_thread_tests;
 #[cfg(test)]
@@ -1930,5 +1936,7 @@ mod table_tests;
 mod tests;
 #[cfg(test)]
 mod text_box_tests;
+#[cfg(test)]
+mod toc_tests;
 #[cfg(test)]
 mod track_tests;

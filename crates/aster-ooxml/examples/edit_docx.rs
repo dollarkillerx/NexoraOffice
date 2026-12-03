@@ -62,10 +62,17 @@
 //! what was done: `objects box=<moved|none|vml> side=<set|none> crop=<set|none>
 //! new=<made|refused>`.
 //!
+//! With `--toc` a bookmark is put around the first word, a table of contents
+//! is inserted when there are headings, every table that can be rebuilt is
+//! rebuilt, and the file is saved and read back (see `edit_docx/toc.rs`).
+//!
 //! With `--new` a header is made (or the first section's default one is
 //! used, if it has one) and typed into, and a footnote is made at the end
 //! of the body and typed into; the file is checked as above, with the parts
 //! a new header, footer or footnote needs allowed to differ besides.
+
+#[path = "edit_docx/toc.rs"]
+mod toc;
 
 use aster_ooxml::docx_save::{blank, save};
 use aster_writer::edit::{
@@ -1107,7 +1114,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(input), Some(output)) = (args.next(), args.next()) else {
         eprintln!(
-            "usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes | --objects]"
+            "usage: edit_docx in.docx out.docx [--stories | --new | --page | --boxes | --objects | --toc]"
         );
         std::process::exit(2);
     };
@@ -1123,6 +1130,7 @@ fn main() {
         Some("--page") => return page(source, &output),
         Some("--boxes") => return boxes(source, &output),
         Some("--objects") => return objects(source, &output),
+        Some("--toc") => return toc::run(source, &output),
         _ => {}
     }
     let mut document = aster_ooxml::docx::read(source.clone()).expect("a Word document");

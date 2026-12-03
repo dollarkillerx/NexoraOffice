@@ -638,9 +638,9 @@ impl Layout {
     }
 
     /// The rectangles of linked text, one per line of it, in reading order.
-    /// `document` must be the one this was laid out from. Like the other
-    /// queries, only the body's text is covered: links in headers, footers,
-    /// notes and text boxes are not reported.
+    /// `document` must be the one this was laid out from. Links in headers,
+    /// footers, notes and text boxes are reported like those of the body
+    /// (a header once for each page it is on).
     pub fn links(&self, document: &Document) -> Vec<LinkRect> {
         let mut out = Vec::new();
         for frag in &self.frags {

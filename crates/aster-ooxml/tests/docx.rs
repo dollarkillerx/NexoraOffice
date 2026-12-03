@@ -222,21 +222,31 @@ fn complex_fields_keep_their_code_as_markers_and_show_their_result() {
         field("NUMPAGES", "<w:r><w:t>7</w:t></w:r>")
     ));
     let paragraph = p(&document, 0);
-    // Begin, code and separate are contiguous and so are one marker, and so
-    // are the end of one field and the start of the next.
+    // The begin, the code and the separate of a field, and its end, are
+    // markers of their own (they carry what they are, so that a field can
+    // be found again); the page numbers are the results of PAGE and NUMPAGES.
     assert_eq!(
         kinds(paragraph),
         [
             "marker",
+            "marker",
+            "marker",
             "pagenumber",
             "marker",
+            "marker",
+            "marker",
+            "marker",
+            "marker",
             "text",
+            "marker",
+            "marker",
+            "marker",
             "marker",
             "pagenumber",
             "marker"
         ]
     );
-    assert_eq!(paragraph.runs[1].kind, Inline::PageNumber(PageField::Page));
+    assert_eq!(paragraph.runs[3].kind, Inline::PageNumber(PageField::Page));
     assert_eq!(paragraph.text(), "3Ann7");
 }
 
@@ -320,26 +330,26 @@ fn things_kept_but_not_shown_are_zero_width_markers() {
         assert!(run.text.is_empty());
     }
     // Neighbouring plain markers are one marker, and a marker never takes
-    // room; the ends of a comment, a deletion and a move are markers of their
-    // own (they carry what they are).
+    // room; the ends of a bookmark, a comment, a deletion and a move are
+    // markers of their own (they carry what they are).
     assert_eq!(
         kinds(paragraph),
         [
-            "marker", "text", "marker", "text", "marker", "marker", "marker", "marker", "marker",
-            "marker", "text", "text", "marker", "text"
+            "marker", "marker", "text", "marker", "text", "marker", "marker", "marker", "marker",
+            "marker", "marker", "text", "text", "marker", "text"
         ]
     );
     let part = common_part(&bytes, "word/document.xml");
     let first = paragraph.runs[0].source.clone().unwrap();
     assert_eq!(
         raw(&part, &first.range),
-        r#"<w:bookmarkStart w:id="0" w:name="b"/><w:bookmarkEnd w:id="0"/>"#
+        r#"<w:bookmarkStart w:id="0" w:name="b"/>"#
     );
     let source = |i: usize| raw(&part, &paragraph.runs[i].source.clone().unwrap().range).to_owned();
-    assert!(source(4).starts_with("<w:commentRangeEnd"));
-    assert!(source(7).starts_with("<w:del "));
-    assert!(source(8).starts_with("<w:moveFrom "));
-    assert!(source(9).ends_with(r#"<w:moveToRangeEnd w:id="6"/>"#));
+    assert!(source(5).starts_with("<w:commentRangeEnd"));
+    assert!(source(8).starts_with("<w:del "));
+    assert!(source(9).starts_with("<w:moveFrom "));
+    assert!(source(10).ends_with(r#"<w:moveToRangeEnd w:id="6"/>"#));
 }
 
 #[test]

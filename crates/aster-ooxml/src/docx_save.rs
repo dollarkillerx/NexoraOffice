@@ -139,6 +139,7 @@ use crate::xml_edit::{
 };
 
 mod blank;
+mod bookmark;
 mod boxes;
 mod drawing;
 mod props;
@@ -568,6 +569,9 @@ struct Saver<'a> {
     /// A table is being written from the model: its cells name their own
     /// lines.
     explicit_borders: bool,
+    /// The bookmark ids of the part, worked out when the first bookmark made
+    /// here is written.
+    bookmark_ids: Option<bookmark::BookmarkIds>,
 }
 
 /// What the original document has, by where it was read from.
@@ -741,6 +745,7 @@ impl<'a> Saver<'a> {
                 .collect(),
             marginal_rids: HashMap::new(),
             explicit_borders: false,
+            bookmark_ids: None,
         }
     }
 
@@ -1790,6 +1795,12 @@ impl<'a> Saver<'a> {
     fn marker_xml(&mut self, run: &aster_writer::Run, base: &RunLook) -> Option<String> {
         let w = self.w.clone();
         let w = &w;
+        if let Some(annotation) = run.annotation.as_ref()
+            && !matches!(annotation, Annotation::Deleted(_) | Annotation::Inserted(_))
+            && let Some(element) = self.bookmark_element(annotation)
+        {
+            return Some(element);
+        }
         match run.annotation.as_ref()? {
             Annotation::Deleted(deleted) => {
                 let mut content = String::new();
@@ -1833,8 +1844,20 @@ impl<'a> Saver<'a> {
                     "<{w}r>{style}<{w}commentReference {w}id=\"{id}\"/></{w}r>"
                 ))
             }
-            Annotation::Inserted(_) => None,
+            _ => None,
         }
+    }
+
+    /// The element of a bookmark or field marker made here.
+    fn bookmark_element(&mut self, annotation: &Annotation) -> Option<String> {
+        let (text, document) = (self.text, self.document);
+        let ids = self.bookmark_ids.get_or_insert_with(|| {
+            bookmark::BookmarkIds::new(
+                text,
+                aster_writer::edit::bookmark::max_bookmark_id(document),
+            )
+        });
+        bookmark::element(&self.w, annotation, &mut |id| ids.id(id))
     }
 }
 

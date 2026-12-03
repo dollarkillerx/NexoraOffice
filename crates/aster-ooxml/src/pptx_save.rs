@@ -48,6 +48,7 @@ pub mod blank;
 mod edits;
 mod look;
 mod notes;
+mod table;
 mod text;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -550,6 +551,15 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
         }
     }
 
+    table::ensure_styles(
+        presentation,
+        &mut parts,
+        &mut types,
+        &mut pres_rels,
+        &kinds,
+        &main,
+    );
+
     // Slides deleted: their parts, notes, relationships and entries.
     let mut deleted_parts: HashSet<String> = HashSet::new();
     let mut deleted_ids: HashSet<String> = HashSet::new();
@@ -1012,6 +1022,7 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
         || text_changed(shape, source)
         || text::body_changed(shape, source)
         || look::look_changed(shape, source)
+        || shape.table.as_ref().is_some_and(table::changed)
 }
 
 /// A shape read from the file needs writing: it changed, or its placeholder
@@ -1284,6 +1295,11 @@ fn patch_shape(
     }
     if look::look_changed(shape, source) {
         out = look::patch_look(&out, shape, source, group, a);
+    }
+    if let Some(table) = &shape.table
+        && table::changed(table)
+    {
+        out = table::patch(&out, table, a, context)?;
     }
     Ok(out)
 }
@@ -1787,6 +1803,9 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
     let p = "p:";
     let look = context.slide.look.clone();
     let name_number = id.saturating_sub(1);
+    if let Some(table) = &shape.table {
+        return table::new_frame(shape, table, id, a, context);
+    }
     if shape.role == Role::Picture
         && let Some(picture) = &shape.picture
     {

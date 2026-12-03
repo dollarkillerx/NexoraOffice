@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 mod body;
 mod find;
+mod formats;
 #[cfg(test)]
 mod text_tests;
 
@@ -40,6 +41,8 @@ use super::{
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
 
+mod tables;
+
 /// What is selected on the current slide.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Selection {
@@ -50,11 +53,20 @@ pub enum Selection {
     /// Two or more shapes, by index into the slide's shapes, ascending.
     /// Built with [`Selection::of`].
     Shapes(Vec<usize>),
-    /// The caret, or a range from `anchor` to `caret`, in a shape's text.
+    /// The caret, or a range from `anchor` to `caret`, in a shape's text;
+    /// for a table, in the text of the cell `cell` (row, column).
     Text {
         shape: usize,
+        cell: Option<(usize, usize)>,
         anchor: TextPos,
         caret: TextPos,
+    },
+    /// A range of cells of a table, from the cell `anchor` to the cell
+    /// `head` (row, column; merged cells are included whole).
+    Cells {
+        shape: usize,
+        anchor: (usize, usize),
+        head: (usize, usize),
     },
 }
 
@@ -63,7 +75,9 @@ impl Selection {
     pub fn shape(&self) -> Option<usize> {
         match self {
             Selection::None | Selection::Shapes(_) => None,
-            Selection::Shape(shape) | Selection::Text { shape, .. } => Some(*shape),
+            Selection::Shape(shape)
+            | Selection::Text { shape, .. }
+            | Selection::Cells { shape, .. } => Some(*shape),
         }
     }
 
@@ -259,6 +273,24 @@ pub(crate) enum Drag {
         shape: usize,
         clicks: u32,
         origin: (TextPos, TextPos),
+    },
+    /// A press in a cell of a table: the caret in it, or a range of cells
+    /// once the pointer leaves it.
+    Cells {
+        shape: usize,
+        from: (usize, usize),
+        clicks: u32,
+        origin: (TextPos, TextPos),
+    },
+    /// A line between columns or rows of a table being dragged.
+    Border {
+        shape: usize,
+        /// Row lines or column lines, and the row or column above or left
+        /// of the line.
+        rows: bool,
+        index: usize,
+        from: Point,
+        before: Box<Slide>,
     },
     /// A thumbnail, perhaps being dragged to another place.
     Slide { from: usize, y: f64, moving: bool },
@@ -471,14 +503,39 @@ impl SlideView {
             ),
             Selection::Text {
                 shape,
+                cell,
                 anchor,
                 caret,
-            } => match slide.shapes.get(shape).and_then(|s| s.text.as_ref()) {
+            } => match slide
+                .shapes
+                .get(shape)
+                .and_then(|s| tables::text_of(s, cell))
+            {
                 Some(body) => Selection::Text {
                     shape,
+                    cell,
                     anchor: body.clamp(anchor),
                     caret: body.clamp(caret),
                 },
+                None => Selection::None,
+            },
+            Selection::Cells {
+                shape,
+                anchor,
+                head,
+            } => match slide.shapes.get(shape).and_then(|s| s.table.as_ref()) {
+                Some(table) => {
+                    let (rows, cols) = (table.rows.len(), table.columns.len());
+                    if rows == 0 || cols == 0 {
+                        return Selection::None;
+                    }
+                    let clamp = |(r, c): (usize, usize)| (r.min(rows - 1), c.min(cols - 1));
+                    Selection::Cells {
+                        shape,
+                        anchor: clamp(anchor),
+                        head: clamp(head),
+                    }
+                }
                 None => Selection::None,
             },
             _ => Selection::None,
@@ -582,6 +639,10 @@ impl SlideView {
         let Some(found) = self.presentation.slides[index].shapes.get(shape) else {
             return;
         };
+        if found.table.is_some() {
+            self.grow_table(index, shape);
+            return;
+        }
         let Some(body) = found.text.as_ref().filter(|b| b.grow) else {
             return;
         };
@@ -674,10 +735,6 @@ impl SlideView {
             .get(self.current)?
             .shapes
             .get(shape)?;
-        // A table's columns do not follow its frame: it only moves.
-        if found.role == Role::Table {
-            return None;
-        }
         let reach = HANDLE * self.s();
         self.handles(found)
             .into_iter()
@@ -687,35 +744,45 @@ impl SlideView {
 
     /// The layout of a shape's text as drawn, with the composition when
     /// it is being typed into.
-    fn text_layout(&mut self, shape: usize) -> Option<LaidShape> {
-        let (page, per) = self.page();
+    fn text_layout(&mut self, shape: usize, cell: Option<(usize, usize)>) -> Option<LaidShape> {
+        let (_, per) = self.page();
         let presentation = self.presentation.clone();
         let found = presentation.slides.get(self.current)?.shapes.get(shape)?;
-        let body = found.text.as_ref()?;
-        let shown = self.shown_body(shape, body);
-        let _ = page;
-        let (texts, paras) = shapes::lay_out_shape_text(&mut self.shaper, found, &shown, per);
+        let body = tables::text_of(found, cell)?;
+        let shown = self.shown_body(shape, cell, body);
+        let (texts, paras) = match cell {
+            Some(at) => {
+                let rect = self.cell_rect(shape, at)?;
+                super::lay_out_text(&mut self.shaper, &shown, rect.width(), rect.height(), per)
+            }
+            None => shapes::lay_out_shape_text(&mut self.shaper, found, &shown, per),
+        };
         Some(LaidShape {
             index: shape,
             texts,
             paras,
             label: None,
             cells: Vec::new(),
+            grid: None,
             visible: true,
         })
     }
 
     /// The body as shown: with the composition at the caret, underlined.
-    fn shown_body(&self, shape: usize, body: &TextBody) -> TextBody {
+    fn shown_body(&self, shape: usize, cell: Option<(usize, usize)>, body: &TextBody) -> TextBody {
         let mut shown = body.clone();
         shown.ensure_paragraph();
         if let (
             Some((text, _)),
             Selection::Text {
-                shape: s, caret, ..
+                shape: s,
+                cell: c,
+                caret,
+                ..
             },
         ) = (&self.preedit, &self.selection)
             && *s == shape
+            && *c == cell
         {
             let end = shown.insert(*caret, &text.replace('\n', " "));
             shown.format(*caret, end, |run| run.underline = true);
@@ -737,17 +804,30 @@ impl SlideView {
 
     /// The text position under a point in a shape's text.
     fn text_at(&mut self, shape: usize, point: Point) -> Option<TextPos> {
-        let laid = self.text_layout(shape)?;
-        let found = self
-            .presentation
-            .slides
-            .get(self.current)?
-            .shapes
-            .get(shape)?;
+        self.text_at_in(shape, None, point)
+    }
+
+    /// The text position under a point in a shape's text or in a table
+    /// cell's.
+    pub(super) fn text_at_in(
+        &mut self,
+        shape: usize,
+        cell: Option<(usize, usize)>,
+        point: Point,
+    ) -> Option<TextPos> {
+        let laid = self.text_layout(shape, cell)?;
+        let presentation = self.presentation.clone();
+        let found = presentation.slides.get(self.current)?.shapes.get(shape)?;
         let (rect, _) = self.placed(found);
-        let local = shapes::text_transform(found, rect).inverse() * point;
+        // The text turns with the shape but is not mirrored.
+        let transform = shapes::text_transform(found, rect);
+        let rect = match cell {
+            Some(at) => tables::inside(rect, self.cell_rect(shape, at)?),
+            None => rect,
+        };
+        let local = transform.inverse() * point;
         let (x, y) = (local.x - rect.x0, local.y - rect.y0);
-        let body = found.text.as_ref()?;
+        let body = tables::text_of(found, cell)?;
         let index = laid
             .paras
             .iter()
@@ -858,11 +938,34 @@ impl SlideView {
             });
             return true;
         }
-        if let Some(done) = self.multi_press(point, shift, toggle, was_strip) {
+        // A press over a table cell goes to the table (caret, range, border)
+        // unless it takes part in a selection of several shapes: Cmd/Ctrl or
+        // Shift (when no cell of that table is selected), or one of the shapes
+        // of the selection being dragged.
+        let table = self.table_at(point);
+        let multi_first = table.is_none_or(|t| {
+            let in_table = matches!(&self.selection, Selection::Text { shape, cell: Some(_), .. }
+                | Selection::Cells { shape, .. } if *shape == t);
+            toggle
+                || (shift && !in_table)
+                || matches!(&self.selection, Selection::Shapes(list) if list.contains(&t))
+        });
+        if multi_first && let Some(done) = self.multi_press(point, shift, toggle, was_strip) {
+            return done;
+        }
+        if let Some(done) = self.table_press(x, y, shift, clicks) {
+            return done;
+        }
+        if !multi_first && let Some(done) = self.multi_press(point, shift, toggle, was_strip) {
             return done;
         }
         // In the text being typed into: the caret.
-        if let Selection::Text { shape, anchor, .. } = self.selection.clone()
+        if let Selection::Text {
+            shape,
+            cell: None,
+            anchor,
+            ..
+        } = self.selection.clone()
             && self.inside_text(shape, point)
             && let Some(at) = self.text_at(shape, point)
         {
@@ -939,6 +1042,7 @@ impl SlideView {
         };
         self.selection = Selection::Text {
             shape,
+            cell: None,
             anchor,
             caret,
         };
@@ -957,6 +1061,9 @@ impl SlideView {
         let Some(drag) = self.drag.clone() else {
             return false;
         };
+        if let Some(done) = self.table_drag(&drag, point, shift) {
+            return done;
+        }
         match drag {
             Drag::Many { .. } | Drag::Band { .. } => self.multi_drag(drag, point, shift),
             Drag::Pending { shape, from, .. } => {
@@ -1071,6 +1178,7 @@ impl SlideView {
                 }
                 false
             }
+            Drag::Cells { .. } | Drag::Border { .. } => false,
             Drag::Slide { from, moving, .. } => {
                 let start_y = match &self.drag {
                     Some(Drag::Slide { y: start, .. }) if !moving => *start,
@@ -1098,7 +1206,11 @@ impl SlideView {
         if found.frame == frame {
             return false;
         }
+        let from = found.frame;
         found.frame = frame;
+        if let Some(table) = found.table.as_mut() {
+            tables::scale(table, from, frame);
+        }
         self.forget(Some(index));
         true
     }
@@ -1108,6 +1220,9 @@ impl SlideView {
         let Some(drag) = self.drag.take() else {
             return false;
         };
+        if let Some(done) = self.table_release(&drag) {
+            return done;
+        }
         match drag {
             Drag::Pending {
                 shape,
@@ -1128,6 +1243,7 @@ impl SlideView {
                     Some(at) if texty => {
                         self.selection = Selection::Text {
                             shape,
+                            cell: None,
                             anchor: at,
                             caret: at,
                         };
@@ -1154,7 +1270,7 @@ impl SlideView {
                 });
                 true
             }
-            Drag::Text { .. } => false,
+            Drag::Text { .. } | Drag::Cells { .. } | Drag::Border { .. } => false,
             Drag::Many { .. } | Drag::Band { .. } => self.multi_release(drag),
             Drag::Slide { from, y, moving } => {
                 self.touch();
@@ -1190,7 +1306,12 @@ impl SlideView {
         if let Some((_, handle)) = self.handle_at(point) {
             return handle.cursor();
         }
-        if let Selection::Text { shape, .. } = self.selection
+        if let Some(cursor) = self.table_cursor(x, y) {
+            return cursor;
+        }
+        if let Selection::Text {
+            shape, cell: None, ..
+        } = self.selection
             && self.inside_text(shape, point)
         {
             return Cursor::Text;
@@ -1218,33 +1339,39 @@ impl SlideView {
         if !self.begin_typing() {
             return false;
         }
-        let Selection::Text { shape, .. } = self.selection else {
+        let Selection::Text { shape, cell, .. } = self.selection else {
             return false;
         };
         let text = text.to_owned();
         self.goal_x = None;
-        self.edit(Some(shape), move |slide, selection, _| {
-            let Selection::Text { anchor, caret, .. } = selection.clone() else {
-                return false;
-            };
-            let Some(body) = slide.shapes.get_mut(shape).and_then(|s| s.text.as_mut()) else {
-                return false;
-            };
-            let at = body.delete(anchor, caret);
-            let at = body.insert(at, &text);
-            *selection = Selection::Text {
-                shape,
-                anchor: at,
-                caret: at,
-            };
-            true
-        })
+        self.edit(
+            Some(tables::typing_key(shape, cell)),
+            move |slide, selection, _| {
+                let Selection::Text { anchor, caret, .. } = selection.clone() else {
+                    return false;
+                };
+                let Some(body) = tables::text_of_mut(slide, shape, cell) else {
+                    return false;
+                };
+                let at = body.delete(anchor, caret);
+                let at = body.insert(at, &text);
+                *selection = Selection::Text {
+                    shape,
+                    cell,
+                    anchor: at,
+                    caret: at,
+                };
+                true
+            },
+        )
     }
 
     /// With a shape selected, typing replaces its text: select all of it.
     fn begin_typing(&mut self) -> bool {
         match self.selection {
             Selection::Text { .. } => true,
+            Selection::Cells { .. } => self.begin_typing_in_cells(),
+            Selection::Shape(shape) if self.is_table(shape) => self.begin_typing_in_cells(),
             Selection::Shape(shape) => {
                 let index = self.current;
                 let Some(found) = self.presentation.slides[index].shapes.get(shape) else {
@@ -1266,6 +1393,7 @@ impl SlideView {
                     .unwrap_or_default();
                 self.selection = Selection::Text {
                     shape,
+                    cell: None,
                     anchor: TextPos::default(),
                     caret: body.end(),
                 };
@@ -1292,25 +1420,28 @@ impl SlideView {
                     // A selection goes when the composition starts.
                     if let Selection::Text {
                         shape,
+                        cell,
                         anchor,
                         caret,
                     } = self.selection.clone()
                         && anchor != caret
                     {
-                        self.edit(Some(shape), |slide, selection, _| {
-                            let Some(body) =
-                                slide.shapes.get_mut(shape).and_then(|s| s.text.as_mut())
-                            else {
-                                return false;
-                            };
-                            let at = body.delete(anchor, caret);
-                            *selection = Selection::Text {
-                                shape,
-                                anchor: at,
-                                caret: at,
-                            };
-                            true
-                        });
+                        self.edit(
+                            Some(tables::typing_key(shape, cell)),
+                            |slide, selection, _| {
+                                let Some(body) = tables::text_of_mut(slide, shape, cell) else {
+                                    return false;
+                                };
+                                let at = body.delete(anchor, caret);
+                                *selection = Selection::Text {
+                                    shape,
+                                    cell,
+                                    anchor: at,
+                                    caret: at,
+                                };
+                                true
+                            },
+                        );
                     }
                 }
                 if !self.is_editing_text() {
@@ -1346,7 +1477,7 @@ impl SlideView {
     /// Leave the text being typed into; the shape stays selected.
     pub(super) fn leave_text(&mut self) {
         self.commit_preedit();
-        if let Selection::Text { shape, .. } = self.selection {
+        if let Selection::Text { shape, .. } | Selection::Cells { shape, .. } = self.selection {
             self.selection = Selection::Shape(shape);
             self.touch();
         }
@@ -1360,15 +1491,16 @@ impl SlideView {
             return self.delete_slide();
         }
         match self.selection.clone() {
+            Selection::Cells { .. } => self.clear_cells(),
             Selection::Text {
                 shape,
+                cell,
                 anchor,
                 caret,
             } => {
                 self.goal_x = None;
                 self.edit(None, move |slide, selection, _| {
-                    let Some(body) = slide.shapes.get_mut(shape).and_then(|s| s.text.as_mut())
-                    else {
+                    let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                         return false;
                     };
                     let (from, to) = if anchor != caret {
@@ -1399,6 +1531,7 @@ impl SlideView {
                     let at = body.delete(from, to);
                     *selection = Selection::Text {
                         shape,
+                        cell,
                         anchor: at,
                         caret: at,
                     };
@@ -1414,6 +1547,7 @@ impl SlideView {
     pub fn enter(&mut self, line_break: bool) -> bool {
         let Selection::Text {
             shape,
+            cell,
             anchor,
             caret,
         } = self.selection.clone()
@@ -1425,7 +1559,7 @@ impl SlideView {
         };
         self.goal_x = None;
         self.edit(None, move |slide, selection, _| {
-            let Some(body) = slide.shapes.get_mut(shape).and_then(|s| s.text.as_mut()) else {
+            let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                 return false;
             };
             let at = body.delete(anchor, caret);
@@ -1436,6 +1570,7 @@ impl SlideView {
             };
             *selection = Selection::Text {
                 shape,
+                cell,
                 anchor: at,
                 caret: at,
             };
@@ -1446,6 +1581,9 @@ impl SlideView {
     /// Tab: at the start of a paragraph, or over several, one level deeper
     /// (shallower with Shift); elsewhere a tab character.
     pub fn tab(&mut self, shift: bool) -> bool {
+        if let Some(done) = self.table_tab(shift) {
+            return done;
+        }
         let Selection::Text { anchor, caret, .. } = self.selection else {
             return false;
         };
@@ -1459,7 +1597,7 @@ impl SlideView {
     pub fn escape(&mut self) -> bool {
         self.strip_focus = false;
         match self.selection {
-            Selection::Text { .. } => {
+            Selection::Text { .. } | Selection::Cells { .. } => {
                 self.preedit = None;
                 self.leave_text();
                 true
@@ -1475,8 +1613,8 @@ impl SlideView {
 
     /// Select all of the text being typed into.
     pub fn select_all(&mut self) -> bool {
-        let Selection::Text { shape, .. } = self.selection else {
-            return self.select_all_shapes();
+        let Selection::Text { shape, cell, .. } = self.selection else {
+            return self.select_all_cells() || self.select_all_shapes();
         };
         let Some(body) = self.body(shape) else {
             return false;
@@ -1484,6 +1622,7 @@ impl SlideView {
         let end = body.end();
         self.selection = Selection::Text {
             shape,
+            cell,
             anchor: TextPos::default(),
             caret: end,
         };
@@ -1491,21 +1630,32 @@ impl SlideView {
         true
     }
 
+    /// The text of the shape being edited, or of the table cell the caret
+    /// is in.
     fn body(&self, shape: usize) -> Option<&TextBody> {
-        self.presentation
-            .slides
-            .get(self.current)?
-            .shapes
-            .get(shape)?
-            .text
-            .as_ref()
+        let cell = match self.selection {
+            Selection::Text { cell, .. } => cell,
+            _ => None,
+        };
+        tables::text_of(
+            self.presentation
+                .slides
+                .get(self.current)?
+                .shapes
+                .get(shape)?,
+            cell,
+        )
     }
 
     /// Move the caret; with `extend` the selection grows. `word` moves by
     /// words left and right.
     pub fn move_caret(&mut self, direction: CaretMove, extend: bool) -> bool {
+        if let Some(done) = self.table_arrow(direction, extend) {
+            return done;
+        }
         let Selection::Text {
             shape,
+            cell,
             anchor,
             caret,
         } = self.selection.clone()
@@ -1566,14 +1716,14 @@ impl SlideView {
             }
             CaretMove::Up | CaretMove::Down => {
                 vertical = true;
-                match self.vertical(shape, caret, direction == CaretMove::Down) {
+                match self.vertical(shape, cell, caret, direction == CaretMove::Down) {
                     Some(at) => at,
                     None if direction == CaretMove::Up => TextPos::default(),
                     None => body.end(),
                 }
             }
             CaretMove::LineStart | CaretMove::LineEnd => self
-                .line_edge(shape, caret, direction == CaretMove::LineEnd)
+                .line_edge(shape, cell, caret, direction == CaretMove::LineEnd)
                 .unwrap_or(caret),
             CaretMove::Start => TextPos::default(),
             CaretMove::End => body.end(),
@@ -1583,6 +1733,7 @@ impl SlideView {
         }
         let selection = Selection::Text {
             shape,
+            cell,
             anchor: if extend { anchor } else { to },
             caret: to,
         };
@@ -1595,8 +1746,14 @@ impl SlideView {
     }
 
     /// The position a line up or down from `caret`, keeping to the same x.
-    fn vertical(&mut self, shape: usize, caret: TextPos, down: bool) -> Option<TextPos> {
-        let laid = self.text_layout(shape)?;
+    pub(super) fn vertical(
+        &mut self,
+        shape: usize,
+        cell: Option<(usize, usize)>,
+        caret: TextPos,
+        down: bool,
+    ) -> Option<TextPos> {
+        let laid = self.text_layout(shape, cell)?;
         let para = laid.paras.get(caret.para)?;
         let (x, y, h) = Self::caret_box(para, caret.offset);
         let goal = *self.goal_x.get_or_insert(x);
@@ -1629,8 +1786,14 @@ impl SlideView {
     }
 
     /// The start or end of the line the caret is on.
-    fn line_edge(&mut self, shape: usize, caret: TextPos, end: bool) -> Option<TextPos> {
-        let laid = self.text_layout(shape)?;
+    fn line_edge(
+        &mut self,
+        shape: usize,
+        cell: Option<(usize, usize)>,
+        caret: TextPos,
+        end: bool,
+    ) -> Option<TextPos> {
+        let laid = self.text_layout(shape, cell)?;
         let para = laid.paras.get(caret.para)?;
         let Some(paragraph) = &para.laid else {
             return Some(TextPos::new(caret.para, 0));
@@ -1652,6 +1815,7 @@ impl SlideView {
             anchor,
             caret,
             shape,
+            ..
         } = self.selection
         else {
             return None;
@@ -1681,76 +1845,50 @@ impl SlideView {
                 shape,
                 anchor,
                 caret,
+                ..
             } => Some((shape, anchor.min(caret), anchor.max(caret))),
             Selection::Shape(shape) => {
                 let body = self.body(shape)?;
                 Some((shape, TextPos::default(), body.end()))
             }
-            Selection::None | Selection::Shapes(_) => None,
+            Selection::Cells { .. } | Selection::None | Selection::Shapes(_) => None,
         }
     }
 
     /// How the text the toolbar acts on looks; `None` when there is none.
     pub fn look(&self) -> Option<TextLook> {
+        if let Some(look) = self.cells_look() {
+            return look;
+        }
+        if let Selection::Shapes(list) = &self.selection {
+            return self.shapes_look(list);
+        }
         let (shape, start, end) = self.format_range()?;
         let body = self.body(shape)?;
-        let run = if start == end {
-            body.run_at(start)?.clone()
-        } else {
-            // The first character of the range.
-            let at = body.after(start).unwrap_or(start);
-            body.run_at(at)?.clone()
-        };
-        let paragraph = body.paragraphs.get(start.para)?;
-        let same = |value: &dyn Fn(&Paragraph) -> String| {
-            let mut all = body
-                .paragraphs_in(start, end)
-                .filter_map(|i| body.paragraphs.get(i))
-                .map(value);
-            let first = all.next();
-            all.all(|v| Some(&v) == first.as_ref())
-        };
-        let spaced = |f: fn(&Paragraph) -> String| same(&f);
-        let mut faces = body.runs_in(start, end).into_iter().map(drawn_font);
-        let first_face = faces.next().flatten();
-        let font = if faces.all(|f| f == first_face) {
-            first_face
-        } else {
-            None
-        };
-        Some(TextLook {
-            bold: run.bold,
-            italic: run.italic,
-            underline: run.underline,
-            strike: run.strike,
-            size: run.size,
-            color: run.color,
-            align: paragraph.align,
-            bullets: matches!(paragraph.list, Some(List::Char(_))),
-            numbered: matches!(paragraph.list, Some(List::Number(..))),
-            line_spacing: spaced(|p| format!("{:?}", p.line_spacing))
-                .then_some(paragraph.line_spacing),
-            space_before: spaced(|p| format!("{:?}", p.space_before))
-                .then_some(paragraph.space_before),
-            space_after: spaced(|p| format!("{:?}", p.space_after))
-                .then_some(paragraph.space_after),
-            font,
-            superscript: run.baseline > 0.0,
-            subscript: run.baseline < 0.0,
-        })
+        look_of_range(body, start, end)
     }
 
     /// Apply a format to the text the toolbar acts on.
     pub fn format(&mut self, format: TextFormat) -> bool {
         self.commit_preedit();
+        if let Selection::Shapes(list) = self.selection.clone() {
+            return self.format_shapes(&list, &format);
+        }
+        if let Some(done) = self.format_cells(&format) {
+            return done;
+        }
         let Some((shape, start, end)) = self.format_range() else {
             return false;
         };
         let Some(look) = self.look() else {
             return false;
         };
+        let cell = match self.selection {
+            Selection::Text { cell, .. } => cell,
+            _ => None,
+        };
         self.edit(None, move |slide, _, _| {
-            let Some(body) = slide.shapes.get_mut(shape).and_then(|s| s.text.as_mut()) else {
+            let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                 return false;
             };
             let before = body.clone();
@@ -1940,6 +2078,7 @@ impl SlideView {
             *selection = match kind {
                 NewShape::TextBox => Selection::Text {
                     shape: index,
+                    cell: None,
                     anchor: TextPos::default(),
                     caret: TextPos::default(),
                 },
@@ -2075,8 +2214,14 @@ impl SlideView {
                 slide.shapes.insert(at + k, shape);
             }
             *selection = match selection.clone() {
-                Selection::Text { anchor, caret, .. } => Selection::Text {
+                Selection::Text {
+                    cell,
+                    anchor,
+                    caret,
+                    ..
+                } => Selection::Text {
                     shape: wanted[0],
+                    cell,
                     anchor,
                     caret,
                 },
@@ -2235,10 +2380,13 @@ impl SlideView {
 
     /// The shape being typed into, laid out with its composition.
     pub(super) fn edited_layout(&mut self, _page: Rect) -> Option<LaidShape> {
-        let Selection::Text { shape, .. } = self.selection else {
+        let Selection::Text { shape, cell, .. } = self.selection else {
             return None;
         };
-        self.text_layout(shape)
+        match cell {
+            Some(at) => self.edited_table_layout(shape, at),
+            None => self.text_layout(shape, None),
+        }
     }
 
     /// Prompts in empty placeholders, the selection's frame and handles,
@@ -2251,7 +2399,9 @@ impl SlideView {
         };
         let per = page.width() / presentation.size.0.max(1) as f64;
         let editing = match self.selection {
-            Selection::Text { shape, .. } => Some(shape),
+            Selection::Text {
+                shape, cell: None, ..
+            } => Some(shape),
             _ => None,
         };
         // Empty placeholders: a dotted frame and their prompt.
@@ -2356,12 +2506,26 @@ impl SlideView {
         let rect = Self::frame_rect(&shape.frame, page, per);
         let transform = shape_transform(shape, rect);
         let accent = self.style.accent;
+        // Selected cells.
+        self.draw_cell_selection(page);
         // Selected text and the caret: in the text's own turn, not mirrored.
         let frame_transform = transform;
         let transform = shapes::text_transform(shape, rect);
-        if let Selection::Text { anchor, caret, .. } = self.selection.clone()
-            && let Some(laid) = self.text_layout(shape_index)
+        if let Selection::Text {
+            cell,
+            anchor,
+            caret,
+            ..
+        } = self.selection.clone()
+            && let Some(laid) = self.text_layout(shape_index, cell)
         {
+            // Where the text area starts: the frame, or the cell in it.
+            let rect = match cell {
+                Some(at) => self
+                    .cell_rect(shape_index, at)
+                    .map_or(rect, |cell| tables::inside(rect, cell)),
+                None => rect,
+            };
             let (start, end) = (anchor.min(caret), anchor.max(caret));
             if start != end {
                 let mut highlight = accent;
@@ -2428,7 +2592,7 @@ impl SlideView {
             self.ctx.stroke_rect(&rect);
         }
         self.ctx.set_transform(Affine::IDENTITY);
-        if shape.role != Role::Table {
+        {
             let half = HANDLE * s / 2.0;
             for (_, at) in self.handles(shape) {
                 let square = Rect::new(at.x - half, at.y - half, at.x + half, at.y + half);
@@ -2479,7 +2643,75 @@ fn shape_body(look: &aster_slides::SlideLook, with_paragraph: bool) -> TextBody 
     body
 }
 
-/// The next size up or down the usual list.
+/// How the text from `start` to `end` of a body looks (the first character
+/// of the range gives bold, size and the like; spacing and font are `None`
+/// when the paragraphs or runs of the range differ).
+pub(super) fn look_of_range(body: &TextBody, start: TextPos, end: TextPos) -> Option<TextLook> {
+    let run = if start == end {
+        body.run_at(start)?.clone()
+    } else {
+        // The first character of the range.
+        let at = body.after(start).unwrap_or(start);
+        body.run_at(at)?.clone()
+    };
+    let paragraph = body.paragraphs.get(start.para)?;
+    let same = |value: &dyn Fn(&Paragraph) -> String| {
+        let mut all = body
+            .paragraphs_in(start, end)
+            .filter_map(|i| body.paragraphs.get(i))
+            .map(value);
+        let first = all.next();
+        all.all(|v| Some(&v) == first.as_ref())
+    };
+    let spaced = |f: fn(&Paragraph) -> String| same(&f);
+    let mut faces = body.runs_in(start, end).into_iter().map(drawn_font);
+    let first_face = faces.next().flatten();
+    let font = if faces.all(|f| f == first_face) {
+        first_face
+    } else {
+        None
+    };
+    Some(TextLook {
+        bold: run.bold,
+        italic: run.italic,
+        underline: run.underline,
+        strike: run.strike,
+        size: run.size,
+        color: run.color,
+        align: paragraph.align,
+        bullets: matches!(paragraph.list, Some(List::Char(_))),
+        numbered: matches!(paragraph.list, Some(List::Number(..))),
+        line_spacing: spaced(|p| format!("{:?}", p.line_spacing)).then_some(paragraph.line_spacing),
+        space_before: spaced(|p| format!("{:?}", p.space_before)).then_some(paragraph.space_before),
+        space_after: spaced(|p| format!("{:?}", p.space_after)).then_some(paragraph.space_after),
+        font,
+        superscript: run.baseline > 0.0,
+        subscript: run.baseline < 0.0,
+    })
+}
+
+/// The common look of several texts: the first one's, with what differs
+/// among them (spacing, font) left as `None`.
+pub(super) fn merge_looks(looks: impl IntoIterator<Item = TextLook>) -> Option<TextLook> {
+    let mut looks = looks.into_iter();
+    let mut common = looks.next()?;
+    for look in looks {
+        if look.line_spacing != common.line_spacing {
+            common.line_spacing = None;
+        }
+        if look.space_before != common.space_before {
+            common.space_before = None;
+        }
+        if look.space_after != common.space_after {
+            common.space_after = None;
+        }
+        if look.font != common.font {
+            common.font = None;
+        }
+    }
+    Some(common)
+}
+
 /// The typeface a run is drawn in: the East Asian one for East Asian text.
 fn drawn_font(run: &aster_slides::Run) -> Option<String> {
     let east = run.text.chars().any(|c| c >= '\u{2E80}');
@@ -2982,7 +3214,7 @@ mod tests {
         let Selection::Text { shape, .. } = view.selection().clone() else {
             panic!("no text selection");
         };
-        let laid = view.text_layout(shape).unwrap();
+        let laid = view.text_layout(shape, None).unwrap();
         let para = &laid.paras[0];
         let (x, y, h) = SlideView::caret_box(para, offset);
         let found = &view.presentation().slides[view.current()].shapes[shape];

@@ -33,6 +33,19 @@
 //! - `anchor S N top|middle|bottom`: the vertical anchor of shape N's text;
 //! - `replace OLD NEW`: replace every OLD with NEW in the text of every
 //!   shape and in the notes (case sensitive).
+//! - for the table edits below, `S N` may be `t t` (the first table of the
+//!   first slide that has one) or `S t` (the first table of slide S), to run
+//!   an edit over many files;
+//! - `cell S N ROW COL TEXT`: add TEXT at the end of a cell of table N (rows
+//!   and columns count from 1);
+//! - `row S N AT` and `col S N AT`: insert a row or column before row or
+//!   column AT (one past the last adds at the end), looking like its
+//!   neighbour;
+//! - `delrow S N AT` and `delcol S N AT`: delete a row or column;
+//! - `merge S N R1 C1 R2 C2`: merge the cells of a range;
+//! - `cellfill S N ROW COL RRGGBB|none`: fill a cell (`none`: no fill);
+//! - `table S ROWS COLS`: add a table in PowerPoint's default style in the
+//!   middle of slide S.
 //!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
@@ -90,9 +103,43 @@ fn number(text: Option<&String>) -> usize {
         - 1
 }
 
+/// The slide and shape a table edit names: `S N` as numbers, or `t t` for the
+/// first table of the first slide that has one (to run an edit over many
+/// files), or `S t` for the first table of slide S.
+fn locate(
+    presentation: &aster_slides::Presentation,
+    rest: &mut std::slice::Iter<String>,
+) -> (usize, usize) {
+    let (s, n) = (rest.next(), rest.next());
+    let tables = |s: usize| {
+        presentation.slides[s]
+            .shapes
+            .iter()
+            .position(|shape| !shape.inherited && shape.table.is_some())
+    };
+    let slide = match s.map(String::as_str) {
+        Some("t") => (0..presentation.slides.len())
+            .find(|s| tables(*s).is_some())
+            .expect("no table in the file"),
+        _ => number(s),
+    };
+    let shape = match n.map(String::as_str) {
+        Some("t") => tables(slide).expect("no table on the slide"),
+        _ => presentation.slides[slide]
+            .shapes
+            .iter()
+            .enumerate()
+            .filter(|(_, shape)| !shape.inherited)
+            .nth(number(n))
+            .map(|(i, _)| i)
+            .expect("no such shape"),
+    };
+    (slide, shape)
+}
+
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS] ..."
     );
     std::process::exit(2);
 }
@@ -402,6 +449,90 @@ fn main() {
                     }
                 }
                 println!("replaced {count}");
+            }
+            "cell" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let (r, c) = (number(rest.next()), number(rest.next()));
+                let text = rest.next().unwrap_or_else(|| usage()).replace("\\n", "\n");
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                let cell = &mut table.rows[r].cells[c];
+                let body = cell.text.get_or_insert_with(Default::default);
+                body.ensure_paragraph();
+                let end = body.end();
+                body.insert(end, &text);
+            }
+            "row" | "col" | "delrow" | "delcol" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let at = number(rest.next());
+                let shape = &mut presentation.slides[s].shapes[i];
+                let table = shape.table.as_mut().expect("not a table");
+                let ok = match command.as_str() {
+                    "row" => table.insert_row(at, at.min(table.rows.len() - 1)),
+                    "col" => table.insert_column(at, at.min(table.columns.len() - 1)),
+                    "delrow" => table.delete_rows(at, at),
+                    _ => table.delete_columns(at, at),
+                };
+                assert!(ok, "the table refused");
+                aster_slides::table::fit_frame(shape);
+            }
+            "merge" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let first = (number(rest.next()), number(rest.next()));
+                let last = (number(rest.next()), number(rest.next()));
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                assert!(table.merge(aster_slides::CellRange::new(first, last)));
+            }
+            "cellfill" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let at = (number(rest.next()), number(rest.next()));
+                let color = rest.next().unwrap_or_else(|| usage());
+                let fill = if color == "none" {
+                    Some(None)
+                } else {
+                    let v = u32::from_str_radix(color, 16).unwrap_or_else(|_| usage());
+                    Some(Some(Fill::Solid([
+                        (v >> 16) as u8,
+                        (v >> 8) as u8,
+                        v as u8,
+                        0xFF,
+                    ])))
+                };
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_fill(aster_slides::CellRange::new(at, at), fill);
+            }
+            "table" => {
+                let s = number(rest.next());
+                let rows = number(rest.next()) + 1;
+                let columns = number(rest.next()) + 1;
+                let size = presentation.size;
+                let slide = &mut presentation.slides[s];
+                let look = &slide.look;
+                let style = aster_slides::TableStyle::medium_style_2(
+                    look.accent,
+                    [0xFF; 4],
+                    [0, 0, 0, 0xFF],
+                );
+                let width = size.0 * 4 / 5;
+                let table = aster_slides::Table::new_table(
+                    rows,
+                    columns,
+                    (width, rows as i64 * aster_slides::table::NEW_ROW_HEIGHT),
+                    style,
+                    look,
+                )
+                .expect("a table of that size");
+                slide
+                    .shapes
+                    .push(aster_slides::table::new_table_shape(table, size));
             }
             _ => usage(),
         }

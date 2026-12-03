@@ -304,7 +304,9 @@ fn dashed_cell_borders_draw() {
         rows: vec![TableRow {
             height: 2_000_000,
             cells: vec![cell],
+            ..Default::default()
         }],
+        ..Default::default()
     });
     let mut view = view_with(vec![table]);
     assert!(count_blue(&mut view) > 0);

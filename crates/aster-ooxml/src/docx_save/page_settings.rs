@@ -20,9 +20,9 @@ use crate::xml_edit::{
     children, edit_children, escape_attribute, find_all, inner, prefix_of, text_of,
 };
 
-const DECL_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
-const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const SETTINGS_CT: &str =
+pub(super) const DECL_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+pub(super) const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const SETTINGS_CT: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml";
 
 /// The children of `w:settings` before `w:trackRevisions` in the schema's

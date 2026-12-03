@@ -458,3 +458,146 @@ fn inserted_and_deleted_cells_are_tinted_and_a_row_only_change_has_a_bar() {
     assert!(row_marks(&off).0.is_empty());
     assert!(margin_bars(&off).is_empty());
 }
+
+#[test]
+fn the_bars_of_cell_row_and_table_formatting_are_those_of_a_paragraph_change() {
+    let was = |id: i64| Arc::new(change(id, "Ann"));
+    let values = CellValues {
+        span: 1,
+        merge: VMerge::None,
+        borders: [None; 4],
+        shading: None,
+        margins: [0; 4],
+        align: CellAlign::Top,
+        width: None,
+    };
+    let cell = |track: CellTrack| Cell {
+        blocks: vec![Block::paragraph(paragraph(vec![Run::text("c", look())]))],
+        track,
+        ..Cell::default()
+    };
+    let formatted_cell = cell(CellTrack {
+        was: Some(Arc::new(CellWas {
+            change: was(21),
+            values,
+            rejected: false,
+        })),
+        ..CellTrack::default()
+    });
+    let formatted_row = Row {
+        cells: vec![cell(CellTrack::default())],
+        track: RowTrack {
+            was: Some(Arc::new(RowWas {
+                change: was(22),
+                height: RowHeight::Auto,
+                header: false,
+                cant_split: false,
+                grid_before: 0,
+                grid_after: 0,
+                rejected: false,
+            })),
+            ..RowTrack::default()
+        },
+        ..Row::default()
+    };
+    let table = Table {
+        columns: vec![1_000],
+        rows: vec![
+            Row {
+                cells: vec![formatted_cell],
+                ..Row::default()
+            },
+            formatted_row,
+        ],
+        ..Table::default()
+    };
+    let mut changed_paragraph = paragraph(vec![Run::text("p", look())]);
+    changed_paragraph.changes.formatting = true;
+    let mut document = doc(vec![changed_paragraph]);
+    document.body.blocks.push(Block::table(table));
+    let on = lay(&document, true);
+    let bars: Vec<(f32, f32, f32, [u8; 4])> = on.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rule {
+                from,
+                to,
+                width,
+                color,
+                ..
+            } if from.0 == to.0 && (*width - 1.5).abs() < 0.01 => {
+                Some((from.0, from.1, to.1, *color))
+            }
+            _ => None,
+        })
+        .collect();
+    // One bar for the paragraph, one for each of the two table rows: the
+    // same distance from the text edge (the margin is 20 points) and the
+    // same colour.
+    assert_eq!(bars.len(), 3, "{bars:?}");
+    for bar in &bars {
+        assert!((bar.0 - 15.0).abs() < 0.01, "{bars:?}");
+        assert_eq!(bar.3, bars[0].3, "{bars:?}");
+    }
+    assert!(margin_bars(&lay(&document, false)).is_empty());
+}
+
+#[test]
+fn a_comment_in_a_text_box_has_its_mark_in_the_pages_right_margin() {
+    let mut inside = paragraph(vec![
+        mark(Annotation::CommentStart(5)),
+        Run::text("boxed", look()),
+        mark(Annotation::CommentEnd(5)),
+        mark(Annotation::CommentReference(5)),
+    ]);
+    inside.base = look();
+    let drawing = Drawing {
+        size: (120 * 12_700, 40 * 12_700),
+        content: DrawingContent::TextBox(TextBox {
+            blocks: vec![Block::paragraph(inside)],
+            fill: None,
+            line: None,
+            insets: [0; 4],
+            autofit: false,
+            shape: None,
+        }),
+        float: None,
+        alt: None,
+        vml: false,
+    };
+    let mut host = paragraph(vec![Run::text("host", look())]);
+    host.runs
+        .push(Run::object(Inline::Drawing(Arc::new(drawing)), look()));
+    let mut document = doc(vec![host]);
+    document.comments = vec![Arc::new(Comment {
+        id: 5,
+        author: "Dee".into(),
+        initials: "D".into(),
+        date: None,
+        paragraphs: vec!["hi".into()],
+        rich: false,
+    })];
+    let on = lay(&document, true);
+    let color = on.author_color("Dee");
+    // The page is 300 wide with a margin of 20: the mark is beyond x = 280.
+    let marks: Vec<_> = on.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fill { rect, color } if rect.x0 > 280.0 => Some((*rect, *color)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(marks[0].1, color);
+    assert!((marks[0].0.width() - 7.0).abs() < 0.01);
+    // No change bar is drawn for a box, and nothing with markup off.
+    assert!(margin_bars(&on).is_empty());
+    assert!(
+        !lay(&document, false).pages[0]
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Fill { rect, .. } if rect.x0 > 280.0))
+    );
+}

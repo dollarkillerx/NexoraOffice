@@ -309,3 +309,132 @@ fn a_link_to_a_bookmark_is_an_anchor_and_no_relationship() {
         .unwrap();
     assert_eq!(linked.target, "#Spot");
 }
+
+#[test]
+fn bookmarks_over_a_column_that_goes_are_paired_after_a_save_and_a_read() {
+    let cell = |inner: &str| format!("<w:tc><w:p>{inner}</w:p></w:tc>");
+    let run = |t: &str| format!("<w:r><w:t>{t}</w:t></w:r>");
+    let row0 = format!(
+        "<w:tr>{}{}{}</w:tr>",
+        cell(&run("a")),
+        cell(&run("b")),
+        cell(&format!(
+            "{}<w:bookmarkStart w:id=\"7\" w:name=\"Span\"/>{}",
+            run("c"),
+            run("d")
+        ))
+    );
+    let row1 = format!(
+        "<w:tr>{}{}{}</w:tr>",
+        cell(&run("e")),
+        cell(&format!("{}<w:bookmarkEnd w:id=\"7\"/>", run("f"))),
+        cell(&run("g"))
+    );
+    let body = format!(
+        "<w:p>{}</w:p><w:tbl><w:tblGrid><w:gridCol w:w=\"1000\"/><w:gridCol w:w=\"1000\"/><w:gridCol w:w=\"1000\"/></w:tblGrid>{row0}{row1}</w:tbl><w:p>{}</w:p>",
+        run("before"),
+        run("after")
+    );
+    let source = docx_doc::doc(&body).styles(STYLES).bytes();
+    let mut d = read(&source);
+    assert_eq!(d.bookmarks().len(), 1);
+    let at = Pos::new(Path::body(1).cell_block(0, 1, 0), 0);
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    record::delete_columns(&mut d, Some(&who), &at, &at);
+    accept_all(&mut d);
+    let out = save(source, &d).expect("saves");
+    let back = read(&out);
+    let all = back.bookmarks();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].name, "Span");
+    // The end is not before the start.
+    assert!(all[0].end >= all[0].start, "{all:?}");
+    let xml = String::from_utf8(
+        zip::ZipArchive::new(Cursor::new(&out))
+            .unwrap()
+            .by_name("word/document.xml")
+            .map(|mut f| {
+                let mut v = Vec::new();
+                f.read_to_end(&mut v).unwrap();
+                v
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(xml.matches("<w:bookmarkStart").count(), 1, "{xml}");
+    assert_eq!(xml.matches("<w:bookmarkEnd").count(), 1, "{xml}");
+    assert!(
+        xml.find("<w:bookmarkStart").unwrap() < xml.find("<w:bookmarkEnd").unwrap(),
+        "{xml}"
+    );
+}
+
+/// Every field of the document is whole: begin, separate (at most once) and
+/// end in order, nothing left open or closed twice.
+fn assert_fields_whole(doc: &Document) {
+    use aster_writer::Annotation;
+    let mut depth = 0i32;
+    let mut separated: Vec<bool> = Vec::new();
+    for (_, p) in doc.paragraphs() {
+        for run in &p.runs {
+            match &run.annotation {
+                Some(Annotation::FieldBegin) => {
+                    depth += 1;
+                    separated.push(false);
+                }
+                Some(Annotation::FieldSeparate) => {
+                    let last = separated.last_mut().expect("a separate inside a field");
+                    assert!(!*last, "separated twice");
+                    *last = true;
+                }
+                Some(Annotation::FieldEnd) => {
+                    depth -= 1;
+                    assert!(depth >= 0, "an end without a begin");
+                    separated.pop();
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(depth, 0, "a field left open");
+}
+
+#[test]
+fn a_toc_updated_over_tracked_heading_edits_stays_whole_for_accept_and_reject_and_saves() {
+    let bytes = file();
+    let mut doc = read(&bytes);
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    // A tracked rename of "Alpha".
+    let alpha = find(&doc, "Alpha");
+    record::delete(
+        &mut doc,
+        Some(&who),
+        &Pos::new(alpha.clone(), 0),
+        &Pos::new(alpha.clone(), 5),
+    );
+    record::insert_text(&mut doc, Some(&who), &Pos::new(alpha, 0), "Renamed", None);
+    // The table is brought up to date (a change that is not tracked).
+    let toc = doc.tocs().remove(0);
+    let list = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &list).unwrap();
+    assert_fields_whole(&doc);
+    assert!(doc.has_changes());
+    for resolve in [accept_all as fn(&mut Document) -> usize, reject_all] {
+        let mut resolved = doc.clone();
+        resolve(&mut resolved);
+        assert!(!resolved.has_changes());
+        assert_fields_whole(&resolved);
+        assert_eq!(resolved.tocs().len(), 1);
+        let out = save(bytes.clone(), &resolved).expect("saves");
+        let back = read(&out);
+        assert_fields_whole(&back);
+        assert!(same_content(&back, &resolved));
+        // A table of contents that was not rebuilt after the resolving
+        // still updates.
+        let mut again = back.clone();
+        let toc = again.tocs().remove(0);
+        let list = entries(&again, toc.levels.clone());
+        update_toc(&mut again, &toc, &list).unwrap();
+        assert_fields_whole(&again);
+    }
+}

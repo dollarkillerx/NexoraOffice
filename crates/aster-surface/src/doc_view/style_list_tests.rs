@@ -416,3 +416,63 @@ fn formatting_is_cleared_from_a_selection_a_word_and_what_is_pending() {
             || paragraph(&tracked, 0).runs.iter().any(|r| r.was.is_some())
     );
 }
+
+#[test]
+fn list_and_numbering_changes_while_tracking_reject_to_the_old_list_and_accept_keeps_them() {
+    let blocks = || -> Vec<Block> {
+        (0..4)
+            .map(|i| para(&format!("item {i}"), "Normal"))
+            .collect()
+    };
+    let mut view = view_with(blocks());
+    // Items 0 and 1 are a list from the start, made before tracking.
+    view.set_selection(pos(0, 0), pos(1, 0));
+    assert!(view.set_list_kind(ListKind::Number));
+    let start: Vec<_> = (0..4)
+        .map(|i| {
+            (
+                paragraph(&view, i).props.list,
+                paragraph(&view, i).label.clone(),
+            )
+        })
+        .collect();
+    assert!(view.set_tracking(true));
+    view.set_selection(pos(0, 0), pos(3, 0));
+    assert!(view.set_list_kind(ListKind::UpperRoman));
+    view.set_selection(pos(2, 0), pos(2, 0));
+    assert!(view.restart_numbering());
+    assert!(view.set_number_value(5));
+    assert!(view.has_tracked_changes());
+    let labels = |view: &DocView| -> Vec<Option<String>> {
+        (0..4)
+            .map(|i| paragraph(view, i).label.as_ref().map(|l| l.text.clone()))
+            .collect()
+    };
+    assert_eq!(labels(&view)[2].as_deref(), Some("V."));
+    // Accept keeps the new numbers.
+    assert!(view.accept_all_changes());
+    assert!(!view.has_tracked_changes());
+    assert_eq!(labels(&view)[2].as_deref(), Some("V."));
+    assert!(view.undo());
+    assert!(view.has_tracked_changes());
+    // Reject gives the old list and the old numbers back.
+    assert!(view.reject_all_changes());
+    assert!(!view.has_tracked_changes());
+    let back: Vec<_> = (0..4)
+        .map(|i| {
+            (
+                paragraph(&view, i).props.list,
+                paragraph(&view, i).label.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(back, start);
+    // The numbering the edit may have made stays and is sound: every list
+    // a paragraph names is there.
+    let numbering = &view.document().numbering;
+    for i in 0..4 {
+        if let Some(list) = &paragraph(&view, i).props.list {
+            assert!(numbering.lists.iter().any(|l| l.id == list.list));
+        }
+    }
+}

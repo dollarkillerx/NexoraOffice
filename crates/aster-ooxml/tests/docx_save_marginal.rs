@@ -422,3 +422,173 @@ fn a_header_story_id_stays_valid_after_a_story_before_it_goes() {
     let (_, back) = saved(&source, &d);
     assert_eq!(story_text(&back, 0, F, DEF).as_deref(), Some("foot"));
 }
+
+/// The header with a bookmark around a word and a page-number field.
+fn bookmarked_header() -> Vec<u8> {
+    let first = format!(
+        "<w:p><w:pPr>{}</w:pPr><w:r><w:t>a</w:t></w:r></w:p>",
+        sect(r#"<w:headerReference w:type="default" r:id="rIdH"/>"#, "")
+    );
+    doc(&format!("{first}{}{}", paragraph("b"), sect("", "")))
+        .marginal(
+            "rIdH",
+            "header",
+            "header1.xml",
+            r#"<w:p><w:bookmarkStart w:id="3" w:name="Spot"/><w:r><w:t>word</w:t></w:r><w:bookmarkEnd w:id="3"/><w:r><w:t xml:space="preserve"> page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        )
+        .bytes()
+}
+
+fn has_page_number(d: &Document, section: usize) -> bool {
+    let id = existing_marginal(d, section, H, DEF).unwrap();
+    d.paragraphs_in(id).iter().any(|(_, p)| {
+        p.runs
+            .iter()
+            .any(|r| matches!(r.kind, aster_writer::Inline::PageNumber(_)))
+    })
+}
+
+#[test]
+fn an_unlinked_copy_of_a_header_has_no_second_bookmark_and_keeps_its_page_number() {
+    let source = bookmarked_header();
+    let mut d = read(&source);
+    assert_eq!(d.bookmarks().len(), 1);
+    assert!(has_page_number(&d, 0));
+    assert!(unlink(&mut d, 1, H, DEF));
+    let (out, back) = saved(&source, &d);
+    let named: Vec<_> = back
+        .bookmarks()
+        .into_iter()
+        .filter(|b| b.name == "Spot")
+        .collect();
+    assert_eq!(named.len(), 1, "one bookmark of that name");
+    assert_eq!(named[0].story, StoryId::Marginal(0));
+    assert!(!part(&out, "word/header2.xml").contains("bookmark"));
+    assert!(has_page_number(&back, 0) && has_page_number(&back, 1));
+    assert!(!is_linked(&back, 1, H, DEF));
+    // What was read back is what the model was: a second save is the same.
+    let again = save(out.clone(), &back).unwrap();
+    assert_eq!(again, out);
+    assert_eq!(story_text(&back, 1, H, DEF), story_text(&d, 1, H, DEF));
+}
+
+const PNG: [u8; 70] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0xf8, 0x5f,
+    0x0f, 0x00, 0x02, 0x87, 0x01, 0x80, 0xeb, 0x47, 0xba, 0x92, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+fn header_picture(rid: &str) -> String {
+    format!(
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="100000" cy="100000"/><wp:docPr id="1" name="P"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="{rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    )
+}
+
+fn header_rels(targets: &[(&str, &str)]) -> Vec<u8> {
+    let items: String = targets
+        .iter()
+        .map(|(id, target)| {
+            format!(
+                r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/{target}"/>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{items}</Relationships>"#
+    )
+    .into_bytes()
+}
+
+#[test]
+fn removing_a_header_takes_the_images_only_it_used_and_keeps_the_shared_one() {
+    let first = format!(
+        "<w:p><w:pPr>{}</w:pPr><w:r><w:t>a</w:t></w:r></w:p>",
+        sect(r#"<w:headerReference w:type="default" r:id="rIdH"/>"#, "")
+    );
+    let second = format!(
+        "<w:p><w:pPr>{}</w:pPr><w:r><w:t>b</w:t></w:r></w:p>",
+        sect(r#"<w:headerReference w:type="default" r:id="rIdH2"/>"#, "")
+    );
+    let mut d = doc(&format!(
+        "{first}{second}{}{}",
+        paragraph("c"),
+        sect("", "")
+    ))
+    .marginal("rIdH", "header", "header1.xml", &header_picture("rIdI1"))
+    .marginal("rIdH2", "header", "header2.xml", &header_picture("rIdI2"));
+    d.binary.push((
+        "word/_rels/header1.xml.rels".into(),
+        header_rels(&[("rIdI1", "own.png"), ("rIdI3", "shared.png")]),
+    ));
+    d.binary.push((
+        "word/_rels/header2.xml.rels".into(),
+        header_rels(&[("rIdI2", "shared.png")]),
+    ));
+    d.binary.push(("word/media/own.png".into(), PNG.to_vec()));
+    d.binary
+        .push(("word/media/shared.png".into(), PNG.to_vec()));
+    let source = d.bytes();
+    assert!(has_part(&source, "word/media/own.png"));
+    let mut edited = read(&source);
+    assert!(can_remove_marginal(&edited, 0, H, DEF));
+    assert!(remove_marginal(&mut edited, 0, H, DEF));
+    let (out, back) = saved(&source, &edited);
+    assert!(!has_part(&out, "word/header1.xml"));
+    assert!(!has_part(&out, "word/_rels/header1.xml.rels"));
+    assert!(
+        !has_part(&out, "word/media/own.png"),
+        "the image only it used"
+    );
+    // The second section's header and its image are as they were.
+    assert!(has_part(&out, "word/header2.xml"));
+    assert!(has_part(&out, "word/media/shared.png"));
+    assert_eq!(
+        parts(&source)["word/header2.xml"],
+        parts(&out)["word/header2.xml"]
+    );
+    assert!(story_text(&back, 1, H, DEF).is_some());
+}
+
+#[test]
+fn a_tracked_section_change_with_a_removed_header_saves_without_a_dangling_reference() {
+    let source = three();
+    let mut d = read(&source);
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    record::tracked(&mut d, Some(&who), |d| {
+        assert!(set_title_page(d, 2, true));
+        let numbering = PageNumbering {
+            format: NumberFormat::UpperRoman,
+            start: Some(3),
+        };
+        assert_eq!(set_page_numbering(d, 2, &numbering), Ok(true));
+    });
+    // Not tracked: the header of the first section goes.
+    assert!(remove_marginal(&mut d, 0, H, DEF));
+    let (out, back) = saved(&source, &d);
+    let xml = part(&out, "word/document.xml");
+    assert_eq!(xml.matches("<w:sectPrChange").count(), 1, "{xml}");
+    let rels = part(&out, "word/_rels/document.xml.rels");
+    for piece in xml.split("headerReference").skip(1) {
+        let id = piece
+            .split("r:id=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next());
+        let id = id.expect("a relationship id");
+        assert!(
+            rels.contains(&format!("Id=\"{id}\"")),
+            "{id} is not in {rels}"
+        );
+    }
+    assert_eq!(back.changes().len(), 1);
+    // Rejecting what was read back leaves the old section values and a
+    // file that saves again.
+    let mut rejected = back.clone();
+    reject_all(&mut rejected);
+    assert_eq!(title_page(&rejected, 2), Some(false));
+    assert_eq!(page_numbering(&rejected, 2).unwrap().start, None);
+    let again = save(out, &rejected).unwrap();
+    assert_well_formed(&again);
+    assert!(!read(&again).has_changes());
+}

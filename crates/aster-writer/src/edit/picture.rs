@@ -169,9 +169,11 @@ pub fn drawing_at<'a>(doc: &'a Document, at: &Pos) -> Option<&'a Drawing> {
 
 /// Whether the size, the place, the wrap and the crop of a drawing can be
 /// changed: not for one read from the old VML form of a file
-/// ([`Drawing::vml`]), whose changes the saver would not write.
+/// ([`Drawing::vml`]), whose changes the saver would not write, and not for
+/// a shape, group or chart ([`DrawingContent::Graphic`]), which the saver
+/// writes from the bytes it was read from.
 pub fn drawing_editable(drawing: &Drawing) -> bool {
-    !drawing.vml
+    !drawing.vml && !matches!(drawing.content, crate::DrawingContent::Graphic(_))
 }
 
 /// `f` on the drawing that starts at `at`; whether `f` said it changed

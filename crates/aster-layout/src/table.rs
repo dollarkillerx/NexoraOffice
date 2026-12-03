@@ -19,6 +19,8 @@ const MAX_ROW: f32 = 50_000.0;
 /// Opacity (of 255) of the tint over the cells of a tracked inserted or
 /// deleted row.
 const TRACKED_ROW_TINT: u8 = 0x30;
+/// The bar of a change of formatting, as for a paragraph's.
+const FORMAT_BAR: Rgba = [0x60, 0x60, 0x60, 0xff];
 
 pub(crate) struct RowLayout {
     pub top: f32,
@@ -297,16 +299,18 @@ impl Cx<'_> {
                                     t.inserted.as_ref().map(|c| (m.color(&c.author), false))
                                 })
                         }),
+                        // As a paragraph's change of formatting: a grey bar;
+                        // a merge has the author's colour.
                         format_bar: self.markup.as_ref().and_then(|m| {
                             let t = &cell.track;
-                            t.was
-                                .as_ref()
-                                .filter(|w| !w.rejected)
-                                .map(|w| &w.change)
-                                .or_else(|| {
-                                    t.merged.as_ref().filter(|w| !w.rejected).map(|w| &w.change)
-                                })
-                                .map(|c| m.color(&c.author))
+                            if t.was.as_ref().is_some_and(|w| !w.rejected) {
+                                Some(FORMAT_BAR)
+                            } else {
+                                t.merged
+                                    .as_ref()
+                                    .filter(|w| !w.rejected)
+                                    .map(|w| m.color(&w.change.author))
+                            }
                         }),
                         align: cell.align,
                         at: (r, c),
@@ -362,41 +366,15 @@ impl Cx<'_> {
                             .map(|change| (markup.color(&change.author), false))
                     })
             });
-            let bar = self.markup.as_ref().and_then(|markup| {
-                let mut changes = Vec::new();
-                changes.extend(
-                    row.track
-                        .was
-                        .as_ref()
-                        .filter(|w| !w.rejected)
-                        .map(|w| &w.change),
-                );
-                changes.extend(
-                    row.track
-                        .ex_was
-                        .as_ref()
-                        .filter(|w| !w.rejected)
-                        .map(|w| &w.change),
-                );
-                if r == 0 {
-                    changes.extend(
-                        table
-                            .track
-                            .was
-                            .as_ref()
-                            .filter(|w| !w.rejected)
-                            .map(|w| &w.change),
-                    );
-                    changes.extend(
-                        table
-                            .track
-                            .grid_was
-                            .as_ref()
-                            .filter(|w| !w.rejected)
-                            .map(|w| &w.change),
-                    );
-                }
-                changes.first().map(|c| markup.color(&c.author))
+            // Row and table changes of formatting have the grey bar of a
+            // paragraph's.
+            let bar = self.markup.as_ref().and_then(|_| {
+                let formatted = row.track.was.as_ref().is_some_and(|w| !w.rejected)
+                    || row.track.ex_was.as_ref().is_some_and(|w| !w.rejected)
+                    || (r == 0
+                        && (table.track.was.as_ref().is_some_and(|w| !w.rejected)
+                            || table.track.grid_was.as_ref().is_some_and(|w| !w.rejected)));
+                formatted.then_some(FORMAT_BAR)
             });
             let bar = tracked.map(|(color, _)| color).or(bar);
             rows.push(RowLayout {

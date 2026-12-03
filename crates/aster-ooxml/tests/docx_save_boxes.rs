@@ -317,3 +317,24 @@ fn tracked_edits_in_a_box_are_written_to_both_copies_and_resolve() {
     let out = save(saved, &rejected).unwrap();
     assert!(!read(&out).has_changes());
 }
+
+#[test]
+fn a_box_deleted_while_tracking_is_taken_out_untracked_and_saves_and_reads_back() {
+    let source = two_boxes();
+    let mut doc = read(&source);
+    let b = box_id(&doc, 1);
+    let site = doc.text_box_site(b).unwrap();
+    let who = Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let from = Pos::new(site.host.clone(), site.offset);
+    let to = Pos::new(site.host, site.offset + aster_writer::OBJECT.len());
+    record::delete(&mut doc, Some(&who), &from, &to);
+    // The model cannot carry a deleted box: it is gone, and not a change.
+    assert_eq!(doc.text_box_sites().len(), 1);
+    assert!(!doc.has_changes());
+    let (saved, back) = check(&source, &doc, &["word/document.xml"]);
+    assert_eq!(back.text_box_sites().len(), 1);
+    let xml = part(&saved, "word/document.xml");
+    assert!(!xml.contains("Beta"), "{xml}");
+    assert!(xml.contains("Alpha one"), "{xml}");
+    assert!(!back.has_changes());
+}

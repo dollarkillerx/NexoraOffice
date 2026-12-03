@@ -143,6 +143,7 @@ fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -
     let mut remove: Vec<(usize, usize)> = Vec::new();
     let mut resolve_paths: Vec<Path> = Vec::new();
     let mut widths: Vec<(usize, crate::Twips)> = Vec::new();
+    let mut grid_restore: Option<Vec<crate::Twips>> = None;
     let Some(Block::Table(t)) = doc.block_mut(path) else {
         return 0;
     };
@@ -176,9 +177,9 @@ fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -
             if accept {
                 t.track.grid_was = None;
             } else if let Some(was) = t.track.grid_was.take() {
-                if was.columns.len() == t.columns.len() {
-                    t.columns = was.columns.clone();
-                }
+                // Put back once the cells of columns that were put in have
+                // gone (below): the old grid has fewer columns.
+                grid_restore = Some(was.columns.clone());
                 let mut was = (*was).clone();
                 was.rejected = true;
                 t.track.grid_was = Some(Arc::new(was));
@@ -318,6 +319,12 @@ fn resolve_table(doc: &mut Document, path: &Path, range: &Range, accept: bool) -
     }
     if !remove.is_empty() {
         remove_cells(doc, path, remove);
+    }
+    if let Some(columns) = grid_restore
+        && let Some(Block::Table(t)) = doc.block_mut(path)
+        && columns.len() == t.columns.len()
+    {
+        Arc::make_mut(t).columns = columns;
     }
     count
 }

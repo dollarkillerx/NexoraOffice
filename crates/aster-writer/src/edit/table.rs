@@ -725,6 +725,9 @@ pub(super) fn rehome(doc: &mut Document, caret: &Pos, markers: Vec<Run>) {
     if let Some(p) = doc.paragraph_mut(&caret.path) {
         p.runs.splice(0..0, markers);
     }
+    // Markers from several cells, put in one place, can turn a bookmark
+    // round.
+    super::bookmark::repair_order(doc);
 }
 
 // ---------------------------------------------------------------------------

@@ -461,7 +461,11 @@ fn resolve_paragraph(
                 if !accept && brought_back {
                     for mut shown in deleted.shown(&p.base) {
                         shown.annotation = deleted.inside.clone().map(Annotation::Inserted);
-                        shown.source = None;
+                        // A drawing keeps where it was read from: its bytes
+                        // are what is written for a shape or a chart.
+                        if !matches!(shown.kind, crate::Inline::Drawing(_)) {
+                            shown.source = None;
+                        }
                         runs.push(shown);
                     }
                 }

@@ -673,3 +673,331 @@ fn two_tables_are_both_found_and_a_table_in_a_cell_too() {
     assert_eq!(tocs[2].first.steps, vec![6, 0, 0, 0]);
     assert_eq!(tocs[1].levels, 1..=1);
 }
+
+fn heading_style(id: &str, name: &str, level: u8) -> Style {
+    let mut style = toc_style(id, name, 0);
+    style.para.outline_level = Some(level - 1);
+    style.para.indent_left = 0;
+    style.para.style = Some(Arc::from(id));
+    style
+}
+
+#[test]
+fn modifying_a_toc_style_shows_on_the_entries_and_an_update_keeps_it() {
+    use super::style::{self, StylePatch};
+    let mut doc = sample();
+    with_toc_styles(&mut doc);
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    assert_eq!(
+        doc.paragraph(&Path::body(1)).unwrap().props.indent_left,
+        220
+    );
+    let patch = StylePatch {
+        left_indent: Some(600),
+        space_after: Some(40),
+        ..StylePatch::default()
+    };
+    assert_eq!(style::modify_style(&mut doc, "TOC2", &patch), Ok(true));
+    // The entry of level 2 follows its style and keeps it.
+    let entry = doc.paragraph(&Path::body(1)).unwrap();
+    assert_eq!(entry.props.style.as_deref(), Some("TOC2"));
+    assert_eq!(entry.props.indent_left, 600);
+    assert_eq!(entry.props.space_after, 40);
+    // The entries of the other levels are as they were.
+    assert_eq!(
+        doc.paragraph(&Path::body(0)).unwrap().props.space_after,
+        100
+    );
+    // An update rebuilds the entries in the style as it is now.
+    let toc = doc.tocs().remove(0);
+    let fresh = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &fresh).unwrap();
+    let entry = doc.paragraph(&Path::body(1)).unwrap();
+    assert_eq!(entry.props.style.as_deref(), Some("TOC2"));
+    assert_eq!(entry.props.indent_left, 600);
+    assert_eq!(entry.props.space_after, 40);
+    assert_eq!(doc.tocs().len(), 1);
+}
+
+#[test]
+fn a_style_made_from_a_heading_style_is_a_heading_for_the_table_of_contents() {
+    use super::style;
+    let mut doc = doc_of(vec![
+        body_para("plain"),
+        body_para("Chapter"),
+        body_para("x"),
+    ]);
+    let mut sheet = StyleSheet::default();
+    sheet.styles.push(heading_style("Heading1", "heading 1", 1));
+    doc.styles = Arc::new(sheet);
+    let id = style::add_style(&mut doc, "My heading", Some("Heading1"), None).unwrap();
+    set_style(&mut doc, &at(1, 0), &at(1, 0), &id);
+    // The outline level comes with the style, as it does in Word.
+    assert_eq!(
+        doc.paragraph(&Path::body(1)).unwrap().props.outline_level,
+        Some(0)
+    );
+    let list = entries(&doc, DEFAULT_LEVELS);
+    assert_eq!(
+        list.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+        ["Chapter"]
+    );
+    // A style that is not based on a heading is not one.
+    let plain = style::add_style(&mut doc, "Not a heading", None, None).unwrap();
+    set_style(&mut doc, &at(2, 0), &at(2, 0), &plain);
+    assert_eq!(entries(&doc, DEFAULT_LEVELS).len(), 1);
+}
+
+/// The markers of every paragraph, in order, as a list.
+fn marker_list(doc: &Document) -> Vec<Vec<Annotation>> {
+    doc.paragraphs()
+        .iter()
+        .map(|(_, p)| p.runs.iter().filter_map(|r| r.annotation.clone()).collect())
+        .collect()
+}
+
+#[test]
+fn clearing_formatting_and_list_and_tab_commands_leave_markers_and_fields_and_the_table_updates() {
+    use super::list::{self, ListKind};
+    let mut doc = sample();
+    with_toc_styles(&mut doc);
+    let list_of = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list_of).unwrap();
+    // A bookmark and a comment over the text of a heading.
+    let heading_at = doc
+        .paragraphs()
+        .iter()
+        .position(|(_, p)| p.text() == "Outro")
+        .unwrap();
+    bookmark::add_bookmark(&mut doc, "Mine", &at(heading_at, 1), &at(heading_at, 4)).unwrap();
+    add_comment(
+        &mut doc,
+        &at(heading_at, 0),
+        &at(heading_at, 3),
+        "Ann",
+        "x",
+        None,
+        "A",
+    )
+    .unwrap();
+    let before = marker_list(&doc);
+    assert!(
+        before
+            .iter()
+            .flatten()
+            .any(|a| *a == Annotation::FieldBegin)
+    );
+    let last = doc.paragraphs().len() - 1;
+    // Clear everything, the table of contents included.
+    clear_formatting(&mut doc, &at(0, 0), &at(last, 0));
+    assert_eq!(
+        marker_list(&doc),
+        before,
+        "markers and field codes in place"
+    );
+    // List kinds and tab stops on the entries are allowed.
+    let entry = at(0, 0);
+    list::set_list_kind(&mut doc, &entry, &entry, ListKind::Bullet);
+    let stops = vec![crate::TabStop {
+        position: 5000,
+        align: TabAlign::Right,
+        leader: TabLeader::Dots,
+    }];
+    assert_eq!(
+        super::tabs::set_tab_stops(&mut doc, &entry, &entry, &stops),
+        Ok(true)
+    );
+    assert_eq!(doc.paragraph(&Path::body(0)).unwrap().props.tabs.len(), 1);
+    assert_eq!(marker_list(&doc), before);
+    // The table still updates and keeps its field whole and in order.
+    let toc = doc.tocs().remove(0);
+    let fresh = entries(&doc, toc.levels.clone());
+    update_toc(&mut doc, &toc, &fresh).unwrap();
+    assert_eq!(doc.tocs().len(), 1);
+    let kinds: Vec<Annotation> = marker_list(&doc)
+        .into_iter()
+        .flatten()
+        .filter(|a| {
+            matches!(
+                a,
+                Annotation::FieldBegin | Annotation::FieldSeparate | Annotation::FieldEnd
+            )
+        })
+        .collect();
+    let mut depth = 0i32;
+    for kind in &kinds {
+        match kind {
+            Annotation::FieldBegin => depth += 1,
+            Annotation::FieldEnd => depth -= 1,
+            _ => {}
+        }
+        assert!(depth >= 0, "{kinds:?}");
+    }
+    assert_eq!(depth, 0, "{kinds:?}");
+    // The bookmark and the comment are where they were.
+    assert!(doc.bookmark("Mine").is_some());
+    assert_eq!(doc.comment_anchors().len(), 1);
+}
+
+#[test]
+fn tab_stops_of_an_entry_show_the_right_tab_with_its_dotted_leader() {
+    let mut doc = sample();
+    let list = entries(&doc, DEFAULT_LEVELS);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    let stops = super::tabs::tab_stops(&doc, &at(0, 0), &at(0, 0)).unwrap();
+    let last = stops.last().unwrap();
+    assert_eq!(
+        (last.align, last.leader),
+        (TabAlign::Right, TabLeader::Dots)
+    );
+    // Over all the entries the stops are the same.
+    assert_eq!(
+        super::tabs::tab_stops(&doc, &at(0, 0), &at(3, 0)).unwrap(),
+        stops
+    );
+}
+
+// --- bookmarks and deleted columns ----------------------------------------
+
+fn grid_doc(rows: usize, cols: usize) -> Document {
+    let table = Table {
+        columns: vec![1000; cols],
+        rows: (0..rows)
+            .map(|r| Row {
+                cells: (0..cols)
+                    .map(|c| Cell {
+                        blocks: vec![Block::paragraph(body_para(&format!("r{r}c{c}")))],
+                        ..Cell::default()
+                    })
+                    .collect(),
+                ..Row::default()
+            })
+            .collect(),
+        ..Table::default()
+    };
+    let mut doc = doc_of(vec![body_para("before")]);
+    doc.body.blocks.push(Block::table(table));
+    doc.body.blocks.push(Block::paragraph(body_para("after")));
+    doc
+}
+
+fn cell_at(row: usize, cell: usize, offset: usize) -> Pos {
+    Pos::new(Path::body(1).cell_block(row, cell, 0), offset)
+}
+
+/// Every bookmark is paired, in order, and no name is there twice.
+fn assert_bookmarks_sound(doc: &Document) {
+    use std::collections::HashSet;
+    let mut starts: Vec<(i64, String)> = Vec::new();
+    let mut ends: Vec<i64> = Vec::new();
+    for (_, p) in doc.paragraphs() {
+        for run in &p.runs {
+            match &run.annotation {
+                Some(Annotation::BookmarkStart { id, name }) => {
+                    assert!(!ends.contains(id), "bookmark {name} ends before it starts");
+                    starts.push((*id, name.to_string()));
+                }
+                Some(Annotation::BookmarkEnd(id)) => ends.push(*id),
+                _ => {}
+            }
+        }
+    }
+    let names: HashSet<_> = starts.iter().map(|(_, n)| n.to_lowercase()).collect();
+    assert_eq!(names.len(), starts.len(), "a name is there twice");
+    let ids: HashSet<_> = starts.iter().map(|(i, _)| *i).collect();
+    assert_eq!(ids.len(), starts.len(), "an id is there twice");
+    for (id, name) in &starts {
+        assert_eq!(
+            ends.iter().filter(|e| *e == id).count(),
+            1,
+            "{name} has no end"
+        );
+    }
+    assert_eq!(ends.len(), starts.len(), "an end without its start");
+}
+
+#[test]
+fn a_bookmark_over_a_deleted_column_stays_paired_for_every_way_of_taking_it_out() {
+    use crate::track::Reviewer;
+    let who = Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let build = || {
+        let mut doc = grid_doc(2, 3);
+        // Starts in the last column of row 0, ends in the column that goes.
+        add_bookmark(&mut doc, "Span", &cell_at(0, 2, 1), &cell_at(1, 1, 2)).unwrap();
+        // Starts in the column that goes, ends after the table.
+        add_bookmark(&mut doc, "Out", &cell_at(0, 1, 0), &at(2, 3)).unwrap();
+        // Both ends in it.
+        add_bookmark(&mut doc, "Inside", &cell_at(1, 1, 0), &cell_at(1, 1, 2)).unwrap();
+        assert_bookmarks_sound(&doc);
+        doc
+    };
+    let one_column = |d: &Document| d.body.blocks[1].as_table().unwrap().columns.len();
+    // Untracked.
+    let mut plain = build();
+    delete_columns(&mut plain, &cell_at(0, 1, 0), &cell_at(0, 1, 0));
+    assert_eq!(one_column(&plain), 2);
+    assert_bookmarks_sound(&plain);
+    assert_eq!(plain.bookmarks().len(), 3);
+    // Tracked: accept, reject.
+    let mut tracked = build();
+    record::delete_columns(
+        &mut tracked,
+        Some(&who),
+        &cell_at(0, 1, 0),
+        &cell_at(0, 1, 0),
+    );
+    assert_eq!(one_column(&tracked), 3);
+    assert_bookmarks_sound(&tracked);
+    let mut accepted = tracked.clone();
+    accept_all(&mut accepted);
+    assert_eq!(one_column(&accepted), 2);
+    assert_bookmarks_sound(&accepted);
+    assert_eq!(accepted.bookmarks().len(), 3);
+    let mut rejected = tracked.clone();
+    reject_all(&mut rejected);
+    assert!(same_content(&rejected, &build()));
+    assert_bookmarks_sound(&rejected);
+}
+
+#[test]
+fn a_toc_bookmark_of_a_heading_in_a_deleted_cell_does_not_break_the_update() {
+    let mut doc = grid_doc(2, 2);
+    doc.body
+        .blocks
+        .insert(0, Block::paragraph(body_para("Intro")));
+    let mut head = doc
+        .paragraph(&Path::body(2).cell_block(1, 1, 0))
+        .unwrap()
+        .clone();
+    head.props.outline_level = Some(0);
+    if let Some(p) = doc.paragraph_mut(&Path::body(2).cell_block(1, 1, 0)) {
+        *p = head;
+    }
+    let mut top = doc.paragraph(&Path::body(0)).unwrap().clone();
+    top.props.outline_level = Some(0);
+    *doc.paragraph_mut(&Path::body(0)).unwrap() = top;
+    let list = entries(&doc, DEFAULT_LEVELS);
+    assert_eq!(list.len(), 2);
+    insert_toc(&mut doc, &at(0, 0), DEFAULT_LEVELS, &list).unwrap();
+    assert_bookmarks_sound(&doc);
+    let names_before = doc.bookmarks().len();
+    assert!(names_before >= 2);
+    // Delete the column of the heading in the table, which is after the
+    // table of contents now.
+    let table = doc
+        .body
+        .blocks
+        .iter()
+        .position(|b| b.as_table().is_some())
+        .unwrap();
+    let cell = |r: usize, c: usize| Pos::new(Path::body(table).cell_block(r, c, 0), 0);
+    delete_columns(&mut doc, &cell(1, 1), &cell(1, 1));
+    assert_bookmarks_sound(&doc);
+    let toc = doc.tocs().remove(0);
+    let fresh = entries(&doc, toc.levels.clone());
+    assert_eq!(fresh.len(), 1);
+    update_toc(&mut doc, &toc, &fresh).unwrap();
+    assert_bookmarks_sound(&doc);
+    assert_eq!(doc.tocs().len(), 1);
+}

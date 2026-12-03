@@ -566,8 +566,15 @@ impl Reader<'_> {
                         let mut read = Vec::new();
                         self.run(child, item.range.clone(), part, &plain, &mut read);
                         out.extend(read.into_iter().filter_map(|mut run| {
+                            // Pictures, shapes, groups and charts are kept (the
+                            // model draws them); a text box is not (its text is
+                            // a story of its own).
                             let picture = matches!(&run.kind, Inline::Drawing(d)
-                                if matches!(d.content, aster_writer::DrawingContent::Picture(_)));
+                            if matches!(
+                                d.content,
+                                aster_writer::DrawingContent::Picture(_)
+                                    | aster_writer::DrawingContent::Graphic(_)
+                            ));
                             run.annotation = None;
                             run.was = None;
                             picture.then_some(run)

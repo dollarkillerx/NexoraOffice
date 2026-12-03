@@ -538,3 +538,153 @@ fn nothing_changes_in_a_file_when_no_style_was_touched() {
     let (out, _) = saved(&source, &d);
     assert_eq!(out, source);
 }
+
+fn settings_parts(out: &[u8]) -> Vec<String> {
+    parts(out)
+        .keys()
+        .filter(|k| k.starts_with("word/settings"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_file_without_a_settings_part_gets_one_for_the_default_tab() {
+    let source = doc(r#"<w:p><w:r><w:t>plain</w:t></w:r></w:p>"#).bytes();
+    assert!(!parts(&source).contains_key("word/settings.xml"));
+    let mut d = read(&source);
+    assert_eq!(set_default_tab(&mut d, 360), Ok(true));
+    let (out, back) = saved(&source, &d);
+    assert_eq!(default_tab(&back), 360);
+    assert_eq!(settings_parts(&out), vec!["word/settings.xml"]);
+    let xml = part(&out, "word/settings.xml");
+    assert!(xml.contains(r#"<w:defaultTabStop w:val="360"/>"#), "{xml}");
+    assert!(part(&out, "[Content_Types].xml").contains("/word/settings.xml"));
+    assert!(part(&out, "word/_rels/document.xml.rels").contains("settings.xml"));
+}
+
+#[test]
+fn the_default_tab_and_another_switch_share_one_new_settings_part() {
+    let source = doc(r#"<w:p><w:r><w:t>plain</w:t></w:r></w:p>"#).bytes();
+    // With a page switch (made first) ...
+    let mut d = read(&source);
+    assert_eq!(set_default_tab(&mut d, 360), Ok(true));
+    assert!(set_different_odd_even(&mut d, true));
+    let (out, back) = saved(&source, &d);
+    assert_eq!(settings_parts(&out), vec!["word/settings.xml"]);
+    assert_eq!(default_tab(&back), 360);
+    assert!(different_odd_even(&back));
+    // ... and with change tracking (made before both).
+    let mut d = read(&source);
+    d.settings.track_changes = true;
+    assert_eq!(set_default_tab(&mut d, 1000), Ok(true));
+    assert!(set_different_odd_even(&mut d, true));
+    let (out, back) = saved(&source, &d);
+    assert_eq!(settings_parts(&out), vec!["word/settings.xml"]);
+    assert_eq!(default_tab(&back), 1000);
+    assert!(back.settings.track_changes && different_odd_even(&back));
+    assert_eq!(
+        part(&out, "[Content_Types].xml")
+            .matches("/word/settings.xml")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_numbering_part_with_an_empty_root_takes_the_new_list() {
+    let part_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering {}/>"#,
+        docx_doc::NS
+    );
+    let source = doc(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>"#)
+        .numbering_part(&part_xml)
+        .bytes();
+    let mut d = read(&source);
+    assert!(list::set_list_kind(
+        &mut d,
+        &pos(0, 0),
+        &pos(0, 0),
+        ListKind::UpperRoman
+    ));
+    let (out, back) = saved(&source, &d);
+    assert_eq!(
+        list::list_kind_at(&back, &pos(0, 0), &pos(0, 0)),
+        Some(ListKind::UpperRoman)
+    );
+    let xml = part(&out, "word/numbering.xml");
+    assert!(
+        xml.contains("upperRoman") && xml.ends_with("</w:numbering>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<w:abstractNum") && xml.contains("<w:num "),
+        "{xml}"
+    );
+}
+
+#[test]
+fn a_style_change_in_a_file_with_tracked_formatting_rejects_to_the_old_direct_formatting_on_the_new_style()
+ {
+    let who = r#"w:id="5" w:author="Ann" w:date="2024-05-01T09:30:00Z""#;
+    let body = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Body"/><w:jc w:val="center"/><w:pPrChange {who}><w:pPr><w:pStyle w:val="Body"/></w:pPr></w:pPrChange></w:pPr><w:r><w:rPr><w:b/><w:rPrChange w:id="6" w:author="Ann"><w:rPr/></w:rPrChange></w:rPr><w:t>tracked</w:t></w:r></w:p>"#
+    );
+    let source = doc(&body)
+        .styles(STYLES)
+        .settings("<w:zoom w:percent=\"100\"/><w:compat/>")
+        .bytes();
+    let mut d = read(&source);
+    assert!(d.has_changes());
+    let patch = StylePatch {
+        size: Some(12.0),
+        space_after: Some(120),
+        ..StylePatch::default()
+    };
+    assert_eq!(modify_style(&mut d, "Body", &patch), Ok(true));
+    let (out, back) = saved(&source, &d);
+    assert!(back.has_changes());
+    for mut document in [d.clone(), back.clone()] {
+        reject_all(&mut document);
+        let run = &p(&document, 0).runs[0];
+        assert!(!run.look.bold, "the bold set by hand is gone");
+        assert_eq!(run.look.size, 12.0, "the new size of the style");
+        assert_eq!(p(&document, 0).props.space_after, 120);
+        assert_eq!(p(&document, 0).props.align, Align::Left);
+        assert!(!document.has_changes());
+    }
+    // Accepting what was read back keeps the formatting set by hand.
+    let mut accepted = back;
+    accept_all(&mut accepted);
+    assert!(p(&accepted, 0).runs[0].look.bold);
+    assert_eq!(p(&accepted, 0).props.align, Align::Center);
+    assert!(part(&out, "word/styles.xml").contains("w:val=\"24\""));
+}
+
+#[test]
+fn a_list_made_while_tracking_and_rejected_leaves_a_valid_numbering_part() {
+    let source =
+        doc(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p>"#).bytes();
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    for accept in [false, true] {
+        let mut d = read(&source);
+        let (from, to) = (pos(0, 0), pos(1, 0));
+        record::format(&mut d, Some(&who), &from, &to, |d| {
+            assert!(list::set_list_kind(d, &from, &to, ListKind::LowerRoman));
+        });
+        assert!(d.has_changes());
+        if accept {
+            accept_all(&mut d);
+        } else {
+            reject_all(&mut d);
+        }
+        let (out, back) = saved(&source, &d);
+        assert!(!back.has_changes());
+        let listed = list::list_kind_at(&back, &pos(0, 0), &pos(1, 0));
+        assert_eq!(listed.is_some(), accept);
+        if parts(&out).contains_key("word/numbering.xml") {
+            // Part and its relationship are there together and well formed
+            // (`saved` checked that).
+            assert!(part(&out, "[Content_Types].xml").contains("/word/numbering.xml"));
+        }
+    }
+}

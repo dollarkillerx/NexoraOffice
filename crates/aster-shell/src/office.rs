@@ -746,6 +746,7 @@ impl SheetTab {
                 series: strings.chart_series.to_owned(),
                 title: strings.chart_title.to_owned(),
                 not_shown: strings.chart_partial.to_owned(),
+                ..Default::default()
             });
     }
 

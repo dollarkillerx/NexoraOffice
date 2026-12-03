@@ -236,6 +236,10 @@ pub struct ChartWords {
     pub title: String,
     /// The note on a chart with parts that are not drawn.
     pub not_shown: String,
+    /// The names of the three kinds of bar of a waterfall chart.
+    pub increase: String,
+    pub decrease: String,
+    pub total: String,
 }
 
 impl Default for ChartWords {
@@ -244,6 +248,9 @@ impl Default for ChartWords {
             series: "Series {n}".to_owned(),
             title: "Chart Title".to_owned(),
             not_shown: "Part of this chart is not shown".to_owned(),
+            increase: "Increase".to_owned(),
+            decrease: "Decrease".to_owned(),
+            total: "Total".to_owned(),
         }
     }
 }
@@ -2267,6 +2274,9 @@ impl SheetView {
                     series: &words.series,
                     title: &words.title,
                     not_shown: &words.not_shown,
+                    increase: &words.increase,
+                    decrease: &words.decrease,
+                    total: &words.total,
                 },
             );
             let bytes = usize::from(size.0) * usize::from(size.1) * 4;

@@ -21,6 +21,8 @@ use vello_cpu::kurbo::{
 use vello_cpu::peniko::Color;
 use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
 
+mod ex;
+
 use crate::preview::draw_text;
 use crate::sheet_view::lay_out;
 use crate::text_surface::Rgba8;
@@ -44,6 +46,10 @@ pub(crate) struct ChartTexts<'a> {
     pub title: &'a str,
     /// The note for what is not drawn.
     pub not_shown: &'a str,
+    /// The names of the bars of a waterfall chart.
+    pub increase: &'a str,
+    pub decrease: &'a str,
+    pub total: &'a str,
 }
 
 /// Most data labels drawn in one chart.
@@ -501,13 +507,17 @@ pub(crate) fn render_chart(
             area.y1 = y - 4.0 * s;
         }
     }
-    let drawable = chart.plots.iter().any(|plot| !plot.series.is_empty());
+    let new_kind = chart.ex.as_deref().filter(|ex| !ex.series.is_empty());
+    let drawable = new_kind.is_some() || chart.plots.iter().any(|plot| !plot.series.is_empty());
     if !drawable {
         return finish(p, width, height);
     }
     // Legend.
     if let Some(position) = chart.legend {
-        let entries = legend_entries(chart, texts);
+        let entries = match new_kind {
+            Some(ex) => ex::legend_entries(chart, ex, texts),
+            None => legend_entries(chart, texts),
+        };
         if !entries.is_empty() {
             area = draw_legend(&mut p, entries, position, area, label_color);
         }
@@ -519,7 +529,9 @@ pub(crate) fn render_chart(
         .plots
         .iter()
         .find(|plot| matches!(plot.kind, PlotKind::Pie { .. }));
-    if let Some(plot) = pie {
+    if let Some(ex) = new_kind {
+        ex::draw(&mut p, chart, ex, area, style, (text_color, label_color), texts);
+    } else if let Some(plot) = pie {
         draw_pie(&mut p, plot, area, background, text_color);
     } else {
         draw_axes_chart(&mut p, chart, area, style, text_color, label_color);

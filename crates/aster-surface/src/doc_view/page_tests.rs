@@ -219,6 +219,30 @@ fn a_continuous_break_keeps_the_text_on_the_page_and_the_second_section_has_its_
 }
 
 #[test]
+fn the_break_can_be_removed_right_after_inserting_it() {
+    let mut view = view_of(lines(6));
+    view.set_selection(body(2, 4), body(2, 4));
+    assert!(!view.has_section_break());
+    assert!(view.insert_section_break(SectionStart::NextPage));
+    // The caret is in the first paragraph of the new section.
+    assert_eq!(caret(&view), body(3, 0));
+    assert!(view.has_section_break());
+    assert!(view.remove_section_break());
+    assert_eq!(view.section_count(), 1);
+    // The selection is kept, the break is gone, one step undoes it.
+    assert_eq!(caret(&view), body(3, 0));
+    assert!(!view.has_section_break());
+    assert!(view.undo());
+    assert_eq!(view.section_count(), 2);
+    assert_eq!(caret(&view), body(3, 0));
+    assert!(view.has_section_break());
+    // Two paragraphs on, the break is no longer the previous paragraph's.
+    view.set_selection(body(4, 0), body(4, 0));
+    assert!(!view.has_section_break());
+    assert!(!view.remove_section_break());
+}
+
+#[test]
 fn removing_a_break_gives_the_text_the_setup_of_the_section_after_it() {
     let mut view = view_of(lines(6));
     view.set_selection(body(2, 4), body(2, 4));

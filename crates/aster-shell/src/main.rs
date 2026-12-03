@@ -11391,6 +11391,106 @@ mod ui_tests {
         assert_eq!(ui.get_comments_scroll(), 0.0);
     }
 
+    #[test]
+    fn the_links_of_a_comment_lie_inside_its_card() {
+        use aster_writer::{
+            Annotation, Block, Comment, Inline, Paragraph, Path, Pos, Run, RunLook,
+        };
+        use std::sync::Arc;
+        let app = app();
+        let ui = &app.ui;
+        new_writer(&app);
+        let look = RunLook {
+            size: 12.0,
+            ..RunLook::default()
+        };
+        let marker = |annotation: Annotation| {
+            let mut run = Run::object(Inline::Marker, look.clone());
+            run.annotation = Some(annotation);
+            run
+        };
+        let count = 3;
+        with_doc(&app, |tab| {
+            tab.view.edit_document(|doc, _| {
+                doc.body.blocks = (0..count)
+                    .map(|i| {
+                        Block::paragraph(Paragraph {
+                            runs: vec![
+                                marker(Annotation::CommentStart(i + 1)),
+                                Run::text(format!("text {i}"), look.clone()),
+                                marker(Annotation::CommentEnd(i + 1)),
+                                marker(Annotation::CommentReference(i + 1)),
+                            ],
+                            base: look.clone(),
+                            mark: look.clone(),
+                            ..Paragraph::default()
+                        })
+                    })
+                    .collect();
+                // A short comment, a long one, and one of two lines.
+                let texts = [
+                    "Short".to_owned(),
+                    "a comment that is long enough to wrap ".repeat(8),
+                    "two\nlines".to_owned(),
+                ];
+                doc.comments = texts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, text)| {
+                        Arc::new(Comment {
+                            id: i as i64 + 1,
+                            author: "Cy".into(),
+                            initials: "C".into(),
+                            date: None,
+                            paragraphs: text.split('\n').map(str::to_owned).collect(),
+                            rich: false,
+                        })
+                    })
+                    .collect();
+                doc.renumber();
+                Some(aster_writer::edit::Selection::caret(Pos::new(
+                    Path::body(0),
+                    0,
+                )))
+            });
+        });
+        writer_ui::after_edit(ui, &mut app.shell.borrow_mut());
+        ui.invoke_review(7);
+        // The panel slides open; once it has, a frame has made the rows.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(500));
+        slint::platform::update_timers_and_animations();
+        let rows: Vec<_> = ElementHandle::find_by_element_type_name(ui, "CommentRow").collect();
+        let links: Vec<_> = ElementHandle::find_by_element_type_name(ui, "ActionLink").collect();
+        assert_eq!(rows.len(), count as usize);
+        assert_eq!(links.len(), 2 * count as usize, "Edit and Delete on each");
+        for row in &rows {
+            let (top, bottom) = (
+                row.absolute_position().y,
+                row.absolute_position().y + row.size().height,
+            );
+            let inside: Vec<_> = links
+                .iter()
+                .filter(|link| {
+                    let y = link.absolute_position().y;
+                    y >= top && y < bottom + 40.0
+                })
+                .collect();
+            assert!(!inside.is_empty());
+            // Of the links that belong to this row (the nearest ones above
+            // its bottom edge, and not those of the next row).
+            for link in inside.iter().filter(|l| l.absolute_position().y < bottom) {
+                let link_bottom = link.absolute_position().y + link.size().height;
+                // The same padding as the card has above its first line.
+                let gap = bottom - link_bottom;
+                let padding = ui.global::<Tokens>().get_space_sm();
+                assert!(
+                    (gap - padding).abs() < 1.0,
+                    "a link ends at {link_bottom}, the card at {bottom}"
+                );
+            }
+        }
+    }
+
     /// A document with, in its first paragraph, text inserted by Ann and
     /// deleted by Bob, and in its second a comment of Cy on "cd".
     fn make_reviewed(app: &App) {
@@ -12461,6 +12561,9 @@ mod ui_tests {
         assert_eq!(with_doc(&app, |tab| tab.view.section_count()), 2);
         assert_eq!(with_doc(&app, |tab| tab.view.current_section()), Some(1));
         assert!(tab_modified(&app));
+        // Right after inserting it, in the first paragraph of the new
+        // section, the item is on: it removes the break before the caret.
+        assert!(ui.get_doc_has_break());
         // The paragraph before carries the break: the item is on there.
         key(ui, Key::UpArrow);
         assert_eq!(with_doc(&app, |tab| tab.view.current_section()), Some(0));

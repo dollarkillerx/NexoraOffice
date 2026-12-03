@@ -265,6 +265,36 @@ fn a_section_break_cuts_the_paragraph_and_the_first_half_ends_a_section() {
 }
 
 #[test]
+fn the_break_before_the_caret_paragraph_is_found_when_it_has_none() {
+    let mut doc = doc_of(&["one", "two", "three"]);
+    insert_section_break(&mut doc, &body(1, 1), SectionStart::NextPage).unwrap();
+    // "t" carries the break, "wo" starts the new section.
+    assert_eq!(section_break_for(&doc, &Path::body(1)), Some(Path::body(1)));
+    assert_eq!(section_break_for(&doc, &Path::body(2)), Some(Path::body(1)));
+    assert_eq!(section_break_for(&doc, &Path::body(0)), None);
+    assert_eq!(section_break_for(&doc, &Path::body(3)), None);
+    assert_eq!(section_break_for(&doc, &Path::body(9)), None);
+    // Not in a header, and not through a table cell's steps.
+    assert_eq!(
+        section_break_for(&doc, &Path::in_story(StoryId::Marginal(0), 2)),
+        None
+    );
+    // Removing from the first paragraph of the section takes out the break
+    // before it; the paragraph that carries none is left as it is.
+    let mut gone = doc.clone();
+    assert!(remove_section_break(&mut gone, &Path::body(2)));
+    assert_eq!(gone.sections().len(), 1);
+    assert_eq!(gone.paragraph(&Path::body(2)).unwrap().text(), "wo");
+    assert!(!remove_section_break(&mut gone, &Path::body(2)));
+    // A paragraph that carries one removes its own, not the one before.
+    insert_section_break(&mut doc, &body(2, 1), SectionStart::NextPage).unwrap();
+    assert_eq!(doc.sections().len(), 3);
+    assert!(remove_section_break(&mut doc, &Path::body(2)));
+    assert!(!has_section_break(&doc, &Path::body(2)));
+    assert!(has_section_break(&doc, &Path::body(1)));
+}
+
+#[test]
 fn a_break_in_a_paragraph_that_carries_one_leaves_that_one_at_the_end() {
     let mut doc = doc_of(&["one", "two", "three"]);
     insert_section_break(&mut doc, &body(1, 3), SectionStart::NextPage).unwrap();

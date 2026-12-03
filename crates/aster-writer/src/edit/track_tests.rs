@@ -228,6 +228,68 @@ fn a_selection_resolves_only_what_it_touches() {
 }
 
 #[test]
+fn a_change_that_only_touches_the_selection_is_left_alone() {
+    // "Second " + insertion + deletion, the deletion ending the paragraph.
+    let after = || {
+        doc(vec![para(vec![
+            plain("Second "),
+            inserted("你好", 1, "Ann"),
+            deleted("point", 2, "Ann"),
+        ])])
+    };
+    // The insertion is selected: only it is resolved, either way.
+    let (from, to) = (at(0, 7), at(0, 7 + "你好".len()));
+    let mut d = after();
+    assert_eq!(accept_in(&mut d, &from, &to), 1);
+    assert_eq!(d.changes().len(), 1);
+    assert_eq!(d.changes()[0].kind, ChangeKind::Deleted);
+    let mut d = after();
+    assert_eq!(reject_in(&mut d, &to, &from), 1);
+    assert_eq!(d.plain_text(), "Second ");
+    assert_eq!(d.changes().len(), 1);
+    assert_eq!(d.changes()[0].kind, ChangeKind::Deleted);
+
+    // The same with the deletion first in the paragraph.
+    let before = || {
+        doc(vec![para(vec![
+            deleted("point", 2, "Ann"),
+            inserted("你好", 1, "Ann"),
+            plain(" tail"),
+        ])])
+    };
+    let mut d = before();
+    assert_eq!(reject_in(&mut d, &at(0, 0), &at(0, 6)), 1);
+    assert_eq!(d.changes().len(), 1);
+    assert_eq!(d.changes()[0].kind, ChangeKind::Deleted);
+    // A selection that covers the whole paragraph has both.
+    let mut d = before();
+    assert_eq!(reject_in(&mut d, &at(0, 0), &at(0, 11)), 2);
+    let mut d = after();
+    assert_eq!(accept_in(&mut d, &at(0, 0), &at(0, 13)), 2);
+    // A deletion strictly inside the selection is resolved with it.
+    let mut d = doc(vec![para(vec![
+        plain("ab"),
+        deleted("x", 5, "Bob"),
+        plain("cd"),
+    ])]);
+    assert_eq!(accept_in(&mut d, &at(0, 1), &at(0, 3)), 1);
+    // A paragraph mark counts when the selection contains it, not when the
+    // selection stops right before it.
+    let marked = || {
+        let mut first = para(vec![plain("ab")]);
+        first.changes.inserted_mark = Some(change(9, "Ann"));
+        doc(vec![first, para(vec![plain("cd")])])
+    };
+    let mut d = marked();
+    assert_eq!(accept_in(&mut d, &at(0, 0), &at(0, 2)), 0);
+    let mut d = marked();
+    assert_eq!(accept_in(&mut d, &at(0, 1), &at(1, 1)), 1);
+    // A caret still takes what is at it.
+    let mut d = after();
+    assert_eq!(reject_in(&mut d, &at(0, 13), &at(0, 13)), 2);
+}
+
+#[test]
 fn untouched_paragraphs_stay_shared() {
     let mut d = doc(vec![
         para(vec![plain("a")]),

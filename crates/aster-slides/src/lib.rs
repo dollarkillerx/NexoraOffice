@@ -39,6 +39,8 @@ pub const DEFAULT_SIZE: (i64, i64) = (12_192_000, 6_858_000);
 /// Text size when nothing says otherwise.
 pub const DEFAULT_TEXT_POINTS: f32 = 18.0;
 
+pub use aster_shapes::{Arrow, ArrowKind, ArrowSize, CustomPath, Dash};
+
 /// Red, green, blue, alpha.
 pub type Rgba = [u8; 4];
 
@@ -82,6 +84,32 @@ pub struct Outline {
     pub color: Rgba,
     /// EMU.
     pub width: i64,
+    /// Solid, dotted or dashed (`a:prstDash`).
+    pub dash: Dash,
+    /// The arrowheads at the start and at the end of a line or open path
+    /// (`a:headEnd`, `a:tailEnd`); none on a table cell's edge.
+    pub head: Option<Arrow>,
+    pub tail: Option<Arrow>,
+}
+
+impl Outline {
+    /// A solid line without arrowheads.
+    pub const fn new(color: Rgba, width: i64) -> Self {
+        Self {
+            color,
+            width,
+            dash: Dash::Solid,
+            head: None,
+            tail: None,
+        }
+    }
+}
+
+impl Default for Outline {
+    /// One point, black, solid.
+    fn default() -> Self {
+        Self::new([0, 0, 0, 0xFF], 12_700)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -354,8 +382,9 @@ impl Frame {
     }
 }
 
-/// What a shape is, for drawing its outline.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a shape is, for drawing its outline. The adjust values of a preset
+/// are [`Shape::adjust`].
+#[derive(Clone, Debug, PartialEq)]
 pub enum Geometry {
     Rect,
     RoundRect,
@@ -363,9 +392,26 @@ pub enum Geometry {
     /// From the top-left to the bottom-right corner of the frame, before
     /// flipping.
     Line,
-    /// Any other preset (`triangle`, `rightArrow`, ...) or a custom path; its
-    /// outline is drawn as the frame.
+    /// Any other preset (`triangle`, `rightArrow`, ...), by its name. One
+    /// that `aster-shapes` does not draw is drawn as its frame.
     Other(String),
+    /// Custom geometry (`a:custGeom`): its paths, in a coordinate system of
+    /// their own that is scaled into the frame.
+    Custom(Arc<Vec<CustomPath>>),
+}
+
+impl Geometry {
+    /// The name of the preset that draws it, for the shapes that have one.
+    pub fn preset_name(&self) -> Option<&str> {
+        match self {
+            Geometry::Rect => Some("rect"),
+            Geometry::RoundRect => Some("roundRect"),
+            Geometry::Ellipse => Some("ellipse"),
+            Geometry::Line => Some("line"),
+            Geometry::Other(name) => Some(name),
+            Geometry::Custom(_) => None,
+        }
+    }
 }
 
 /// Why the shape is there.
@@ -409,6 +455,19 @@ pub struct ShapeSource {
     pub group: Option<[f64; 4]>,
     /// The paragraphs of its text as read, in order.
     pub paragraphs: Vec<Arc<ParaSource>>,
+    /// Its fill, outline and turn as read: saving writes again what differs.
+    pub look: LookSource,
+}
+
+/// The fill, outline and turn of a shape as read.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct LookSource {
+    pub fill: Option<Fill>,
+    pub line: Option<Outline>,
+    /// Clockwise, degrees.
+    pub rotation: f64,
+    pub flip_h: bool,
+    pub flip_v: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -419,6 +478,9 @@ pub struct Shape {
     pub flip_h: bool,
     pub flip_v: bool,
     pub geometry: Geometry,
+    /// The adjust values of a preset (`a:gd name="adj" fmla="val 25000"`:
+    /// name and number, 100000 being a whole), empty for the defaults.
+    pub adjust: Vec<(String, f64)>,
     pub role: Role,
     /// What is inside its outline.
     pub fill: Option<Fill>,
@@ -449,6 +511,7 @@ impl Shape {
             flip_h: false,
             flip_v: false,
             geometry,
+            adjust: Vec::new(),
             role,
             fill: None,
             line: None,

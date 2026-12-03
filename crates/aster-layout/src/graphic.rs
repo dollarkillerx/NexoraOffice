@@ -113,37 +113,6 @@ fn text_place(look: &ShapeLook, aff: &Aff, w: f64, h: f64) -> Rect {
     )
 }
 
-/// The direction a path leaves its start in, pointing out of the path, and
-/// the same at its end; `None` for a path that is closed or too short.
-fn ends(cmds: &[Cmd]) -> Option<((Point, Point), (Point, Point))> {
-    if cmds.iter().any(|c| matches!(c, Cmd::Close)) {
-        return None;
-    }
-    let mut points: Vec<Point> = Vec::new();
-    for cmd in cmds {
-        match *cmd {
-            Cmd::Move(p) | Cmd::Line(p) => points.push(p),
-            Cmd::Quad(a, p) => points.extend([a, p]),
-            Cmd::Cubic(a, b, p) => points.extend([a, b, p]),
-            Cmd::Close => {}
-        }
-    }
-    let unit = |from: Point, to: Point| {
-        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-        let n = dx.hypot(dy);
-        (n > 1e-6).then(|| (dx / n, dy / n))
-    };
-    let start = points.first().copied()?;
-    let end = points.last().copied()?;
-    // The first point that is not the start, and the last that is not the
-    // end.
-    let next = points.iter().find(|p| unit(start, **p).is_some())?;
-    let prev = points.iter().rev().find(|p| unit(**p, end).is_some())?;
-    let head = unit(*next, start)?;
-    let tail = unit(*prev, end)?;
-    Some(((start, head), (end, tail)))
-}
-
 /// A page's worth of paths made for the budget of one drawing.
 struct Budget {
     nodes: usize,
@@ -382,7 +351,7 @@ fn emit_look(look: &ShapeLook, aff: &Aff, w: f64, h: f64, layer: Layer, out: &mu
         if line.head.is_none() && line.tail.is_none() {
             continue;
         }
-        if let Some(((start, head_dir), (end, tail_dir))) = ends(&cmds) {
+        if let Some(((start, head_dir), (end, tail_dir))) = aster_shapes::path_ends(&cmds) {
             for (point, dir, arrow) in [(start, head_dir, line.head), (end, tail_dir, line.tail)] {
                 let Some(arrow) = arrow else { continue };
                 let head = arrow_head(point, dir, line.width, arrow);
@@ -480,9 +449,12 @@ mod tests {
     #[test]
     fn open_paths_have_ends() {
         let line = [Cmd::Move((0.0, 0.0)), Cmd::Line((10.0, 0.0))];
-        let ((start, head), (end, tail)) = ends(&line).unwrap();
+        let ((start, head), (end, tail)) = aster_shapes::path_ends(&line).unwrap();
         assert_eq!((start, end), ((0.0, 0.0), (10.0, 0.0)));
         assert_eq!((head, tail), ((-1.0, 0.0), (1.0, 0.0)));
-        assert!(ends(&[Cmd::Move((0.0, 0.0)), Cmd::Line((1.0, 1.0)), Cmd::Close]).is_none());
+        assert!(
+            aster_shapes::path_ends(&[Cmd::Move((0.0, 0.0)), Cmd::Line((1.0, 1.0)), Cmd::Close])
+                .is_none()
+        );
     }
 }

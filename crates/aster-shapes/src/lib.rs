@@ -15,7 +15,7 @@ mod arrow;
 mod custom;
 mod preset;
 
-pub use arrow::{Arrow, ArrowKind, ArrowSize, Dash, arrow_head};
+pub use arrow::{Arrow, ArrowKind, ArrowSize, Dash, arrow_head, path_ends};
 pub use custom::{CustomPath, arc_to, custom};
 pub use preset::{is_preset, preset, text_insets};
 

@@ -23,10 +23,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_slides::{
-    Align, Anchor, DEFAULT_TEXT_POINTS, Fill, Frame, Geometry, Layout, LevelLook, Levels as Looks,
-    List, Outline, ParaSource, Paragraph, Picture, Placeholder as SlidePlaceholder, Presentation,
-    Role, Run, RunSource, Shape, ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell,
-    TableRow, TextBody,
+    Align, Anchor, Arrow, DEFAULT_TEXT_POINTS, Dash, Fill, Frame, Geometry, Layout, LevelLook,
+    Levels as Looks, List, Outline, ParaSource, Paragraph, Picture,
+    Placeholder as SlidePlaceholder, Presentation, Role, Run, RunSource, Shape, ShapeSource, Slide,
+    SlideLook, SlideSource, Table, TableCell, TableRow, TextBody,
 };
 
 use crate::drawingml::{
@@ -36,6 +36,8 @@ use crate::drawingml::{
 use crate::error::Result;
 use crate::package::{Kind, Package};
 use crate::xml::{Ev, Tag, XmlReader, each_child};
+
+mod geometry;
 
 /// A line the file shows but does not size: 0.75 points.
 const DEFAULT_LINE: i64 = 9_525;
@@ -598,6 +600,8 @@ struct RawShape {
     flip_h: bool,
     flip_v: bool,
     geometry: Option<Geometry>,
+    /// The adjust values that go with the geometry.
+    adjust: Vec<(String, f64)>,
     role: Role,
     placeholder: Option<Placeholder>,
     fill: Option<FillSpec>,
@@ -633,6 +637,7 @@ impl RawShape {
             flip_h: false,
             flip_v: false,
             geometry: None,
+            adjust: Vec::new(),
             role,
             placeholder: None,
             fill: None,
@@ -1100,11 +1105,15 @@ fn shape_props(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
                     p if p.contains("Connector") => Geometry::Line,
                     other => Geometry::Other(other.to_owned()),
                 });
-                reader.skip()?;
+                shape.adjust = geometry::preset_adjust(reader)?;
             }
             b"custGeom" => {
-                shape.geometry = Some(Geometry::Other("custom".to_owned()));
-                reader.skip()?;
+                shape.geometry = Some(match geometry::custom_geometry(reader)? {
+                    Some(paths) => Geometry::Custom(Arc::new(paths)),
+                    // Drawn as its frame.
+                    None => Geometry::Other("custom".to_owned()),
+                });
+                shape.adjust = Vec::new();
             }
             b"ln" => shape.line = Some(read_line(reader, &tag)?),
             _ if is_fill(&tag) => {
@@ -1741,9 +1750,22 @@ impl Colors<'_> {
             },
         }?;
         let color = self.fill(&fill, placeholder, None)?.main_color()?;
+        let style_line = styled.and_then(|(line, _)| line);
+        let dash = own
+            .and_then(|l| l.dash.as_deref())
+            .or_else(|| style_line.and_then(|l| l.dash.as_deref()))
+            .map_or(Dash::Solid, Dash::from_name);
+        let end = |pick: fn(&LineSpec) -> Option<Option<Arrow>>| {
+            own.and_then(pick)
+                .or_else(|| style_line.and_then(pick))
+                .flatten()
+        };
         Some(Outline {
             color,
             width: width.max(0),
+            dash,
+            head: end(|l| l.head),
+            tail: end(|l| l.tail),
         })
     }
 }
@@ -1887,11 +1909,11 @@ fn resolve_shape(
 ) -> Option<Shape> {
     let chain = [Some(raw), sources.layout, sources.master];
     let frame = chain.iter().flatten().find_map(|s| s.frame)?;
-    let geometry = chain
-        .iter()
-        .flatten()
-        .find_map(|s| s.geometry.clone())
+    let geometry_from = chain.iter().flatten().find(|s| s.geometry.is_some());
+    let geometry = geometry_from
+        .and_then(|s| s.geometry.clone())
         .unwrap_or(Geometry::Rect);
+    let adjust = geometry_from.map_or_else(Vec::new, |s| s.adjust.clone());
     let role = match (&raw.placeholder, raw.role) {
         (Some(ph), _) => match ph.family() {
             "title" => Role::Title,
@@ -1958,6 +1980,13 @@ fn resolve_shape(
         index,
         copy: false,
         frame,
+        look: aster_slides::LookSource {
+            fill: fill.clone(),
+            line,
+            rotation: raw.rotation,
+            flip_h: raw.flip_h,
+            flip_v: raw.flip_v,
+        },
         group: raw.group.map(|t| [t.scale_x, t.scale_y, t.dx, t.dy]),
         paragraphs: text
             .as_ref()
@@ -1975,6 +2004,7 @@ fn resolve_shape(
         flip_h: raw.flip_h,
         flip_v: raw.flip_v,
         geometry,
+        adjust,
         role,
         fill,
         line,

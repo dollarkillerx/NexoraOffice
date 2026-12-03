@@ -490,6 +490,7 @@ dependencies = [
 name = "aster-slides"
 version = "0.0.1"
 dependencies = [
+ "aster-shapes",
  "aster-sheets",
 ]
 

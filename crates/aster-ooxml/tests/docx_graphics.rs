@@ -612,3 +612,66 @@ fn deleting_a_shape_while_tracking_is_a_tracked_deletion_that_reject_undoes() {
     assert!(!has_shape(&accepted));
     assert!(!saved_xml(&out, &accepted).contains("wps:wsp"));
 }
+
+#[test]
+fn a_shape_in_a_deleted_cell_and_in_a_removed_header_goes_cleanly_and_comes_back_on_reject() {
+    // A shape in a cell of a column that is deleted while tracking.
+    let cell = |inner: &str| format!("<w:tc><w:p>{inner}</w:p></w:tc>");
+    let body = format!(
+        "<w:tbl><w:tblGrid><w:gridCol w:w=\"1000\"/><w:gridCol w:w=\"1000\"/></w:tblGrid><w:tr>{}{}</w:tr></w:tbl><w:p><w:r><w:t>end</w:t></w:r></w:p>",
+        cell("<w:r><w:t>a</w:t></w:r>"),
+        cell(SHAPE_RUN)
+    );
+    let source = doc(&body).bytes();
+    let mut d = doc(&body).read();
+    assert!(has_shape(&d));
+    let who = aster_writer::Reviewer::new("Ann", Some("2024-05-01T09:30:00Z"));
+    let at = Pos::new(Path::body(0).cell_block(0, 1, 0), 0);
+    aster_writer::edit::record::delete_columns(&mut d, Some(&who), &at, &at);
+    // The shape is in the deletion now, not a run of its own.
+    assert!(d.has_changes() && !has_shape(&d));
+    let out = save(source.clone(), &d).unwrap();
+    assert_eq!(saved_xml(&source, &d).matches("<wps:wsp>").count(), 1);
+    let back = Docx.read(out.clone()).unwrap();
+    assert!(back.has_changes());
+    let mut rejected = back.clone();
+    aster_writer::edit::reject_all(&mut rejected);
+    assert!(has_shape(&rejected));
+    assert_eq!(saved_xml(&out, &rejected).matches("<wps:wsp>").count(), 1);
+    let mut accepted = back;
+    aster_writer::edit::accept_all(&mut accepted);
+    assert!(!has_shape(&accepted));
+    let xml = saved_xml(&out, &accepted);
+    assert!(
+        !xml.contains("wps:wsp") && !xml.contains("cellDel"),
+        "{xml}"
+    );
+
+    // A header with a shape in it goes with `remove_marginal`.
+    let first = r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#;
+    let source = doc(&format!("{first}<w:p><w:r><w:t>b</w:t></w:r></w:p>"))
+        .marginal(
+            "rIdH",
+            "header",
+            "header1.xml",
+            &format!("<w:p>{SHAPE_RUN}</w:p>"),
+        )
+        .bytes();
+    let mut d = Docx.read(source.clone()).unwrap();
+    assert!(aster_writer::edit::can_remove_marginal(
+        &d,
+        0,
+        aster_writer::MarginalKind::Header,
+        aster_writer::MarginalSlot::Default
+    ));
+    assert!(aster_writer::edit::remove_marginal(
+        &mut d,
+        0,
+        aster_writer::MarginalKind::Header,
+        aster_writer::MarginalSlot::Default
+    ));
+    let out = save(source, &d).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(out.clone())).unwrap();
+    assert!(archive.by_name("word/header1.xml").is_err());
+    assert!(Docx.read(out).is_ok());
+}

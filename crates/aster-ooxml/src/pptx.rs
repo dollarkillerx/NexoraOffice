@@ -145,6 +145,15 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
     for part in &layout_order {
         load_layout(package, &mut images, &mut layouts, Some(part))?;
     }
+    // Charts, read with the theme of the slide's master.
+    for (part, slide, _, master_part, _) in &mut read_slides {
+        let theme = master_part
+            .as_ref()
+            .and_then(|p| masters.get(p)?.as_ref())
+            .map(|m| m.theme.clone())
+            .unwrap_or_default();
+        attach_charts(package, part, slide, &theme)?;
+    }
     let language = east_asian_language(read_slides.iter().map(|s| &s.1));
     let language_tag = language.as_deref().unwrap_or("en");
     let context_for = |master| Context {
@@ -325,6 +334,51 @@ impl Images {
         }
         Ok(())
     }
+}
+
+/// Read the charts the shapes of a slide show (classic and newer kind).
+/// A chart with nothing to plot is left out, so its box stays.
+fn attach_charts(
+    package: &mut Package,
+    part: &str,
+    slide: &mut Template,
+    theme: &Theme,
+) -> Result<()> {
+    if slide.shapes.iter().all(|s| s.chart_rel.is_none()) {
+        return Ok(());
+    }
+    let rels: HashMap<String, (String, String)> = package
+        .relationships(part)?
+        .into_iter()
+        .filter_map(|rel| Some((rel.id, (rel.kind, rel.target?))))
+        .collect();
+    let mut read: HashMap<String, Option<Arc<aster_sheets::chart::Chart>>> = HashMap::new();
+    for shape in &mut slide.shapes {
+        let Some(id) = &shape.chart_rel else { continue };
+        let Some((kind, target)) = rels.get(id) else {
+            continue;
+        };
+        if !(kind == "chart" || kind == "chartEx") || !package.has(target) {
+            continue;
+        }
+        if !read.contains_key(target) {
+            let chart = match package.read(target) {
+                Ok(bytes) => {
+                    let chart = crate::chart::read_chart(&bytes, target, theme);
+                    let drawable =
+                        chart.ex.is_some() || chart.plots.iter().any(|p| !p.series.is_empty());
+                    drawable.then(|| Arc::new(chart))
+                }
+                // A part that is over the limits fails the file, as for
+                // pictures.
+                Err(error @ crate::error::Error::TooLarge(_)) => return Err(error),
+                Err(_) => None,
+            };
+            read.insert(target.clone(), chart);
+        }
+        shape.chart = read.get(target).cloned().flatten();
+    }
+    Ok(())
 }
 
 /// The part `source` points at with a relationship of `kind`.
@@ -523,6 +577,9 @@ struct RawShape {
     /// The picture of a picture fill.
     fill_image: Option<Arc<[u8]>>,
     table: Option<RawTable>,
+    /// A chart's relationship id, and the chart read from that part.
+    chart_rel: Option<String>,
+    chart: Option<Arc<aster_sheets::chart::Chart>>,
     /// For a shape inside a group: child to slide coordinates.
     group: Option<Transform>,
 }
@@ -547,6 +604,8 @@ impl RawShape {
             image: None,
             fill_image: None,
             table: None,
+            chart_rel: None,
+            chart: None,
             group: None,
         }
     }
@@ -873,6 +932,14 @@ fn shape(reader: &mut XmlReader<'_>, role: Role) -> Result<RawShape> {
                         } else {
                             Role::Graphic
                         };
+                        if shape.role == Role::Chart {
+                            return each_child(reader, |reader, child| {
+                                if child.is("chart") && shape.chart_rel.is_none() {
+                                    shape.chart_rel = child.attr("id");
+                                }
+                                reader.skip()
+                            });
+                        }
                         if shape.role == Role::Table {
                             return each_child(reader, |reader, child| {
                                 if child.is("tbl") {
@@ -1859,6 +1926,7 @@ fn resolve_shape(
         text,
         picture,
         table,
+        chart: raw.chart.clone(),
         inherited: false,
         placeholder: raw.placeholder.as_ref().map(|ph| SlidePlaceholder {
             kind: ph.kind.clone(),

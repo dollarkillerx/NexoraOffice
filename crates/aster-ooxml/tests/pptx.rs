@@ -566,3 +566,99 @@ fn colours_pictures_tables_and_notes() {
     }
     assert_eq!(second.notes, None);
 }
+
+/// Charts on a slide: the part of the classic kind and the one of the
+/// newer kind are read into the shape; a kind that is not drawn leaves the
+/// shape a plain chart frame.
+#[test]
+fn charts_of_both_kinds_are_read_into_their_shapes() {
+    const C: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+    const CX: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
+    let frame = |id: u32, uri: &str, inner: &str| {
+        format!(
+            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="Chart {id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+<p:xfrm><a:off x="100" y="100"/><a:ext cx="4000" cy="3000"/></p:xfrm>
+<a:graphic><a:graphicData uri="{uri}">{inner}</a:graphicData></a:graphic></p:graphicFrame>"#
+        )
+    };
+    let slide = format!(
+        r#"<p:sld {NS}><p:cSld><p:spTree>{}{}{}{}</p:spTree></p:cSld></p:sld>"#,
+        frame(
+            2,
+            C,
+            &format!(r#"<c:chart xmlns:c="{C}" r:id="rId2"/>"#)
+        ),
+        frame(
+            3,
+            CX,
+            &format!(r#"<cx:chart xmlns:cx="{CX}" r:id="rId3"/>"#)
+        ),
+        frame(
+            4,
+            C,
+            &format!(r#"<c:chart xmlns:c="{C}" r:id="rId4"/>"#)
+        ),
+        frame(
+            5,
+            C,
+            &format!(r#"<c:chart xmlns:c="{C}" r:id="rId9"/>"#)
+        ),
+    );
+    let bar = format!(
+        r#"<c:chartSpace xmlns:c="{C}"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>5</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let waterfall = format!(
+        r#"<cx:chartSpace xmlns:cx="{CX}"><cx:chartData><cx:data id="0"><cx:numDim type="val"><cx:lvl ptCount="2"><cx:pt idx="0">4</cx:pt><cx:pt idx="1">-1</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="waterfall"><cx:dataId val="0"/></cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#
+    );
+    let radar = format!(
+        r#"<c:chartSpace xmlns:c="{C}"><c:chart><c:plotArea><c:radarChart/></c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let to_charts = rels(&[
+        ("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"),
+        ("rId2", "chart", "../charts/chart1.xml"),
+        ("rId3", "chartEx", "../charts/chartEx1.xml"),
+        ("rId4", "chart", "../charts/chart2.xml"),
+    ]);
+    let presentation = format!(
+        r#"<p:presentation {NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#
+    );
+    let presentation_rels = rels(&[
+        ("rId1", "slideMaster", "slideMasters/slideMaster1.xml"),
+        ("rId2", "slide", "slides/slide1.xml"),
+    ]);
+    let to_master = rels(&[("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")]);
+    let bytes = package(&[
+        ("[Content_Types].xml", content_types().as_bytes()),
+        ("_rels/.rels", root_rels("ppt/presentation.xml").as_bytes()),
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            presentation_rels.as_bytes(),
+        ),
+        ("ppt/slides/slide1.xml", slide.as_bytes()),
+        ("ppt/slides/_rels/slide1.xml.rels", to_charts.as_bytes()),
+        ("ppt/charts/chart1.xml", bar.as_bytes()),
+        ("ppt/charts/chartEx1.xml", waterfall.as_bytes()),
+        ("ppt/charts/chart2.xml", radar.as_bytes()),
+        ("ppt/slideLayouts/slideLayout1.xml", layout().as_bytes()),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            to_master.as_bytes(),
+        ),
+        ("ppt/slideMasters/slideMaster1.xml", master().as_bytes()),
+    ]);
+    let presentation = Pptx.read(bytes).unwrap();
+    let charts: Vec<_> = presentation.slides[0]
+        .shapes
+        .iter()
+        .filter(|s| s.role == Role::Chart)
+        .collect();
+    assert_eq!(charts.len(), 4);
+    let classic = charts[0].chart.as_ref().expect("the classic chart");
+    assert_eq!(classic.plots.len(), 1);
+    let newer = charts[1].chart.as_ref().expect("the newer chart");
+    assert!(newer.ex.is_some());
+    // Nothing to plot, and a part that is not there: the plain frame.
+    assert!(charts[2].chart.is_none());
+    assert!(charts[3].chart.is_none());
+}

@@ -170,6 +170,7 @@ pub struct SlideView {
     glyphs: Vec<Glyph>,
     drawn: Option<Drawn>,
     images: ImageCache,
+    charts: crate::doc_graphic::ChartCache,
     // --- Editing (see `editing`) ---
     selection: Selection,
     /// A composition not committed yet, and its caret.
@@ -210,6 +211,7 @@ impl SlideView {
             glyphs: Vec::new(),
             drawn: None,
             images: ImageCache::default(),
+            charts: crate::doc_graphic::ChartCache::default(),
             selection: Selection::None,
             preedit: None,
             drag: None,
@@ -254,6 +256,12 @@ impl SlideView {
 
     pub fn count(&self) -> usize {
         self.presentation.slides.len()
+    }
+
+    /// The words charts write themselves, in the interface language.
+    pub fn set_chart_words(&mut self, words: crate::sheet_view::ChartWords) {
+        self.charts.set_words(words);
+        self.drawn = None;
     }
 
     pub fn set_style(&mut self, style: SlideStyle) {
@@ -626,7 +634,8 @@ impl SlideView {
                 || label.is_some()
                 || shape.fill.is_some()
                 || shape.line.is_some()
-                || shape.picture.is_some();
+                || shape.picture.is_some()
+                || shape.chart.is_some();
             // Shapes of the layout and master are only drawn; the slide's
             // own are kept for clicks even when there is nothing to draw.
             if !visible && shape.inherited {
@@ -734,6 +743,18 @@ impl SlideView {
                 self.fill_area(fill, &path, frame, transform);
             }
             let mut boxed = laid_shape.label.is_some() && shape.role != Role::Picture;
+            if let Some(chart) = &shape.chart {
+                // Drawn by the chart code of the workbook, from the values
+                // saved with the chart; a point being `scale` pixels.
+                let pixels = self.charts.pixmap(
+                    chart,
+                    frame.width(),
+                    frame.height(),
+                    px_per_emu * EMU_PER_POINT,
+                );
+                draw_image(&mut self.ctx, &pixels, frame, None, transform);
+                boxed = false;
+            }
             if let Some(picture) = &shape.picture {
                 match self.images.get(&picture.image) {
                     Some(image) => {
@@ -1512,5 +1533,62 @@ mod tests {
         let right = pixel(&mut view, x, y);
         assert!(left[0] > 0xF0 && left[2] < 0x10, "{left:?}");
         assert!(right[2] > 0xF0 && right[0] < 0x10, "{right:?}");
+    }
+    #[test]
+    fn a_chart_is_drawn_and_one_without_a_model_keeps_its_box() {
+        use aster_sheets::chart::Chart;
+        use aster_sheets::chartex::{ExChart, ExKind, ExSeries};
+
+        let red = [0xe0, 0x20, 0x20, 0xff];
+        let mut ex = ExChart::new(ExKind::Funnel);
+        ex.series.push(ExSeries {
+            levels: vec![vec![Some("Visits".to_owned())]],
+            values: vec![10.0],
+            ..ExSeries::default()
+        });
+        let chart = Chart {
+            palette: vec![red],
+            ex: Some(Arc::new(ex)),
+            ..Chart::default()
+        };
+        let mut drawn = Shape::new(
+            Frame::new(1_000_000, 1_000_000, 4_000_000, 3_000_000),
+            Geometry::Rect,
+            Role::Chart,
+        );
+        drawn.chart = Some(Arc::new(chart));
+        let boxed = Shape::new(
+            Frame::new(6_000_000, 1_000_000, 4_000_000, 3_000_000),
+            Geometry::Rect,
+            Role::Chart,
+        );
+        let mut view = SlideView::new(Arc::new(Presentation {
+            size: aster_slides::DEFAULT_SIZE,
+            slides: vec![Slide {
+                shapes: vec![drawn, boxed],
+                ..Slide::default()
+            }],
+            ..Presentation::default()
+        }));
+        view.resize(1600, 1000, 1.0);
+        // Most of the drawn chart's frame is the funnel's bar.
+        let mut reds = 0;
+        for i in 0..20 {
+            for j in 0..20 {
+                let (x, y) = on_page(
+                    &view,
+                    1_200_000 + i * 190_000,
+                    1_200_000 + j * 130_000,
+                );
+                let p = pixel(&mut view, x, y);
+                if p[0] > 0xd0 && p[1] < 0x40 && p[2] < 0x40 {
+                    reds += 1;
+                }
+            }
+        }
+        assert!(reds > 100, "{reds}");
+        // The other keeps the grey box with its name.
+        let (x, y) = on_page(&view, 6_100_000, 1_100_000);
+        assert_eq!(pixel(&mut view, x, y)[..3], PAGE_BOX[..3]);
     }
 }

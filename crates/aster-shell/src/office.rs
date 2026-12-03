@@ -3226,6 +3226,7 @@ impl SlidesTab {
     ) -> Self {
         let mut view = SlideView::new(Arc::new(presentation));
         view.set_style(slide_style(tokens, strings));
+        view.set_chart_words(crate::writer_tab::chart_words(strings));
         let disk = path
             .as_deref()
             .map(|path| aster_storage::Fingerprint::of(path, &source));
@@ -3272,6 +3273,8 @@ impl SlidesTab {
 
     pub fn restyle(&mut self, tokens: &theme::Tokens, strings: &Strings) {
         self.view.set_style(slide_style(tokens, strings));
+        self.view
+            .set_chart_words(crate::writer_tab::chart_words(strings));
     }
 
     pub fn is_modified(&self) -> bool {

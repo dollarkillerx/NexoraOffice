@@ -55,13 +55,10 @@ pub use page::{
 };
 pub use para::{MAX_SPACING, SpacingState, set_page_break_before, spacing_state};
 pub use picture::{
-    ImageFormat, MAX_CROP, PictureError, PictureLayout, drawing_at, drawing_editable,
-    image_format, insert_picture, move_drawing, move_floating_drawing, picture_crop,
-    picture_layout, resize_drawing, set_picture_crop, set_picture_layout, set_wrap_side,
+    ImageFormat, MAX_CROP, PictureError, PictureLayout, drawing_at, drawing_editable, image_format,
+    insert_picture, move_drawing, move_floating_drawing, picture_crop, picture_layout,
+    resize_drawing, set_fitted_height, set_picture_crop, set_picture_layout, set_wrap_side,
     wrap_side,
-};
-pub use text_box::{
-    TEXT_BOX_SIZE, can_insert_text_box, can_select_text_box, insert_text_box, text_box_story_at,
 };
 pub use story::{
     drop_notes_without_references, ensure_marginal, existing_marginal, insert_endnote,
@@ -75,6 +72,9 @@ pub use table::{
     insert_rows, insert_table, merge_cells, move_column_border, row_start, set_cell_align,
     set_cell_borders, set_cell_shading, set_column_width, set_row_height, space_for_block,
     split_cell, split_extent, unmerge_cell,
+};
+pub use text_box::{
+    TEXT_BOX_SIZE, can_insert_text_box, can_select_text_box, insert_text_box, text_box_story_at,
 };
 pub use track::{accept_all, accept_in, reject_all, reject_in};
 

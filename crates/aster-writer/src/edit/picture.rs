@@ -234,6 +234,22 @@ pub fn resize_drawing(doc: &mut Document, at: &Pos, size: (i64, i64)) {
     });
 }
 
+/// Give the text box that starts at `at` and fits its text
+/// ([`crate::TextBox::autofit`]) the height `height` (EMU) its text needs.
+/// Unlike [`resize_drawing`] this does not end the fitting. Returns whether
+/// the height changed; false for anything that is not such a box.
+pub fn set_fitted_height(doc: &mut Document, at: &Pos, height: i64) -> bool {
+    let height = height.clamp(1, MAX_EMU);
+    with_drawing(doc, at, |drawing| {
+        let fits = matches!(&drawing.content, DrawingContent::TextBox(t) if t.autofit);
+        if !fits || drawing.size.1 == height {
+            return false;
+        }
+        drawing.size.1 = height;
+        true
+    })
+}
+
 /// The side of the text a floating drawing with a square or a tight wrap
 /// has text on; `None` for the others (in the line, top and bottom, behind
 /// or in front of the text), which have no side to choose.

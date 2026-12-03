@@ -472,4 +472,91 @@ mod tests {
         let bold = ink(true, &mut painter);
         assert!(bold * 100 > regular * 118, "{regular} {bold}");
     }
+
+    /// A PNG two pixels wide: the left one red, the right one blue.
+    fn red_and_blue() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 32, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let mut data = Vec::new();
+            for x in 0..32 {
+                data.extend_from_slice(if x < 16 { &[255, 0, 0] } else { &[0, 0, 255] });
+            }
+            writer.write_image_data(&data).unwrap();
+        }
+        bytes
+    }
+
+    /// The colour at the middle of the picture, and just inside its left
+    /// edge, of a page that holds `red_and_blue` cropped by `crop`.
+    fn picture_colours(crop: [f64; 4]) -> ([u8; 3], [u8; 3]) {
+        let look = RunLook {
+            size: 12.0,
+            ..RunLook::default()
+        };
+        let picture = Run::object(
+            Inline::Drawing(Arc::new(Drawing {
+                size: (80 * 12_700, 40 * 12_700),
+                content: DrawingContent::Picture(Picture {
+                    image: Arc::from(red_and_blue()),
+                    crop,
+                }),
+                float: None,
+                alt: None,
+                vml: false,
+            })),
+            look.clone(),
+        );
+        let paragraph = Paragraph {
+            runs: vec![picture],
+            base: look.clone(),
+            mark: look,
+            ..Paragraph::default()
+        };
+        let document = Document {
+            body: Story {
+                blocks: vec![Block::paragraph(paragraph)],
+                part: None,
+            },
+            last_section: Arc::new(Section::default()),
+            ..Document::default()
+        };
+        let layout = Layouter::new().layout(&document);
+        let rect = layout.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                aster_layout::Item::Picture(p) => Some(p.rect),
+                _ => None,
+            })
+            .expect("a picture");
+        let mut painter = DocPainter::new();
+        let pixmap = painter.render(&layout.pages[0], 1.0);
+        let w = usize::from(pixmap.width());
+        let at = |x: f32, y: f32| {
+            let p = pixmap.data()[y as usize * w + x as usize];
+            [p.r, p.g, p.b]
+        };
+        let y = (rect.y0 + rect.y1) / 2.0;
+        (at((rect.x0 + rect.x1) / 2.0, y), at(rect.x0 + 3.0, y))
+    }
+
+    #[test]
+    fn a_cropped_picture_shows_only_the_part_that_is_left() {
+        let (_, left) = picture_colours([0.0; 4]);
+        // The whole picture: red on the left half, blue on the right.
+        assert!(left[0] > 200 && left[2] < 60, "{left:?}");
+        // Half of the width cropped off the left: all of what is shown is
+        // the blue pixel.
+        let (middle, left) = picture_colours([0.5, 0.0, 0.0, 0.0]);
+        assert!(middle[2] > 200 && middle[0] < 60, "{middle:?}");
+        assert!(left[2] > 200 && left[0] < 60, "{left:?}");
+        // And the right half cropped off: all red.
+        let (middle, left) = picture_colours([0.0, 0.0, 0.5, 0.0]);
+        assert!(middle[0] > 200 && middle[2] < 60, "{middle:?}");
+        assert!(left[0] > 200 && left[2] < 60, "{left:?}");
+    }
 }

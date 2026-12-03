@@ -214,6 +214,10 @@ fn cropping_changes_the_size_so_that_the_scale_stays() {
 fn only_pictures_are_cropped() {
     let mut doc = doc_of(&["abcd"]);
     insert_text_box(&mut doc, &pos(0, 0)).unwrap();
-    assert!(!set_picture_crop(&mut doc, &pos(0, 0), [0.1, 0.0, 0.0, 0.0]));
+    assert!(!set_picture_crop(
+        &mut doc,
+        &pos(0, 0),
+        [0.1, 0.0, 0.0, 0.0]
+    ));
     assert_eq!(picture_crop(&drawing(&doc, 0, 0)), None);
 }

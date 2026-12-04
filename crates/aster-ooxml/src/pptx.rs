@@ -16,8 +16,12 @@
 //! fills and outlines (their own or the theme style they refer to), text
 //! colours and theme fonts. Pictures are read with their cropping, tables
 //! with their cells, merges, fills and borders (their own or the table
-//! style's), and each slide's speaker notes as plain text. Animations,
-//! charts, effects and 3-D are not read.
+//! style's), and each slide's speaker notes as plain text. Links
+//! (`a:hlinkClick` on runs and on shapes) are read by [`links`]: an address, a
+//! slide (named by an id the reader gives each slide: its place in the
+//! presentation's list from 1), a jump of the show, or "other"; the colour
+//! linked text is drawn in is the theme's `hlink`. Animations, charts,
+//! effects and 3-D are not read.
 
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -17,7 +17,8 @@
 //!
 //! Slides, shapes, paragraphs and runs read from a file carry where they came
 //! from ([`SlideSource`], [`ShapeSource`], [`ParaSource`], [`RunSource`]):
-//! the XML as written and the model as read. Saving compares the model with
+//! the XML as written and the model as read ([`link`] has the links on runs
+//! and shapes, and the ids of slides they point at). Saving compares the model with
 //! what was read and writes back as written whatever did not change. Text
 //! bodies also carry what each outline level inherits ([`LevelLook`]), so a
 //! paragraph moved to another level looks as that level does. [`edit`] has

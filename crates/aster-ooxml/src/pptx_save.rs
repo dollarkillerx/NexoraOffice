@@ -18,6 +18,11 @@
 //!   change (a chart that is shown as the picture of an `mc:AlternateContent`
 //!   moves in its chart element; the fallback picture, which only a program
 //!   that does not know the chart reads, keeps the frame it had);
+//! - links (see `links.rs`): a run whose link changed gets its `a:hlinkClick`
+//!   written (or taken out) in its properties, a shape whose link changed in
+//!   its `p:cNvPr`; the slide's relationships for addresses and slides are
+//!   added (an existing one reused) or taken out when nothing names them any
+//!   more, and the `.rels` part is written only then;
 //! - new shapes, slides, notes and pictures become new elements and parts
 //!   with their relationships and content types; a copied slide is a copy
 //!   of its part with its own notes;

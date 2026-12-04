@@ -142,10 +142,7 @@ fn links_are_read_and_saving_without_edits_changes_nothing() {
 #[test]
 fn a_link_that_is_a_file_or_another_scheme_is_kept_but_never_followed() {
     let source = with_part(&deck(), "ppt/slides/_rels/slide1.xml.rels", |rels| {
-        rels.replace(
-            "https://example.com/a?b=1&amp;c=2",
-            "file:///etc/passwd",
-        )
+        rels.replace("https://example.com/a?b=1&amp;c=2", "file:///etc/passwd")
     });
     let presentation = read(&source);
     let body = presentation.slides[0].shapes[0].text.as_ref().unwrap();
@@ -185,7 +182,9 @@ fn a_new_address_is_a_relationship_and_an_element_in_schema_order() {
         "{xml}"
     );
     // The first run (with its font before the link) is as it was.
-    assert!(xml.contains(r#"<a:latin typeface="Arial"/><a:hlinkClick r:id="rId10" tooltip="the site &amp; more"/>"#));
+    assert!(xml.contains(
+        r#"<a:latin typeface="Arial"/><a:hlinkClick r:id="rId10" tooltip="the site &amp; more"/>"#
+    ));
     let again = read(&saved);
     let body = again.slides[0].shapes[0].text.as_ref().unwrap();
     assert_eq!(
@@ -293,10 +292,15 @@ fn links_to_slides_and_jumps_are_written_with_their_actions() {
         "{xml}"
     );
     assert!(
-        xml.contains(r#"<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=firstslide"/>"#),
+        xml.contains(
+            r#"<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=firstslide"/>"#
+        ),
         "{xml}"
     );
-    assert!(xml.contains(r#"action="ppaction://hlinksldjump"/></p:cNvPr>"#), "{xml}");
+    assert!(
+        xml.contains(r#"action="ppaction://hlinksldjump"/></p:cNvPr>"#),
+        "{xml}"
+    );
     let again = read(&saved);
     assert_eq!(again.slides.len(), 3);
     let slide = &again.slides[0];
@@ -305,8 +309,14 @@ fn links_to_slides_and_jumps_are_written_with_their_actions() {
         LinkKind::Slide(again.slides[2].id)
     );
     let body = slide.shapes[0].text.as_ref().unwrap();
-    assert_eq!(body.paragraphs[0].runs[1].link.as_ref().unwrap().kind, LinkKind::EndShow);
-    assert_eq!(body.paragraphs[1].runs[0].link.as_ref().unwrap().kind, LinkKind::First);
+    assert_eq!(
+        body.paragraphs[0].runs[1].link.as_ref().unwrap().kind,
+        LinkKind::EndShow
+    );
+    assert_eq!(
+        body.paragraphs[1].runs[0].link.as_ref().unwrap().kind,
+        LinkKind::First
+    );
     // The link to the second slide is still one, and the ids follow the
     // slides in the list.
     assert_eq!(

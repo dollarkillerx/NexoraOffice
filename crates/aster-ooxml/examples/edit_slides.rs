@@ -133,6 +133,24 @@
 //!   `flowchart`, `brackets`, `math`, `connectors`) in a grid on slide S.
 //!   `shape S KIND` takes any of these names too.
 //!
+//! - for the picture edits below, `S N` may be `p p` (the first picture of
+//!   the first slide that has one) or `S p` (the first picture of slide S),
+//!   to run an edit over many files; where there is no picture the edit is
+//!   skipped with a message;
+//! - `crop S N L T R B`: crop the picture to these shares of the whole
+//!   picture cut off (left, top, right, bottom; negative: a margin); the
+//!   frame follows so that the pixels stay where they are;
+//! - `cropratio S N W H`: crop to the ratio W : H, the largest centred part;
+//! - `replacepic S N FILE`: put the image in FILE (PNG or JPEG) in the place
+//!   of the picture's; the height follows a PNG's ratio, the crop is reset;
+//! - `pictrans S N PERCENT`, `picbright S N PERCENT`, `piccontrast S N
+//!   PERCENT`: transparency (0 to 100), brightness and contrast (-100 to
+//!   100) of the picture;
+//! - `recolour S N none|gray|bw:THRESHOLD|duo:RRGGBB:RRGGBB`: recolour the
+//!   picture (threshold 0 to 1; duotone dark and light colour);
+//! - `picinfo`: print each picture's crop and colour adjustments (counts
+//!   only, no content).
+//!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
 
@@ -144,7 +162,7 @@ use aster_ooxml::pptx_save::save;
 use aster_slides::edit::TextPos;
 use aster_slides::{
     Anchor, Arrow, ArrowKind, ArrowSize, Dash, Fill, Frame, Geometry, LineSpacing, LinkKind,
-    Object, Order, Outline, ParaSpace, Pose, Role, Shape,
+    Object, Order, Outline, ParaSpace, Pose, Recolour, Role, Shape,
 };
 
 fn color(text: &str) -> Option<[u8; 4]> {
@@ -434,9 +452,43 @@ fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
     Object::Shape(i)
 }
 
+/// The slide and shape (index into the slide's shapes) a picture edit names:
+/// `S N` as numbers, `p p` for the first picture of the first slide that has
+/// one, `S p` for the first of slide S; `None` when there is none.
+fn picture_target(
+    presentation: &aster_slides::Presentation,
+    rest: &mut std::slice::Iter<String>,
+) -> Option<(usize, usize)> {
+    let (s, n) = (rest.next(), rest.next());
+    let first = |s: usize| {
+        presentation.slides[s]
+            .shapes
+            .iter()
+            .position(|shape| !shape.inherited && shape.picture.is_some())
+    };
+    let slide = match s.map(String::as_str) {
+        Some("p") => (0..presentation.slides.len()).find(|s| first(*s).is_some())?,
+        _ => number(s),
+    };
+    let shape = match n.map(String::as_str) {
+        Some("p") => first(slide)?,
+        _ => presentation.slides[slide]
+            .shapes
+            .iter()
+            .enumerate()
+            .filter(|(_, shape)| !shape.inherited)
+            .nth(number(n))
+            .map(|(i, _)| i)?,
+    };
+    presentation.slides[slide].shapes[shape]
+        .picture
+        .is_some()
+        .then_some((slide, shape))
+}
+
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP]] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | crop S N L T R B | cropratio S N W H | replacepic S N FILE | pictrans|picbright|piccontrast S N PERCENT | recolour S N none|gray|bw:T|duo:RRGGBB:RRGGBB | picinfo] ..."
     );
     std::process::exit(2);
 }
@@ -1520,6 +1572,109 @@ fn main() {
                 let shape = &mut presentation.slides[s].shapes[i];
                 shape.adjust.retain(|(k, _)| *k != name);
                 shape.adjust.push((name, value));
+            }
+            "crop" | "cropratio" | "replacepic" | "pictrans" | "picbright" | "piccontrast"
+            | "recolour" => {
+                let Some((s, i)) = picture_target(&presentation, &mut rest) else {
+                    eprintln!("{command}: no picture there, skipped");
+                    // The words that follow belong to this edit.
+                    let more = match command.as_str() {
+                        "crop" => 4,
+                        "cropratio" => 2,
+                        _ => 1,
+                    };
+                    for _ in 0..more {
+                        rest.next();
+                    }
+                    continue;
+                };
+                let mut value = |_: ()| -> f64 {
+                    rest.next()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or_else(|| usage())
+                };
+                let shape = &mut presentation.slides[s].shapes[i];
+                match command.as_str() {
+                    "crop" => {
+                        let c = [value(()), value(()), value(()), value(())];
+                        aster_slides::picture::set_crop(shape, c);
+                    }
+                    "cropratio" => {
+                        let (w, h) = (value(()), value(()));
+                        let current = shape.picture.as_ref().map_or([0.0; 4], |p| p.crop);
+                        if let Some(c) =
+                            aster_slides::picture::crop_for_ratio(shape.frame, current, w, h)
+                        {
+                            aster_slides::picture::set_crop(shape, c);
+                        }
+                    }
+                    "replacepic" => {
+                        let file = rest.next().unwrap_or_else(|| usage());
+                        let bytes: std::sync::Arc<[u8]> =
+                            std::fs::read(file).expect("read the picture").into();
+                        if bytes.starts_with(b"\x89PNG") && bytes.len() >= 24 {
+                            let w = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+                            let h = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+                            if w > 0 {
+                                shape.frame.height =
+                                    (shape.frame.width as f64 * f64::from(h) / f64::from(w))
+                                        .round()
+                                        .max(1.0) as i64;
+                            }
+                        }
+                        if let Some(p) = shape.picture.as_mut() {
+                            p.image = bytes;
+                            p.crop = [0.0; 4];
+                        }
+                    }
+                    "pictrans" | "picbright" | "piccontrast" => {
+                        let v = (value(()) / 100.0) as f32;
+                        if let Some(p) = shape.picture.as_mut() {
+                            match command.as_str() {
+                                "pictrans" => p.look.transparency = v,
+                                "picbright" => p.look.brightness = v,
+                                _ => p.look.contrast = v,
+                            }
+                            p.look = p.look.clamped();
+                        }
+                    }
+                    _ => {
+                        let word = rest.next().unwrap_or_else(|| usage()).clone();
+                        let parts: Vec<&str> = word.split(':').collect();
+                        let recolour = match parts.as_slice() {
+                            ["none"] => Recolour::None,
+                            ["gray"] => Recolour::Grayscale,
+                            ["bw", t] => {
+                                Recolour::BlackAndWhite(t.parse().unwrap_or_else(|_| usage()))
+                            }
+                            ["duo", a, b] => Recolour::Duotone(
+                                color(a).unwrap_or_else(|| usage()),
+                                color(b).unwrap_or_else(|| usage()),
+                            ),
+                            _ => usage(),
+                        };
+                        if let Some(p) = shape.picture.as_mut() {
+                            p.look.recolour = recolour;
+                            p.look = p.look.clamped();
+                        }
+                    }
+                }
+            }
+            "picinfo" => {
+                for (s, slide) in presentation.slides.iter().enumerate() {
+                    for shape in slide.shapes.iter().filter(|x| !x.inherited) {
+                        if let Some(p) = &shape.picture {
+                            println!(
+                                "picinfo: slide {} crop {:?} plain {} lock {} bytes {}",
+                                s + 1,
+                                p.crop,
+                                p.look.is_plain(),
+                                p.lock_aspect,
+                                p.image.len()
+                            );
+                        }
+                    }
+                }
             }
             "presets" => {
                 // Every preset the shapes crate draws (or those of one

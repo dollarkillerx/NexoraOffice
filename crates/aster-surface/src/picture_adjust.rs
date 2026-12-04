@@ -93,7 +93,11 @@ pub(crate) fn apply(pixels: &mut [u8], look: &PictureLook) {
                 Some([l, l, l])
             }
             Recolour::BlackAndWhite(threshold) => {
-                let v = if luminance(r, g, b) >= threshold { 255 } else { 0 };
+                let v = if luminance(r, g, b) >= threshold {
+                    255
+                } else {
+                    0
+                };
                 Some([v, v, v])
             }
             Recolour::Duotone(dark, light) => {
@@ -131,7 +135,10 @@ mod tests {
 
     #[test]
     fn a_plain_look_changes_nothing() {
-        assert_eq!(run([10, 20, 30, 40], PictureLook::default()), [10, 20, 30, 40]);
+        assert_eq!(
+            run([10, 20, 30, 40], PictureLook::default()),
+            [10, 20, 30, 40]
+        );
     }
 
     #[test]

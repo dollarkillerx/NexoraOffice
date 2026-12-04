@@ -131,7 +131,10 @@ fn crop_look_and_lock_survive_a_save_and_a_second_save_changes_nothing() {
         assert!((got - want).abs() < 1e-6);
     }
     assert!(first.lock_aspect);
-    assert_eq!(all[1].picture.as_ref().unwrap().look, PictureLook::default());
+    assert_eq!(
+        all[1].picture.as_ref().unwrap().look,
+        PictureLook::default()
+    );
     let xml = text(&saved, SLIDE);
     assert!(xml.contains("<a:alphaModFix amt=\"75000\"/>"), "{xml}");
     assert!(xml.contains("<a:lum bright=\"20000\" contrast=\"-40000\"/>"));
@@ -139,7 +142,11 @@ fn crop_look_and_lock_survive_a_save_and_a_second_save_changes_nothing() {
     assert!(xml.contains("<a:srcRect l=\"10000\" t=\"20000\" b=\"5000\"/>"));
     // Saving what was read, with no edit, writes every part as it was.
     let resaved = save(saved.clone(), &again).unwrap();
-    assert!(changed(&saved, &resaved).is_empty(), "{:?}", changed(&saved, &resaved));
+    assert!(
+        changed(&saved, &resaved).is_empty(),
+        "{:?}",
+        changed(&saved, &resaved)
+    );
 }
 
 #[test]
@@ -151,15 +158,24 @@ fn a_changed_crop_writes_the_source_rectangle_and_the_frame_only() {
         .iter_mut()
         .find(|s| s.picture.is_some())
         .unwrap();
-    assert!(aster_slides::picture::set_crop(shape, [0.25, 0.0, 0.0, 0.5]));
+    assert!(aster_slides::picture::set_crop(
+        shape,
+        [0.25, 0.0, 0.0, 0.5]
+    ));
     let frame = shape.frame;
     let out = save(saved.clone(), &presentation).unwrap();
     assert_eq!(changed(&saved, &out), vec![SLIDE.to_owned()]);
     let xml = text(&out, SLIDE);
-    assert!(xml.contains("<a:srcRect l=\"25000\" b=\"50000\"/>"), "{xml}");
+    assert!(
+        xml.contains("<a:srcRect l=\"25000\" b=\"50000\"/>"),
+        "{xml}"
+    );
     let again = read(&out);
     assert_eq!(pictures(&again)[0].frame, frame);
-    assert_eq!(pictures(&again)[0].picture.as_ref().unwrap().crop, [0.25, 0.0, 0.0, 0.5]);
+    assert_eq!(
+        pictures(&again)[0].picture.as_ref().unwrap().crop,
+        [0.25, 0.0, 0.0, 0.5]
+    );
     // The other pictures keep their bytes.
     let (before, after) = (text(&saved, SLIDE), xml);
     let tail = |s: &str| s[s.rfind("<p:pic>").unwrap()..].to_owned();
@@ -174,7 +190,10 @@ fn a_changed_crop_writes_the_source_rectangle_and_the_frame_only() {
     assert!(aster_slides::picture::set_crop(shape, [0.0; 4]));
     let out2 = save(out.clone(), &back).unwrap();
     assert!(!text(&out2, SLIDE).contains("srcRect"));
-    assert_eq!(pictures(&read(&out2))[0].frame, pictures(&read(&saved))[0].frame);
+    assert_eq!(
+        pictures(&read(&out2))[0].frame,
+        pictures(&read(&saved))[0].frame
+    );
 }
 
 #[test]
@@ -210,7 +229,10 @@ fn changed_colours_write_their_own_children_and_keep_the_others() {
     let xml = text(&out, SLIDE);
     assert!(xml.contains("<a:biLevel thresh=\"30000\"/>"), "{xml}");
     assert!(xml.contains("<a:lum bright=\"50000\"/>"));
-    assert!(xml.contains("<a:hsl hue=\"100\" sat=\"0\" lum=\"0\"/>"), "{xml}");
+    assert!(
+        xml.contains("<a:hsl hue=\"100\" sat=\"0\" lum=\"0\"/>"),
+        "{xml}"
+    );
     // The adjustments go in front of the extension list.
     assert!(xml.find("<a:lum").unwrap() < xml.find("<a:extLst>").unwrap());
     assert!(xml.contains("<a14:foo/>"));
@@ -242,7 +264,11 @@ fn colours_in_the_file_are_read_with_theme_colours_resolved() {
             1,
         )
     });
-    assert_ne!(text(&edited, SLIDE), text(&saved, SLIDE), "the test edit applied");
+    assert_ne!(
+        text(&edited, SLIDE),
+        text(&saved, SLIDE),
+        "the test edit applied"
+    );
     let presentation = read(&edited);
     let look = pictures(&presentation)[0].picture.as_ref().unwrap().look;
     assert_eq!(look.recolour, Recolour::Grayscale);
@@ -268,7 +294,11 @@ fn a_replaced_image_keeps_the_shape_and_drops_the_old_media_when_unused() {
         .nth(1)
         .unwrap()
         .0;
-    let id = presentation.slides[0].shapes[index].source.as_ref().unwrap().id;
+    let id = presentation.slides[0].shapes[index]
+        .source
+        .as_ref()
+        .unwrap()
+        .id;
     let new = png(9);
     {
         let shape = &mut presentation.slides[0].shapes[index];
@@ -308,7 +338,10 @@ fn a_replaced_image_keeps_the_shape_and_drops_the_old_media_when_unused() {
     for target in rels.split("Target=\"").skip(1) {
         let target = &target[..target.find('"').unwrap()];
         if let Some(media) = target.strip_prefix("../media/") {
-            assert!(names.contains_key(&format!("ppt/media/{media}")), "{target}");
+            assert!(
+                names.contains_key(&format!("ppt/media/{media}")),
+                "{target}"
+            );
         }
     }
 }

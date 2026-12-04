@@ -53,6 +53,7 @@ pub use editing::{BackgroundState, SlideSelect};
 pub use editing::{
     BoxOptions, BulletChoice, BulletState, CharState, IndentState, NUMBER_SCHEMES, Strike,
 };
+pub use editing::{CropHandle, CropHandleKind, PictureBytes, PictureError};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
@@ -254,6 +255,8 @@ pub struct SlideView {
     field_seed: u64,
     /// Drawing for export (see `export`): no prompts, no editing.
     exporting: bool,
+    /// Crop mode (see `editing::crop`).
+    cropping: Option<editing::CropMode>,
 }
 
 impl SlideView {
@@ -305,6 +308,7 @@ impl SlideView {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64),
             exporting: false,
+            cropping: None,
         }
     }
 
@@ -428,6 +432,7 @@ impl SlideView {
         if index == self.current {
             return false;
         }
+        self.leave_crop();
         self.leave_text();
         self.selection = Selection::None;
         self.current = index;

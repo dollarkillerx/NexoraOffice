@@ -31,9 +31,7 @@ use aster_slides::{PictureLook, Recolour, Shape, ShapeSource};
 use super::{Context, Parts, REL, Rels, relative};
 use crate::error::Result;
 use crate::package::resolve;
-use crate::xml_edit::{
-    attribute, children, edit_children, find_all, inner, set_attribute,
-};
+use crate::xml_edit::{attribute, children, edit_children, find_all, inner, set_attribute};
 
 /// Whether the picture differs from how it was read.
 pub(super) fn changed(shape: &Shape, source: &ShapeSource) -> bool {
@@ -85,7 +83,12 @@ pub(super) fn patch(
     }
     if now.crop != then.crop {
         let src = crop_xml(now.crop, a);
-        fill_xml = edit_children(&fill_xml, &["srcRect"], &src, &["tile", "stretch", "extLst"]);
+        fill_xml = edit_children(
+            &fill_xml,
+            &["srcRect"],
+            &src,
+            &["tile", "stretch", "extLst"],
+        );
     }
     Ok(format!(
         "{}{fill_xml}{}",
@@ -244,13 +247,14 @@ fn without_image_effects(blip: &str) -> String {
         String::new()
     } else {
         let (open, close) = inner(list_xml);
-        format!("{}{}{}", &list_xml[..open], keep.concat(), &list_xml[close..])
+        format!(
+            "{}{}{}",
+            &list_xml[..open],
+            keep.concat(),
+            &list_xml[close..]
+        )
     };
-    format!(
-        "{}{replacement}{}",
-        &blip[..list.start],
-        &blip[list.end..]
-    )
+    format!("{}{replacement}{}", &blip[..list.start], &blip[list.end..])
 }
 
 /// Take out of `rels` the image relationships that `old` (the part as it

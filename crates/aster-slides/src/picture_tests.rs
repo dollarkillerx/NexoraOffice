@@ -86,7 +86,12 @@ fn cropping_keeps_every_pixel_where_it_is_on_the_slide() {
 
 #[test]
 fn a_crop_of_a_side_moves_that_edge_only() {
-    let mut shape = picture(Frame::new(100, 200, 1000, 500), 0.0, (false, false), [0.0; 4]);
+    let mut shape = picture(
+        Frame::new(100, 200, 1000, 500),
+        0.0,
+        (false, false),
+        [0.0; 4],
+    );
     assert!(set_crop(&mut shape, [0.25, 0.0, 0.0, 0.5]));
     // The left quarter and the lower half are gone; the scale is the same.
     assert_eq!(shape.frame, Frame::new(350, 200, 750, 250));
@@ -129,7 +134,10 @@ fn a_crop_to_a_ratio_takes_the_largest_centred_part() {
     assert!(crop_for_ratio(Frame::new(0, 0, 0, 5), [0.0; 4], 1.0, 1.0).is_none());
     // The result has the ratio, applied through the frame.
     let mut shape = picture(frame, 0.0, (false, false), [0.0; 4]);
-    set_crop(&mut shape, crop_for_ratio(frame, [0.0; 4], 16.0, 9.0).unwrap());
+    set_crop(
+        &mut shape,
+        crop_for_ratio(frame, [0.0; 4], 16.0, 9.0).unwrap(),
+    );
     let ratio = shape.frame.width as f64 / shape.frame.height as f64;
     assert!((ratio - 16.0 / 9.0).abs() < 0.01, "{ratio}");
 }

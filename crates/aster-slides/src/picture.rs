@@ -270,13 +270,19 @@ pub fn crop_to_fill_or_fit(frame_ratio: f64, image_ratio: f64, fill: bool) -> Op
 /// `dpi` dots to the inch, as large as it can be at its own size and still
 /// in the slide of `page` EMU (never larger than itself).
 pub fn natural_frame(pixels: (u32, u32), dpi: f64, page: (i64, i64)) -> (i64, i64) {
-    let dpi = if dpi.is_finite() && dpi >= 1.0 { dpi } else { 96.0 };
+    let dpi = if dpi.is_finite() && dpi >= 1.0 {
+        dpi
+    } else {
+        96.0
+    };
     let per_pixel = crate::EMU_PER_INCH / dpi;
     let (mut w, mut h) = (
         f64::from(pixels.0.max(1)) * per_pixel,
         f64::from(pixels.1.max(1)) * per_pixel,
     );
-    let fit = (page.0.max(1) as f64 / w).min(page.1.max(1) as f64 / h).min(1.0);
+    let fit = (page.0.max(1) as f64 / w)
+        .min(page.1.max(1) as f64 / h)
+        .min(1.0);
     w *= fit;
     h *= fit;
     (w.round().max(1.0) as i64, h.round().max(1.0) as i64)

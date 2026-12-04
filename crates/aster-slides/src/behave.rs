@@ -460,23 +460,22 @@ impl Timing {
             Repeat::Indefinite => f64::INFINITY,
         };
         let total = cycle * times;
-        let position;
-        if local.is_infinite() && total.is_infinite() {
-            position = 0.0;
+        let position = if local.is_infinite() && total.is_infinite() {
+            0.0
         } else if local >= total {
             if !self.hold {
                 return None;
             }
             // It ends where its last run ends.
             let rest = total % cycle;
-            position = if rest == 0.0 {
+            if rest == 0.0 {
                 if self.auto_rev { 0.0 } else { one }
             } else {
                 rest
-            };
+            }
         } else {
-            position = local % cycle;
-        }
+            local % cycle
+        };
         let raw = if position <= one {
             position / one
         } else {
@@ -722,7 +721,7 @@ pub enum PathCmd {
 /// do not parse stop the path there; nothing is ever an error.
 pub fn parse_path(text: &str) -> Vec<PathCmd> {
     let mut out = Vec::new();
-    let mut words = text.split_whitespace().peekable();
+    let words = text.split_whitespace();
     let mut current = (0.0, 0.0);
     let mut start = (0.0, 0.0);
     let mut command = 'M';
@@ -759,7 +758,7 @@ pub fn parse_path(text: &str) -> Vec<PathCmd> {
         'C' => 6,
         _ => usize::MAX,
     };
-    while let Some(word) = words.next() {
+    for word in words {
         if out.len() >= MAX_PATH_COMMANDS {
             break;
         }

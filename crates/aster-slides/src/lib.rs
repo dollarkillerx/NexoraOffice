@@ -59,6 +59,7 @@ pub use show::{
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 pub use table_borders::{EdgeKind, EdgeState, Edges};
 pub use table_options::{CellDirection, TableOption, TableStyleChoice};
+pub mod text_clip;
 pub mod text_props;
 
 pub use case::LEVEL_STEP;

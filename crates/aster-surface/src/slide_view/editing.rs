@@ -15,6 +15,7 @@ pub use boxopts::BoxOptions;
 pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
 pub use charfmt::{CharState, Strike};
 mod links;
+mod text_clip;
 pub use links::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub use multi::AlignEdge;
 mod boxopts;
@@ -37,6 +38,8 @@ mod tests_groups;
 mod tests_links;
 #[cfg(test)]
 mod tests_show_links;
+#[cfg(test)]
+mod tests_text_clip;
 #[cfg(test)]
 mod tests_x2;
 #[cfg(test)]

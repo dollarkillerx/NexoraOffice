@@ -18,6 +18,7 @@ pub use multi::AlignEdge;
 mod boxopts;
 mod bullets;
 mod charfmt;
+mod deck;
 mod looks;
 mod multi;
 mod slide_commands;
@@ -26,6 +27,7 @@ mod targets;
 mod tests_assist;
 #[cfg(test)]
 mod tests_batch2;
+mod tests_deck;
 #[cfg(test)]
 mod tests_text_h;
 
@@ -338,6 +340,8 @@ enum Change {
     Slide(usize, Box<Slide>, Box<Slide>),
     /// The whole list of slides.
     Deck(Vec<Slide>, Vec<Slide>),
+    /// The whole presentation: its size, layouts and slides.
+    Whole(Box<Presentation>, Box<Presentation>),
 }
 
 #[derive(Clone, Debug)]
@@ -484,6 +488,7 @@ impl SlideView {
     }
 
     fn after_history(&mut self) {
+        self.reset_slide_selection();
         self.drag = None;
         self.goal_x = None;
         self.forget(None);
@@ -504,6 +509,13 @@ impl SlideView {
             }
             Change::Deck(before, after) => {
                 presentation.slides = if undo { before.clone() } else { after.clone() };
+            }
+            Change::Whole(before, after) => {
+                *presentation = if undo {
+                    (**before).clone()
+                } else {
+                    (**after).clone()
+                };
             }
         }
     }
@@ -653,6 +665,29 @@ impl SlideView {
         self.current = usize::MAX;
         self.go_to(current);
         self.current = current;
+        true
+    }
+
+    /// Change the whole presentation (its size, layouts, slides) in one
+    /// step; `f` returns whether it changed anything.
+    fn edit_whole(&mut self, f: impl FnOnce(&mut Presentation) -> bool) -> bool {
+        self.commit_preedit();
+        let before = (*self.presentation).clone();
+        let mut after = before.clone();
+        if !f(&mut after) {
+            return false;
+        }
+        let from = (self.current, self.selection.clone());
+        self.presentation = Arc::new(after.clone());
+        self.current = self.current.min(after.slides.len().saturating_sub(1));
+        self.push(Step {
+            change: Change::Whole(Box::new(before), Box::new(after)),
+            before: from,
+            after: (self.current, self.selection.clone()),
+            typing: None,
+        });
+        self.selection = self.valid(self.selection.clone());
+        self.after_history();
         true
     }
 
@@ -929,15 +964,30 @@ impl SlideView {
             // selected.
             self.leave_text();
             self.selection = Selection::None;
-            let moved = self.go_to(index);
             self.strip_focus = true;
-            self.drag = Some(Drag::Slide {
-                from: index,
-                y,
-                moving: false,
-            });
+            if toggle || shift {
+                // Cmd/Ctrl adds or takes out a slide, Shift selects a range.
+                let mode = if toggle {
+                    deck::SlideSelect::Toggle
+                } else {
+                    deck::SlideSelect::Range
+                };
+                self.select_slide(index, mode);
+                self.drag = None;
+            } else {
+                // A press on a slide of a group keeps the group (it may be
+                // dragged); a click that does not move selects it alone.
+                if !(self.slides_selected.len() > 1 && self.slides_selected.contains(&index)) {
+                    self.select_slide(index, deck::SlideSelect::Only);
+                }
+                self.drag = Some(Drag::Slide {
+                    from: index,
+                    y,
+                    moving: false,
+                });
+            }
             self.touch();
-            return moved || true;
+            return true;
         }
         if x < self.strip_width() {
             return false;
@@ -1324,8 +1374,15 @@ impl SlideView {
                 self.touch();
                 if moving {
                     let slot = self.drop_slot(y);
+                    if self.slides_selected.len() > 1 && self.slides_selected.contains(&from) {
+                        return self.move_selected_slides(slot);
+                    }
                     let to = if slot > from { slot - 1 } else { slot };
                     return self.move_slide(from, to);
+                }
+                // A click on a slide of a group: it alone.
+                if self.slides_selected.len() > 1 {
+                    self.select_slide(from, deck::SlideSelect::Only);
                 }
                 true
             }
@@ -1661,6 +1718,9 @@ impl SlideView {
 
     /// Select all of the text being typed into.
     pub fn select_all(&mut self) -> bool {
+        if self.strip_focus {
+            return self.select_all_slides();
+        }
         let Selection::Text { shape, cell, .. } = self.selection else {
             return self.select_all_cells() || self.select_all_shapes();
         };
@@ -2341,33 +2401,15 @@ impl SlideView {
         })
     }
 
-    /// A copy of the current slide after it.
+    /// A copy of the current slide after it (of each selected slide, as a
+    /// block after the last of them, when several are selected).
     pub fn duplicate_slide(&mut self) -> bool {
-        self.edit_deck(|slides, current| {
-            let Some(slide) = slides.get(*current) else {
-                return false;
-            };
-            let mut copy = slide.clone();
-            if let Some(source) = &copy.source {
-                let mut source = (**source).clone();
-                source.copy = true;
-                copy.source = Some(Arc::new(source));
-            }
-            slides.insert(*current + 1, copy);
-            *current += 1;
-            true
-        })
+        self.duplicate_slides()
     }
 
+    /// Delete the current slide (every selected slide).
     pub fn delete_slide(&mut self) -> bool {
-        self.edit_deck(|slides, current| {
-            if *current >= slides.len() {
-                return false;
-            }
-            slides.remove(*current);
-            *current = (*current).min(slides.len().saturating_sub(1));
-            true
-        })
+        self.delete_slides()
     }
 
     /// Move slide `from` to be slide `to`.

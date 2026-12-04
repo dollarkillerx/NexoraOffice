@@ -222,6 +222,14 @@ pub struct SlideView {
     pasting: editing::clipboard::Pasting,
     /// The slide show in progress (see `show`).
     show: show::ShowState,
+    /// The slides selected in the strip (the current one is always one of
+    /// them) and the one a range from the keyboard or Shift+click starts at.
+    slides_selected: std::collections::BTreeSet<usize>,
+    slide_anchor: usize,
+    /// Today for date fields; the system's date (UTC) when not set.
+    today: Option<aster_slides::fields::Date>,
+    /// Makes the ids of new fields.
+    field_seed: u64,
 }
 
 impl SlideView {
@@ -260,6 +268,12 @@ impl SlideView {
             search: editing::SearchState::default(),
             pasting: Default::default(),
             show: Default::default(),
+            slides_selected: Default::default(),
+            slide_anchor: 0,
+            today: None,
+            field_seed: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64),
         }
     }
 
@@ -362,8 +376,20 @@ impl SlideView {
         self.strip_scroll = self.strip_scroll.clamp(0.0, max);
     }
 
-    /// Show slide `index`. Returns whether it changed.
+    /// Show slide `index`, and select it alone in the strip. Returns
+    /// whether it changed.
     pub fn go_to(&mut self, index: usize) -> bool {
+        let moved = self.show_slide(index);
+        if moved {
+            self.slides_selected.clear();
+            self.slides_selected.insert(self.current);
+            self.slide_anchor = self.current;
+        }
+        moved
+    }
+
+    /// Show slide `index`, the strip's selection left as it is.
+    fn show_slide(&mut self, index: usize) -> bool {
         if self.count() == 0 {
             return false;
         }
@@ -558,7 +584,8 @@ impl SlideView {
                 );
                 self.draw_slide(index, rect, false);
                 let selected = index == self.current;
-                if selected {
+                let in_group = !selected && self.slides_selected.contains(&index);
+                if selected || in_group {
                     let border = (2.0 * s).round();
                     self.ctx.set_paint(color(style.accent));
                     self.ctx.set_stroke(Stroke::new(border));
@@ -575,7 +602,7 @@ impl SlideView {
                     self.ctx.stroke_rect(&rect.inset(-border * 1.5));
                 }
                 let hidden = self.presentation.slides[index].hidden;
-                let number = self.number(index, selected);
+                let number = self.number(index, selected || in_group);
                 let x = thumb_x - 8.0 * s - f64::from(number.width());
                 self.paint(&number, x, y);
                 if hidden {
@@ -638,9 +665,18 @@ impl SlideView {
         let px_per_emu = page.width() / self.presentation.size.0.max(1) as f64;
         let presentation = self.presentation.clone();
         let slide = &presentation.slides[index];
+        let today = self.today_date();
         let mut shapes = Vec::new();
         for (i, shape) in slide.shapes.iter().enumerate() {
-            let (texts, paras) = match &shape.text {
+            // Slide number and date fields show what they stand for.
+            let live = shape.text.as_ref().and_then(|body| {
+                aster_slides::fields::live_body(
+                    body,
+                    index as u32 + presentation.first_slide_number,
+                    today,
+                )
+            });
+            let (texts, paras) = match live.as_ref().or(shape.text.as_ref()) {
                 Some(body) => shapes::lay_out_shape_text(&mut self.shaper, shape, body, px_per_emu),
                 None => (Vec::new(), Vec::new()),
             };

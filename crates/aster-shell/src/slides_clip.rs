@@ -71,9 +71,9 @@ fn shapes_text(strings: &Strings, clip: &ShapeClip) -> String {
 
 fn slide_text(strings: &Strings, clip: &SlideClip) -> String {
     let text: Vec<String> = clip
-        .slide
-        .shapes
+        .slides
         .iter()
+        .flat_map(|slide| &slide.shapes)
         .filter(|shape| !shape.inherited)
         .filter_map(|shape| shape.text.as_ref())
         .map(|body| body.plain_text())

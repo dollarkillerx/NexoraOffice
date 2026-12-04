@@ -383,14 +383,26 @@ pub(super) fn new_body_pr(body: &TextBody, anchor_always: bool, square: bool, a:
 /// `a:rPr` (or `a:endParaRPr`) with the kind of underline, double
 /// strikethrough, character spacing, capitals and highlight of `run`
 /// written where they differ from `original` (what was read).
-pub(super) fn with_char_formats(props: &str, run: &Run, original: Option<&Run>, a: &str) -> String {
+pub(super) fn with_char_formats(
+    props: &str,
+    run: &Run,
+    original: Option<&Run>,
+    look: &LevelLook,
+    a: &str,
+) -> String {
     let mut props = props.to_owned();
-    if run.underline
-        && original.is_none_or(|o| !o.underline || o.underline_kind != run.underline_kind)
-    {
+    // What the run was before: what was read, or for a new run what its
+    // level gives.
+    let (was_underlined, was_kind) = original.map_or((look.underline, look.underline_kind), |o| {
+        (o.underline, o.underline_kind)
+    });
+    if run.underline && (!was_underlined || was_kind != run.underline_kind) {
         props = set_attribute(&props, "u", run.underline_kind.file_name());
     }
-    if run.strike && original.is_none_or(|o| !o.strike || o.strike_double != run.strike_double) {
+    let (was_struck, was_double) = original.map_or((look.strike, look.strike_double), |o| {
+        (o.strike, o.strike_double)
+    });
+    if run.strike && (!was_struck || was_double != run.strike_double) {
         props = set_attribute(
             &props,
             "strike",
@@ -401,16 +413,18 @@ pub(super) fn with_char_formats(props: &str, run: &Run, original: Option<&Run>, 
             },
         );
     }
-    if original.map_or(0.0, |o| o.spacing) != run.spacing {
-        props = if run.spacing == 0.0 {
+    let was_spacing = original.map_or(look.spacing, |o| o.spacing);
+    if was_spacing != run.spacing {
+        props = if run.spacing == 0.0 && look.spacing == 0.0 {
             remove_attribute(&props, "spc")
         } else {
             set_attribute(&props, "spc", &hundredths(run.spacing).to_string())
         };
     }
-    if original.map_or(aster_slides::Caps::None, |o| o.caps) != run.caps {
+    let was_caps = original.map_or(look.caps, |o| o.caps);
+    if was_caps != run.caps {
         props = if run.caps == aster_slides::Caps::None {
-            if attribute(&props, "cap").is_some() {
+            if attribute(&props, "cap").is_some() || look.caps != aster_slides::Caps::None {
                 set_attribute(&props, "cap", "none")
             } else {
                 props
@@ -419,7 +433,7 @@ pub(super) fn with_char_formats(props: &str, run: &Run, original: Option<&Run>, 
             set_attribute(&props, "cap", run.caps.file_name())
         };
     }
-    if original.and_then(|o| o.highlight) != run.highlight {
+    if original.map_or(look.highlight, |o| o.highlight) != run.highlight {
         let new = match run.highlight {
             Some(color) => format!(
                 "<{a}highlight><{a}srgbClr val=\"{:02X}{:02X}{:02X}\"/></{a}highlight>",

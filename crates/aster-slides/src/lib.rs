@@ -59,6 +59,7 @@ pub use show::{
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 pub use table_borders::{EdgeKind, EdgeState, Edges};
 pub use table_options::{CellDirection, TableOption, TableStyleChoice};
+pub mod text_clip;
 pub mod text_props;
 
 pub use case::LEVEL_STEP;
@@ -360,6 +361,15 @@ pub struct LevelLook {
     pub space_after: ParaSpace,
     /// The colour, size and typeface of its bullets.
     pub bullet: BulletLook,
+    /// Character properties a level can give its runs: spacing in points,
+    /// capitals, underline and its kind, strikethrough and double, highlight.
+    pub spacing: f32,
+    pub caps: Caps,
+    pub underline: bool,
+    pub underline_kind: UnderlineKind,
+    pub strike: bool,
+    pub strike_double: bool,
+    pub highlight: Option<Rgba>,
 }
 
 impl Default for LevelLook {
@@ -379,6 +389,13 @@ impl Default for LevelLook {
             space_before: ParaSpace::default(),
             space_after: ParaSpace::default(),
             bullet: BulletLook::default(),
+            spacing: 0.0,
+            caps: Caps::None,
+            underline: false,
+            underline_kind: UnderlineKind::default(),
+            strike: false,
+            strike_double: false,
+            highlight: None,
         }
     }
 }
@@ -1320,6 +1337,13 @@ impl Paragraph {
             color: look.color,
             font: look.font.clone(),
             east_asian_font: look.east_asian_font.clone(),
+            spacing: look.spacing,
+            caps: look.caps,
+            underline: look.underline,
+            underline_kind: look.underline_kind,
+            strike: look.strike,
+            strike_double: look.strike_double,
+            highlight: look.highlight,
             ..Run::default()
         };
         Paragraph {

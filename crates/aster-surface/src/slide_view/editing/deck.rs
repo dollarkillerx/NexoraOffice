@@ -413,6 +413,57 @@ impl SlideView {
         self.today.unwrap_or_else(Date::today)
     }
 
+    /// What date and time fields show now (see
+    /// [`aster_slides::fields`]).
+    pub(in crate::slide_view) fn field_clock(&self) -> aster_slides::fields::Clock<'_> {
+        aster_slides::fields::Clock {
+            date: self.today_date(),
+            time: self.clock_time,
+            words: self.date_words.as_deref(),
+        }
+    }
+
+    /// Tell the view the time of day where the user is, for the date and
+    /// time formats that show it (8 to 13). Without it they show what the
+    /// file cached. The slides are drawn again with the new time; call it
+    /// when the minute changes (the second, for formats 9, 11 and 13).
+    pub fn set_clock(&mut self, hour: u32, minute: u32, second: u32) {
+        let time = aster_slides::fields::Time {
+            hour: hour.min(23),
+            minute: minute.min(59),
+            second: second.min(59),
+        };
+        if self.clock_time != Some(time) {
+            self.clock_time = Some(time);
+            self.forget(None);
+        }
+    }
+
+    /// Give the view the names of months and weekdays of a language, for the
+    /// date formats that spell them (2 to 7); English is built in. `None`
+    /// takes them away. The words are used for fields of that language with
+    /// English word order: the window should give a language only when that
+    /// reads right. A table that is not twelve months, twelve short months
+    /// and seven weekdays is refused (`false`).
+    pub fn set_date_words(&mut self, words: Option<aster_slides::fields::DateWords>) -> bool {
+        let words = match words {
+            Some(words)
+                if words.months.len() == 12
+                    && words.months_short.len() == 12
+                    && words.weekdays.len() == 7 =>
+            {
+                Some(std::sync::Arc::new(words))
+            }
+            Some(_) => return false,
+            None => None,
+        };
+        if self.date_words != words {
+            self.date_words = words;
+            self.forget(None);
+        }
+        true
+    }
+
     /// Tell the view today's date where the user is (the system's is UTC).
     pub fn set_today(&mut self, year: i32, month: u32, day: u32) {
         self.today = Some(Date { year, month, day });

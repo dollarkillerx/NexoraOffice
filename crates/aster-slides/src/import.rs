@@ -12,8 +12,9 @@
 //! counted. The notes, the hidden flag, the slide's own background and the
 //! "hide background graphics" flag come along; so do the date, footer and
 //! slide number, where the target layout has them. The slide's own
-//! transition and animations are not carried over (the model of this
-//! version does not keep them); the master and the layouts of the source
+//! transition comes along (unless it is a kind that cannot be written); its
+//! animations do not, because they name the shapes of the source slide and
+//! the new slide's shapes are new ones; the master and the layouts of the source
 //! stay behind ("keep source formatting" is not done).
 //!
 //! Frames of what is not a placeholder are scaled to fit when the pages
@@ -71,6 +72,14 @@ pub fn import_slide(
     base.source = None;
     base.hidden = slide.hidden;
     base.notes = slide.notes.clone();
+    // The transition goes along (when it can be written). The animations do
+    // not: they name the shapes of the source slide by id, and the shapes of
+    // the new slide are new ones with new ids, so an effect could name a
+    // shape that is not the one it was made for.
+    base.transition = slide
+        .transition
+        .clone()
+        .filter(|transition| transition.kind.writable());
     if slide.background_own {
         base.background_own = true;
         base.background = slide.background.clone();

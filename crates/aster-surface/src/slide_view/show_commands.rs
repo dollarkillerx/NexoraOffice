@@ -13,6 +13,10 @@ pub enum AnimationScope {
     Slide,
     /// Those of the selected shapes.
     SelectedShapes,
+    /// All of the slides selected in the strip.
+    SelectedSlides,
+    /// All of every slide's.
+    AllSlides,
 }
 
 impl SlideView {
@@ -24,11 +28,11 @@ impl SlideView {
             .and_then(|s| s.transition.as_ref())
     }
 
-    /// The slides a scope names. `Selected` is the current slide until the
-    /// strip can select several.
+    /// The slides a scope names; `Selected` is the strip's selection (the
+    /// current slide is always one of them).
     fn scope_slides(&self, scope: Scope) -> Vec<usize> {
         self.presentation
-            .scope_slides(scope, self.current, &[self.current])
+            .scope_slides(scope, self.current, &self.selected_slides())
     }
 
     /// Whether `transition` can be given to the slides of `scope`: there
@@ -104,7 +108,15 @@ impl SlideView {
                                 .any(|i| slide.group_has_animation(i))
                     })
             }
+            AnimationScope::SelectedSlides => self.any_animations(Scope::Selected),
+            AnimationScope::AllSlides => self.any_animations(Scope::All),
         }
+    }
+
+    fn any_animations(&self, scope: Scope) -> bool {
+        self.scope_slides(scope)
+            .iter()
+            .any(|&i| self.presentation.slides[i].has_animations())
     }
 
     /// Whether shape `shape` of the current slide has an animation, for the
@@ -132,15 +144,29 @@ impl SlideView {
         if !self.has_animations(scope) {
             return false;
         }
+        let slides = match scope {
+            AnimationScope::SelectedSlides => Some(self.scope_slides(Scope::Selected)),
+            AnimationScope::AllSlides => Some(self.scope_slides(Scope::All)),
+            _ => None,
+        };
+        if let Some(slides) = slides {
+            return self.edit_deck(move |deck, _| {
+                let mut any = false;
+                for &i in &slides {
+                    if let Some(slide) = deck.get_mut(i) {
+                        any |= slide.remove_animations(None);
+                    }
+                }
+                any
+            });
+        }
         let shapes = self.selection.shapes();
         let groups = self.selected_group_ids();
         self.edit(
             None,
             move |slide, _selection: &mut Selection, _| match scope {
                 AnimationScope::Slide => slide.remove_animations(None),
-                AnimationScope::SelectedShapes => {
-                    slide.remove_animations_of(Some(&shapes), &groups)
-                }
+                _ => slide.remove_animations_of(Some(&shapes), &groups),
             },
         )
     }

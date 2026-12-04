@@ -84,20 +84,6 @@ pub struct ShowStatus {
     pub digits: String,
 }
 
-/// Where a link on a slide goes, as the show carries it out. Nothing makes
-/// one until the links of text and shapes are read (`show_link_at`).
-#[allow(dead_code)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum LinkTarget {
-    Address(String),
-    Slide(usize),
-    Next,
-    Previous,
-    First,
-    Last,
-    End,
-}
-
 /// One part of a shape (or all of it) in the middle of an effect.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Part {
@@ -411,13 +397,32 @@ impl SlideView {
         self.touch();
     }
 
+    /// Nothing sits between the click and the slide: no transition playing,
+    /// no blank screen, not the end screen.
+    pub(super) fn show_is_plain(&self) -> bool {
+        self.show.transition.is_none() && self.show.blank.is_none() && !self.show.ended
+    }
+
+    /// Past the last slide: the end screen if it is on, else the end.
+    pub(super) fn show_finish(&mut self) -> ShowMove {
+        self.show.moved = true;
+        if self.show.end_screen {
+            self.show.ended = true;
+            self.touch();
+            ShowMove::EndScreen
+        } else {
+            self.end_show();
+            ShowMove::Ended
+        }
+    }
+
     /// The next slide that is not hidden after the current one.
-    fn next_visible(&self) -> Option<usize> {
+    pub(super) fn next_visible(&self) -> Option<usize> {
         let slides = &self.presentation.slides;
         (self.current + 1..slides.len()).find(|&i| !slides[i].hidden)
     }
 
-    fn previous_visible(&self) -> Option<usize> {
+    pub(super) fn previous_visible(&self) -> Option<usize> {
         let slides = &self.presentation.slides;
         (0..self.current).rev().find(|&i| !slides[i].hidden)
     }
@@ -721,23 +726,8 @@ impl SlideView {
         if !self.presenting {
             return ShowClick::Ignored;
         }
-        if self.show.transition.is_none()
-            && self.show.blank.is_none()
-            && !self.show.ended
-            && let Some(target) = self.show_link_at(x, y)
-        {
-            return match target {
-                LinkTarget::Address(address) => ShowClick::Open(address),
-                LinkTarget::Slide(index) => ShowClick::Moved(self.show_jump(index)),
-                LinkTarget::Next => ShowClick::Moved(self.show_next()),
-                LinkTarget::Previous => ShowClick::Moved(self.show_back()),
-                LinkTarget::First => ShowClick::Moved(self.show_first()),
-                LinkTarget::Last => ShowClick::Moved(self.show_last()),
-                LinkTarget::End => {
-                    self.end_show();
-                    ShowClick::Moved(ShowMove::Ended)
-                }
-            };
+        if let Some(click) = self.show_link_click(x, y) {
+            return click;
         }
         // A slide that does not advance on a click still plays its steps.
         let advances = self
@@ -755,13 +745,6 @@ impl SlideView {
             return ShowClick::Ignored;
         }
         ShowClick::Moved(self.show_next())
-    }
-
-    /// What a link under the point of the show asks for. The links of text
-    /// and shapes are read by another part of the view; until it is joined
-    /// to this one, nothing is a link.
-    fn show_link_at(&self, _x: f64, _y: f64) -> Option<LinkTarget> {
-        None
     }
 
     // --- Pictures ---
@@ -852,7 +835,7 @@ impl SlideView {
     // --- What the steps have done to the shapes ---
 
     /// How the shapes look now: hidden, shown or in the middle of an effect.
-    fn show_look_now(&self) -> Option<Arc<ShowLook>> {
+    pub(super) fn show_look_now(&self) -> Option<Arc<ShowLook>> {
         let slide = self.presentation.slides.get(self.current)?;
         if self.show.steps.is_empty() {
             return None;

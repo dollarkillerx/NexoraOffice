@@ -715,6 +715,9 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
     if let Some(new) = deck::with_slide_size(&pres, presentation.size) {
         pres = new;
     }
+    if let Some(new) = deck::scaled_default_text(&pres, &presentation.size_map) {
+        pres = new;
+    }
     if let Some(new) = deck::with_special_on_title(&pres, presentation.show_special_on_title) {
         pres = new;
     }
@@ -1647,22 +1650,25 @@ fn run_props(base: &str, run: &Run, original: Option<&Run>, look: &LevelLook, a:
         original.map(|o| o.italic),
         look.italic,
     );
-    if original.map(|o| o.underline) != Some(run.underline) && (original.is_some() || run.underline)
-    {
+    let was_underlined = original.map_or(look.underline, |o| o.underline);
+    if was_underlined != run.underline {
         props = if run.underline {
             set_attribute(&props, "u", "sng")
-        } else if attribute(&props, "u").is_some() {
+        } else if was_underlined || attribute(&props, "u").is_some() {
             set_attribute(&props, "u", "none")
         } else {
             props
         };
     }
-    if original.map(|o| o.strike) != Some(run.strike) && (original.is_some() || run.strike) {
-        props = set_attribute(
-            &props,
-            "strike",
-            if run.strike { "sngStrike" } else { "noStrike" },
-        );
+    let was_struck = original.map_or(look.strike, |o| o.strike);
+    if was_struck != run.strike {
+        props = if run.strike {
+            set_attribute(&props, "strike", "sngStrike")
+        } else if was_struck || attribute(&props, "strike").is_some() {
+            set_attribute(&props, "strike", "noStrike")
+        } else {
+            props
+        };
     }
     let color_changed = match original {
         Some(o) => o.color != run.color,
@@ -1704,7 +1710,7 @@ fn run_props(base: &str, run: &Run, original: Option<&Run>, look: &LevelLook, a:
         props = edit_children(&props, &fills, &fill, &after);
     }
     let props = text::with_baseline_and_fonts(&props, run, original, look, a);
-    text::with_char_formats(&props, run, original, a)
+    text::with_char_formats(&props, run, original, look, a)
 }
 
 fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>, ids: &links::LinkIds) -> String {

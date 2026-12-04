@@ -14,9 +14,17 @@
 //! - [`SizeScale::Keep`] leaves every frame as it is in size and centres
 //!   the old page on the new one.
 //!
-//! Only frames move: the sizes of text, the widths of lines and the inner
-//! sizes of groups stay as they are (PowerPoint's "Ensure Fit" scales text
-//! too; this program does not, a simplification). A table's column widths
+//! Frames move, and "Ensure Fit" scales the text and the lines with them (as
+//! PowerPoint does): the font size of every run, of the end mark of
+//! every paragraph and of what each level of a text body inherits, and the
+//! widths of outlines, by the same factor ([`scale_points`]; sizes are
+//! rounded to hundredths of a point and kept between 1 and 4000). The
+//! saver writes the sizes (`sz`) of the runs that changed and scales every
+//! `sz` and every line width (`w`) of the slide, layout and master parts, so
+//! that the sizes text inherits from its layout and master follow. Not
+//! scaled: the spacing before and after paragraphs and the margins and
+//! indents, the insets of text boxes, the sizes of bullets, the line widths
+//! the theme gives and the borders of table cells. A table's column widths
 //! and row heights follow its frame.
 //!
 //! The frames of the shapes read from a file move together with what was
@@ -28,7 +36,7 @@
 
 use std::sync::Arc;
 
-use crate::{Fill, Frame, Layout, PictureFill, Presentation, Rgba, Shape, Slide, Table};
+use crate::{Fill, Frame, Layout, PictureFill, Presentation, Rgba, Shape, Slide, Table, TextBody};
 
 /// 16:9, 13.333 by 7.5 inches.
 pub const WIDESCREEN: (i64, i64) = (12_192_000, 6_858_000);
@@ -157,6 +165,15 @@ pub fn scale_slide(slide: &mut Slide, map: &SizeMap) {
     for shape in &mut slide.shapes {
         scale_shape(shape, map);
     }
+    if map.scale != 1.0 {
+        let mut look = (*slide.look).clone();
+        let mut levels = (*look.text).clone();
+        for level in &mut levels {
+            level.size = scale_points(level.size, map.scale);
+        }
+        look.text = Arc::new(levels);
+        slide.look = Arc::new(look);
+    }
 }
 
 /// Move and scale a shape (and what was read of it).
@@ -173,6 +190,62 @@ pub fn scale_shape(shape: &mut Shape, map: &SizeMap) {
     }
     if let Some(table) = shape.table.as_mut() {
         scale_table(table, map);
+    }
+    if map.scale != 1.0 {
+        scale_text(shape, map.scale);
+    }
+}
+
+/// A font size scaled by `scale`: hundredths of a point, between 1 and 4000.
+pub fn scale_points(size: f32, scale: f64) -> f32 {
+    let scaled = (f64::from(size) * scale * 100.0).round() / 100.0;
+    scaled.clamp(1.0, 4000.0) as f32
+}
+
+fn scale_body(body: &mut TextBody, scale: f64) {
+    for paragraph in &mut body.paragraphs {
+        for run in paragraph.runs.iter_mut().chain([&mut paragraph.end]) {
+            run.size = scale_points(run.size, scale);
+        }
+        paragraph.end_size = scale_points(paragraph.end_size, scale);
+    }
+    if let Some(levels) = body.levels.as_mut() {
+        let mut scaled = (**levels).clone();
+        for level in &mut scaled {
+            level.size = scale_points(level.size, scale);
+        }
+        *levels = Arc::new(scaled);
+    }
+}
+
+/// The sizes of the text of a shape (and of its table's cells) and the
+/// width of its outline, by `scale`.
+fn scale_text(shape: &mut Shape, scale: f64) {
+    if let Some(body) = shape.text.as_mut() {
+        scale_body(body, scale);
+    }
+    if let Some(table) = shape.table.as_mut() {
+        for row in &mut table.rows {
+            for cell in &mut row.cells {
+                if let Some(body) = cell.text.as_mut() {
+                    scale_body(body, scale);
+                }
+            }
+        }
+        if let Some(levels) = table.base_levels.as_mut() {
+            let mut scaled = (**levels).clone();
+            for level in &mut scaled {
+                level.size = scale_points(level.size, scale);
+            }
+            *levels = Arc::new(scaled);
+        }
+    }
+    let width = |w: i64| (w as f64 * scale).round() as i64;
+    if let Some(line) = shape.line.as_mut() {
+        line.width = width(line.width);
+    }
+    if let Some(line) = shape.source.as_mut().and_then(|s| s.look.line.as_mut()) {
+        line.width = width(line.width);
     }
 }
 

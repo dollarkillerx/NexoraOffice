@@ -414,7 +414,7 @@ impl TextBody {
         TextPos::new(at.para, paragraph.len())
     }
 
-    fn split_at(&mut self, at: TextPos) -> TextPos {
+    pub(crate) fn split_at(&mut self, at: TextPos) -> TextPos {
         let paragraph = &mut self.paragraphs[at.para];
         split_run_at(paragraph, at.offset);
         let mut offset = 0;

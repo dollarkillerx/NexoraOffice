@@ -18,9 +18,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::table::DEFAULT_STYLE_ID;
 use crate::{Geometry, Group, Layout, Paragraph, Role, Run, Shape, Slide, Table, TextBody};
 
+pub use crate::text_clip::TextClip;
+
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-fn next_id() -> u64 {
+pub(crate) fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 

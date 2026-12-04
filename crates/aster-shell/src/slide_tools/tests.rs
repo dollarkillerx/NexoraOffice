@@ -10,7 +10,7 @@ use crate::i18n::Language;
 use crate::office;
 use crate::theme::{ThemeMode, Tokens};
 
-fn blank() -> SlidesTab {
+pub(super) fn blank() -> SlidesTab {
     let strings = Language::En.strings();
     let source = office::blank_presentation(strings);
     let presentation = aster_ooxml::pptx::read(source.clone()).expect("the blank deck reads");
@@ -32,7 +32,7 @@ fn blank() -> SlidesTab {
 
 /// The tab saved to a file and read again: its shapes are the file's, with
 /// handles of their own.
-fn reread(tab: &SlidesTab) -> SlidesTab {
+pub(super) fn reread(tab: &SlidesTab) -> SlidesTab {
     let strings = Language::En.strings();
     let bytes = aster_ooxml::pptx_save::save((*tab.source).clone(), tab.view.presentation())
         .expect("the deck saves");
@@ -46,7 +46,11 @@ fn reread(tab: &SlidesTab) -> SlidesTab {
     )
 }
 
-fn call(tab: &mut SlidesTab, tool: &str, mut args: Value) -> Result<(Value, bool), String> {
+pub(super) fn call(
+    tab: &mut SlidesTab,
+    tool: &str,
+    mut args: Value,
+) -> Result<(Value, bool), String> {
     // What the invoker does before a tool runs: the document is named by
     // every call on one.
     args["document"] = json!("1");
@@ -58,19 +62,19 @@ fn call(tab: &mut SlidesTab, tool: &str, mut args: Value) -> Result<(Value, bool
     Ok((value, changed))
 }
 
-fn ok(tab: &mut SlidesTab, tool: &str, args: Value) -> Value {
+pub(super) fn ok(tab: &mut SlidesTab, tool: &str, args: Value) -> Value {
     call(tab, tool, args)
         .unwrap_or_else(|e| panic!("{tool}: {e}"))
         .0
 }
 
-fn fail(tab: &mut SlidesTab, tool: &str, args: Value) -> String {
+pub(super) fn fail(tab: &mut SlidesTab, tool: &str, args: Value) -> String {
     call(tab, tool, args).expect_err("the call is refused")
 }
 
 /// A deck of two slides made with the tools, then saved and read again so
 /// that its shapes have the file's handles.
-fn deck() -> SlidesTab {
+pub(super) fn deck() -> SlidesTab {
     let mut tab = blank();
     ok(
         &mut tab,
@@ -99,7 +103,7 @@ fn deck() -> SlidesTab {
     reread(&tab)
 }
 
-fn read_all(tab: &mut SlidesTab) -> Value {
+pub(super) fn read_all(tab: &mut SlidesTab) -> Value {
     ok(tab, "read_slides", json!({}))
 }
 
@@ -587,9 +591,9 @@ fn shapes_are_added_moved_formatted_and_deleted() {
         fail(
             &mut tab,
             "add_shape",
-            json!({ "slide": 1, "kind": "octagon" })
+            json!({ "slide": 1, "kind": "notAShape" })
         )
-        .contains("must be one of")
+        .contains("unknown kind")
     );
     assert!(
         fail(

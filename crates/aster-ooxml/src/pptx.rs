@@ -54,6 +54,7 @@ use crate::error::Result;
 use crate::package::{Kind, Package};
 use crate::xml::{Ev, Tag, XmlReader, each_child};
 
+mod behave;
 mod geometry;
 mod links;
 pub(crate) mod show;
@@ -240,6 +241,30 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
             resolved.animation,
             resolved.animation_lock,
         ) = show;
+        if resolved
+            .animation
+            .iter()
+            .any(|s| s.effects.iter().any(|e| !e.behaviours.is_empty()))
+        {
+            let theme = master_part
+                .as_ref()
+                .and_then(|p| masters.get(p)?.as_ref())
+                .map(|m| m.theme.clone())
+                .unwrap_or_default();
+            behave::resolve_colours(&mut resolved.animation, &|name| {
+                let name = match name {
+                    "tx1" => "dk1",
+                    "bg1" => "lt1",
+                    "tx2" => "dk2",
+                    "bg2" => "lt2",
+                    other => other,
+                };
+                crate::drawingml::SCHEME_NAMES.contains(&name).then(|| {
+                    let [r, g, b, _] = theme.color(name);
+                    [r, g, b]
+                })
+            });
+        }
         resolved.id = slide_ids.get(&part).copied().unwrap_or(0);
         resolved.layout = layout_part
             .as_ref()

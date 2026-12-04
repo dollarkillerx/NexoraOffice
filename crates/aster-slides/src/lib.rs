@@ -33,6 +33,7 @@
 //! model. Nothing here knows about the GUI toolkit either.
 
 pub mod animate;
+pub mod behave;
 mod case;
 pub mod clip;
 pub mod deck;

@@ -9,6 +9,7 @@
 //! Shapes are named in effects by the id the file gives them
 //! ([`crate::ShapeSource::id`]), which is what `p:spTgt` uses.
 
+use crate::behave::Behaviour;
 use crate::{Presentation, Shape, Slide};
 
 /// The look of the change from the slide before to this one.
@@ -355,6 +356,8 @@ pub struct Effect {
     /// effects before it, for "after previous"). [`Slide::retime`] keeps
     /// it right when effects are edited.
     pub delay_ms: u32,
+    /// How long it plays (one run of its longest behaviour, with that
+    /// behaviour's delay).
     pub duration_ms: u32,
     /// The "Delay" of the effect itself, the number PowerPoint shows:
     /// `delay_ms` without the time its group waits.
@@ -364,6 +367,22 @@ pub struct Effect {
     /// again (see [`crate::animate`]). `None` for an effect made by code
     /// that has not got one; saving cannot write it then.
     pub xml: Option<std::sync::Arc<str>>,
+    /// What it contains, as the file says it (see [`crate::behave`]). The
+    /// show plays these when it can; an effect with none it can play is
+    /// drawn from its preset.
+    pub behaviours: Vec<Behaviour>,
+}
+
+impl Effect {
+    /// Whether the show can play the effect from its behaviours.
+    pub fn is_playable(&self) -> bool {
+        self.behaviours.iter().any(Behaviour::is_playable)
+    }
+
+    /// Whether a behaviour of the effect repeats until the slide ends.
+    pub fn is_endless(&self) -> bool {
+        self.behaviours.iter().any(|b| b.timing.is_endless())
+    }
 }
 
 /// What one click plays: its effects, in the file's order.

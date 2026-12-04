@@ -98,8 +98,9 @@ const MAX_TREE_NODES: usize = 60_000;
 const MAX_EFFECTS: usize = 5_000;
 const MAX_DELAY_MS: u32 = 3_600_000;
 
-/// The attributes of the animation tree that are kept.
-const KEPT: [&str; 10] = [
+/// The attributes of the animation tree that are kept. The second group
+/// is what the behaviours of an effect need (see `behave.rs`).
+const KEPT: &[&str] = &[
     "nodeType",
     "presetID",
     "presetClass",
@@ -110,29 +111,60 @@ const KEPT: [&str; 10] = [
     "st",
     "end",
     "evt",
+    "accel",
+    "decel",
+    "autoRev",
+    "repeatCount",
+    "fill",
+    "calcmode",
+    "valueType",
+    "tm",
+    "fmla",
+    "transition",
+    "filter",
+    "path",
+    "origin",
+    "by",
+    "from",
+    "to",
+    "x",
+    "y",
+    "val",
+    "clrSpc",
+    "dir",
+    "additive",
+    "r",
+    "g",
+    "b",
+    "h",
+    "s",
+    "l",
 ];
 
-struct Node {
-    name: String,
-    attrs: Vec<(&'static str, String)>,
-    kids: Vec<Node>,
+/// The animation tree as far as it is read: names, the kept attributes,
+/// the text of `attrName` and the children.
+pub(super) struct Node {
+    pub(super) name: String,
+    pub(super) attrs: Vec<(&'static str, String)>,
+    pub(super) text: String,
+    pub(super) kids: Vec<Node>,
     /// Where the element is in the part (bytes after any byte order mark).
     span: (usize, usize),
 }
 
 impl Node {
-    fn attr(&self, name: &str) -> Option<&str> {
+    pub(super) fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, v)| v.as_str())
     }
 
-    fn kid(&self, name: &str) -> Option<&Node> {
+    pub(super) fn kid(&self, name: &str) -> Option<&Node> {
         self.kids.iter().find(|k| k.name == name)
     }
 
-    fn number(&self, name: &str) -> Option<u32> {
+    pub(super) fn number(&self, name: &str) -> Option<u32> {
         self.attr(name)?.trim().parse().ok()
     }
 }
@@ -155,9 +187,15 @@ fn node(
             .iter()
             .filter_map(|&name| Some((name, tag.attr(name)?)))
             .collect(),
+        text: String::new(),
         kids: Vec::new(),
         span: (start, start),
     };
+    if out.name == "attrName" {
+        // The only text the tree keeps: which attribute a behaviour acts on.
+        out.text = reader.text()?.chars().take(64).collect();
+        return Ok(Some(out));
+    }
     let mut too_big = false;
     each_child(reader, |reader, child| {
         match node(reader, &child, depth + 1, budget)? {
@@ -437,6 +475,14 @@ fn effects_of(effect: &Node, base: u32, body: &[u8], out: &mut Vec<Effect>) {
     let from = effect.span.0.min(body.len());
     let to = effect.span.1.min(body.len()).max(from);
     let xml: Arc<str> = Arc::from(String::from_utf8_lossy(&body[from..to]).as_ref());
+    let behaviours = super::behave::behaviours_of(ctn);
+    // The effect lasts until its last behaviour is over.
+    let played = behaviours
+        .iter()
+        .map(|b| b.timing.end_ms().min(u64::from(MAX_DURATION_MS)) as u32)
+        .max()
+        .unwrap_or(0);
+    let duration = duration.max(played);
     for (shape, paragraphs) in targets {
         out.push(Effect {
             shape,
@@ -449,6 +495,7 @@ fn effects_of(effect: &Node, base: u32, body: &[u8], out: &mut Vec<Effect>) {
             duration_ms: duration,
             own_delay_ms: own,
             xml: Some(xml.clone()),
+            behaviours: behaviours.clone(),
         });
     }
 }

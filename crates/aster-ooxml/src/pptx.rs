@@ -16,8 +16,9 @@
 //! fills and outlines (their own or the theme style they refer to), text
 //! colours and theme fonts. Pictures are read with their cropping, tables
 //! with their cells, merges, fills and borders (their own or the table
-//! style's), and each slide's speaker notes as plain text. Animations,
-//! charts, effects and 3-D are not read.
+//! style's), and each slide's speaker notes as plain text. Each slide's
+//! transition and the click steps of its main animation sequence are read
+//! (`show.rs`); interactive animations, effects of shapes and 3-D are not.
 
 use std::collections::HashMap;
 use std::sync::Arc;

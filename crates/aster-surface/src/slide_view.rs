@@ -17,6 +17,9 @@ mod editing;
 mod look_tests;
 mod rotate;
 mod shapes;
+mod show;
+mod show_commands;
+mod show_transition;
 mod styling;
 
 use std::collections::HashMap;
@@ -32,6 +35,9 @@ use aster_text::{
 };
 pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use show::{Blank, ShowClick, ShowMove, ShowStatus};
+pub use show_commands::AnimationScope;
+pub use show_transition::is_real as transition_is_drawn;
 pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};
 use vello_cpu::kurbo::{Affine, BezPath, Line, Rect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill as FillRule};
@@ -205,6 +211,8 @@ pub struct SlideView {
     search: editing::SearchState,
     /// Which view this is and how far its clip was pasted.
     pasting: editing::clipboard::Pasting,
+    /// The slide show in progress (see `show`).
+    show: show::ShowState,
 }
 
 impl SlideView {
@@ -242,6 +250,7 @@ impl SlideView {
             goal_x: None,
             search: editing::SearchState::default(),
             pasting: Default::default(),
+            show: Default::default(),
         }
     }
 
@@ -488,6 +497,10 @@ impl SlideView {
             return &self.pixmap;
         }
         self.drawn = Some(self.state());
+        if self.presenting {
+            self.paint_show();
+            return &self.pixmap;
+        }
         let (w, h) = (f64::from(self.width), f64::from(self.height));
         let s = self.s();
         let style = self.style.clone();
@@ -718,7 +731,13 @@ impl SlideView {
     fn draw_slide(&mut self, index: usize, page: Rect, main: bool) {
         let mut laid = self.laid_slide(index, page);
         // The text being typed into, with its composition.
+        let show_look = if main && self.presenting {
+            self.show.look.clone()
+        } else {
+            None
+        };
         if main
+            && !self.presenting
             && index == self.current
             && let Some(edited) = self.edited_layout(page)
         {
@@ -764,7 +783,20 @@ impl SlideView {
                 page.x0 + (shape.frame.x + shape.frame.width) as f64 * px_per_emu,
                 page.y0 + (shape.frame.y + shape.frame.height) as f64 * px_per_emu,
             );
-            let transform = shape_transform(shape, frame);
+            // In a show, a shape in the middle of an effect (or not shown
+            // yet) is drawn in its state.
+            let shape_look = show_look
+                .as_ref()
+                .and_then(|look| look.get(&laid_shape.index));
+            let mut layers = 0u32;
+            let mut moved = Affine::IDENTITY;
+            if let Some(part) = shape_look.and_then(|look| look.whole) {
+                if part.alpha <= 0.0 {
+                    continue;
+                }
+                moved = self.begin_part(&part, frame, page, &mut layers);
+            }
+            let transform = moved * shape_transform(shape, frame);
             let parts = shapes::shape_parts(shape, frame);
             if let Some(fill) = &shape.fill
                 && shape.geometry != Geometry::Line
@@ -863,8 +895,17 @@ impl SlideView {
                 }
             }
             // Text turns with the shape but is not mirrored by a flip.
-            let text_transform = shapes::text_transform(shape, frame);
+            let text_transform = moved * shapes::text_transform(shape, frame);
             for (x, y, paragraph) in &laid_shape.texts {
+                let mut text_layers = 0u32;
+                if let Some(look) = shape_look
+                    && let Some(part) = show::paragraph_part(look, &laid_shape.paras, *y)
+                {
+                    if part.alpha <= 0.0 {
+                        continue;
+                    }
+                    self.begin_part(&part, frame, page, &mut text_layers);
+                }
                 self.ctx.set_transform(
                     text_transform * Affine::translate((frame.x0 + x, frame.y0 + y)),
                 );
@@ -877,12 +918,20 @@ impl SlideView {
                     self.scale,
                     &mut self.glyphs,
                 );
+                self.ctx.set_transform(Affine::IDENTITY);
+                for _ in 0..text_layers {
+                    self.ctx.pop_layer();
+                }
             }
             // The prompt of an empty placeholder, at its place in the
             // stacking order.
             if prompts {
                 self.draw_prompt(laid_shape.index, page);
                 self.ctx.set_transform(Affine::IDENTITY);
+            }
+            self.ctx.set_transform(Affine::IDENTITY);
+            for _ in 0..layers {
+                self.ctx.pop_layer();
             }
         }
         self.ctx.set_transform(Affine::IDENTITY);

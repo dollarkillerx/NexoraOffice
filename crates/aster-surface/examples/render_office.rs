@@ -5,6 +5,12 @@
 //!
 //! The scale is 2 unless given; at 1 the 1800 by 1100 pixels show twice as
 //! much of a sheet.
+//!
+//! `render_office file.pptx out/ show S [scale]` plays slide S of a
+//! presentation as a show and writes what it draws: `show-S-transition-NN.png`
+//! (the frames of the transition into it, from the slide before) and
+//! `show-S-step-KK.png` (the slide at the start and after each of its steps).
+//! Slides count from 1; the scale is 1 unless given.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -20,7 +26,12 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let file = args.next().expect("an .xlsx or .pptx file");
     let out = args.next().expect("an output folder");
-    let scale: f32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(2.0);
+    let rest: Vec<String> = args.collect();
+    let show = rest.first().is_some_and(|word| word == "show");
+    let scale: f32 = rest
+        .get(if show { 2 } else { 0 })
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(if show { 1.0 } else { 2.0 });
     std::fs::create_dir_all(&out).expect("output folder");
     let bytes = std::fs::read(&file).expect("read");
     let write = |name: String, png: Vec<u8>| {
@@ -34,6 +45,57 @@ fn main() {
     let workbook = [".xlsx", ".xlsm", ".xltx"]
         .iter()
         .any(|extension| lower.ends_with(extension));
+    if !workbook && show {
+        let slide: usize = rest
+            .get(1)
+            .and_then(|s| s.parse().ok())
+            .filter(|s| *s >= 1)
+            .expect("a slide number after show");
+        let presentation = aster_ooxml::Pptx.read(bytes).expect("decode");
+        let mut view = SlideView::new(Arc::new(presentation));
+        view.resize(WIDTH, HEIGHT, scale);
+        view.set_use_timings(false);
+        let target = (slide - 1).min(view.count().saturating_sub(1));
+        // From the slide before: its steps, then the move into the slide.
+        let before = (0..target)
+            .rev()
+            .find(|&i| !view.presentation().slides[i].hidden);
+        let mut time = 1_000u64;
+        view.go_to(before.unwrap_or(target));
+        view.start_show();
+        view.show_tick(time);
+        let mut guard = 0;
+        while before.is_some() && view.current() != target && guard < 1_000 {
+            view.show_next();
+            guard += 1;
+        }
+        if view.show_animating() && before.is_some() {
+            let duration = view.presentation().slides[target]
+                .transition
+                .as_ref()
+                .map_or(750, |t| u64::from(t.duration_ms));
+            let frames = 8u64;
+            for i in 0..=frames {
+                view.show_tick(time + duration * i / frames);
+                write(
+                    format!("show-{slide}-transition-{i:02}.png"),
+                    view.encode_png().unwrap(),
+                );
+            }
+            time += duration + 1;
+            view.show_tick(time);
+        }
+        let steps = view.show_status().steps;
+        for k in 0..=steps {
+            view.show_tick(time + 100_000 * (k as u64 + 1));
+            write(
+                format!("show-{slide}-step-{k:02}.png"),
+                view.encode_png().unwrap(),
+            );
+            view.show_next();
+        }
+        return;
+    }
     if !workbook {
         let presentation = aster_ooxml::Pptx.read(bytes).expect("decode");
         let mut view = SlideView::new(Arc::new(presentation));

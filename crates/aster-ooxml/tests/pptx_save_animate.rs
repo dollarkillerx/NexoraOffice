@@ -225,6 +225,24 @@ fn an_effect_nobody_touched_keeps_its_bytes() {
     assert_eq!(read(&saved).slides[0].animation.len(), 4);
 }
 
+/// The reader of a deck gives a theme colour in an effect its RGB; the saver
+/// reads the part again without the theme. The difference is not an edit.
+#[test]
+fn a_theme_colour_in_an_effect_is_not_an_edit() {
+    let plain = animated(TRANSITION);
+    let colour = "<p:animClr clrSpc=\"rgb\"><p:cBhvr><p:cTn id=\"90\" dur=\"500\" fill=\"hold\"/><p:tgtEl><p:spTgt spid=\"2\"/></p:tgtEl><p:attrNameLst><p:attrName>fillcolor</p:attrName></p:attrNameLst></p:cBhvr><p:to><a:schemeClr val=\"accent2\"/></p:to></p:animClr>";
+    let xml = text(&plain, SLIDE).replacen("<p:animEffect", &format!("{colour}<p:animEffect"), 1);
+    let source = with_part(&plain, SLIDE, &xml);
+    let presentation = read(&source);
+    let seen = format!(
+        "{:?}",
+        presentation.slides[0].animation[0].effects[0].behaviours
+    );
+    assert!(seen.contains("Rgb") && !seen.contains("Scheme"), "{seen}");
+    let saved = save(source.clone(), &presentation).unwrap();
+    assert_eq!(changed(&source, &saved), Vec::<String>::new());
+}
+
 #[test]
 fn moving_and_removing_effects_is_saved_and_read_back() {
     let source = animated(TRANSITION);

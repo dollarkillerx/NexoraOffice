@@ -31,7 +31,7 @@
 use std::collections::{HashMap, HashSet};
 
 use aster_slides::show::speed_word;
-use aster_slides::{Slide, Transition, TransitionKind};
+use aster_slides::{Slide, Step, Transition, TransitionKind};
 
 use crate::pptx::show::{read_timing, read_transition};
 use crate::xml_edit::{
@@ -307,6 +307,26 @@ fn dead_ids(original: &str, slide: &Slide) -> (HashSet<u32>, HashSet<u32>) {
     (gone, paragraphs)
 }
 
+/// Whether the model's effects are those the file's timing reads as.
+///
+/// What an effect does (`Effect::behaviours`) is left out of the comparison:
+/// it is read from the effect's own XML, which is compared, and the reader of
+/// a whole deck then gives the theme colours in it their RGB, which the
+/// reading of one part here cannot do. Comparing it would make every slide
+/// with a theme colour in an effect look edited.
+fn same_effects(model: &[Step], file: &[Step]) -> bool {
+    model.len() == file.len()
+        && model.iter().zip(file).all(|(a, b)| {
+            a.auto == b.auto
+                && a.effects.len() == b.effects.len()
+                && a.effects.iter().zip(&b.effects).all(|(x, y)| {
+                    let mut x = x.clone();
+                    x.behaviours.clone_from(&y.behaviours);
+                    x == *y
+                })
+        })
+}
+
 fn with_timing(
     original: &str,
     text: &str,
@@ -315,7 +335,8 @@ fn with_timing(
 ) -> Option<String> {
     let file = read_timing(original.as_bytes()).unwrap_or_default();
     let (mut gone, paragraphs) = dead_ids(original, slide);
-    if slide.animation != file && slide.animation_lock.is_none() {
+    let edited = !same_effects(&slide.animation, &file);
+    if edited && slide.animation_lock.is_none() {
         // The effects were edited and the timing can be taken apart: the
         // main sequence is put together again from them (effects of gone
         // shapes and stale paragraph effects are left out there).
@@ -334,7 +355,7 @@ fn with_timing(
         }
     }
     let all = slide.animation.is_empty() && !file.is_empty();
-    if slide.animation != file {
+    if edited {
         // Animations taken away here: those of shapes whose effects are not
         // in the model any more.
         for step in &file {

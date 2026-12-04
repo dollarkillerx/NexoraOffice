@@ -543,7 +543,11 @@ fn scale_times(text: &str, old: u32, new: u32) -> String {
 /// what only the old one had (a colour, a path) is not kept; `old`'s
 /// options are why a preset that takes some cannot be changed this way.
 /// `None` when the catalogue cannot write the preset.
-pub fn change_preset(old: &Effect, preset: &'static Preset, subtype: Option<u32>) -> Option<Effect> {
+pub fn change_preset(
+    old: &Effect,
+    preset: &'static Preset,
+    subtype: Option<u32>,
+) -> Option<Effect> {
     let mut new = NewEffect::new(preset, old.shape);
     if let Some(subtype) = subtype {
         new.subtype = subtype;

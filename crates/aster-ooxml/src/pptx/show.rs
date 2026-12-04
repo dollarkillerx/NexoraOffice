@@ -182,9 +182,16 @@ pub(crate) fn read_timing(bytes: &[u8]) -> Result<Vec<Step>> {
 pub(crate) fn read_animation(bytes: &[u8]) -> Result<(Vec<Step>, Option<AnimationLock>)> {
     let mut reader = XmlReader::new(bytes, "slide");
     let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let mut depth = 0usize;
     loop {
         match reader.next()? {
             Ev::Open(tag) if tag.is("spTree") => reader.skip()?,
+            // A timing that is not a child of the root (in an alternate
+            // content, say) is not one the saver would find.
+            Ev::Open(tag) if tag.is("timing") && depth != 1 => {
+                reader.skip()?;
+                return Ok((Vec::new(), Some(AnimationLock::Structure)));
+            }
             Ev::Open(tag) if tag.is("timing") => {
                 let mut budget = MAX_TREE_NODES;
                 let Some(tree) = node(&mut reader, &tag, 0, &mut budget)? else {
@@ -193,7 +200,9 @@ pub(crate) fn read_animation(bytes: &[u8]) -> Result<(Vec<Step>, Option<Animatio
                 return Ok(analyze(&tree, body));
             }
             Ev::Eof => return Ok((Vec::new(), None)),
-            _ => {}
+            Ev::Open(_) => depth += 1,
+            Ev::Close => depth = depth.saturating_sub(1),
+            Ev::Text(_) => {}
         }
     }
 }
@@ -420,7 +429,7 @@ fn effects_of(effect: &Node, base: u32, body: &[u8], out: &mut Vec<Effect>) {
         } else if n.name == "cTn"
             && let Some(dur) = n.number("dur")
         {
-            duration = duration.max(dur.min(MAX_DURATION_MS));
+            duration = duration.max(dur.min(aster_slides::animate::MAX_EFFECT_MS));
         }
     });
     let own = start_delay(ctn);

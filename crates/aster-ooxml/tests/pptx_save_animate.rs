@@ -128,11 +128,21 @@ fn animated(transition: &str) -> Vec<u8> {
     with_part(&base, SLIDE, &xml)
 }
 
+type Flat = (u32, u32, u32, Start, Option<(u32, u32)>, u32);
 
-fn flat(p: &Presentation) -> Vec<(u32, u32, u32, Start, Option<(u32, u32)>, u32)> {
+fn flat(p: &Presentation) -> Vec<Flat> {
     p.slides[0]
         .effects()
-        .map(|e| (e.shape, e.preset, e.subtype, e.start, e.paragraphs, e.duration_ms))
+        .map(|e| {
+            (
+                e.shape,
+                e.preset,
+                e.subtype,
+                e.start,
+                e.paragraphs,
+                e.duration_ms,
+            )
+        })
         .collect()
 }
 
@@ -192,7 +202,12 @@ fn every_catalogue_entry_is_written_and_read_back_as_the_same_effect() {
         assert_eq!(after.slides[0].effect(at).unwrap().preset, preset.preset);
         // Saving what was read changes nothing.
         let again = save(saved.clone(), &after).unwrap();
-        assert_eq!(changed(&saved, &again), Vec::<String>::new(), "{}", preset.key);
+        assert_eq!(
+            changed(&saved, &again),
+            Vec::<String>::new(),
+            "{}",
+            preset.key
+        );
     }
 }
 

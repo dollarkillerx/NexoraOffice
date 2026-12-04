@@ -13,9 +13,11 @@
 //! lay text out again; pictures are decoded once.
 
 mod adjust;
-mod animate;
 #[cfg(test)]
 mod adjust_tests;
+mod animate;
+#[cfg(test)]
+mod animate_tests;
 mod editing;
 mod export;
 mod fill_commands;
@@ -44,6 +46,7 @@ use aster_slides::{
 };
 
 pub use adjust::AdjustSpec;
+pub use animate::AddEffect;
 use aster_text::{
     Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Spec, Style as TextStyle,
 };
@@ -57,7 +60,6 @@ pub use editing::{
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
-pub use animate::AddEffect;
 pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};
 pub use show::{Blank, ShowClick, ShowMove, ShowStatus};
 pub use show_commands::AnimationScope;

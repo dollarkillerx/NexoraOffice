@@ -158,9 +158,7 @@ impl SlideView {
         }
         if spec.by_paragraph {
             return preset.paragraphs
-                && targets
-                    .iter()
-                    .any(|&t| Self::paragraph_count(slide, t) > 0);
+                && targets.iter().any(|&t| Self::paragraph_count(slide, t) > 0);
         }
         true
     }

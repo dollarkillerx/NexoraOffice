@@ -474,14 +474,12 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 {
                     written = Some(shown);
                 }
-                if let Some(shown) =
-                    show::edit(
-                        &original.1,
-                        written.as_deref().unwrap_or(base_text),
-                        slide,
-                        &context.assigned,
-                    )
-                {
+                if let Some(shown) = show::edit(
+                    &original.1,
+                    written.as_deref().unwrap_or(base_text),
+                    slide,
+                    &context.assigned,
+                ) {
                     written = Some(shown);
                 }
                 if let Some(deck) = deck::with_slide_deck(
@@ -598,7 +596,8 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
                 let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
-                let written = show::edit(&base, &written, slide, &context.assigned).unwrap_or(written);
+                let written =
+                    show::edit(&base, &written, slide, &context.assigned).unwrap_or(written);
                 let written = deck::with_slide_deck(
                     &written,
                     slide,

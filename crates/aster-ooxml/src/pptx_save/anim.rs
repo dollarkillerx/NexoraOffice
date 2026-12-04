@@ -216,9 +216,8 @@ pub(super) fn rebuild(text: &str, input: &Input<'_>) -> Option<String> {
     for (step, texts) in steps.iter().zip(&effect_xml) {
         let mut body = String::new();
         for (base, range) in step_groups(step) {
-            let effects: String = texts
-                [range.start.min(texts.len())..range.end.min(texts.len())]
-                .concat();
+            let effects: String =
+                texts[range.start.min(texts.len())..range.end.min(texts.len())].concat();
             let id = alloc();
             body.push_str(&format!(
                 "<{p}par><{p}cTn id=\"{id}\" fill=\"hold\"><{p}stCondLst><{p}cond delay=\"{base}\"/></{p}stCondLst><{p}childTnLst>{effects}</{p}childTnLst></{p}cTn></{p}par>"
@@ -287,11 +286,8 @@ fn shape_kinds(text: &str) -> HashMap<u32, Kind> {
         }) else {
             return;
         };
-        out.entry(id).or_insert(if local == "sp" {
-            Kind::Sp
-        } else {
-            Kind::Other
-        });
+        out.entry(id)
+            .or_insert(if local == "sp" { Kind::Sp } else { Kind::Other });
     };
     for &(start, end) in &tree.found.shapes {
         take(start, end);
@@ -350,10 +346,7 @@ fn tag_end(xml: &str, start: usize, fallback: usize) -> usize {
 
 fn ctn_attr(xml: &str, name: &str) -> Option<String> {
     let span = find_all(xml, "cTn").into_iter().next()?;
-    attribute(
-        &xml[span.start..tag_end(xml, span.start, span.end)],
-        name,
-    )
+    attribute(&xml[span.start..tag_end(xml, span.start, span.end)], name)
 }
 
 /// The XML with the start tag of its own `p:cTn` changed by `f`.
@@ -362,7 +355,12 @@ fn patch_ctn(xml: &str, f: impl FnOnce(&str) -> String) -> String {
         return xml.to_owned();
     };
     let end = tag_end(xml, span.start, span.end);
-    format!("{}{}{}", &xml[..span.start], f(&xml[span.start..end]), &xml[end..])
+    format!(
+        "{}{}{}",
+        &xml[..span.start],
+        f(&xml[span.start..end]),
+        &xml[end..]
+    )
 }
 
 /// `(span, id)` of every `p:cTn` of the XML that has a numeric id.
@@ -691,7 +689,8 @@ fn with_builds(timing: &str, needs: &[Need], p: &str) -> String {
     }
     for span in find_all(timing, "cTn") {
         let end = tag_end(timing, span.start, span.end);
-        let Some(g) = attribute(&timing[span.start..end], "grpId").and_then(|v| v.parse::<u32>().ok())
+        let Some(g) =
+            attribute(&timing[span.start..end], "grpId").and_then(|v| v.parse::<u32>().ok())
         else {
             continue;
         };
@@ -765,7 +764,8 @@ fn with_builds(timing: &str, needs: &[Need], p: &str) -> String {
         Some(list) => format!("{}{list_xml}{}", &timing[..list.start], &timing[list.end..]),
         None => {
             // After the node lists, before any extensions.
-            let at = child_named(timing, &whole, "tnLst").map_or_else(|| inner(timing).0, |l| l.end);
+            let at =
+                child_named(timing, &whole, "tnLst").map_or_else(|| inner(timing).0, |l| l.end);
             format!("{}{list_xml}{}", &timing[..at], &timing[at..])
         }
     }

@@ -11,7 +11,13 @@
 //!   for a duration that is not one of the three classic speeds); taking it
 //!   away removes the element (and its `mc:AlternateContent`). The element
 //!   goes between `p:clrMapOvr` and `p:timing`;
-//! - the timing is never written from the model. When a shape of the slide
+//! - the timing is written from the model only when the model's effects
+//!   differ from what was read from the file, and only for a slide whose
+//!   timing can be taken apart (`Slide::animation_lock` is `None`): then the
+//!   main sequence is put together again by [`super::anim`] (the effects
+//!   keep their own bytes when untouched, the steps and groups around them
+//!   are written new, everything else in `p:timing` stays). Otherwise the
+//!   timing keeps its bytes. When a shape of the slide
 //!   was deleted, or the user took animations away, the effects that name
 //!   it are cut out of the file's tree (an emptied group, click step or
 //!   sequence goes with them), so that nothing names a shape that is gone;

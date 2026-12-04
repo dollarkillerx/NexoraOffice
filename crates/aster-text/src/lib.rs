@@ -12,6 +12,7 @@
 //! - [`segment`]: where UAX #14 in strict mode allows a break.
 //! - [`paragraph`]: a paragraph shaped by Parley and broken by the breaker,
 //!   with hit testing and selection rectangles. It does not draw.
+//! - [`fonts`]: the font families installed on the machine, for a font list.
 //! - [`selection`]: a selection across many paragraphs, and its plain text.
 //! - [`golden`]: Chinese and Japanese samples and their expected breaks.
 //!
@@ -20,12 +21,14 @@
 mod bold;
 pub mod breaker;
 pub mod class;
+pub mod fonts;
 pub mod golden;
 pub mod paragraph;
 pub mod segment;
 pub mod selection;
 
 pub use breaker::{BreakKind, EndTreatment, Fx, Leader, TabAlign};
+pub use fonts::{FamilyInfo, installed_families};
 pub use paragraph::{
     Above, Align, Band, Decor, Decoration, DrawRun, Extra, Face, Family, Flow, FormatMark,
     FormatMarkKind, Glyph, InlineObject, LineBox, LineKind, LineRule, MORE_STRETCHES, Mark,

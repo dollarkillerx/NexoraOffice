@@ -192,14 +192,21 @@ component ToolControl inherits Rectangle {
         width: max(root.width, 132px);
         MenuFrame { }
 
+        // A long list (every installed font) scrolls: at most twelve rows
+        // show.
         VerticalLayout {
             padding: Tokens.space-xs + 2px;
-            spacing: 1px;
-            for option[index] in root.item.options: MenuRow {
-                text: option;
-                checked: option == root.item.text;
-                clicked => {
-                    root.chosen(index);
+            Flickable {
+                height: min(root.item.options.length, 12) * (Tokens.control-height + 5px);
+                content-height: root.item.options.length * (Tokens.control-height + 5px);
+                for option[index] in root.item.options: MenuRow {
+                    y: index * (Tokens.control-height + 5px);
+                    width: parent.width;
+                    text: option;
+                    checked: option == root.item.text;
+                    clicked => {
+                        root.chosen(index);
+                    }
                 }
             }
         }

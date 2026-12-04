@@ -1,0 +1,270 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { LabeledInput } from "link_dialog.slint";
+import { Chips, CheckLine, MessageLine } from "dialog_parts.slint";
+
+// One line of a form: what it is (0 a text field, 1 a row of choices, 2 a
+// check box, 3 a list to pick one from, 4 a heading or a note), its label,
+// its text, the choices of a row or list and the one chosen (-1 none), and
+// the state of a check box (0 off, 1 on, 2 mixed).
+export struct FormRow {
+    kind: int,
+    label: string,
+    text: string,
+    options: [string],
+    selected: int,
+    state: int,
+    enabled: bool,
+}
+
+// The one form dialog of the presentation tab (bullets and numbering,
+// indents, text box options, border style, cell margins, character spacing
+// and the list of all fonts). The Rust side (`slides_form.rs`) builds the
+// rows, keeps what was typed and chosen, checks the values when OK is
+// pressed and says what is wrong in `problem` without closing.
+export global SlideForm {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <[FormRow]> rows;
+    in-out property <string> problem;
+    // A text field was typed into: its row and its text.
+    callback edited(int, string);
+    // A choice of a row of choices or a list: the row and the choice.
+    callback chose(int, int);
+    // A check box was switched: its row.
+    callback toggled(int);
+    callback accept();
+    callback cancel();
+}
+
+// What the Format menu of a presentation needs besides the properties of
+// the window: what the items may do, and their check marks (a menu writes
+// the mark itself when it is clicked, so each is a property that the Rust
+// side sets again from the document after every command).
+export global SlideMenu {
+    in property <bool> can-char;
+    in property <bool> can-bullets;
+    in property <bool> can-box;
+    in property <bool> can-copy-look;
+    in property <bool> can-paste-look;
+    in property <bool> can-fonts;
+    in property <bool> can-borders;
+    in property <bool> can-margins;
+    in property <bool> can-direction;
+    in property <bool> can-options;
+    in property <[string]> styles;
+    in-out property <bool> mk-strike-dbl;
+    in-out property <bool> mk-small-caps;
+    in-out property <bool> mk-all-caps;
+    in-out property <bool> mk-ul-0;
+    in-out property <bool> mk-ul-1;
+    in-out property <bool> mk-ul-2;
+    in-out property <bool> mk-ul-3;
+    in-out property <bool> mk-ul-4;
+    in-out property <bool> mk-ul-5;
+    in-out property <bool> mk-sp-0;
+    in-out property <bool> mk-sp-1;
+    in-out property <bool> mk-sp-2;
+    in-out property <bool> mk-sp-3;
+    in-out property <bool> mk-sp-4;
+    in-out property <bool> mk-hl-0;
+    in-out property <bool> mk-hl-1;
+    in-out property <bool> mk-hl-2;
+    in-out property <bool> mk-hl-3;
+    in-out property <bool> mk-hl-4;
+    in-out property <bool> mk-hl-5;
+    in-out property <bool> mk-hl-6;
+    in-out property <bool> mk-hl-7;
+    in-out property <bool> mk-hl-none;
+    in-out property <bool> mk-dir-0;
+    in-out property <bool> mk-dir-1;
+    in-out property <bool> mk-dir-2;
+    in-out property <bool> mk-dir-3;
+    in-out property <bool> mk-opt-0;
+    in-out property <bool> mk-opt-1;
+    in-out property <bool> mk-opt-2;
+    in-out property <bool> mk-opt-3;
+    in-out property <bool> mk-opt-4;
+    in-out property <bool> mk-opt-5;
+    in-out property <bool> mk-style-0;
+    in-out property <bool> mk-style-1;
+    in-out property <bool> mk-style-2;
+    in-out property <bool> mk-style-3;
+    in-out property <bool> mk-style-4;
+    in-out property <bool> mk-style-5;
+    in-out property <bool> mk-style-6;
+    in-out property <bool> mk-style-7;
+    in-out property <bool> mk-style-8;
+    in-out property <bool> mk-style-9;
+}
+
+export component SlideFormDialog inherits Rectangle {
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                SlideForm.cancel();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 460px;
+            height: min(card.preferred-height, root.height - 2 * Tokens.space-lg);
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: SlideForm.title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                    wrap: word-wrap;
+                }
+
+                Flickable {
+                    content-height: body.preferred-height;
+                    height: min(body.preferred-height, root.height - 2 * Tokens.space-lg - 2 * Tokens.control-height - 5 * Tokens.space-lg);
+                    body := VerticalLayout {
+                        width: parent.width;
+                        spacing: Tokens.space-md;
+                        for row[index] in SlideForm.rows: VerticalLayout {
+                            spacing: 4px;
+                            if row.kind == 0: LabeledInput {
+                                label: row.label;
+                                text: row.text;
+                                editable: row.enabled;
+                                edited => {
+                                    SlideForm.edited(index, self.text);
+                                }
+                                accepted => {
+                                    SlideForm.accept();
+                                }
+                            }
+                            if row.kind == 1: VerticalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: row.label;
+                                    font-size: Tokens.font-sm;
+                                    color: Tokens.text-secondary;
+                                }
+
+                                Chips {
+                                    items: row.options;
+                                    selected: row.selected;
+                                    chosen(choice) => {
+                                        SlideForm.chose(index, choice);
+                                    }
+                                }
+                            }
+                            if row.kind == 2: CheckLine {
+                                label: row.label;
+                                state: row.state;
+                                edited => {
+                                    SlideForm.toggled(index);
+                                }
+                            }
+                            if row.kind == 3: VerticalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: row.label;
+                                    font-size: Tokens.font-sm;
+                                    color: Tokens.text-secondary;
+                                }
+
+                                Rectangle {
+                                    height: min(row.options.length, 6) * Tokens.control-height + 2px;
+                                    border-radius: Tokens.radius-md;
+                                    border-width: 1px;
+                                    border-color: Tokens.hairline;
+                                    clip: true;
+                                    Flickable {
+                                        content-height: row.options.length * Tokens.control-height;
+                                        for option[i] in row.options: Rectangle {
+                                            y: i * Tokens.control-height;
+                                            height: Tokens.control-height;
+                                            width: parent.width;
+                                            background: i == row.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
+                                            accessible-role: button;
+                                            accessible-label: option;
+                                            accessible-checkable: true;
+                                            accessible-checked: i == row.selected;
+                                            accessible-action-default => {
+                                                SlideForm.chose(index, i);
+                                            }
+                                            Text {
+                                                x: Tokens.space-sm;
+                                                width: parent.width - 2 * Tokens.space-sm;
+                                                text: option;
+                                                font-size: Tokens.font-md;
+                                                color: i == row.selected ? Tokens.accent : Tokens.text;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+
+                                            touch := TouchArea {
+                                                clicked => {
+                                                    SlideForm.chose(index, i);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if row.kind == 4: Text {
+                                text: row.label;
+                                font-size: Tokens.font-sm;
+                                color: Tokens.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                MessageLine {
+                    text: SlideForm.problem;
+                    wrap: word-wrap;
+                    overflow: clip;
+                    vertical-alignment: top;
+                    height: Tokens.font-sm * 3.2;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            SlideForm.cancel();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            SlideForm.accept();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

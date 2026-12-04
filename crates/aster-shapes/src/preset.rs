@@ -6,6 +6,16 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use crate::custom::ellipse_arc;
 use crate::{Cmd, Point, SubPath, finite};
 
+mod arrows;
+mod basic;
+mod brackets;
+mod callouts;
+mod connectors;
+mod flowchart;
+mod math;
+mod pb;
+mod stars;
+
 /// The names [`preset`] draws.
 const NAMES: [&str; 25] = [
     "rect",
@@ -37,7 +47,133 @@ const NAMES: [&str; 25] = [
 
 /// Whether [`preset`] draws the shape `name`.
 pub fn is_preset(name: &str) -> bool {
-    NAMES.contains(&name)
+    NAMES.contains(&name) || FAMILY_NAMES.iter().any(|(_, names)| names.contains(&name))
+}
+
+/// The presets of the families, grouped as a menu would show them: the
+/// group and the names in it. [`preset`] draws these, the names in
+/// [`BASIC_NAMES`] and nothing else.
+pub const FAMILY_NAMES: &[(&str, &[&str])] = &[
+    ("basic", basic::NAMES),
+    ("arrows", arrows::NAMES),
+    ("stars", stars::NAMES),
+    ("callouts", callouts::NAMES),
+    ("flowchart", flowchart::NAMES),
+    ("brackets", brackets::NAMES),
+    ("math", math::NAMES),
+    ("connectors", connectors::NAMES),
+];
+
+/// Whether `name` is a preset whose outline is a line, not an area (`line`,
+/// the straight, elbow and curved connectors): the shape has no fill and
+/// takes no text.
+pub fn is_connector(name: &str) -> bool {
+    matches!(name, "line" | "lineInv" | "straightConnector1") || connectors::is_connector(name)
+}
+
+/// The names of the first presets, which have their own code here.
+pub const BASIC_NAMES: [&str; 25] = NAMES;
+
+/// Every name [`preset`] draws.
+pub fn preset_names() -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = NAMES.to_vec();
+    for (_, names) in FAMILY_NAMES {
+        all.extend(names.iter().copied());
+    }
+    all
+}
+
+/// What a preset of a family builds: its paths, and where the text goes
+/// (left, top, right and bottom edges of the text rectangle, in the frame's
+/// coordinates), `None` for the whole frame.
+struct Built {
+    paths: Vec<SubPath>,
+    text: Option<[f64; 4]>,
+}
+
+impl Built {
+    fn new(paths: Vec<SubPath>) -> Self {
+        Self { paths, text: None }
+    }
+
+    fn with_text(mut self, left: f64, top: f64, right: f64, bottom: f64) -> Self {
+        self.text = Some([left, top, right, bottom]);
+        self
+    }
+}
+
+/// The frame and the adjust values a family builds a shape from.
+struct Ctx<'a> {
+    w: f64,
+    h: f64,
+    /// The shorter side.
+    ss: f64,
+    hc: f64,
+    vc: f64,
+    adj: &'a Adjust<'a>,
+}
+
+impl Ctx<'_> {
+    /// The adjust value `name` (100000 is a whole) held between `lo` and
+    /// `hi`, `default` when the file gives none.
+    fn a(&self, name: &str, default: f64, lo: f64, hi: f64) -> f64 {
+        self.adj.get(name, default).max(lo).min(hi.max(lo))
+    }
+
+    /// The adjust value as a fraction (1 is a whole).
+    fn f(&self, name: &str, default: f64, lo: f64, hi: f64) -> f64 {
+        self.a(name, default, lo, hi) / 100_000.0
+    }
+
+    /// The largest adjust value for a distance of `ss * a / 100000` that may
+    /// be at most half of `side`.
+    fn half_of(&self, side: f64) -> f64 {
+        if self.ss > 0.0 {
+            50_000.0 * side / self.ss
+        } else {
+            0.0
+        }
+    }
+
+    /// The largest adjust value for a distance of `ss * a / 100000` that may
+    /// be the whole of `side`.
+    fn whole_of(&self, side: f64) -> f64 {
+        if self.ss > 0.0 {
+            100_000.0 * side / self.ss
+        } else {
+            0.0
+        }
+    }
+}
+
+/// The preset `name` of one of the families.
+fn family(name: &str, c: &Ctx) -> Option<Built> {
+    basic::build(name, c)
+        .or_else(|| arrows::build(name, c))
+        .or_else(|| stars::build(name, c))
+        .or_else(|| callouts::build(name, c))
+        .or_else(|| flowchart::build(name, c))
+        .or_else(|| brackets::build(name, c))
+        .or_else(|| math::build(name, c))
+        .or_else(|| connectors::build(name, c))
+}
+
+/// Coordinates are finite and not far outside the frame.
+fn sanitize(paths: Vec<SubPath>, w: f64, h: f64) -> Vec<SubPath> {
+    let (xr, yr) = ((-w - 1.0, 2.0 * w + 1.0), (-h - 1.0, 2.0 * h + 1.0));
+    paths
+        .into_iter()
+        .map(|mut p| {
+            p.cmds = p
+                .cmds
+                .iter()
+                .map(|c| {
+                    c.map(&mut |(x, y)| (finite(x).clamp(xr.0, xr.1), finite(y).clamp(yr.0, yr.1)))
+                })
+                .collect();
+            p
+        })
+        .collect()
 }
 
 /// The adjust values of a shape: those the file gives (by name, `adj`,
@@ -348,7 +484,17 @@ pub fn preset(name: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Option<Ve
             cmds.push(Cmd::Close);
             vec![SubPath::new(cmds)]
         }
-        _ => return None,
+        _ => {
+            let ctx = Ctx {
+                w,
+                h,
+                ss,
+                hc,
+                vc,
+                adj: &adj,
+            };
+            return family(name, &ctx).map(|built| sanitize(built.paths, w, h));
+        }
     };
     Some(shape)
 }
@@ -409,9 +555,20 @@ pub fn text_insets(name: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Opti
                 [x1, 0.0, x1, head + slant]
             }
         }
-        _ => return None,
+        _ => {
+            let ctx = Ctx {
+                w,
+                h,
+                ss,
+                hc,
+                vc,
+                adj: &adj,
+            };
+            let [l, t, r, b] = family(name, &ctx)?.text?;
+            [l, t, w - r, h - b]
+        }
     };
-    Some(insets.map(|v| v.clamp(0.0, w.max(h))))
+    Some(insets.map(|v| finite(v).clamp(0.0, w.max(h))))
 }
 
 #[cfg(test)]
@@ -457,8 +614,8 @@ mod tests {
                 assert!(x1 - x0 > 100.0 && y1 - y0 > 50.0, "{name}");
             }
         }
-        assert!(preset("cloud", &[], 10.0, 10.0).is_none());
-        assert!(is_preset("star5") && !is_preset("cloud"));
+        assert!(preset("noSuchPreset", &[], 10.0, 10.0).is_none());
+        assert!(is_preset("star5") && !is_preset("noSuchPreset"));
     }
 
     #[test]

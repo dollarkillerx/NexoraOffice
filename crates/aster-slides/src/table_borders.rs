@@ -124,9 +124,20 @@ fn set_side(
     line: Option<Outline>,
     did: &mut bool,
 ) {
-    if let Some(cell) = table.cell_mut(at)
-        && (!cell.own_borders[side] || cell.borders[side] != line)
-    {
+    let Some(cell) = table.cell_mut(at) else {
+        return;
+    };
+    // A line the cell has already keeps its cap and its join: the saver
+    // changes the element it has and leaves those as they are.
+    let line = match (line, cell.borders[side]) {
+        (Some(new), Some(old)) if cell.own_borders[side] => Some(Outline {
+            cap: old.cap,
+            join: old.join,
+            ..new
+        }),
+        (line, _) => line,
+    };
+    if !cell.own_borders[side] || cell.borders[side] != line {
         cell.own_borders[side] = true;
         cell.borders[side] = line;
         *did = true;

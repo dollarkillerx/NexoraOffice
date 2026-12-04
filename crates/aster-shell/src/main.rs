@@ -81,6 +81,7 @@ mod docx_sample;
 
 mod agent;
 mod colour_dialog;
+mod slides_anim;
 mod slides_arrange;
 mod slides_cells;
 mod slides_chars;
@@ -330,6 +331,8 @@ struct Shell {
     /// `slides_show`).
     deck: slides_deck::DeckState,
     slide_show: slides_show::ShowDriver,
+    /// The animation pane's selection and what it showed (see `slides_anim`).
+    anim: slides_anim::AnimState,
     /// The local date and time the presentations are given, and its timer
     /// (see `slides_clock`).
     clock: slides_clock::ClockDriver,
@@ -438,6 +441,7 @@ impl Shell {
             preview_drag_at: None,
             clicks: content::ClickCounter::default(),
             drag_timer: Timer::default(),
+            anim: Default::default(),
             encoding_for: None,
             writer: None,
             next_key: 0,
@@ -2283,6 +2287,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     slides_deck::install_text(ui, strings);
     slides_presenter::install_text(ui, strings);
     slides_fill_text::install_text(ui, language);
+    slides_anim::install_text(ui, language);
     s.set_menu_export_pictures(strings.menu_export_pictures.into());
     s.set_export_dialog_pdf(strings.export_dialog_pdf.into());
     s.set_export_dialog_pictures(strings.export_dialog_pictures.into());
@@ -5524,6 +5529,7 @@ fn refresh_viewer(ui: &AppWindow, shell: &mut Shell) {
         let idle = !tab.view.is_composing() && !tab.view.is_presenting();
         slides_ui::refresh(ui, tab);
         slides_presenter::sync(ui, shell, idle);
+        slides_anim::sync(ui, shell, idle);
         return;
     }
     if shell.active_doc().is_some() {
@@ -8070,6 +8076,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     slides_deck::connect(&ui, &shell);
     slides_fill::connect(&ui, &shell);
     slides_presenter::connect(&ui, &shell);
+    slides_anim::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
         if slides_composing(shell) {
             return;
@@ -14321,6 +14328,7 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;
     mod slides_chars_tests;

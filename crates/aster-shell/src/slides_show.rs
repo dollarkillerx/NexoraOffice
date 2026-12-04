@@ -117,6 +117,9 @@ pub(crate) struct ShowDriver {
     /// The time to use instead of the clock (tests).
     pub(crate) fake_now: Option<u64>,
     ask: Option<Ask>,
+    /// What runs is a preview of effects (`slides_anim`), not a show: the
+    /// window is not made full screen for it and not put back after it.
+    pub(crate) previewing: bool,
     /// What the question showed, to keep the exact value when it was not
     /// changed.
     shown: String,
@@ -258,6 +261,11 @@ pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, code: i32) {
         return;
     };
     let view = &mut tab.view;
+    if view.is_previewing_effects() && code == 303 {
+        abort(ui, shell);
+        start(ui, shell, true);
+        return;
+    }
     if view.is_composing() || view.is_presenting() {
         return;
     }
@@ -486,6 +494,13 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell, from_first: bool) {
     let Some(tab) = shell.active_slides() else {
         return;
     };
+    // A show begins where a preview of effects was: the preview ends.
+    if tab.view.is_previewing_effects() {
+        abort(ui, shell);
+    }
+    let Some(tab) = shell.active_slides() else {
+        return;
+    };
     if tab.view.count() == 0 || tab.view.is_composing() || tab.view.is_presenting() {
         return;
     }
@@ -521,9 +536,38 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell, from_first: bool) {
     refresh(ui, shell);
 }
 
+/// Play the effects at `indices` of the current slide as a preview
+/// (`SlideView::preview_effects`): the slide covers the window until the
+/// preview ends by itself, on a key or a click. Refused (false) while a
+/// show or a preview runs, while an input method composes and when none of
+/// the effects plays.
+pub(crate) fn start_preview(ui: &AppWindow, shell: &mut Shell, indices: &[usize]) -> bool {
+    let Some(tab) = shell.active_slides() else {
+        return false;
+    };
+    if tab.view.is_composing() || tab.view.is_presenting() || !tab.view.preview_effects(indices) {
+        return false;
+    }
+    shell.slide_show.previewing = true;
+    shell.slide_show.started = Some(Instant::now());
+    ui.set_presenting(true);
+    // The keys of the preview must reach it, as in a show.
+    shell.ime_off_for_show = true;
+    super::stop_platform_composition(ui);
+    super::slides_ui::present_show(ui, shell);
+    let now = now(shell);
+    if let Some(tab) = shell.active_slides() {
+        tab.view.show_tick(now);
+    }
+    refresh(ui, shell);
+    // The menus' items are off while it runs.
+    super::refresh_viewer(ui, shell);
+    true
+}
+
 /// Draw what the show is now, show its words and apply the timer's rule
 /// again; the show is over when the view says so.
-fn refresh(ui: &AppWindow, shell: &mut Shell) {
+pub(crate) fn refresh(ui: &AppWindow, shell: &mut Shell) {
     let presenting = shell
         .active_slides()
         .is_some_and(|tab| tab.view.is_presenting());
@@ -541,7 +585,8 @@ fn finish(ui: &AppWindow, shell: &mut Shell) {
     shell.slide_show.interval = None;
     ui.set_presenting(false);
     shell.ime_off_for_show = false;
-    if !slides_presenter::end(ui, shell) {
+    let preview = std::mem::take(&mut shell.slide_show.previewing);
+    if !slides_presenter::end(ui, shell) && !preview {
         ui.window().set_fullscreen(false);
     }
     let form = ui.global::<DeckForm>();
@@ -623,6 +668,10 @@ fn wanted(view: &SlideView) -> Option<Duration> {
         None
     } else if view.show_animating() {
         Some(Duration::from_millis(16))
+    } else if view.is_previewing_effects() {
+        // The preview ends a moment after its last effect: it needs ticks
+        // to notice.
+        Some(Duration::from_millis(100))
     } else if view.use_timings() && view.transition().is_some_and(|t| t.after_ms.is_some()) {
         Some(Duration::from_millis(100))
     } else {

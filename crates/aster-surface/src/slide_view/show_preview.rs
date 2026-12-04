@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use super::SlideView;
-use super::show::look_of;
+use super::show_look::look_of_in;
 
 /// What a move forward in the show would bring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,11 @@ pub enum ShowNext {
     Slide(usize),
     /// Nothing: the last slide is done; the end of the show follows.
     End,
+}
+
+/// The ages of `played` steps that are all over (see `look_of_in`).
+fn settled(played: usize) -> Vec<f64> {
+    vec![f64::INFINITY; played]
 }
 
 /// A picture: its size in pixels and straight RGBA bytes.
@@ -50,17 +55,19 @@ impl SlideView {
     /// The picture of what [`show_next_up`](Self::show_next_up) says, fitted
     /// into `max_w` by `max_h`. `None` for the end and when no show runs.
     pub fn render_show_next(&mut self, max_w: u16, max_h: u16) -> Option<Picture> {
+        let size = self.presentation.size;
         let (index, look) = match self.show_next_up()? {
             ShowNext::End => return None,
             ShowNext::Step => {
                 let slide = self.presentation.slides.get(self.current)?;
-                let look = look_of(slide, &self.show.steps, self.show.played + 1, None);
+                let played = self.show.played + 1;
+                let look = look_of_in(slide, size, &self.show.steps, played, &settled(played));
                 (self.current, look)
             }
             ShowNext::Slide(index) => {
                 let slide = self.presentation.slides.get(index)?;
                 let steps = slide.playable_steps();
-                (index, look_of(slide, &steps, 0, None))
+                (index, look_of_in(slide, size, &steps, 0, &[]))
             }
         };
         let (w, h) = self.fitted_size(max_w, max_h);

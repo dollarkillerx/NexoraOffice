@@ -922,7 +922,7 @@ Markdown 标签的工具栏按钮和新的“格式”菜单能用了：它们�
 
 | crate | 做什么 | 依赖 |
 | --- | --- | --- |
-| `aster-tools` | 工具目录（21 个工具，各带 JSON Schema 和 MCP 注解）、权限策略、审批接口、审计日志，以及每次调用都走的一条流水线：查工具 → 校验参数 → 找文档 → 判权限 → 需要时问用户 → 执行 → 截断 → 写审计 | `serde_json` |
+| `aster-tools` | 工具目录（30 个工具，各带 JSON Schema 和 MCP 注解）、权限策略、审批接口、审计日志，以及每次调用都走的一条流水线：查工具 → 校验参数 → 找文档 → 判权限 → 需要时问用户 → 执行 → 截断 → 写审计 | `serde_json` |
 | `aster-ai` | 内置助手的引擎：Claude（Messages API）和 OpenAI 兼容接口（OpenAI、DeepSeek、Ollama 之类的自定义地址），流式 HTTPS；最多 25 步的工具调用循环；固定的英文系统提示；发送前遮盖密钥；设置文件和系统钥匙串里的 API Key | `ureq` 3.5（rustls + ring，证书用系统的），`keyring`，`serde_json`，`aster-tools` |
 | `aster-mcp` | MCP 服务：本机套接字上按行分隔的 JSON-RPC，`initialize`、`ping`、`tools/list`、`tools/call`，资源（`resources/list`、`resources/read`、`resources/templates/list`），提示模板（`prompts/list`、`prompts/get`），`notifications/cancelled` | `aster-tools`，`serde_json`，`libc`（只在 Unix） |
 | `aster-mcp-bridge` | 编出 `aster-mcp` 这个程序：stdin/stdout 和套接字之间原样搬字节，不解析 JSON | `aster-mcp` |
@@ -931,7 +931,7 @@ Markdown 标签的工具栏按钮和新的“格式”菜单能用了：它们�
 
 ### 工具
 
-`list_documents`、`read_document`（带行号，长文档分段读）、`get_selection`、`search_document`、`get_outline`、`insert_text`、`replace_selection`、`replace_lines`、`find_and_replace`（支持正则和 `$1` 分组）、`create_document`、`save_document`、`open_file`、`list_folder`，以及表格的 `read_sheet` 和 `write_cells`（见“导出 PDF、表格和更多 AI 功能”一节）。改文字的工具每次调用在编辑器里占一步撤销，和用户自己的编辑一样进崩溃恢复记录、跟着高亮和预览。Markdown 文档、工作簿和 Word 文档能读写（Word 文档用下一小节的工具）；演示文稿出现在 `list_documents` 里，但读写会得到“暂不支持”。
+`list_documents`、`read_document`（带行号，长文档分段读）、`get_selection`、`search_document`、`get_outline`、`insert_text`、`replace_selection`、`replace_lines`、`find_and_replace`（支持正则和 `$1` 分组）、`create_document`、`save_document`、`open_file`、`list_folder`，以及表格的 `read_sheet` 和 `write_cells`（见“导出 PDF、表格和更多 AI 功能”一节）。改文字的工具每次调用在编辑器里占一步撤销，和用户自己的编辑一样进崩溃恢复记录、跟着高亮和预览。Markdown 文档、工作簿、Word 文档和演示文稿都能读写（Word 文档和演示文稿用后面两小节的工具）。
 
 ### 助手改 Word 文档
 
@@ -954,6 +954,28 @@ Word 文档的工具在 `src/doc_tools.rs`（不依赖 Slint，有单元测试�
 审批和指纹同电子表格的写入工具：级别是“询问”时，卡片先说明要做什么（第几块、原来的文字、要写入的文字或格式清单，八种界面语言），指纹是文档的修订号，用户考虑期间文档有任何改动（包括用户自己打字、撤销），批准作废，调用方收到“文档在你决定期间改变了”。写入工具都按“改文字”走权限，没有放宽。参数里的文字最多 10 万字、2000 段；新建的表格最多 200 行、20 列、2000 格；短语最多 500 字。链接只接受 http、https、mailto 和 `#书签`，不接受 `file:` 之类。审计日志里 `phrase` 和 `link` 和别的文字参数一样只记长度。工具里没有任何读写文件的地方。
 
 不做的：图片和其他对象、页眉页脚、脚注尾注（模型看不到也改不了，工具描述里写明）。含图片、脚注引用、页码域、注音的段落不会被整段替换或删除，查找替换碰到它们的地方跳过并报告跳过了几处；含嵌套表格或图片的单元格不改；删光表格的最后一行或一列也拒绝，要删表格用 `delete_blocks`。保存 Word 文档还不能由助手做。
+
+### 助手读和改演示文稿
+
+演示文稿的工具在 `src/slide_tools.rs`（不依赖 Slint，有单元测试），做法同 `doc_tools.rs`：工具少、参数是结构化的、出错时说明哪里不对。内置助手和 MCP 客户端看到同一份目录，权限、审批、审计和撤销也一样。改动用 `aster-surface` 里新加的几个函数（`SlideView::edit_slide_at`、`edit_deck_with`、`add_shape_to`、`add_table_to`，在 `slide_view/editing/assist.rs`）：在幻灯片的副本上做、做完才放进去，一次调用是一步撤销，中途出错不改一半；用户正在看的那一张不会跳走。
+
+| 工具 | 做什么 |
+| --- | --- |
+| `read_slides` | 按张读演示文稿，结果是 JSON：幻灯片总数、页面大小（磅）、当前是第几张、可用的版式（从 1 编号）；每张有编号、版式名、`hidden`（隐藏时才有）、标题，以及它自己的形状（按绘制顺序）：每个形状有 `handle`、`kind`（title、body、footer、text_box、shape、line、picture、table、chart、other）、`text`（一段一项，每个大纲级别缩进两个空格，后面是幻灯片上显示的项目符号或编号）、表格的 `cells`（行）、图表的标题、在组里的标记 `in_group`，再加上备注。用 `start_slide`、`max_slides`（默认 20，最多 100）分段读；`frames` 才给位置和大小（磅，一位小数）；`notes` 默认给备注；空占位符默认只计数，`empty_placeholders` 才列出；表格用 `max_rows`（默认 30，最多 100）。总量有上限（约 4 万字，超了在下一张前停下并写“还有多少张、从哪张读起”），过长的段落、单元格、备注截断并注明 |
+| `add_slide` | 新建一张：`layout`（名字或编号，不给就选有标题的版式，给了 `body` 时选有正文的）、`after`（0 表示放最前，默认放最后）、`title`、`body`（段落，可带 `level`）、`notes`。标题和正文放进版式的标题和正文占位符，版式没有就拒绝并列出版式 |
+| `set_slide_text` | 换掉一个形状或备注的全部文字：`target` 是句柄、`title`、`body` 或 `notes`，`paragraphs` 是字符串或 `{text, level}`（级别从 1 数）。每一段沿用它所替换那一段的样子，多出来的段像按回车一样沿用最后一段的；表格和不能输入文字的形状拒绝，表格用 `set_table_cells` |
+| `edit_slides` | `delete`（`slide` 或 `slides`，至少留一张）、`duplicate`、`move`（`to`）、`hide`、`show`、`set_layout`（`layout`，文字按占位符匹配搬过去） |
+| `add_shape` | `kind` 是 `text`、`rect`、`roundRect`、`ellipse`、`line`、`arrow` 或 `table`；`frame`（x、y、width、height，磅，可只给一部分，缺的用默认大小并居中）；`text`；表格用 `rows`、`columns`、`cells`（最多 75×75、2000 格）。返回新形状的句柄 |
+| `delete_shape` / `move_shape` | 按句柄删除；按句柄移动或改大小（`frame` 里给了的值才改，表格只能移动） |
+| `format_slide_text` | 整个形状（表格是所有格）的粗体、斜体、下划线、字号、颜色（`#RRGGBB` 或名字，`none` 回到幻灯片自己的颜色）、对齐；不给 `handle` 时用编辑器里选中的形状；只改给出的项 |
+| `set_table_cells` | 从 `row`、`column`（从 1 数）起往右下写入单元格文字；表格大小不变，写出界的拒绝，被合并单元格盖住的格拒绝 |
+| `find_and_replace`、`search_document`、`get_outline`、`get_selection`、`read_document`、`create_document`（`kind: "presentation"` 新建空白演示文稿）、`save_document` | 原有的工具，在演示文稿上的行为：查找替换用视图自己的查找（字面，包括形状、表格单元格和备注，全部替换成一步撤销，新文字沿用旧文字的样子；不支持正则、`all: false` 和 `limit`）；搜索列出“第几张、哪个形状、哪一段”；大纲给每张的编号和标题；选区给当前张、选中形状的句柄和选中的文字；`read_document` 把所有文字按行给出；保存只对已有文件的演示文稿，一律要问（“完全”级别除外） |
+
+**句柄**：模型里形状没有自己的编号，所以句柄这样定：从文件里读来的形状是 `f<n>`，`n` 是读文件时给它的编号（`ShapeSource::index`，保存也靠它），所以别的形状增删、调前后顺序、撤销重做都不会让它变；这次运行里新做的形状（工具或用户加的、复制出来的）是 `n<k>`，`k` 是这张幻灯片上这类形状按绘制顺序的第几个——删掉它前面另一个这类形状时会变，所以每个改形状的调用都在结果里把这张幻灯片现在的句柄列一遍。版式和母版带来的形状不在列里，也改不了。**幻灯片编号**从 1 数，增删移动后会变，工具描述和系统提示都要求这之后重新读。
+
+**审批和指纹**：这些工具都按“改文字”走权限，没有放宽（写入工具要问时的卡片用八种界面语言：哪张幻灯片、做什么、会被替换的原文、要写入的文字）。指纹是演示文稿的版本号（每次改动、撤销、重做都会变），保存还带上文件路径；用户考虑期间演示文稿有任何变化，批准作废，调用方收到“文档在你决定期间改变了”。输入法正在组字或正在放映时，所有写入被拒绝，错误里写着稍后再试；读不受影响。参数里的文字最多 10 万字、2000 段；查找最多 500 字；表格单元格最多 2000 格；位置和大小限在 ±5 万磅内；文字里的控制字符去掉。审计里 `notes` 和别的文字参数一样只记字数，段落、单元格、`frame` 只记个数。
+
+不做的：图片（不能插入，也读不到替代文字，模型里没有）、图表和图表以外的图形的编辑（只读到图表标题）、动画和切换、版式和母版、组合形状的整体操作、形状填充和线条、链接、页脚和幻灯片编号。这些在别的功能做完后是工具的自然下一步：组合和对齐（A）、填充和阴影（B）、连接线（K）、背景和页脚（D）、链接（E）、项目符号选项（H）、切换和动画（T）。
 
 ### 权限
 

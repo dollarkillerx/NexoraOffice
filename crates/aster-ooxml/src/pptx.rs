@@ -16,8 +16,9 @@
 //! fills and outlines (their own or the theme style they refer to), text
 //! colours and theme fonts. Pictures are read with their cropping, tables
 //! with their cells, merges, fills and borders (their own or the table
-//! style's), and each slide's speaker notes as plain text. Animations,
-//! charts, effects and 3-D are not read.
+//! style's), and each slide's speaker notes as plain text. Each slide's
+//! transition and the click steps of its main animation sequence are read
+//! (`show.rs`); interactive animations, effects of shapes and 3-D are not.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,6 +39,7 @@ use crate::package::{Kind, Package};
 use crate::xml::{Ev, Tag, XmlReader, each_child};
 
 mod geometry;
+pub(crate) mod show;
 
 /// A line the file shows but does not size: 0.75 points.
 const DEFAULT_LINE: i64 = 9_525;
@@ -81,6 +83,8 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         .filter_map(|id| rels.get(id).cloned().flatten())
         .collect();
     let mut read_slides = Vec::with_capacity(head.slide_ids.len());
+    // What each of them does in a show, in the same order.
+    let mut shows = Vec::with_capacity(head.slide_ids.len());
     for id in &head.slide_ids {
         let Some(Some(part)) = rels.get(id) else {
             continue;
@@ -90,6 +94,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         }
         let bytes = package.read(part)?;
         let mut slide = template(&bytes, part)?;
+        shows.push(show::read_slide(&bytes));
         images.attach(package, part, &mut slide)?;
         let layout_part = linked(package, part, "slideLayout")?;
         load_layout(package, &mut images, &mut layouts, layout_part.as_deref())?;
@@ -182,11 +187,13 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         });
     }
     let mut slides = Vec::with_capacity(read_slides.len());
-    for (part, slide, layout_part, master_part, notes) in read_slides {
+    for ((part, slide, layout_part, master_part, notes), show) in read_slides.into_iter().zip(shows)
+    {
         let layout = layout_part.as_ref().and_then(|p| layouts.get(p)?.as_ref());
         let master = master_part.as_ref().and_then(|p| masters.get(p)?.as_ref());
         let mut resolved = resolve_slide(&slide, layout, &context_for(master));
         resolved.notes = notes.clone();
+        (resolved.transition, resolved.animation) = show;
         resolved.layout = layout_part
             .as_ref()
             .and_then(|p| out_layouts.iter().position(|l| &l.part == p));
@@ -638,6 +645,8 @@ struct RawShape {
     fallback_image: Option<Arc<[u8]>>,
     /// For a shape inside a group: child to slide coordinates.
     group: Option<Transform>,
+    /// `p:cNvPr id`, which animations name the shape by.
+    id: u32,
 }
 
 impl RawShape {
@@ -666,6 +675,7 @@ impl RawShape {
             chart_fallback: None,
             fallback_image: None,
             group: None,
+            id: 0,
         }
     }
 
@@ -1079,6 +1089,13 @@ fn shape(reader: &mut XmlReader<'_>, role: Role) -> Result<RawShape> {
 fn non_visual(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
     each_child(reader, |reader, tag| {
         match tag.local() {
+            b"cNvPr" => {
+                shape.id = tag
+                    .attr_i64("id")
+                    .and_then(|id| u32::try_from(id).ok())
+                    .unwrap_or(0);
+                reader.skip()?;
+            }
             b"nvPr" => {
                 each_child(reader, |reader, child| {
                     if child.is("ph") {
@@ -1973,6 +1990,8 @@ fn resolve_slide(slide: &Template, layout: Option<&Template>, context: &Context<
         source: None,
         layout: None,
         look: Arc::new(look),
+        transition: None,
+        animation: Vec::new(),
     }
 }
 
@@ -2057,6 +2076,7 @@ fn resolve_shape(
     let source = index.map(|index| ShapeSource {
         index,
         copy: false,
+        id: raw.id,
         frame,
         look: aster_slides::LookSource {
             fill: fill.clone(),

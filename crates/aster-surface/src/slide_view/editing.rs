@@ -615,7 +615,10 @@ impl SlideView {
     }
 
     /// Change the list of slides in one step; `f` may move to another slide.
-    fn edit_deck(&mut self, f: impl FnOnce(&mut Vec<Slide>, &mut usize) -> bool) -> bool {
+    pub(super) fn edit_deck(
+        &mut self,
+        f: impl FnOnce(&mut Vec<Slide>, &mut usize) -> bool,
+    ) -> bool {
         self.commit_preedit();
         let before = self.presentation.slides.clone();
         let mut slides = before.clone();
@@ -2384,34 +2387,14 @@ impl SlideView {
         self.commit_preedit();
         self.presenting = true;
         self.drag = None;
+        self.begin_show();
         self.touch();
     }
 
     pub fn end_show(&mut self) {
         self.presenting = false;
+        self.finish_show();
         self.touch();
-    }
-
-    /// The next (or previous) slide not hidden. `None` past the end, which
-    /// ends the show going forward.
-    pub fn show_step(&mut self, forward: bool) -> Option<usize> {
-        let slides = &self.presentation.slides;
-        let found = if forward {
-            (self.current + 1..slides.len()).find(|&i| !slides[i].hidden)
-        } else {
-            (0..self.current).rev().find(|&i| !slides[i].hidden)
-        };
-        match found {
-            Some(index) => {
-                self.go_to(index);
-                Some(index)
-            }
-            None if forward => {
-                self.end_show();
-                None
-            }
-            None => None,
-        }
     }
 
     // --- Drawing ---

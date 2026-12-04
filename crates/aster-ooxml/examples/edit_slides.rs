@@ -62,6 +62,17 @@
 //! - `copycells S N R1 C1 R2 C2 ROW COL`: copy a range of cells and paste it
 //!   at ROW COL of the same table (rows and columns count from 1).
 //!
+//! - `transition S KIND [DURATION_MS] [after MS] [noclick] [dir WORD]`: give
+//!   slide S (a number, or `all`) the transition KIND (the element's name:
+//!   `fade`, `push`, `vortex` ...; `none` takes it away), with its duration,
+//!   its automatic advance and its direction word (`l`, `u`, `horz`, `in` ...);
+//! - `noanim S`: take every animation off slide S (a number or `all`);
+//! - `delanim`: delete the first shape that has an animation, on the first
+//!   slide that has one (it prints if there is none);
+//! - `timing`: print for each slide of the saved file its transition and
+//!   the steps and effects of its animation (and, with `delanim` or
+//!   `noanim`, whether a shape id in its timing names nothing).
+//!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
 
@@ -111,6 +122,36 @@ fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// How many `spid` values in the timings of the slides name no shape of
+/// their slide.
+fn dangling_ids(bytes: &[u8]) -> usize {
+    let mut count = 0;
+    for (name, data) in parts(bytes) {
+        if !(name.starts_with("ppt/slides/slide") && name.ends_with(".xml")) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&data);
+        let Some(at) = text.find("<p:timing").or_else(|| text.find("<timing")) else {
+            continue;
+        };
+        let value = |from: &str, key: &str| -> Vec<String> {
+            from.match_indices(key)
+                .filter_map(|(i, _)| {
+                    let rest = &from[i + key.len()..];
+                    Some(rest[..rest.find('"')?].to_owned())
+                })
+                .collect()
+        };
+        let ids = value(&text[..at], "cNvPr id=\"");
+        let tree = &text[at..];
+        count += value(tree, "spid=\"")
+            .iter()
+            .filter(|id| !ids.contains(id))
+            .count();
+    }
+    count
+}
+
 fn number(text: Option<&String>) -> usize {
     text.and_then(|t| t.parse::<usize>().ok())
         .filter(|n| *n >= 1)
@@ -154,7 +195,7 @@ fn locate(
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing] ..."
     );
     std::process::exit(2);
 }
@@ -177,6 +218,7 @@ fn main() {
     };
     let mut presentation = aster_ooxml::pptx::read(source.clone()).expect("decode");
     let mut rest = args[2..].iter();
+    let mut timing = false;
     while let Some(command) = rest.next() {
         let own = |presentation: &mut aster_slides::Presentation, s: usize, n: usize| -> usize {
             presentation.slides[s]
@@ -683,6 +725,90 @@ fn main() {
                     aster_slides::table::fit_frame(&mut presentation.slides[s].shapes[i]);
                 }
             }
+            "transition" => {
+                let which = rest.next().unwrap_or_else(|| usage()).clone();
+                let kind = rest.next().unwrap_or_else(|| usage()).clone();
+                let mut transition = (kind != "none").then(|| {
+                    aster_slides::Transition::new(aster_slides::TransitionKind::from_name(&kind))
+                });
+                // Words that belong to this edit follow it.
+                loop {
+                    let mut peek = rest.clone();
+                    match peek.next().map(String::as_str) {
+                        Some(ms) if ms.parse::<u32>().is_ok() => {
+                            if let Some(t) = transition.as_mut() {
+                                t.duration_ms = ms.parse().unwrap_or(750);
+                            }
+                        }
+                        Some("after") => {
+                            peek.next();
+                            if let Some(t) = transition.as_mut() {
+                                t.after_ms = peek.next().and_then(|v| v.parse().ok());
+                            }
+                            rest.next();
+                            rest.next();
+                            continue;
+                        }
+                        Some("noclick") => {
+                            if let Some(t) = transition.as_mut() {
+                                t.on_click = false;
+                            }
+                        }
+                        Some("dir") => {
+                            peek.next();
+                            let word = peek.next().cloned().unwrap_or_default();
+                            if let Some(t) = transition.as_mut() {
+                                t.direction = aster_slides::Direction::from_word(&word);
+                            }
+                            rest.next();
+                            rest.next();
+                            continue;
+                        }
+                        _ => break,
+                    }
+                    rest.next();
+                }
+                let targets: Vec<usize> = if which == "all" {
+                    (0..presentation.slides.len()).collect()
+                } else {
+                    vec![number(Some(&which))]
+                };
+                for s in targets {
+                    presentation.slides[s].transition = transition.clone();
+                }
+            }
+            "noanim" => {
+                let which = rest.next().unwrap_or_else(|| usage()).clone();
+                let targets: Vec<usize> = if which == "all" {
+                    (0..presentation.slides.len()).collect()
+                } else {
+                    vec![number(Some(&which))]
+                };
+                for s in targets {
+                    presentation.slides[s].remove_animations(None);
+                }
+            }
+            "delanim" => {
+                let found = presentation
+                    .slides
+                    .iter()
+                    .enumerate()
+                    .find_map(|(s, slide)| {
+                        let id = slide
+                            .animation
+                            .iter()
+                            .flat_map(|st| &st.effects)
+                            .find_map(|e| slide.shape_with_id(e.shape).map(|i| (i, e.shape)))?;
+                        Some((s, id.0))
+                    });
+                match found {
+                    Some((s, i)) => {
+                        presentation.slides[s].shapes.remove(i);
+                    }
+                    None => println!("no slide has an animation"),
+                }
+            }
+            "timing" => timing = true,
             _ => usage(),
         }
     }
@@ -704,6 +830,34 @@ fn main() {
         }
     }
     println!("{same} of {} parts byte for byte the same", before.len());
+    let dangling = dangling_ids(&bytes);
+    if dangling > 0 {
+        println!("{dangling} shape ids in timings name no shape");
+    }
+    if timing {
+        for (i, slide) in again.slides.iter().enumerate() {
+            let t = slide.transition.as_ref().map_or("none".to_owned(), |t| {
+                format!(
+                    "{} {}ms click={} after={:?}",
+                    t.kind.name(),
+                    t.duration_ms,
+                    t.on_click,
+                    t.after_ms
+                )
+            });
+            let c = slide.animation_count();
+            println!(
+                "slide {}: transition {t}; {} steps, entrance {} exit {} emphasis {} path {} other {}",
+                i + 1,
+                c.steps,
+                c.entrance,
+                c.exit,
+                c.emphasis,
+                c.path,
+                c.other
+            );
+        }
+    }
     for (i, slide) in again.slides.iter().enumerate() {
         let notes = slide.notes.as_deref().map_or(String::new(), |n| {
             format!(" — notes: {}", n.replace('\n', " / "))

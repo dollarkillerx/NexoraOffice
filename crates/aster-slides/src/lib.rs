@@ -36,6 +36,7 @@ pub mod animate;
 pub mod behave;
 mod case;
 pub mod clip;
+pub mod connect;
 pub mod deck;
 pub mod edit;
 pub mod fields;
@@ -54,6 +55,7 @@ pub mod table_borders;
 pub mod table_cells;
 pub mod table_options;
 
+pub use connect::Connection;
 pub use fill::{Gradient, GradientPath, PictureFill, PictureMode, Shadow, Tile};
 pub use fill_set::{FocusPlace, GradientKind, ShadowPreset};
 pub use group::{Group, GroupSource, Object, Order, Pose};
@@ -779,6 +781,15 @@ pub struct ShapeSource {
     pub look: LookSource,
     /// Its link as read.
     pub link: Option<Link>,
+    /// The shapes its two ends were glued to as read (`a:stCxn` and
+    /// `a:endCxn`): start and end.
+    pub connections: [Option<Connection>; 2],
+    /// The element is a connector (`p:cxnSp`), which is the only kind that
+    /// can carry connections.
+    pub connector: bool,
+    /// The name of the preset in its own `a:prstGeom` as read; `None` for
+    /// custom geometry and for a shape without geometry of its own.
+    pub preset: Option<String>,
     /// For a picture: the image, crop and look as read.
     pub picture: Option<PictureSource>,
 }
@@ -888,6 +899,13 @@ pub struct Shape {
     /// saving gives the shape its real id and the effects with it (see
     /// [`animate`]).
     pub anim_id: u32,
+    /// What connections name the shape by: unique among the slide's own
+    /// shapes (see [`connect`]), the id the file gave it when read; 0 for a
+    /// shape not given one yet.
+    pub uid: u32,
+    /// For a line or connector: the shapes its start and its end stick to
+    /// (see [`connect`]).
+    pub connections: [Option<Connection>; 2],
 }
 
 impl Shape {
@@ -914,6 +932,8 @@ impl Shape {
             link: None,
             group: None,
             anim_id: 0,
+            uid: 0,
+            connections: [None, None],
         }
     }
 

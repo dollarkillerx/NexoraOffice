@@ -46,6 +46,7 @@ mod tests_deck;
 mod tests_fields;
 #[cfg(test)]
 mod tests_fills_more;
+mod tests_glue;
 #[cfg(test)]
 mod tests_group_resize;
 #[cfg(test)]
@@ -107,8 +108,10 @@ use super::{LaidPara, LaidShape, SlideView, color, shape_transform, shapes, simp
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
 
+mod glue;
 mod grouped;
 mod groups;
+pub use glue::SnapTarget;
 mod tables;
 mod text_space;
 
@@ -203,6 +206,10 @@ pub enum Cursor {
     CropY,
     CropDown,
     CropUp,
+    /// Over a yellow adjust handle of a shape.
+    Adjust,
+    /// Over an end of a connector (it can be glued to a shape).
+    Connector,
 }
 
 /// Shapes the toolbar inserts.
@@ -357,6 +364,24 @@ pub(crate) enum Drag {
     },
     /// Turning a shape by its rotation handle.
     Rotate { shape: usize, before: Box<Slide> },
+    /// A yellow adjust handle (number `handle` of the shape's list) being
+    /// dragged (see `glue.rs`).
+    Adjust {
+        shape: usize,
+        handle: usize,
+        before: Box<Slide>,
+    },
+    /// One end of a connector being dragged: it snaps to the connection
+    /// sites of shapes near it (see `glue.rs`).
+    End {
+        shape: usize,
+        end: usize,
+        before: Box<Slide>,
+        /// The site it would be glued to, and the sites showing (shape,
+        /// their points on the slide).
+        snapped: Option<SnapTarget>,
+        shown: Vec<(usize, Vec<(f64, f64)>)>,
+    },
     /// Selecting text: `clicks` is 1 for characters, 2 for words and 3 for
     /// paragraphs, and `origin` the range the press selected.
     Text {
@@ -703,6 +728,9 @@ impl SlideView {
         if !f(&mut slide, &mut selection, size) {
             return false;
         }
+        // Groups follow their members and connectors the shapes they are
+        // glued to.
+        slide.settle_after_edit(&before, None);
         // A slide that is written anyway gets the text its fields show
         // into the text they cache.
         let number = index as u32 + self.presentation.first_slide_number;
@@ -899,7 +927,7 @@ impl SlideView {
 
     fn handles(&self, shape: &Shape) -> Vec<(Handle, Point)> {
         let (rect, transform) = self.placed(shape);
-        let list: &[Handle] = if shape.geometry == Geometry::Line {
+        let list: &[Handle] = if shape.geometry.is_line() {
             &[Handle::TopLeft, Handle::BottomRight]
         } else {
             &Handle::ALL
@@ -1127,6 +1155,9 @@ impl SlideView {
         if let Some(done) = self.rotate_press(point) {
             return done;
         }
+        if let Some(done) = self.glue_press(point) {
+            return done;
+        }
         if let Some((shape, handle)) = self.handle_at(point) {
             let Some(found) = self.presentation.slides[self.current].shapes.get(shape) else {
                 return false;
@@ -1264,6 +1295,14 @@ impl SlideView {
 
     /// The pointer moved with the button down.
     pub fn drag(&mut self, x: f64, y: f64, shift: bool) -> bool {
+        if let Some(done) = self.glue_drag(Point::new(x, y)) {
+            return done;
+        }
+        let moved = self.drag_step(x, y, shift);
+        self.settle_drag() || moved
+    }
+
+    fn drag_step(&mut self, x: f64, y: f64, shift: bool) -> bool {
         let point = Point::new(x, y);
         let s = self.s();
         if let Some(done) = self.crop_drag(x, y, shift) {
@@ -1278,6 +1317,8 @@ impl SlideView {
         match drag {
             Drag::Many { .. } | Drag::Band { .. } => self.multi_drag(drag, point, shift),
             Drag::Box { .. } => self.box_drag(drag, point, shift),
+            // Followed by `glue_drag` before this is reached.
+            Drag::Adjust { .. } | Drag::End { .. } => false,
             Drag::BoxRotate { group, .. } => self.box_rotate_drag(group, point, shift),
             Drag::Pending { shape, from, .. } => {
                 if (point - from).hypot() <= CLICK_SLOP * s {
@@ -1460,6 +1501,11 @@ impl SlideView {
         let Some(drag) = self.drag.take() else {
             return false;
         };
+        // The connector whose end was dragged keeps its other glue.
+        let keep = match &drag {
+            Drag::End { shape, .. } => Some(*shape),
+            _ => None,
+        };
         if let Some(done) = self.table_release(&drag) {
             return done;
         }
@@ -1496,12 +1542,15 @@ impl SlideView {
             Drag::Move { before, .. }
             | Drag::Resize { before, .. }
             | Drag::Rotate { before, .. }
+            | Drag::Adjust { before, .. }
+            | Drag::End { before, .. }
             | Drag::Box { before, .. }
             | Drag::BoxRotate { before, .. } => {
                 let index = self.current;
                 // A body that shrinks its text on overflow is fitted to the
                 // new frame.
                 self.fit_changed(index, &before);
+                self.settle_release(&before, keep);
                 // A table's rows grew to their text (and the frame with
                 // them) while it was resized.
                 if let Some(shape) = self.selection.shape()
@@ -1566,6 +1615,9 @@ impl SlideView {
             return cursor;
         }
         if let Some(cursor) = self.box_cursor(point) {
+            return cursor;
+        }
+        if let Some(cursor) = self.glue_cursor(point) {
             return cursor;
         }
         if let Some((shape, handle)) = self.handle_at(point) {
@@ -1883,6 +1935,9 @@ impl SlideView {
     pub fn escape(&mut self) -> bool {
         if self.cropping.is_some() {
             return self.end_crop(false);
+        }
+        if self.cancel_glue_drag() {
+            return true;
         }
         self.strip_focus = false;
         match self.selection {
@@ -2513,6 +2568,7 @@ impl SlideView {
             let first = slide.shapes.len();
             let originals: Vec<usize> = made.iter().map(|m| m.0).collect();
             slide.shapes.extend(made.into_iter().map(|m| m.1));
+            slide.renumber_copies(first);
             // The copies play with the originals.
             for (n, original) in originals.into_iter().enumerate() {
                 slide.copy_effects(original, first + n, aster_ooxml::animate::retarget);
@@ -2945,6 +3001,7 @@ impl SlideView {
             }
         }
         self.draw_rotation_handle();
+        self.draw_adjust_handles();
     }
 }
 

@@ -269,6 +269,16 @@ pub(super) fn group_pose(slide: &Slide, group: &Group) -> (Pose, bool) {
     (file, !file.same(&source.pose) || !source.has_xfrm)
 }
 
+/// Whether a group read from the file has another child space than the
+/// element says (its frame followed its members): its `chOff` and `chExt`
+/// are written again with its `off` and `ext`.
+fn child_changed(group: &Group) -> bool {
+    group
+        .source
+        .as_ref()
+        .is_some_and(|s| s.child_space != group.child_space)
+}
+
 fn turn_units(degrees: f64) -> i64 {
     if !degrees.is_finite() {
         return 0;
@@ -309,7 +319,13 @@ fn xfrm_xml(pose: &Pose, child: &aster_slides::Frame, a: &str) -> String {
 
 /// The head of a group's element (up to its first child that is a shape)
 /// with `pose` as its transform.
-fn patch_head(head: &str, pose: &Pose, child: &aster_slides::Frame, a: &str) -> String {
+fn patch_head(
+    head: &str,
+    pose: &Pose,
+    child: &aster_slides::Frame,
+    write_child: bool,
+    a: &str,
+) -> String {
     let Some(props) = children(head).into_iter().find(|s| s.name == "grpSpPr") else {
         return head.to_owned();
     };
@@ -322,25 +338,58 @@ fn patch_head(head: &str, pose: &Pose, child: &aster_slides::Frame, a: &str) -> 
             // Rewrite `off` and `ext` from the back so the ranges hold.
             let mut spans: Vec<&Span> = kids
                 .iter()
-                .filter(|s| s.name == "off" || s.name == "ext")
+                .filter(|s| {
+                    s.name == "off"
+                        || s.name == "ext"
+                        || (write_child && (s.name == "chOff" || s.name == "chExt"))
+                })
                 .collect();
             spans.sort_by_key(|s| std::cmp::Reverse(s.start));
             for span in spans {
                 let tag = &changed[span.start..span.end];
-                let new = if span.name == "off" {
-                    set_attribute(
+                let new = match span.name.as_str() {
+                    "off" => set_attribute(
                         &set_attribute(tag, "x", &pose.frame.x.to_string()),
                         "y",
                         &pose.frame.y.to_string(),
-                    )
-                } else {
-                    set_attribute(
+                    ),
+                    "ext" => set_attribute(
                         &set_attribute(tag, "cx", &pose.frame.width.to_string()),
                         "cy",
                         &pose.frame.height.to_string(),
-                    )
+                    ),
+                    "chOff" => set_attribute(
+                        &set_attribute(tag, "x", &child.x.to_string()),
+                        "y",
+                        &child.y.to_string(),
+                    ),
+                    _ => set_attribute(
+                        &set_attribute(tag, "cx", &child.width.to_string()),
+                        "cy",
+                        &child.height.to_string(),
+                    ),
                 };
                 changed.replace_range(span.start..span.end, &new);
+            }
+            if write_child {
+                // A transform that lacks its child space gets one.
+                let has = |xml: &str, n: &str| children(xml).iter().any(|s| s.name == n);
+                if !has(&changed, "chOff") {
+                    changed = edit_children(
+                        &changed,
+                        &[],
+                        &format!("<{a}chOff x=\"{}\" y=\"{}\"/>", child.x, child.y),
+                        &["chExt", "extLst"],
+                    );
+                }
+                if !has(&changed, "chExt") {
+                    changed = edit_children(
+                        &changed,
+                        &[],
+                        &format!("<{a}chExt cx=\"{}\" cy=\"{}\"/>", child.width, child.height),
+                        &["extLst"],
+                    );
+                }
             }
             let units = turn_units(pose.rotation);
             changed = if units == 0 {
@@ -405,6 +454,10 @@ pub(super) struct Writer<'a> {
     pub a: &'a str,
     pub next_id: u32,
     pub emitted: HashSet<usize>,
+    /// The element id of each shape of the model (by its `uid`), for the
+    /// connections: those read from the file as they are, the others as
+    /// they are written.
+    pub ids: HashMap<u32, u32>,
 }
 
 impl Writer<'_> {
@@ -523,6 +576,17 @@ impl Writer<'_> {
                         if shape.anim_id != 0 {
                             context.assigned.insert(shape.anim_id, id);
                         }
+                        // A copy with the id of a shape of the file was not
+                        // numbered again: it is not glued to what the original
+                        // is, and the original keeps its place in the map.
+                        let same_id = shape.uid != 0 && self.ids.contains_key(&shape.uid);
+                        let mut own = Shape::clone(shape);
+                        if same_id {
+                            own.connections = [None, None];
+                        } else {
+                            self.ids.insert(shape.uid, id);
+                        }
+                        let shape = &own;
                         out.push_str(&super::patch_for(
                             element,
                             shape,
@@ -540,6 +604,7 @@ impl Writer<'_> {
                         if shape.anim_id != 0 {
                             context.assigned.insert(shape.anim_id, id);
                         }
+                        self.ids.insert(shape.uid, id);
                         // A new shape in a group says where it is in the
                         // group's child space.
                         let in_group = shape.group.and_then(|g| slide.group_at(g)).map(|g| {
@@ -679,13 +744,14 @@ impl Writer<'_> {
             (element[..head_end].to_owned(), element[close..].to_owned())
         };
         let (pose, changed) = group_pose(self.slide, group);
-        let head = if changed {
-            patch_head(&head, &pose, &group.child_space, self.a)
+        let child_new = child_changed(group);
+        let head = if changed || child_new {
+            patch_head(&head, &pose, &group.child_space, child_new, self.a)
         } else {
             head
         };
         let (body, clean) = self.children(Some(group.id), Some(&file), context)?;
-        let same = clean && !changed;
+        let same = clean && !changed && !child_new;
         if same {
             return Ok((element.to_owned(), true));
         }
@@ -720,5 +786,6 @@ pub(super) fn groups_unchanged(slide: &Slide, represented: &HashSet<usize>) -> b
         represented.contains(&(source.index as usize))
             && source.in_group == g.parent
             && !group_pose(slide, g).1
+            && !child_changed(g)
     })
 }

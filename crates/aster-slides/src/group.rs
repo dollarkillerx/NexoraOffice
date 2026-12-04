@@ -248,7 +248,10 @@ pub struct Group {
     /// Where its box is drawn.
     pub pose: Pose,
     /// What its children's transforms are measured in (`chOff`, `chExt`).
-    /// It never changes: scaling a group changes its box, not this.
+    /// Scaling a group changes its box, not this. Only when its members
+    /// change does it follow them ([`Slide::settle_groups`]), and then
+    /// together with the box, so that every member stays where it is drawn
+    /// and what a member's element says stays true.
     pub child_space: Frame,
     pub name: String,
     /// Where it was read from; `None` for a group made here.
@@ -272,6 +275,11 @@ pub struct GroupSource {
     pub id: u32,
     /// Its `a:hlinkClick`, as read (kept in the bytes; not set here).
     pub link: Option<crate::Link>,
+    /// The child space (`chOff`, `chExt`) as read. The group's frame follows
+    /// its members (see [`Slide::settle_groups`]), which changes the child
+    /// space and the box together; the saver writes both again when this is
+    /// not what the group has.
+    pub child_space: Frame,
 }
 
 impl Group {
@@ -944,6 +952,7 @@ impl Slide {
         }
         let first = self.shapes.len();
         self.shapes.extend(made);
+        self.renumber_copies(first);
         self.groups.extend(copies);
         let mut out = Vec::new();
         for object in objects {
@@ -1031,6 +1040,8 @@ fn carry_into(shape: &mut Shape, parent: Option<u32>, id: u32) {
         source.child_in = Some(id);
     }
 }
+
+mod frame;
 
 #[cfg(test)]
 mod tests;

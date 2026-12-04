@@ -60,6 +60,7 @@ mod adjust;
 mod anim;
 mod app;
 pub mod blank;
+mod connect;
 mod deck;
 mod edits;
 mod fills;
@@ -1090,6 +1091,8 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
         || links::shape_changed(shape)
         || adjust::changed(shape, source)
         || picture::changed(shape, source)
+        || connect::changed(shape, source)
+        || connect::geometry_changed(shape, source)
         || shape.table.as_ref().is_some_and(table::changed)
 }
 
@@ -1272,8 +1275,20 @@ fn write_slide(
         a: &a,
         next_id: tree.max_id + 1,
         emitted: HashSet::new(),
+        ids: items
+            .iter()
+            .filter_map(|item| match item {
+                Item::File(_, shape) => shape
+                    .source
+                    .as_ref()
+                    .filter(|s| s.id != 0)
+                    .map(|s| (shape.uid, s.id)),
+                _ => None,
+            })
+            .collect(),
     };
     let (body, _) = writer.children(None, Some(&tree.found.root), context)?;
+    let body = connect::resolve(&body, &writer.ids);
     let mut out = String::with_capacity(xml.len() + 1024);
     out.push_str(&xml[..tree.inner.0]);
     out.push_str(&body);
@@ -1351,11 +1366,17 @@ fn patch_shape(
     if look::look_changed(shape, source) {
         out = look::patch_look(&out, shape, source, group, a, context);
     }
-    if adjust::changed(shape, source) {
+    if connect::geometry_changed(shape, source) {
+        // The preset changed: its adjust list is the model's.
+        out = connect::with_geometry(&out, &geometry_xml(shape, a).0);
+    } else if adjust::changed(shape, source) {
         out = adjust::patch(&out, shape, source);
     }
     if picture::changed(shape, source) {
         out = picture::patch(&out, shape, source, a, context)?;
+    }
+    if (new_id.is_some() && source.connector) || connect::changed(shape, source) {
+        out = connect::with_connections(&out, shape, a);
     }
     if let Some(table) = &shape.table
         && table::changed(table)
@@ -1950,7 +1971,11 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             ),
         };
         return Ok(format!(
-            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"{kind} Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}{geometry}{ln}</{p}spPr></{p}cxnSp>",
+            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"{kind} Connector {name_number}\"/>{}<{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}{geometry}{ln}</{p}spPr></{p}cxnSp>",
+            match connect::connection_xml(shape, a) {
+                glue if glue.is_empty() => format!("<{p}cNvCxnSpPr/>"),
+                glue => format!("<{p}cNvCxnSpPr>{glue}</{p}cNvCxnSpPr>"),
+            },
             frame_xml(shape, a)
         ));
     }

@@ -185,6 +185,7 @@ impl SlideView {
         let changed = self.edit(None, |slide, selection, _| {
             let first = slide.shapes.len();
             slide.shapes.extend(shapes);
+            slide.renumber_copies(first);
             if own_slide {
                 // The pasted shapes play with the shapes they were copied
                 // from, when those are still on the slide.

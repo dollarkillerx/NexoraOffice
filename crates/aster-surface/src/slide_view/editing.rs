@@ -975,7 +975,7 @@ impl SlideView {
             });
             return true;
         }
-        if let Some(done) = self.box_press(point) {
+        if !toggle && let Some(done) = self.box_press(point) {
             return done;
         }
         if let Some(done) = self.group_press(point, shift, toggle, was_strip, clicks) {

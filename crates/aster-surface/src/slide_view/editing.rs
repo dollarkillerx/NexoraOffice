@@ -2158,7 +2158,14 @@ impl SlideView {
         if let Some(done) = self.paste_into_cells(&text) {
             return done;
         }
-        self.type_text(&text)
+        // Text pasted into the text box just made for it is one step with
+        // the box.
+        let joined_at = self.fresh_box_to_fill();
+        let done = self.type_text(&text);
+        if let (true, Some(depth)) = (done, joined_at) {
+            self.join_fresh_box_steps(depth);
+        }
+        done
     }
 
     // --- Formatting ---

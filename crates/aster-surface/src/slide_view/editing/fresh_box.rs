@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use super::Selection;
+use super::{Change, Selection};
 use crate::slide_view::SlideView;
 
 /// The box just made, if any: where it is and how many steps there were
@@ -97,5 +97,56 @@ impl SlideView {
         self.forget(None);
         self.touch();
         true
+    }
+
+    /// The step count a paste of plain text is joined at: the text box
+    /// just made is selected, the caret is in it and nothing was done since.
+    pub(super) fn fresh_box_to_fill(&self) -> Option<usize> {
+        let fresh = self.fresh_box.0.as_ref()?;
+        let in_it = matches!(
+            self.selection,
+            Selection::Text { shape, cell: None, .. } if shape == fresh.shape
+        );
+        (in_it && fresh.slide == self.current && self.history.undo.len() == fresh.depth)
+            .then_some(fresh.depth)
+    }
+
+    /// Make the step of the text just put in the box and the step that made
+    /// the box one step (`depth` is what [`SlideView::fresh_box_to_fill`]
+    /// gave), so that one undo takes the box with its text away. The step
+    /// keeps the typing of the later one, so more typing joins it.
+    pub(super) fn join_fresh_box_steps(&mut self, depth: usize) {
+        self.fresh_box.0 = None;
+        if depth == 0 || self.history.undo.len() <= depth {
+            return;
+        }
+        let typed = self.history.undo.remove(depth);
+        let made = &mut self.history.undo[depth - 1];
+        let joined = match (&made.change, &typed.change) {
+            (Change::Slide(index, before, _), Change::Slide(typed_index, _, after))
+                if index == typed_index =>
+            {
+                Some(Change::Slide(*index, before.clone(), after.clone()))
+            }
+            _ => None,
+        };
+        let Some(change) = joined else {
+            self.history.undo.insert(depth, typed);
+            return;
+        };
+        made.change = change;
+        made.after = typed.after;
+        made.typing = typed.typing;
+        for (at, _) in &mut self.history.strips {
+            if *at > depth {
+                *at -= 1;
+            }
+        }
+        match self.history.saved {
+            Some(d) if d == depth => self.history.saved = None,
+            Some(d) if d > depth => self.history.saved = Some(d - 1),
+            _ => {}
+        }
+        self.history.version += 1;
     }
 }

@@ -110,6 +110,51 @@ fn a_second_new_box_takes_the_first_empty_one_with_it() {
 }
 
 #[test]
+fn plain_text_pasted_as_a_new_box_is_one_step() {
+    let mut view = view();
+    let before = shapes(&view);
+    let depth = view.depth();
+    // What the shell does with no caret: a new box, then the paste.
+    assert!(view.insert_shape(NewShape::TextBox));
+    assert!(view.paste("pasted words\nsecond line"));
+    assert_eq!(view.depth(), depth + 1);
+    assert_eq!(shapes(&view), before + 1);
+    let shape = view.selection().shape().unwrap();
+    let body = view.presentation().slides[0].shapes[shape]
+        .text
+        .clone()
+        .unwrap();
+    assert_eq!(
+        body.text_in(Default::default(), body.end()),
+        "pasted words\nsecond line"
+    );
+    // More typing joins the same step; the box with its text is not pruned.
+    assert!(view.type_text("!"));
+    assert_eq!(view.depth(), depth + 1);
+    assert!(view.escape());
+    assert!(view.escape());
+    assert_eq!(shapes(&view), before + 1);
+    // One undo takes the box and its text away; redo brings both back.
+    assert!(view.undo());
+    assert_eq!(shapes(&view), before);
+    assert_eq!(view.depth(), depth);
+    assert!(view.redo());
+    assert_eq!(shapes(&view), before + 1);
+}
+
+#[test]
+fn a_paste_into_a_box_that_has_text_is_not_joined_with_the_box() {
+    let mut view = view();
+    let before = shapes(&view);
+    assert!(view.insert_shape(NewShape::TextBox));
+    assert!(view.type_text("a"));
+    assert!(view.paste("b"));
+    // The text goes (the typing joins the typing); the box stays.
+    assert!(view.undo());
+    assert_eq!(shapes(&view), before + 1);
+}
+
+#[test]
 fn undo_before_leaving_leaves_nothing_to_prune() {
     let mut view = view();
     let before = shapes(&view);

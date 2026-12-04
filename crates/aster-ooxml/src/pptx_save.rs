@@ -715,6 +715,9 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
     if let Some(new) = deck::with_slide_size(&pres, presentation.size) {
         pres = new;
     }
+    if let Some(new) = deck::scaled_default_text(&pres, &presentation.size_map) {
+        pres = new;
+    }
     if let Some(new) = deck::with_special_on_title(&pres, presentation.show_special_on_title) {
         pres = new;
     }

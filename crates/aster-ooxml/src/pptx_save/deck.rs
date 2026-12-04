@@ -255,6 +255,71 @@ pub(super) fn scaled_part(xml: &str, map: &SizeMap) -> Option<String> {
     if map.is_identity() {
         return None;
     }
+    let framed = scaled_frames(xml, map);
+    let texted = if map.scale != 1.0 {
+        scaled_text(framed.as_deref().unwrap_or(xml), map.scale)
+    } else {
+        None
+    };
+    texted.or(framed)
+}
+
+/// The font sizes (`sz` of `rPr`, `endParaRPr` and `defRPr`: the runs, the
+/// end marks and the list styles of the part, the master's text styles
+/// among them) and the outline widths (`w` of `ln`) of a part scaled by
+/// `scale`; `None` when it has none. Only those attributes change.
+fn scaled_text(xml: &str, scale: f64) -> Option<String> {
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for (name, attribute_name, least, most) in [
+        ("rPr", "sz", 100, 400_000),
+        ("endParaRPr", "sz", 100, 400_000),
+        ("defRPr", "sz", 100, 400_000),
+        ("ln", "w", 0, 20_116_800),
+    ] {
+        for span in find_all(xml, name) {
+            let tag = &xml[span.start..span.end];
+            let open_end = tag.find('>').map_or(tag.len(), |i| i + 1);
+            let open = &tag[..open_end];
+            let Some(value) = attribute(open, attribute_name).and_then(|v| v.parse::<i64>().ok())
+            else {
+                continue;
+            };
+            let scaled = ((value as f64 * scale).round() as i64).clamp(least, most);
+            if scaled != value {
+                edits.push((
+                    span.start,
+                    span.start + open_end,
+                    set_attribute(open, attribute_name, &scaled.to_string()),
+                ));
+            }
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+    let mut out = xml.to_owned();
+    for (start, end, new) in edits {
+        out.replace_range(start..end, &new);
+    }
+    Some(out)
+}
+
+/// `presentation.xml` with the sizes of its default text style (what text
+/// with no other size comes from) scaled, when the slide size change scaled
+/// the text.
+pub(super) fn scaled_default_text(pres: &str, map: &SizeMap) -> Option<String> {
+    if map.scale == 1.0 {
+        return None;
+    }
+    let span = find_all(pres, "defaultTextStyle").into_iter().next()?;
+    let new = scaled_text(&pres[span.start..span.end], map.scale)?;
+    let mut out = pres.to_owned();
+    out.replace_range(span.start..span.end, &new);
+    Some(out)
+}
+
+fn scaled_frames(xml: &str, map: &SizeMap) -> Option<String> {
     let tree = find_all(xml, "spTree").into_iter().next()?;
     let element = &xml[tree.start..tree.end];
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
@@ -412,5 +477,31 @@ mod tests {
         let shown = with_show_master(sld, false).unwrap();
         assert!(!shown.contains("showMasterSp"));
         assert!(with_show_master(sld, true).is_none());
+    }
+
+    #[test]
+    fn sizes_and_line_widths_are_scaled_where_they_are_set_and_nowhere_else() {
+        let xml = r#"<p:sld xmlns:p="p" xmlns:a="a"><a:r><a:rPr lang="en" sz="2000" b="1"/><a:t>x</a:t></a:r><a:r><a:rPr lang="en"/></a:r><a:endParaRPr sz="1800"/><a:lstStyle><a:lvl1pPr><a:defRPr sz="4400"/></a:lvl1pPr></a:lstStyle><a:ln w="12700"><a:solidFill/></a:ln><a:ln><a:noFill/></a:ln></p:sld>"#;
+        let map = SizeMap {
+            scale: 0.75,
+            dx: 5.0,
+            dy: 0.0,
+        };
+        let out = scaled_part(xml, &map).expect("changed");
+        assert!(out.contains(r#"sz="1500" b="1""#));
+        assert!(out.contains(r#"<a:endParaRPr sz="1350"/>"#));
+        assert!(out.contains(r#"<a:defRPr sz="3300"/>"#));
+        assert!(out.contains(r#"<a:ln w="9525">"#));
+        assert!(out.contains(r#"<a:rPr lang="en"/>"#) && out.contains("<a:ln><a:noFill/>"));
+        // Only the position moved: sizes stay (the "keep" mode).
+        let keep = SizeMap {
+            scale: 1.0,
+            dx: 5.0,
+            dy: 0.0,
+        };
+        assert!(scaled_part(xml, &keep).is_none());
+        let pres = r#"<p:presentation xmlns:p="p" xmlns:a="a"><p:defaultTextStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:defaultTextStyle></p:presentation>"#;
+        assert!(scaled_default_text(pres, &map).unwrap().contains(r#"sz="1350""#));
+        assert!(scaled_default_text(pres, &keep).is_none());
     }
 }

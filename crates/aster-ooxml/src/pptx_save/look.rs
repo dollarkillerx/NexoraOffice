@@ -19,7 +19,11 @@
 //!   differ from what was read; when only the size of an arrowhead changed,
 //!   only its `w` and `len` attributes. Its other attributes and children
 //!   (joins, caps, extensions) stay. A shape without `a:ln` gets one in
-//!   whole.
+//!   whole;
+//! - the outer shadow: the shape's `a:effectLst` is replaced (an empty one
+//!   when the shadow was taken away, so that the style's does not show),
+//!   after `a:ln` and before `a:scene3d`; a shadow that did not change is
+//!   not touched.
 //!
 //! A shape's style (`p:style` with `fillRef` and `lnRef`) stays as it is:
 //! explicit properties win over it. A shape without `spPr` (a placeholder
@@ -62,6 +66,7 @@ pub(super) fn look_changed(shape: &Shape, source: &ShapeSource) -> bool {
     let then = &source.look;
     shape.fill != then.fill
         || shape.line != then.line
+        || shape.shadow != then.shadow
         || turn(shape.rotation) != turn(then.rotation)
         || shape.flip_h != then.flip_h
         || shape.flip_v != then.flip_v
@@ -90,7 +95,8 @@ pub(super) fn patch_look(
         || shape.flip_v != then.flip_v;
     let fill_changed = shape.fill != then.fill && !name.ends_with("pic");
     let line_changed = shape.line != then.line;
-    if !(turned || fill_changed || line_changed) {
+    let shadow_changed = shape.shadow != then.shadow;
+    if !(turned || fill_changed || line_changed || shadow_changed) {
         return out;
     }
     out = with_sp_pr(&out);
@@ -120,6 +126,19 @@ pub(super) fn patch_look(
     }
     if line_changed {
         props = patch_line(&props, then.line.as_ref(), shape.line.as_ref(), a);
+    }
+    if shadow_changed {
+        // An empty list says "no shadow" where the style would give one.
+        let effects = match &shape.shadow {
+            Some(shadow) => shadow_xml(shadow, a),
+            None => format!("<{a}effectLst/>"),
+        };
+        props = edit_children(
+            &props,
+            &["effectLst", "effectDag"],
+            &effects,
+            &["scene3d", "sp3d", "extLst"],
+        );
     }
     format!("{}{props}{}", &out[..sp_pr.start], &out[sp_pr.end..])
 }

@@ -17,7 +17,9 @@
 //!   sequence goes with them), so that nothing names a shape that is gone;
 //!   a text whose number of paragraphs changed loses its paragraph-level
 //!   effects; the entries of the build list for the shapes that are gone
-//!   go too. A tree that still names a gone shape after that (an
+//!   go too; so do the effects that name a group of the file that the
+//!   model no longer has (taken apart, or all its shapes deleted), while
+//!   a group that was only moved keeps them. A tree that still names a gone shape after that (an
 //!   interactive sequence, say) is removed as a whole.
 
 use std::collections::HashSet;
@@ -268,6 +270,27 @@ fn dead_ids(original: &str, slide: &Slide) -> (HashSet<u32>, HashSet<u32>) {
                     paragraphs.insert(id);
                 }
             }
+        }
+    }
+    // A group of the file that the model no longer has (taken apart, or
+    // emptied) loses the effects that name it; one that was only moved
+    // keeps them.
+    for (index, container) in tree.found.groups.iter().enumerate() {
+        let element = &original[container.start..container.end];
+        let Some(id) = find_all(element, "cNvPr").first().and_then(|s| {
+            attribute(&element[s.start..s.end], "id")?
+                .parse::<u32>()
+                .ok()
+        }) else {
+            continue;
+        };
+        let alive = slide.groups.iter().any(|g| {
+            g.source
+                .as_ref()
+                .is_some_and(|source| source.index as usize == index)
+        });
+        if !alive {
+            gone.insert(id);
         }
     }
     (gone, paragraphs)

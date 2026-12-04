@@ -106,16 +106,17 @@ fn has_links(template: &Template) -> bool {
             .iter()
             .any(|p| p.runs.iter().any(|r| r.raw_link.is_some()))
     };
-    template.shapes.iter().any(|shape| {
-        shape.raw_link.is_some()
-            || shape.body.as_ref().is_some_and(in_body)
-            || shape.table.as_ref().is_some_and(|t| {
-                t.rows
-                    .iter()
-                    .flat_map(|(_, cells)| cells)
-                    .any(|c| c.body.as_ref().is_some_and(in_body))
-            })
-    })
+    !template.group_links.is_empty()
+        || template.shapes.iter().any(|shape| {
+            shape.raw_link.is_some()
+                || shape.body.as_ref().is_some_and(in_body)
+                || shape.table.as_ref().is_some_and(|t| {
+                    t.rows
+                        .iter()
+                        .flat_map(|(_, cells)| cells)
+                        .any(|c| c.body.as_ref().is_some_and(in_body))
+                })
+        })
 }
 
 /// Resolve the links of a slide's shapes through the relationships of its
@@ -171,6 +172,16 @@ pub(super) fn attach(
             }
         }
     };
+    for (id, raw) in &template.group_links {
+        if let Some(source) = template
+            .groups
+            .iter_mut()
+            .find(|g| g.id == *id)
+            .and_then(|g| g.source.as_mut())
+        {
+            source.link = resolve_link(raw);
+        }
+    }
     for shape in &mut template.shapes {
         shape.link = shape.raw_link.as_ref().and_then(&resolve_link);
         if let Some(body) = shape.body.as_mut() {

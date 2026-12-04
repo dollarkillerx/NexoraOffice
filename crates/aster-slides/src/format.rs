@@ -6,7 +6,7 @@
 
 use crate::{
     Align, Anchor, AutoFit, BulletLook, Caps, Fill, Levels, LineSpacing, List, Outline, ParaSpace,
-    Paragraph, Rgba, Run, TextBody, UnderlineKind,
+    Paragraph, Rgba, Run, Shadow, TextBody, UnderlineKind,
 };
 
 /// The colour text has when it is given none, spelled out.
@@ -154,6 +154,10 @@ impl BodyFormat {
 pub struct ShapeFormat {
     pub fill: Option<Option<Fill>>,
     pub line: Option<Option<Outline>>,
+    /// The outer shadow, for a shape that takes a fill or an outline; the
+    /// inner `None`: no shadow. A picture fill is not part of a look (it
+    /// belongs to the picture), a gradient and a shadow are.
+    pub shadow: Option<Option<Shadow>>,
 }
 
 /// What "copy format" takes along and "paste format" gives.

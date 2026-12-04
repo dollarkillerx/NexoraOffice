@@ -15,7 +15,9 @@
 //! wipe (from a side) and zoom; every other entrance or exit is drawn as a
 //! fade, emphasis and motion paths do nothing visible. An effect on
 //! paragraphs is a fade of those paragraphs, whatever its preset. Effects
-//! on a group are not played (a group is flattened by the reader).
+//! on a group (named by the id of its `p:grpSp`) apply to every shape in it:
+//! they hide and show them together; a fly in, wipe or zoom moves each
+//! shape by its own frame, not the group's.
 //!
 //! The show never changes the presentation: it makes no undo step and does
 //! not set the modified flag.
@@ -1005,63 +1007,70 @@ pub(super) fn look_of(
 ) -> ShowLook {
     type Key = (usize, Option<(u32, u32)>);
     let mut states: Vec<(Key, Vis, Effect)> = Vec::new();
-    let key_of = |effect: &Effect| -> Option<Key> {
-        Some((slide.shape_with_id(effect.shape)?, effect.paragraphs))
+    // An effect on a group is one on every shape in it.
+    let keys_of = |effect: &Effect| -> Vec<Key> {
+        slide
+            .shapes_with_id(effect.shape)
+            .into_iter()
+            .map(|shape| (shape, effect.paragraphs))
+            .collect()
     };
     // Before anything: hidden when the first thing that happens to a shape is
     // that it comes in.
     for effect in steps.iter().flat_map(|s| &s.effects) {
-        let Some(key) = key_of(effect) else { continue };
-        if states.iter().any(|(k, ..)| *k == key) {
-            continue;
-        }
-        match effect.class {
-            EffectClass::Entrance => states.push((key, Vis::Hidden, effect.clone())),
-            EffectClass::Exit => states.push((key, Vis::Visible, effect.clone())),
-            _ => {}
+        for key in keys_of(effect) {
+            if states.iter().any(|(k, ..)| *k == key) {
+                continue;
+            }
+            match effect.class {
+                EffectClass::Entrance => states.push((key, Vis::Hidden, effect.clone())),
+                EffectClass::Exit => states.push((key, Vis::Visible, effect.clone())),
+                _ => {}
+            }
         }
     }
     for (i, step) in steps.iter().enumerate().take(played) {
         let current = i + 1 == played;
         for effect in &step.effects {
-            let Some(key) = key_of(effect) else { continue };
-            let Some(state) = states.iter_mut().find(|(k, ..)| *k == key) else {
-                continue;
-            };
-            let done = match (current, elapsed) {
-                (true, Some(t)) => {
-                    let t = t as f32;
-                    let delay = effect.delay_ms as f32;
-                    if t < delay {
-                        continue;
+            for key in keys_of(effect) {
+                let Some(state) = states.iter_mut().find(|(k, ..)| *k == key) else {
+                    continue;
+                };
+                let done = match (current, elapsed) {
+                    (true, Some(t)) => {
+                        let t = t as f32;
+                        let delay = effect.delay_ms as f32;
+                        if t < delay {
+                            continue;
+                        }
+                        if effect.duration_ms <= 1 {
+                            1.0
+                        } else {
+                            ((t - delay) / effect.duration_ms as f32).min(1.0)
+                        }
                     }
-                    if effect.duration_ms <= 1 {
-                        1.0
-                    } else {
-                        ((t - delay) / effect.duration_ms as f32).min(1.0)
+                    _ => 1.0,
+                };
+                let paragraph = key.1.is_some();
+                match effect.class {
+                    EffectClass::Entrance => {
+                        state.1 = if done >= 1.0 {
+                            Vis::Visible
+                        } else {
+                            Vis::Playing(part_of(effect, done, paragraph))
+                        };
+                        state.2 = effect.clone();
                     }
+                    EffectClass::Exit => {
+                        state.1 = if done >= 1.0 {
+                            Vis::Hidden
+                        } else {
+                            Vis::Playing(part_of(effect, 1.0 - done, paragraph))
+                        };
+                        state.2 = effect.clone();
+                    }
+                    _ => {}
                 }
-                _ => 1.0,
-            };
-            let paragraph = key.1.is_some();
-            match effect.class {
-                EffectClass::Entrance => {
-                    state.1 = if done >= 1.0 {
-                        Vis::Visible
-                    } else {
-                        Vis::Playing(part_of(effect, done, paragraph))
-                    };
-                    state.2 = effect.clone();
-                }
-                EffectClass::Exit => {
-                    state.1 = if done >= 1.0 {
-                        Vis::Hidden
-                    } else {
-                        Vis::Playing(part_of(effect, 1.0 - done, paragraph))
-                    };
-                    state.2 = effect.clone();
-                }
-                _ => {}
             }
         }
     }

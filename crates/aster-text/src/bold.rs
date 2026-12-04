@@ -9,18 +9,18 @@
 //!
 //! [`Shaper::prefer_real_bold`]: crate::Shaper::prefer_real_bold
 
-fn be16(data: &[u8], at: usize) -> Option<usize> {
+pub(crate) fn be16(data: &[u8], at: usize) -> Option<usize> {
     data.get(at..at + 2)
         .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
 }
 
-fn be32(data: &[u8], at: usize) -> Option<usize> {
+pub(crate) fn be32(data: &[u8], at: usize) -> Option<usize> {
     data.get(at..at + 4)
         .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
 }
 
 /// Where the table directory of face `index` starts.
-fn directory(data: &[u8], index: u32) -> Option<usize> {
+pub(crate) fn directory(data: &[u8], index: u32) -> Option<usize> {
     if data.get(0..4) == Some(b"ttcf") {
         be32(data, 12 + 4 * index as usize)
     } else {
@@ -29,7 +29,7 @@ fn directory(data: &[u8], index: u32) -> Option<usize> {
 }
 
 /// `(tag, offset, length)` of every table of a face.
-fn tables(data: &[u8], base: usize) -> Option<Vec<([u8; 4], usize, usize)>> {
+pub(crate) fn tables(data: &[u8], base: usize) -> Option<Vec<([u8; 4], usize, usize)>> {
     let count = be16(data, base + 4)?;
     let mut out = Vec::with_capacity(count);
     for i in 0..count {

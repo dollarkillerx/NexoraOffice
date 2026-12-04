@@ -26,8 +26,10 @@
 //! Nothing here reads files; `aster-ooxml` turns PPTX packages into this
 //! model. Nothing here knows about the GUI toolkit either.
 
+mod case;
 pub mod clip;
 pub mod edit;
+pub mod format;
 pub mod layout;
 pub mod show;
 pub mod table;
@@ -41,6 +43,10 @@ pub use show::{
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 pub use table_borders::{EdgeKind, EdgeState, Edges};
 pub use table_options::{CellDirection, TableOption, TableStyleChoice};
+pub mod text_props;
+
+pub use case::LEVEL_STEP;
+pub use text_props::{AutoFit, BulletLook, BulletSize, Caps, CaseChange, UnderlineKind};
 
 use std::sync::Arc;
 
@@ -288,6 +294,8 @@ pub struct LevelLook {
     pub line_spacing: LineSpacing,
     pub space_before: ParaSpace,
     pub space_after: ParaSpace,
+    /// The colour, size and typeface of its bullets.
+    pub bullet: BulletLook,
 }
 
 impl Default for LevelLook {
@@ -306,6 +314,7 @@ impl Default for LevelLook {
             line_spacing: LineSpacing::default(),
             space_before: ParaSpace::default(),
             space_after: ParaSpace::default(),
+            bullet: BulletLook::default(),
         }
     }
 }
@@ -378,6 +387,9 @@ impl List {
 
 /// An automatic number in a PowerPoint numbering scheme.
 pub fn number_mark(scheme: &str, n: u32) -> String {
+    if let Some(mark) = east_asian_mark(scheme, n) {
+        return mark;
+    }
     let (digits, rest) = if let Some(rest) = scheme.strip_prefix("arabic") {
         (n.to_string(), rest)
     } else if let Some(rest) = scheme.strip_prefix("alphaLc") {
@@ -388,12 +400,6 @@ pub fn number_mark(scheme: &str, n: u32) -> String {
         (roman(n).to_lowercase(), rest)
     } else if let Some(rest) = scheme.strip_prefix("romanUc") {
         (roman(n), rest)
-    } else if scheme.starts_with("circleNum") {
-        let circled = (1..=20)
-            .contains(&n)
-            .then(|| char::from_u32(0x2460 + n - 1))
-            .flatten();
-        return circled.map_or_else(|| n.to_string(), String::from);
     } else {
         (n.to_string(), "Period")
     };
@@ -401,9 +407,86 @@ pub fn number_mark(scheme: &str, n: u32) -> String {
         "ParenR" => format!("{digits})"),
         "ParenBoth" => format!("({digits})"),
         "Plain" => digits,
-        "Minus" => format!("- {digits} -"),
+        "Minus" | "1Minus" | "2Minus" => format!("- {digits} -"),
         _ => format!("{digits}."),
     }
+}
+
+/// The schemes of East Asian text and the circled numbers. The Chinese
+/// ones stand for the numbering PowerPoint's Chinese interface offers
+/// ("一、二、三、"); the Japanese-Korean ones are drawn the same way.
+fn east_asian_mark(scheme: &str, n: u32) -> Option<String> {
+    let circled = |first: u32| {
+        (1..=10)
+            .contains(&n)
+            .then(|| char::from_u32(first + n - 1))
+            .flatten()
+            .map(String::from)
+    };
+    match scheme {
+        "circleNumDbPlain" => (1..=20)
+            .contains(&n)
+            .then(|| char::from_u32(0x2460 + n - 1))
+            .flatten()
+            .map(String::from)
+            .or_else(|| Some(n.to_string())),
+        // Dingbat circled digits: white, and white on black.
+        "circleNumWdWhitePlain" => circled(0x2780).or_else(|| Some(n.to_string())),
+        "circleNumWdBlackPlain" => circled(0x278A).or_else(|| Some(n.to_string())),
+        "arabicDbPeriod" => Some(format!("{}\u{FF0E}", full_width(n))),
+        "arabicDbPlain" => Some(full_width(n)),
+        "ea1JpnChsDbPeriod" => Some(format!("{}\u{3001}", chinese(n))),
+        "ea1ChsPeriod" | "ea1ChtPeriod" | "ea1JpnKorPeriod" => Some(format!("{}.", chinese(n))),
+        "ea1ChsPlain" | "ea1ChtPlain" | "ea1JpnKorPlain" => Some(chinese(n)),
+        _ if scheme.starts_with("circleNum") => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn full_width(n: u32) -> String {
+    n.to_string()
+        .chars()
+        .filter_map(|c| char::from_u32(0xFF10 + c.to_digit(10)?))
+        .collect()
+}
+
+/// A number in Chinese numerals: 十, 十一, 二十, 一百〇一 ... up to 9999;
+/// bigger ones stay in digits.
+fn chinese(n: u32) -> String {
+    const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    if n == 0 {
+        return "〇".to_owned();
+    }
+    if n > 9_999 {
+        return n.to_string();
+    }
+    let places = [
+        (1_000, Some('千')),
+        (100, Some('百')),
+        (10, Some('十')),
+        (1, None),
+    ];
+    let mut out = String::new();
+    let mut rest = n;
+    let mut zero = false;
+    for (value, unit) in places {
+        let digit = rest / value;
+        rest %= value;
+        if digit == 0 {
+            zero = !out.is_empty();
+            continue;
+        }
+        if zero {
+            out.push('〇');
+            zero = false;
+        }
+        // 10 to 19 are 十, 十一 ... without a one in front.
+        if !(value == 10 && digit == 1 && out.is_empty()) {
+            out.push(DIGITS[digit as usize]);
+        }
+        out.extend(unit);
+    }
+    out
 }
 
 fn alpha(mut n: u32) -> String {
@@ -588,12 +671,18 @@ pub struct LookSource {
 }
 
 /// What of a text body, besides its paragraphs, can be changed and written
-/// back: the vertical anchor and the scale "shrink text on overflow" sets.
+/// back: the vertical anchor, the scale "shrink text on overflow" sets,
+/// the insets, wrapping, how the box fits its text and the columns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BodyLook {
     pub anchor: Anchor,
     pub font_scale: f32,
     pub line_reduction: f32,
+    pub insets: [i64; 4],
+    pub wrap: bool,
+    pub fit: AutoFit,
+    pub columns: u32,
+    pub column_spacing: i64,
 }
 
 impl BodyLook {
@@ -602,6 +691,11 @@ impl BodyLook {
             anchor: body.anchor,
             font_scale: body.font_scale,
             line_reduction: body.line_reduction,
+            insets: body.insets,
+            wrap: body.wrap,
+            fit: body.fit(),
+            columns: body.columns,
+            column_spacing: body.column_spacing,
         }
     }
 }
@@ -787,6 +881,10 @@ pub struct TextBody {
     /// What its paragraphs inherit at each level; `None` where nothing
     /// was worked out (table cells).
     pub levels: Option<Arc<Levels>>,
+    /// The number of columns the text runs in (`numCol`), at least 1, and
+    /// the space between them, EMU (`spcCol`).
+    pub columns: u32,
+    pub column_spacing: i64,
 }
 
 impl Default for TextBody {
@@ -803,11 +901,33 @@ impl Default for TextBody {
             line_reduction: 0.0,
             grow: false,
             levels: None,
+            columns: 1,
+            column_spacing: 0,
         }
     }
 }
 
 impl TextBody {
+    /// How the box fits its text.
+    pub fn fit(&self) -> AutoFit {
+        if self.grow {
+            AutoFit::Grow
+        } else if self.shrink {
+            AutoFit::Shrink
+        } else {
+            AutoFit::None
+        }
+    }
+
+    /// Set how the box fits its text. Shrinking starts at no scale (the
+    /// view works the scale out); the others take the scale off.
+    pub fn set_fit(&mut self, fit: AutoFit) {
+        self.grow = fit == AutoFit::Grow;
+        self.shrink = fit == AutoFit::Shrink;
+        self.font_scale = 1.0;
+        self.line_reduction = 0.0;
+    }
+
     pub fn plain_text(&self) -> String {
         self.paragraphs
             .iter()
@@ -842,27 +962,39 @@ impl TextBody {
     /// without text show no bullet.
     pub fn renumber(&mut self) {
         let mut numbers = [0u32; 9];
+        // The scheme and first number of the numbering going at each level:
+        // another scheme or first number starts a new one.
+        let mut going: [Option<List>; 9] = Default::default();
         for paragraph in &mut self.paragraphs {
             let lvl = usize::from(paragraph.level.min(8));
             let has_text = paragraph.runs.iter().any(|r| !r.text.trim().is_empty());
             paragraph.bullet = match &paragraph.list {
                 _ if !has_text => None,
                 Some(list @ List::Number(..)) => {
+                    if going[lvl].as_ref() != Some(list) {
+                        numbers[lvl] = 0;
+                        going[lvl] = Some(list.clone());
+                    }
                     let mark = list.mark(numbers[lvl]);
                     numbers[lvl] += 1;
                     Some(mark)
                 }
                 Some(list) => {
                     numbers[lvl] = 0;
+                    going[lvl] = None;
                     Some(list.mark(0))
                 }
                 None => {
                     numbers[lvl] = 0;
+                    going[lvl] = None;
                     None
                 }
             };
             for deeper in numbers.iter_mut().skip(lvl + 1) {
                 *deeper = 0;
+            }
+            for deeper in going.iter_mut().skip(lvl + 1) {
+                *deeper = None;
             }
         }
     }
@@ -927,6 +1059,8 @@ pub struct Paragraph {
     pub end_size: f32,
     /// Its bullet or numbering scheme; `bullet` is worked out from it.
     pub list: Option<List>,
+    /// The colour, size and typeface of the bullet.
+    pub bullet_look: BulletLook,
     /// How text typed at the end of an empty paragraph looks (no text).
     pub end: Run,
     /// Where it was read from; `None` for a paragraph made here.
@@ -952,6 +1086,7 @@ impl Paragraph {
         self.align == other.align
             && self.level == other.level
             && self.list == other.list
+            && self.bullet_look == other.bullet_look
             && self.margin == other.margin
             && self.indent == other.indent
             && self.line_spacing == other.line_spacing
@@ -978,6 +1113,7 @@ impl Paragraph {
         }
         if !own.is_some_and(|s| s.own_list) {
             self.list = look.list.clone();
+            self.bullet_look = look.bullet.clone();
         }
         if !own.is_some_and(|s| s.own_margin) {
             self.margin = look.margin;
@@ -1037,6 +1173,7 @@ impl Paragraph {
             space_after: look.space_after,
             end_size: look.size,
             list: look.list.clone(),
+            bullet_look: look.bullet.clone(),
             end,
             source: None,
         }
@@ -1062,7 +1199,16 @@ pub struct Run {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// How it is underlined, when `underline` is on.
+    pub underline_kind: UnderlineKind,
     pub strike: bool,
+    /// Struck through twice (`dblStrike`), when `strike` is on.
+    pub strike_double: bool,
+    /// Space added after each character, points; negative to tighten.
+    pub spacing: f32,
+    /// The colour behind the text; `None` for none.
+    pub highlight: Option<Rgba>,
+    pub caps: Caps,
     /// `None` for the default, dark text.
     pub color: Option<Rgba>,
     /// Typefaces for Latin and for East Asian text, as the file names them.
@@ -1090,7 +1236,12 @@ impl Run {
             bold: false,
             italic: false,
             underline: false,
+            underline_kind: UnderlineKind::default(),
             strike: false,
+            strike_double: false,
+            spacing: 0.0,
+            highlight: None,
+            caps: Caps::None,
             color: None,
             font: None,
             east_asian_font: None,
@@ -1105,7 +1256,12 @@ impl Run {
             && self.bold == other.bold
             && self.italic == other.italic
             && self.underline == other.underline
+            && (!self.underline || self.underline_kind == other.underline_kind)
             && self.strike == other.strike
+            && (!self.strike || self.strike_double == other.strike_double)
+            && self.spacing == other.spacing
+            && self.highlight == other.highlight
+            && self.caps == other.caps
             && self.color == other.color
             && self.font == other.font
             && self.east_asian_font == other.east_asian_font

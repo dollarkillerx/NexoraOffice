@@ -24,10 +24,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_slides::{
-    Align, Anchor, Arrow, BodyLook, DEFAULT_TEXT_POINTS, Dash, Fill, Frame, Geometry, Layout,
-    LevelLook, Levels as Looks, LineSpacing, List, Outline, ParaSource, ParaSpace, Paragraph,
-    Picture, Placeholder as SlidePlaceholder, Presentation, Role, Run, RunSource, Shape,
-    ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell, TableRow, TextBody,
+    Align, Anchor, Arrow, BodyLook, BulletLook, BulletSize, Caps, DEFAULT_TEXT_POINTS, Dash, Fill,
+    Frame, Geometry, Layout, LevelLook, Levels as Looks, LineSpacing, List, Outline, ParaSource,
+    ParaSpace, Paragraph, Picture, Placeholder as SlidePlaceholder, Presentation, Role, Run,
+    RunSource, Shape, ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell, TableRow,
+    TextBody, UnderlineKind,
 };
 
 use crate::drawingml::{
@@ -509,6 +510,11 @@ struct Level {
     line_spacing: Option<LineSpacing>,
     space_before: Option<ParaSpace>,
     space_after: Option<ParaSpace>,
+    /// `Some(None)` follows the text (`buClrTx`).
+    bullet_color: Option<Option<ColorSpec>>,
+    bullet_size: Option<BulletSize>,
+    /// `Some(None)` follows the text (`buFontTx`).
+    bullet_font: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -541,6 +547,9 @@ struct BodyProps {
     shrink: Option<bool>,
     /// `spAutoFit`: the shape fits its text.
     grow: Option<bool>,
+    /// `numCol` and `spcCol`.
+    columns: Option<u32>,
+    column_spacing: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -550,7 +559,13 @@ struct RawRun {
     bold: Option<bool>,
     italic: Option<bool>,
     underline: bool,
+    underline_kind: UnderlineKind,
     strike: bool,
+    strike_double: bool,
+    /// `spc`, in points.
+    spacing: f32,
+    highlight: Option<ColorSpec>,
+    caps: Caps,
     /// `baseline`, in percent.
     baseline: f32,
     color: Option<ColorSpec>,
@@ -1174,6 +1189,8 @@ fn text_body(reader: &mut XmlReader<'_>) -> Result<RawBody> {
                     _ => None,
                 };
                 props.wrap = tag.attr("wrap").map(|wrap| wrap != "none");
+                props.columns = tag.attr_i64("numCol").map(|n| n.clamp(1, 16) as u32);
+                props.column_spacing = tag.attr_i64("spcCol").map(|n| n.clamp(0, 51_206_400));
                 each_child(reader, |reader, child| {
                     if child.is("spAutoFit") {
                         props.grow = Some(true);
@@ -1278,6 +1295,30 @@ fn level_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Level> {
                 }
                 return Ok(());
             }
+            b"buClrTx" => level.bullet_color = Some(None),
+            b"buClr" => {
+                level.bullet_color = Some(read_color_in(reader)?);
+                return Ok(());
+            }
+            b"buSzTx" => level.bullet_size = Some(BulletSize::Text),
+            b"buSzPct" => {
+                if let Some(value) = child.attr_f64("val") {
+                    level.bullet_size = Some(BulletSize::Percent(
+                        (value / 100_000.0).clamp(0.25, 4.0) as f32,
+                    ));
+                }
+            }
+            b"buSzPts" => {
+                if let Some(value) = child.attr_f64("val") {
+                    level.bullet_size = Some(BulletSize::Points(
+                        (value / 100.0).clamp(1.0, 4_000.0) as f32,
+                    ));
+                }
+            }
+            b"buFontTx" => level.bullet_font = Some(None),
+            b"buFont" => {
+                level.bullet_font = Some(child.attr("typeface").filter(|face| !face.is_empty()));
+            }
             b"buNone" => level.bullet = Some(None),
             b"buChar" => {
                 level.bullet = Some(
@@ -1333,7 +1374,18 @@ fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
         bold: tag.attr_bool("b"),
         italic: tag.attr_bool("i"),
         underline: tag.attr("u").is_some_and(|u| u != "none"),
+        underline_kind: tag
+            .attr("u")
+            .and_then(|u| UnderlineKind::from_file(&u))
+            .unwrap_or_default(),
         strike: tag.attr("strike").is_some_and(|s| s != "noStrike"),
+        strike_double: tag.attr("strike").is_some_and(|s| s == "dblStrike"),
+        spacing: tag
+            .attr_f64("spc")
+            .map_or(0.0, |spc| (spc / 100.0).clamp(-1_584.0, 1_584.0) as f32),
+        caps: tag
+            .attr("cap")
+            .map_or(Caps::None, |cap| Caps::from_file(&cap)),
         baseline: tag
             .attr_f64("baseline")
             .map_or(0.0, |b| (b / 1_000.0).clamp(-100.0, 100.0) as f32),
@@ -1350,6 +1402,10 @@ fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
             if let Some(FillSpec::Gradient(stops, _)) = read_fill(reader, &child)? {
                 run.color = stops.into_iter().next().map(|(_, color)| color);
             }
+            Ok(())
+        }
+        b"highlight" => {
+            run.highlight = read_color_in(reader)?;
             Ok(())
         }
         b"latin" => {
@@ -2213,6 +2269,22 @@ fn text_levels(
                 .iter()
                 .find_map(|l| l.space_after)
                 .unwrap_or_default(),
+            bullet: BulletLook {
+                color: levels
+                    .iter()
+                    .find_map(|l| l.bullet_color.clone())
+                    .flatten()
+                    .map(|c| colors.color(&c)),
+                size: levels
+                    .iter()
+                    .find_map(|l| l.bullet_size)
+                    .unwrap_or_default(),
+                font: levels
+                    .iter()
+                    .find_map(|l| l.bullet_font.clone())
+                    .flatten()
+                    .and_then(|name| colors.theme.typeface(&name, language)),
+            },
         }
     })
 }
@@ -2256,6 +2328,8 @@ fn resolve_body(
     out.font_scale = body.props.font_scale.unwrap_or(1.0);
     out.shrink = props.iter().find_map(|p| p.shrink).unwrap_or(false);
     out.line_reduction = body.props.line_reduction.unwrap_or(0.0);
+    out.columns = props.iter().find_map(|p| p.columns).unwrap_or(1);
+    out.column_spacing = props.iter().find_map(|p| p.column_spacing).unwrap_or(0);
     let lists: Vec<&Levels> = std::iter::once(&body.list)
         .chain(inherited.iter().map(|b| &b.list))
         .collect();
@@ -2288,7 +2362,12 @@ fn resolve_body(
                 bold: run.bold.unwrap_or(bold),
                 italic: run.italic.unwrap_or(italic),
                 underline: run.underline,
+                underline_kind: run.underline_kind,
                 strike: run.strike,
+                strike_double: run.strike_double,
+                spacing: run.spacing,
+                highlight: run.highlight.as_ref().map(|c| colors.color(c)),
+                caps: run.caps,
                 baseline: run.baseline,
                 color: run.color.as_ref().map(|c| colors.color(c)).or(color),
                 font: face(run.latin.as_ref().or(latin.as_ref()))
@@ -2325,6 +2404,19 @@ fn resolve_body(
             list: match &own.bullet {
                 Some(bullet) => bullet.as_ref().map(Bullet::list),
                 None => look.list.clone(),
+            },
+            bullet_look: BulletLook {
+                color: match &own.bullet_color {
+                    Some(color) => color.as_ref().map(|c| colors.color(c)),
+                    None => look.bullet.color,
+                },
+                size: own.bullet_size.unwrap_or(look.bullet.size),
+                font: match &own.bullet_font {
+                    Some(font) => font
+                        .as_ref()
+                        .and_then(|name| colors.theme.typeface(name, language)),
+                    None => look.bullet.font.clone(),
+                },
             },
             end: end.clone(),
             source: None,

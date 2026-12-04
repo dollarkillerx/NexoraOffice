@@ -1914,6 +1914,16 @@ pub(crate) fn draw_text(
     scale: f32,
     buffer: &mut Vec<Glyph>,
 ) {
+    // Highlights go behind the glyphs.
+    for ([x0, y0, x1, y1], rgba) in paragraph.shades(top, bottom) {
+        ctx.set_paint(color(rgba));
+        ctx.fill_rect(&Rect::new(
+            f64::from(x0),
+            f64::from(y0),
+            f64::from(x1),
+            f64::from(y1),
+        ));
+    }
     for run in paragraph.draw_runs(top, bottom) {
         buffer.clear();
         buffer.extend(run.glyphs.iter().map(|glyph| Glyph {
@@ -1931,13 +1941,44 @@ pub(crate) fn draw_text(
         glyphs::draw_face(ctx, resources, &face, color(run.color), buffer);
     }
     for line in paragraph.decorations(top, bottom, scale) {
-        ctx.set_paint(color(line.color));
-        ctx.fill_rect(&Rect::new(
-            f64::from(line.x0),
-            f64::from(line.y),
-            f64::from(line.x1),
-            f64::from(line.y + line.thickness),
-        ));
+        draw_decoration(ctx, &line);
+    }
+}
+
+/// An underline or strikethrough: solid, dotted, dashed or wavy.
+fn draw_decoration(ctx: &mut RenderContext, line: &aster_text::Decoration) {
+    use aster_text::LineKind;
+    ctx.set_paint(color(line.color));
+    let (x0, x1) = (f64::from(line.x0), f64::from(line.x1));
+    let (y, t) = (f64::from(line.y), f64::from(line.thickness).max(0.5));
+    match line.kind {
+        LineKind::Solid => ctx.fill_rect(&Rect::new(x0, y, x1, y + t)),
+        LineKind::Dotted | LineKind::Dashed => {
+            let (on, off) = if line.kind == LineKind::Dotted {
+                (t, t)
+            } else {
+                (t * 4.0, t * 2.0)
+            };
+            let mut at = x0;
+            while at < x1 {
+                ctx.fill_rect(&Rect::new(at, y, (at + on).min(x1), y + t));
+                at += on + off;
+            }
+        }
+        LineKind::Wave => {
+            let mut path = BezPath::new();
+            let (step, amp) = (t * 2.0, t * 1.2);
+            let mut at = x0;
+            let mut up = false;
+            path.move_to((at, y + t / 2.0));
+            while at < x1 {
+                at = (at + step).min(x1);
+                up = !up;
+                path.line_to((at, y + t / 2.0 + if up { -amp } else { amp }));
+            }
+            ctx.set_stroke(Stroke::new(t * 0.8));
+            ctx.stroke_path(&path);
+        }
     }
 }
 

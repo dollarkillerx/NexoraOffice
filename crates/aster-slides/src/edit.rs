@@ -469,7 +469,7 @@ impl TextBody {
     }
 
     /// Join runs that can be one, drop empty ones, renumber.
-    fn tidy(&mut self) {
+    pub(crate) fn tidy(&mut self) {
         for paragraph in &mut self.paragraphs {
             paragraph.runs.retain(|run| !run.text.is_empty());
             let mut joined: Vec<Run> = Vec::with_capacity(paragraph.runs.len());

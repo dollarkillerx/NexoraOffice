@@ -155,13 +155,27 @@ fn step(ui: &AppWindow, shell: &mut Shell, forward: bool) {
     if let Some((start, end)) = notes {
         if let Some(tab) = shell.active_slides() {
             tab.notice = Some(SlideNotice::MatchInNotes);
+            tab.find.notes_marked = true;
         }
         ui.set_notes_expanded(true);
         ui.set_notes_select_end(i32::try_from(end).unwrap_or(i32::MAX));
         ui.set_notes_select_start(i32::try_from(start).unwrap_or(i32::MAX));
+    } else {
+        unmark_notes(ui, shell);
     }
     refresh_find(ui, shell);
     refresh_status(ui, shell);
+}
+
+/// The search no longer stands at a match in the notes: take away the
+/// selection it left in the notes panel.
+fn unmark_notes(ui: &AppWindow, shell: &mut Shell) {
+    if let Some(tab) = shell.active_slides()
+        && std::mem::take(&mut tab.find.notes_marked)
+    {
+        ui.set_notes_select_end(0);
+        ui.set_notes_select_start(0);
+    }
 }
 
 /// Replace the match the search is at (or go to the first when there is
@@ -205,6 +219,7 @@ fn replace_all(ui: &AppWindow, shell: &mut Shell) {
     if let Some(tab) = shell.active_slides() {
         tab.notice = Some(SlideNotice::Replaced(count));
     }
+    unmark_notes(ui, shell);
     refresh_find(ui, shell);
     refresh_status(ui, shell);
 }

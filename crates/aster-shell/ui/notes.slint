@@ -100,7 +100,8 @@ export component NotesPanel inherits Rectangle {
                     wrap: word-wrap;
                     color: Tokens.text;
                     font-size: Tokens.font-md;
-                    selection-background-color: Tokens.accent-soft;
+                    selection-background-color: Tokens.selection;
+                    selection-foreground-color: Tokens.text;
                     edited => {
                         root.edited(self.text);
                     }

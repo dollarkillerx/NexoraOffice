@@ -556,9 +556,12 @@ fn return_in_the_find_bar_after_a_match_in_the_notes_goes_on_and_leaves_the_note
     ui.invoke_focus_find_query();
     // Return: wraps to the first slide; Return: on to the second slide's
     // title; the notes were not typed into either time.
+    assert!(with_slides(&app, |tab| tab.find.notes_marked));
     press(ui, slint::platform::Key::Return.into(), false);
     assert_eq!(with_slides(&app, |tab| tab.view.current()), 0);
     assert_eq!(notes(), before);
+    // The match left behind in the notes is no longer shown selected.
+    assert!(!with_slides(&app, |tab| tab.find.notes_marked));
     press(ui, slint::platform::Key::Return.into(), false);
     assert_eq!(with_slides(&app, |tab| tab.view.current()), 1);
     assert_eq!(notes(), before);

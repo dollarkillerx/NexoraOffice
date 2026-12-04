@@ -3221,6 +3221,8 @@ pub struct SlideFind {
     pub replacement: String,
     pub options: aster_surface::slide_view::FindOptions,
     pub matches: usize,
+    /// The notes panel shows a match of this search selected.
+    pub notes_marked: bool,
 }
 
 /// What a save of a presentation writes.

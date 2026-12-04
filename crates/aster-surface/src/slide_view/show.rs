@@ -26,9 +26,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aster_slides::show::MAX_DURATION_MS;
-use aster_slides::{Effect, EffectClass, Step, TransitionKind};
+use aster_slides::{Effect, Step, TransitionKind};
 use vello_cpu::kurbo::{Affine, Rect, Shape as _};
 
+use super::show_behave::{self, ShapePose};
+#[cfg(test)]
+use super::show_look::look_of;
+use super::show_look::look_of_in;
+use super::show_masks::Reveal;
 use super::show_transition::{Plan, compose_in, plan};
 use super::{LaidPara, SlideView};
 
@@ -94,14 +99,18 @@ pub(super) struct Part {
     /// Wiped in from this side, this far.
     pub wipe: Option<(u32, f32)>,
     pub zoom: Option<f32>,
+    /// What the behaviours of the effect made of the shape; when there is
+    /// one, the four fields above are not used.
+    pub pose: Option<ShapePose>,
 }
 
 impl Part {
-    const HIDDEN: Part = Part {
+    pub(super) const HIDDEN: Part = Part {
         alpha: 0.0,
         fly: None,
         wipe: None,
         zoom: None,
+        pose: None,
     };
 }
 
@@ -136,6 +145,9 @@ pub(super) struct ShowState {
     /// Steps started on the current slide.
     played: usize,
     step_started: u64,
+    /// When each step that has been played started (by its index), for
+    /// effects that repeat until the slide ends.
+    starts: Vec<u64>,
     /// No effect is in the middle of its time.
     settled: bool,
     /// When everything on the slide had finished (for its own timing).
@@ -162,6 +174,7 @@ impl Default for ShowState {
             steps: Vec::new(),
             played: 0,
             step_started: 0,
+            starts: Vec::new(),
             settled: true,
             ready_at: 0,
             auto_ok: true,
@@ -293,6 +306,9 @@ impl SlideView {
             self.show_next_at(now);
             return true;
         }
+        if self.show_loops() {
+            changed = true;
+        }
         if changed {
             self.touch();
         }
@@ -304,7 +320,35 @@ impl SlideView {
     /// tick (a few times a second) is enough for the elapsed time and for
     /// timings.
     pub fn show_animating(&self) -> bool {
-        self.presenting && (self.show.transition.is_some() || !self.show.settled)
+        self.presenting
+            && (self.show.transition.is_some() || !self.show.settled || self.show_loops())
+    }
+
+    /// Whether an effect that repeats until the slide ends is playing: the
+    /// frames must go on, though the step is over (it ends after one run of
+    /// the repeating effect).
+    fn show_loops(&self) -> bool {
+        self.show.clocked
+            && !self.show.ended
+            && self.show.blank.is_none()
+            && self
+                .show
+                .steps
+                .iter()
+                .take(self.show.played)
+                .any(|step| step.effects.iter().any(|e| e.is_endless()))
+    }
+
+    /// Remember that the step just started (the last one played) began at
+    /// `at`.
+    fn show_note_start(&mut self, at: u64) {
+        let Some(index) = self.show.played.checked_sub(1) else {
+            return;
+        };
+        if self.show.starts.len() <= index {
+            self.show.starts.resize(index + 1, at);
+        }
+        self.show.starts[index] = at;
     }
 
     /// When the next steps are `auto`, start them as the previous ended.
@@ -319,6 +363,7 @@ impl SlideView {
         {
             self.show.played += 1;
             self.show.step_started = at;
+            self.show_note_start(at);
             self.show.settled = false;
             let done = at + step_end(&self.show.steps, self.show.played);
             if self.show.now >= done {
@@ -341,6 +386,7 @@ impl SlideView {
             .map(|slide| slide.playable_steps())
             .unwrap_or_default();
         self.show.played = if forward { 0 } else { steps.len() };
+        self.show.starts = vec![self.show.now; steps.len()];
         self.show.steps = steps;
         self.show.settled = true;
         self.show.auto_ok = forward;
@@ -471,6 +517,7 @@ impl SlideView {
         if self.show.played < self.show.steps.len() {
             self.show.played += 1;
             self.show.step_started = now;
+            self.show_note_start(now);
             self.show.settled =
                 !self.show.clocked || step_end(&self.show.steps, self.show.played) == 0;
             self.show.ready_at = now;
@@ -849,25 +896,50 @@ impl SlideView {
         if self.show.steps.is_empty() {
             return None;
         }
-        let elapsed = (self.show.clocked && !self.show.settled)
-            .then(|| self.show.now.saturating_sub(self.show.step_started));
-        let look = look_of(slide, &self.show.steps, self.show.played, elapsed);
+        // How long ago each step started; without a clock every step is
+        // over.
+        let ages: Vec<f64> = (0..self.show.played)
+            .map(|i| {
+                if !self.show.clocked {
+                    return f64::INFINITY;
+                }
+                let start = if i + 1 == self.show.played {
+                    self.show.step_started
+                } else {
+                    self.show.starts.get(i).copied().unwrap_or(self.show.now)
+                };
+                self.show.now.saturating_sub(start) as f64
+            })
+            .collect();
+        let look = look_of_in(
+            slide,
+            self.presentation.size,
+            &self.show.steps,
+            self.show.played,
+            &ages,
+        );
         (!look.is_empty()).then(|| Arc::new(look))
     }
 
     /// Set up the drawing of a shape (or of its paragraphs) in the middle
     /// of an effect: pushes the layers it needs onto the context (their
     /// number goes to `layers`, to be popped when the shape is drawn) and
-    /// returns how the shape is moved and scaled. The transform of the
-    /// context is the identity after.
+    /// returns how the shape is moved, turned and scaled: the transform to
+    /// put before the shape's own. `turn` is the shape's own rotation in
+    /// degrees (the scale of an effect goes along the shape's axes). The
+    /// transform of the context is the identity after.
     pub(super) fn begin_part(
         &mut self,
         part: &Part,
         frame: Rect,
         page: Rect,
+        turn: f64,
         layers: &mut u32,
     ) -> Affine {
         self.ctx.set_transform(Affine::IDENTITY);
+        if let Some(pose) = &part.pose {
+            return self.begin_pose(pose, frame, page, turn, layers);
+        }
         let mut extra = Affine::IDENTITY;
         if let Some((side, remaining)) = part.fly {
             let r = f64::from(remaining);
@@ -914,6 +986,69 @@ impl SlideView {
         }
         extra
     }
+
+    /// [`SlideView::begin_part`] for a part that behaviours made.
+    fn begin_pose(
+        &mut self,
+        pose: &ShapePose,
+        frame: Rect,
+        page: Rect,
+        turn: f64,
+        layers: &mut u32,
+    ) -> Affine {
+        let own = frame.center();
+        let about = pose.pivot.map_or(own, |(x, y)| {
+            vello_cpu::kurbo::Point::new(page.x0 + x * page.width(), page.y0 + y * page.height())
+        });
+        let mut placed = Affine::translate((pose.dx * page.width(), pose.dy * page.height()));
+        if pose.rot != 0.0 {
+            placed *= Affine::rotate_about(pose.rot.to_radians(), about);
+        }
+        let scale = Affine::scale_non_uniform(pose.sx, pose.sy);
+        if pose.pivot.is_some() {
+            // A group scales about its own centre, along the screen's axes.
+            placed = placed
+                * Affine::translate(about.to_vec2())
+                * scale
+                * Affine::translate(-about.to_vec2());
+        } else if (pose.sx - 1.0).abs() > 1e-9 || (pose.sy - 1.0).abs() > 1e-9 {
+            // A shape scales about its centre, along its own axes.
+            let turned = Affine::rotate_about(turn.to_radians(), own);
+            placed = placed
+                * turned
+                * Affine::translate(own.to_vec2())
+                * scale
+                * Affine::translate(-own.to_vec2())
+                * turned.inverse();
+        }
+        if let Some(mask) = &pose.mask {
+            // The part that shows is a part of the unscaled frame, turned
+            // with the shape.
+            let shape_axes = placed * Affine::rotate_about(turn.to_radians(), own);
+            match show_behave::mask_reveal(mask, frame) {
+                Reveal::All => {}
+                Reveal::Clip(path) => {
+                    self.ctx.set_transform(shape_axes);
+                    self.ctx.push_clip_layer(&path);
+                    self.ctx.set_transform(Affine::IDENTITY);
+                    *layers += 1;
+                }
+                Reveal::Slide((dx, dy)) => {
+                    self.ctx.set_transform(shape_axes);
+                    self.ctx.push_clip_layer(&frame.to_path(0.1));
+                    self.ctx.set_transform(Affine::IDENTITY);
+                    *layers += 1;
+                    let turned = Affine::rotate_about(turn.to_radians(), own);
+                    placed = placed * turned * Affine::translate((dx, dy)) * turned.inverse();
+                }
+            }
+        }
+        if pose.alpha < 1.0 {
+            self.ctx.push_opacity_layer(pose.alpha.clamp(0.0, 1.0));
+            *layers += 1;
+        }
+        placed
+    }
 }
 
 /// When the last effect of steps `..played` that started last is done: the
@@ -942,7 +1077,7 @@ pub(super) fn paragraph_part(look: &ShapeLook, paras: &[LaidPara], text_y: f64) 
 }
 
 #[derive(Clone, Copy)]
-enum Vis {
+pub(super) enum Vis {
     Hidden,
     Visible,
     Playing(Part),
@@ -950,13 +1085,14 @@ enum Vis {
 
 /// The part of an effect that has run for `done` (0 to 1) of its time as
 /// an entrance. An exit is the same run backwards.
-fn part_of(effect: &Effect, done: f32, paragraph: bool) -> Part {
+pub(super) fn part_of(effect: &Effect, done: f32, paragraph: bool) -> Part {
     let done = done.clamp(0.0, 1.0);
     let faded = Part {
         alpha: done,
         fly: None,
         wipe: None,
         zoom: None,
+        pose: None,
     };
     if paragraph {
         return faded;
@@ -989,100 +1125,11 @@ fn part_of(effect: &Effect, done: f32, paragraph: bool) -> Part {
     }
 }
 
-/// The look of every shape that has an effect, after `played` steps, the
-/// last of them `elapsed` milliseconds into its time (`None`: all done).
-pub(super) fn look_of(
-    slide: &aster_slides::Slide,
-    steps: &[Step],
-    played: usize,
-    elapsed: Option<u64>,
-) -> ShowLook {
-    type Key = (usize, Option<(u32, u32)>);
-    let mut states: Vec<(Key, Vis, Effect)> = Vec::new();
-    // An effect on a group is one on every shape in it.
-    let keys_of = |effect: &Effect| -> Vec<Key> {
-        slide
-            .shapes_with_id(effect.shape)
-            .into_iter()
-            .map(|shape| (shape, effect.paragraphs))
-            .collect()
-    };
-    // Before anything: hidden when the first thing that happens to a shape is
-    // that it comes in.
-    for effect in steps.iter().flat_map(|s| &s.effects) {
-        for key in keys_of(effect) {
-            if states.iter().any(|(k, ..)| *k == key) {
-                continue;
-            }
-            match effect.class {
-                EffectClass::Entrance => states.push((key, Vis::Hidden, effect.clone())),
-                EffectClass::Exit => states.push((key, Vis::Visible, effect.clone())),
-                _ => {}
-            }
-        }
-    }
-    for (i, step) in steps.iter().enumerate().take(played) {
-        let current = i + 1 == played;
-        for effect in &step.effects {
-            for key in keys_of(effect) {
-                let Some(state) = states.iter_mut().find(|(k, ..)| *k == key) else {
-                    continue;
-                };
-                let done = match (current, elapsed) {
-                    (true, Some(t)) => {
-                        let t = t as f32;
-                        let delay = effect.delay_ms as f32;
-                        if t < delay {
-                            continue;
-                        }
-                        if effect.duration_ms <= 1 {
-                            1.0
-                        } else {
-                            ((t - delay) / effect.duration_ms as f32).min(1.0)
-                        }
-                    }
-                    _ => 1.0,
-                };
-                let paragraph = key.1.is_some();
-                match effect.class {
-                    EffectClass::Entrance => {
-                        state.1 = if done >= 1.0 {
-                            Vis::Visible
-                        } else {
-                            Vis::Playing(part_of(effect, done, paragraph))
-                        };
-                        state.2 = effect.clone();
-                    }
-                    EffectClass::Exit => {
-                        state.1 = if done >= 1.0 {
-                            Vis::Hidden
-                        } else {
-                            Vis::Playing(part_of(effect, 1.0 - done, paragraph))
-                        };
-                        state.2 = effect.clone();
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    let mut look = ShowLook::new();
-    for ((shape, range), vis, _) in states {
-        let part = match vis {
-            Vis::Visible => continue,
-            Vis::Hidden => Part::HIDDEN,
-            Vis::Playing(part) => part,
-        };
-        let entry = look.entry(shape).or_default();
-        match range {
-            None => entry.whole = Some(part),
-            Some(range) => entry.paragraphs.push((range, part)),
-        }
-    }
-    look
-}
-
 #[cfg(test)]
 #[path = "show_tests.rs"]
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "show_play_tests.rs"]
+mod play_tests;

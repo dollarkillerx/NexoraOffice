@@ -29,8 +29,12 @@ mod runs;
 mod shadow;
 mod shapes;
 mod show;
+mod show_behave;
 mod show_commands;
 mod show_links;
+mod show_look;
+mod show_masks;
+mod show_paint;
 mod show_transition;
 mod styling;
 
@@ -837,16 +841,24 @@ impl SlideView {
                 .and_then(|look| look.get(&laid_shape.index));
             let mut layers = 0u32;
             let mut moved = Affine::IDENTITY;
+            let whole_pose = shape_look
+                .and_then(|look| look.whole)
+                .and_then(|part| part.pose);
             if let Some(part) = shape_look.and_then(|look| look.whole) {
                 if part.alpha <= 0.0 {
                     continue;
                 }
-                moved = self.begin_part(&part, frame, page, &mut layers);
+                moved = self.begin_part(&part, frame, page, shape.rotation, &mut layers);
             }
             let transform = moved * shape_transform(shape, frame);
             let parts = shapes::shape_parts(shape, frame);
             self.draw_shadow(shape, &parts, frame, transform, px_per_emu, main);
-            if let Some(fill) = &shape.fill
+            // A colour an effect changes the shape to.
+            let fill_now = match whole_pose.and_then(|pose| pose.fill) {
+                Some([r, g, b]) if shape.fill.is_some() => Some(Fill::Solid([r, g, b, 0xff])),
+                _ => shape.fill.clone(),
+            };
+            if let Some(fill) = &fill_now
                 && !shape.geometry.is_line()
             {
                 let at = fills::FillAt {
@@ -934,7 +946,10 @@ impl SlideView {
                     min_line,
                 );
             }
-            if let Some(line) = shape.line {
+            if let Some(mut line) = shape.line {
+                if let Some([r, g, b]) = whole_pose.and_then(|pose| pose.line) {
+                    line.color = [r, g, b, line.color[3]];
+                }
                 let px = (line.width as f64 * px_per_emu).max(min_line);
                 self.ctx.set_transform(transform);
                 self.ctx.set_paint(color(line.color));
@@ -961,26 +976,40 @@ impl SlideView {
             let text_transform = moved * shapes::text_transform(shape, frame);
             for (x, y, paragraph) in &laid_shape.texts {
                 let mut text_layers = 0u32;
+                let mut para_moved = Affine::IDENTITY;
+                let mut tint = whole_pose.and_then(|pose| pose.text);
                 if let Some(look) = shape_look
                     && let Some(part) = show::paragraph_part(look, &laid_shape.paras, *y)
                 {
                     if part.alpha <= 0.0 {
                         continue;
                     }
-                    self.begin_part(&part, frame, page, &mut text_layers);
+                    para_moved =
+                        self.begin_part(&part, frame, page, shape.rotation, &mut text_layers);
+                    tint = part.pose.and_then(|pose| pose.text).or(tint);
                 }
                 self.ctx.set_transform(
-                    text_transform * Affine::translate((frame.x0 + x, frame.y0 + y)),
+                    para_moved * text_transform * Affine::translate((frame.x0 + x, frame.y0 + y)),
                 );
-                draw_text(
-                    &mut self.ctx,
-                    &mut self.resources,
-                    paragraph,
-                    f32::MIN,
-                    f32::MAX,
-                    self.scale,
-                    &mut self.glyphs,
-                );
+                match tint {
+                    Some(rgb) => show_paint::draw_text_tinted(
+                        &mut self.ctx,
+                        &mut self.resources,
+                        paragraph,
+                        self.scale,
+                        &mut self.glyphs,
+                        rgb,
+                    ),
+                    None => draw_text(
+                        &mut self.ctx,
+                        &mut self.resources,
+                        paragraph,
+                        f32::MIN,
+                        f32::MAX,
+                        self.scale,
+                        &mut self.glyphs,
+                    ),
+                }
                 self.ctx.set_transform(Affine::IDENTITY);
                 for _ in 0..text_layers {
                     self.ctx.pop_layer();

@@ -22,6 +22,9 @@ pub struct Settings {
     /// "Slide, Use Presenter View" (key `presenter_view`); `None` until the
     /// person chose, then it follows the number of screens.
     pub presenter_view: Option<bool>,
+    /// "View, Smart Guides" (key `smart_guides`); `None` until the person
+    /// chose, then it is on.
+    pub smart_guides: Option<bool>,
     /// Lines that are not ours (unknown keys, comments), in file order.
     other: Vec<String>,
 }
@@ -47,6 +50,11 @@ impl Settings {
                         settings.presenter_view = Some(on);
                     }
                 }
+                Some(("smart_guides", value)) => {
+                    if let Some(on) = parse_bool(value) {
+                        settings.smart_guides = Some(on);
+                    }
+                }
                 _ => {
                     // Control characters other than the tab do not belong in
                     // a text file we wrote; a damaged file's noise is not
@@ -65,6 +73,9 @@ impl Settings {
         let mut text = format!("show_marks={}\n", self.show_marks);
         if let Some(on) = self.presenter_view {
             text.push_str(&format!("presenter_view={on}\n"));
+        }
+        if let Some(on) = self.smart_guides {
+            text.push_str(&format!("smart_guides={on}\n"));
         }
         for line in &self.other {
             text.push_str(line);
@@ -128,6 +139,21 @@ mod tests {
             Settings::decode("presenter_view=maybe\n").presenter_view,
             None
         );
+    }
+
+    #[test]
+    fn smart_guides_are_remembered_only_once_chosen() {
+        let text = Settings::default().encode();
+        assert!(!text.contains("smart_guides"));
+        assert_eq!(Settings::decode(&text).smart_guides, None);
+        for on in [true, false] {
+            let chosen = Settings {
+                smart_guides: Some(on),
+                ..Settings::default()
+            };
+            assert_eq!(Settings::decode(&chosen.encode()), chosen);
+        }
+        assert_eq!(Settings::decode("smart_guides=maybe\n").smart_guides, None);
     }
 
     #[test]

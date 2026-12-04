@@ -394,6 +394,8 @@ pub(crate) fn arrange(ui: &AppWindow, shell: &mut Shell, item: i32) -> bool {
     if super::slides_arrange::command(ui, shell, item)
         || super::slides_fill::command(ui, shell, item)
         || super::slides_insert::command(ui, shell, item)
+        || super::slides_shadow::command(ui, shell, item)
+        || super::slides_guides::command(ui, shell, item)
     {
         return true;
     }

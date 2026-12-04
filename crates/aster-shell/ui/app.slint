@@ -41,6 +41,8 @@ export { AudienceWindow } from "audience.slint";
 import { SpacingDialog } from "spacing_dialog.slint";
 import { GradientDialog, GradRow } from "gradient_dialog.slint";
 import { AlphaDialog } from "alpha_dialog.slint";
+import { FillText } from "fill_text.slint";
+import { ShadowDialog } from "shadow_dialog.slint";
 import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
 import { FormRow, SlideForm, SlideFormDialog, SlideMenu } from "slide_form.slint";
 import { CopyDialog } from "copy_dialog.slint";
@@ -54,6 +56,7 @@ import { NotesPanel } from "notes.slint";
 export { Tokens, Icons, Strings, ChatItem, ApprovalItem, DeckForm }
 export { FormRow, SlideForm, SlideMenu }
 export { PresenterForm, PvThumb, ShowSetForm }
+export { FillText }
 
 export component AppWindow inherits Window {
     title: root.active-title == "" ? "Aster Office" : root.active-title + " — Aster Office";
@@ -804,7 +807,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -915,6 +918,8 @@ export component AppWindow inherits Window {
     in property <int> slide-cursor;
     // Shift is held while the pointer moves with the button down.
     out property <bool> drag-shift;
+    // Alt (Option) is held with the pointer: a drag does not snap.
+    out property <bool> drag-alt;
     // Command (Control elsewhere) is held with the pointer: a click on a
     // link in a Word document opens it.
     out property <bool> pointer-primary;
@@ -1923,6 +1928,56 @@ export component AppWindow inherits Window {
                 activated => {
                     root.format(67);
                     root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: MenuSeparator { }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-smart-guides;
+                checkable: true;
+                checked <=> FillText.m-smart;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && FillText.can-view;
+                activated => {
+                    root.slide-command(540);
+                    root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-guides;
+                checkable: true;
+                checked <=> FillText.m-guides;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && FillText.can-view;
+                activated => {
+                    root.slide-command(541);
+                    root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-guide-add-v;
+                enabled: root.viewer == 2 && FillText.can-guide-add;
+                activated => {
+                    root.slide-command(542);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-guide-add-h;
+                enabled: root.viewer == 2 && FillText.can-guide-add;
+                activated => {
+                    root.slide-command(543);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-guide-clear;
+                enabled: root.viewer == 2 && FillText.can-guide-clear;
+                activated => {
+                    root.slide-command(544);
                 }
             }
         }
@@ -5644,9 +5699,49 @@ export component AppWindow inherits Window {
 
                 if root.viewer == 2: MenuItem {
                     title: Strings.menu-gradient;
+                    checkable: true;
+                    checked <=> FillText.m-grad;
+                    icon: root.menu-epoch;
                     enabled: root.slide-can-gradient;
                     activated => {
                         root.slide-command(110);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.viewer == 2: MenuItem {
+                    title: FillText.t-menu-picture-fill;
+                    checkable: true;
+                    checked <=> FillText.m-pic;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-picture;
+                    activated => {
+                        root.slide-command(500);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.viewer == 2: MenuItem {
+                    title: FillText.t-menu-picture-stretch;
+                    checkable: true;
+                    checked <=> FillText.m-stretch;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-pic-opts;
+                    activated => {
+                        root.slide-command(501);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.viewer == 2: MenuItem {
+                    title: FillText.t-menu-picture-tile;
+                    checkable: true;
+                    checked <=> FillText.m-tile;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-pic-opts;
+                    activated => {
+                        root.slide-command(502);
+                        root.menu-marks();
                     }
                 }
 
@@ -6473,6 +6568,306 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // Width or length of the arrowhead at one end: small, medium, large.
+                Menu {
+                    title: FillText.t-menu-arrow-width-start;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> FillText.m-aws-0;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(520);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> FillText.m-aws-1;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(521);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> FillText.m-aws-2;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(522);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                // Width or length of the arrowhead at one end: small, medium, large.
+                Menu {
+                    title: FillText.t-menu-arrow-length-start;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> FillText.m-als-0;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(523);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> FillText.m-als-1;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(524);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> FillText.m-als-2;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(525);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                // Width or length of the arrowhead at one end: small, medium, large.
+                Menu {
+                    title: FillText.t-menu-arrow-width-end;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> FillText.m-awe-0;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(526);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> FillText.m-awe-1;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(527);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> FillText.m-awe-2;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(528);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                // Width or length of the arrowhead at one end: small, medium, large.
+                Menu {
+                    title: FillText.t-menu-arrow-length-end;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> FillText.m-ale-0;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(529);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> FillText.m-ale-1;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(530);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> FillText.m-ale-2;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(531);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+            }
+
+            if root.viewer == 2: Menu {
+                title: FillText.t-menu-shadow;
+
+                MenuItem {
+                    title: FillText.t-shadow-none;
+                    checkable: true;
+                    checked <=> FillText.m-sh-none;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(505);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: FillText.t-shadow-br;
+                    checkable: true;
+                    checked <=> FillText.m-sh-0;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(506);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-b;
+                    checkable: true;
+                    checked <=> FillText.m-sh-1;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(507);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-bl;
+                    checkable: true;
+                    checked <=> FillText.m-sh-2;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(508);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-r;
+                    checkable: true;
+                    checked <=> FillText.m-sh-3;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(509);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-c;
+                    checkable: true;
+                    checked <=> FillText.m-sh-4;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(510);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-l;
+                    checkable: true;
+                    checked <=> FillText.m-sh-5;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(511);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-tr;
+                    checkable: true;
+                    checked <=> FillText.m-sh-6;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(512);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-t;
+                    checkable: true;
+                    checked <=> FillText.m-sh-7;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(513);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-tl;
+                    checkable: true;
+                    checked <=> FillText.m-sh-8;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(514);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: FillText.t-shadow-options;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(515);
+                    }
+                }
             }
 
             if root.viewer == 4: MenuItem {
@@ -7874,6 +8269,7 @@ export component AppWindow inherits Window {
                                         if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                                             scope.focus();
                                             root.pointer-primary = event.modifiers.control;
+                                            root.drag-alt = event.modifiers.alt;
                                             root.pointer-down(self.mouse-x, self.mouse-y, event.modifiers.shift);
                                         }
                                         if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
@@ -7881,6 +8277,7 @@ export component AppWindow inherits Window {
                                         }
                                         if (event.kind == PointerEventKind.move) {
                                             root.drag-shift = event.modifiers.shift;
+                                            root.drag-alt = event.modifiers.alt;
                                             root.pointer-primary = event.modifiers.control;
                                         }
                                     }
@@ -8665,6 +9062,41 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.alp-open: AlphaDialog {
+        title: root.alp-title;
+        value <=> root.alp-value;
+        problem: root.alp-problem;
+        confirmed => {
+            root.alp-accept();
+        }
+        dismissed => {
+            root.alp-cancel();
+        }
+    }
+
+    if FillText.shadow-open: ShadowDialog { }
+
+    if root.adj-open: AdjustDialog {
+        rows: root.adj-rows;
+        problem: root.adj-problem;
+        edited(row, text) => {
+            root.adj-edited(row, text);
+        }
+        reset(row) => {
+            root.adj-reset(row);
+        }
+        confirmed => {
+            root.adj-accept();
+        }
+        dismissed => {
+            root.adj-cancel();
+        }
+    }
+    if SlideForm.open: SlideFormDialog { }
+    if DeckForm.open != 0: DeckDialogs { }
+    if ShowSetForm.open: ShowSettingsDialog { }
+
+    // Over the background dialog too: its "more gradient options" opens this.
     if root.grad-open: GradientDialog {
         rows: root.grad-rows;
         colors: root.grad-colors;
@@ -8703,38 +9135,6 @@ export component AppWindow inherits Window {
             root.grad-cancel();
         }
     }
-
-    if root.alp-open: AlphaDialog {
-        title: root.alp-title;
-        value <=> root.alp-value;
-        problem: root.alp-problem;
-        confirmed => {
-            root.alp-accept();
-        }
-        dismissed => {
-            root.alp-cancel();
-        }
-    }
-
-    if root.adj-open: AdjustDialog {
-        rows: root.adj-rows;
-        problem: root.adj-problem;
-        edited(row, text) => {
-            root.adj-edited(row, text);
-        }
-        reset(row) => {
-            root.adj-reset(row);
-        }
-        confirmed => {
-            root.adj-accept();
-        }
-        dismissed => {
-            root.adj-cancel();
-        }
-    }
-    if SlideForm.open: SlideFormDialog { }
-    if DeckForm.open != 0: DeckDialogs { }
-    if ShowSetForm.open: ShowSettingsDialog { }
 
     if root.colour-open: ColourDialog {
         hex <=> root.colour-hex;

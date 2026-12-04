@@ -1,6 +1,7 @@
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
 import { LabeledInput } from "link_dialog.slint";
+import { FillText } from "fill_text.slint";
 import { ChipGrid, Chips, CheckLine, MessageLine, PickList } from "dialog_parts.slint";
 
 // The dialogs of the deck, the links and the show of a presentation (the
@@ -429,6 +430,17 @@ component BackgroundDialog inherits Card {
             text <=> DeckForm.bg-angle;
             accepted => {
                 DeckForm.accept(0);
+            }
+        }
+
+        // Kinds, focus, up to ten stops: the gradient dialog.
+        HorizontalLayout {
+            alignment: start;
+            TextButton {
+                text: FillText.t-grad-background-more;
+                clicked => {
+                    FillText.background-gradient();
+                }
             }
         }
     }

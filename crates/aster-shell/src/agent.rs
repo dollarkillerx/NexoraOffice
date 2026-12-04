@@ -31,6 +31,7 @@ use aster_shell::assistant;
 use aster_shell::doc_tools;
 use aster_shell::i18n;
 use aster_shell::sheet_tools;
+use aster_shell::slide_tools;
 use aster_shell::tabs::{DocKind, TabId};
 use aster_tools::{
     Approval, ApprovalRequest, Approver, Audit, DocumentInfo, Host, Invoker, Level, Policy, Reason,
@@ -41,7 +42,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     AfterSave, AppWindow, ApprovalItem, ChatItem, Content, Shell, after_edit, after_sheet_change,
-    after_tab_change, deliver, refresh_tabs, spawn_save, start_load, start_sheet_save,
+    after_tab_change, deliver, refresh_tabs, slides_ui, spawn_save, start_load, start_sheet_save,
 };
 
 /// How long a tool waits for the interface thread before giving up.
@@ -1388,6 +1389,10 @@ fn effect(shell: &mut Shell, request: &ApprovalRequest) -> (String, String, Stri
         let (facts, removed, new) = doc_tools::card(tab, request.tool.name, args, strings);
         return (facts, shortened(&removed, SHOWN, strings), written(new));
     }
+    if let Some(Content::Slides(tab)) = id.and_then(|id| shell.contents.get(&id)) {
+        let (facts, removed, new) = slide_tools::card(tab, request.tool.name, args, strings);
+        return (facts, shortened(&removed, SHOWN, strings), written(new));
+    }
     if request.tool.name == "write_cells" {
         let Some(Content::Sheet(tab)) = id.and_then(|id| shell.contents.get(&id)) else {
             return (String::new(), String::new(), String::new());
@@ -1529,7 +1534,12 @@ fn effect(shell: &mut Shell, request: &ApprovalRequest) -> (String, String, Stri
         "create_document" => (
             i18n::fill(strings.approval_new_title, "title", &text_arg("title")),
             String::new(),
-            written(text_arg("text")),
+            // A blank presentation has no text to show.
+            if args["kind"].as_str() == Some("presentation") {
+                String::new()
+            } else {
+                written(text_arg("text"))
+            },
         ),
         "save_document" => {
             let path = editor
@@ -1662,6 +1672,7 @@ fn document_path(shell: &mut Shell, id: TabId) -> Option<PathBuf> {
         Content::Markdown(editor) => editor.path.clone(),
         Content::Sheet(tab) => tab.path.clone(),
         Content::Doc(tab) => tab.path.clone(),
+        Content::Slides(tab) => tab.path.clone(),
         _ => None,
     }
 }
@@ -1692,12 +1703,22 @@ impl Host for ShellHost {
             "list_folder" => list_folder(Path::new(args["path"].as_str().unwrap_or_default())),
             "open_file" => self.open_file(PathBuf::from(args["path"].as_str().unwrap_or_default())),
             "create_document" => on_ui(&self.ui, UI_WAIT, move |ui, shell| {
-                let id = shell.open_untitled(DocKind::Markdown);
+                let kind = if args["kind"].as_str() == Some("presentation") {
+                    DocKind::Slides
+                } else {
+                    DocKind::Markdown
+                };
+                if kind == DocKind::Markdown && args["text"].as_str().is_none() {
+                    return Err("`text` is needed for a Markdown document".to_owned());
+                }
+                let id = shell.open_untitled(kind);
                 if let Some(title) = args["title"].as_str().filter(|t| !t.trim().is_empty()) {
                     shell.tabs.rename(id, title.trim());
                 }
                 let text = args["text"].as_str().unwrap_or_default().to_owned();
-                if let Some(editor) = shell.markdown(id) {
+                if kind == DocKind::Markdown
+                    && let Some(editor) = shell.markdown(id)
+                {
                     editor.apply_external(0..0, &text, Selection::caret(0))?;
                 }
                 after_tab_change(ui, shell);
@@ -1750,6 +1771,9 @@ impl Host for ShellHost {
 fn fingerprint_of(shell: &mut Shell, id: TabId, tool: &str, args: &Value) -> Option<String> {
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
         return Some(format!("r{}", tab.view.revision()));
+    }
+    if let Some(Content::Slides(tab)) = shell.contents.get(&id) {
+        return Some(slide_tools::fingerprint(tab, tool));
     }
     if let Some(Content::Sheet(tab)) = shell.contents.get(&id) {
         return Some(match tool {
@@ -1852,8 +1876,25 @@ fn run_on_document(
                 }
                 return Ok(result);
             }
+            if let Some(Content::Slides(tab)) = shell.contents.get_mut(&id) {
+                let (result, changed) = slide_tools::run(tab, name, args)?;
+                if changed {
+                    if shell.tabs.active_id() == Some(id) {
+                        slides_ui::after_change(ui, shell);
+                    } else {
+                        // Not in front: its modified mark and recovery record
+                        // follow now; the rest is made when it comes to the
+                        // front.
+                        if shell.sync_modified() {
+                            refresh_tabs(ui, shell);
+                        }
+                        shell.sync_slide_records();
+                    }
+                }
+                return Ok(result);
+            }
             let Some(editor) = shell.markdown(id) else {
-                return Err("only Markdown documents can be read and changed for now".to_owned());
+                return Err("only Markdown documents, workbooks, Word documents and presentations can be read and changed".to_owned());
             };
             let result = assistant::run(editor, name, args);
             if result.is_ok() && !tool_reads_only(name) {
@@ -1919,9 +1960,20 @@ impl ShellHost {
                 start_sheet_save(ui, shell, id, path, AfterSave::Nothing);
                 return Ok(());
             }
-            let editor = shell
-                .markdown(id)
-                .ok_or("only Markdown documents and workbooks can be saved this way")?;
+            if let Some(Content::Slides(tab)) = shell.contents.get(&id) {
+                let path = tab
+                    .path
+                    .clone()
+                    .ok_or("this presentation was never saved; ask the user to save it first")?;
+                if tab.saving {
+                    return Err("a save of this presentation is already running");
+                }
+                slides_ui::start_save(ui, shell, id, path, AfterSave::Nothing);
+                return Ok(());
+            }
+            let editor = shell.markdown(id).ok_or(
+                "only Markdown documents, workbooks and presentations can be saved this way",
+            )?;
             let path = editor
                 .path
                 .clone()
@@ -1941,6 +1993,7 @@ impl ShellHost {
             let state = on_ui(&self.ui, UI_WAIT, move |_, shell| {
                 match shell.contents.get(&id)? {
                     Content::Sheet(tab) => Some((tab.saving, tab.is_modified())),
+                    Content::Slides(tab) => Some((tab.saving, tab.is_modified())),
                     Content::Markdown(editor) => Some((editor.saving, editor.is_modified())),
                     _ => None,
                 }
@@ -2128,3 +2181,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod slide_tests;

@@ -275,7 +275,7 @@ impl PartialEq for TableSource {
 }
 
 /// A rectangle of cells: row range and column range, the end excluded.
-type Rect = [(usize, usize); 2];
+pub(crate) type Rect = [(usize, usize); 2];
 
 /// A range of cells of a table, corners included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,7 +360,7 @@ impl Table {
     }
 
     /// The merged cells as rectangles.
-    fn rects(&self) -> Vec<Rect> {
+    pub(crate) fn rects(&self) -> Vec<Rect> {
         let (rows, cols) = (self.rows.len(), self.columns.len());
         let mut out = Vec::new();
         for (r, row) in self.rows.iter().enumerate() {
@@ -377,7 +377,7 @@ impl Table {
     }
 
     /// Write `rects` as the table's merges.
-    fn set_rects(&mut self, rects: &[Rect]) {
+    pub(crate) fn set_rects(&mut self, rects: &[Rect]) {
         let (rows, cols) = (self.rows.len(), self.columns.len());
         for row in &mut self.rows {
             for cell in &mut row.cells {
@@ -459,6 +459,7 @@ impl Table {
             borders: reference.borders,
             own_fill: reference.own_fill.clone(),
             own_borders: reference.own_borders,
+            direction: reference.direction,
             ..TableCell::default()
         }
     }
@@ -778,6 +779,7 @@ impl Table {
             base_levels: Some(levels),
             column_origin: Vec::new(),
             source: None,
+            styles: Default::default(),
         };
         table.column_origin = vec![None; columns];
         table.restyle();

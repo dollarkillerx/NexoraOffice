@@ -45,7 +45,93 @@
 //! - `merge S N R1 C1 R2 C2`: merge the cells of a range;
 //! - `cellfill S N ROW COL RRGGBB|none`: fill a cell (`none`: no fill);
 //! - `table S ROWS COLS`: add a table in PowerPoint's default style in the
-//!   middle of slide S.
+//!   middle of slide S;
+//! - `border S N R1 C1 R2 C2 EDGES RRGGBB|none [WIDTH_PT] [DASH]`: a line on
+//!   the edges of a range of cells (`none`: no line, which hides the style's).
+//!   EDGES: `top`, `bottom`, `left`, `right`, `insideh`, `insidev`, `diagdown`,
+//!   `diagup` joined with `+`, or `all`, `outside`, `inside`, `every`; DASH as
+//!   for `line`;
+//! - `cellmargin S N ROW COL L R T B`: the margins of a cell in EMU (`-` for
+//!   a side that stays);
+//! - `tableopt S N OPTION on|off`: switch a table option (`header`, `total`,
+//!   `bandrows`, `firstcol`, `lastcol`, `bandcols`);
+//! - `tablestyle S N ID`: give the table a style of the file's
+//!   `tableStyles.xml` (`list` prints them);
+//! - `pastecells S N ROW COL TEXT`: paste text with tabs and line breaks (`\t`
+//!   and `\n` in TEXT) into the cells from ROW COL on, growing the table;
+//! - `copycells S N R1 C1 R2 C2 ROW COL`: copy a range of cells and paste it
+//!   at ROW COL of the same table (rows and columns count from 1).
+//!
+//! - `transition S KIND [DURATION_MS] [after MS] [noclick] [dir WORD]`: give
+//!   slide S (a number, or `all`) the transition KIND (the element's name:
+//!   `fade`, `push`, `vortex` ...; `none` takes it away), with its duration,
+//!   its automatic advance and its direction word (`l`, `u`, `horz`, `in` ...);
+//! - `noanim S`: take every animation off slide S (a number or `all`);
+//! - `delanim`: delete the first shape that has an animation, on the first
+//!   slide that has one (it prints if there is none);
+//! - `timing`: print for each slide of the saved file its transition and
+//!   the steps and effects of its animation (and, with `delanim` or
+//!   `noanim`, whether a shape id in its timing names nothing).
+//! - `bullet S N none|char:X|num:SCHEME[:START]`: bullets or numbering for
+//!   all paragraphs of shape N;
+//! - `indent S N LEFT FIRST`: left margin and first-line indent, EMU;
+//! - `strike S N`: strike all of shape N's text through;
+//! - `spacing-ch S N POINTS`: character spacing;
+//! - `highlight S N RRGGBB|none`: highlight colour;
+//! - `case S N upper|lower|title|sentence|toggle`: change case;
+//! - `clearfmt S N`: clear the formatting of all of shape N's text;
+//! - `autofit S N none|shrink|grow`: how the box fits its text;
+//! - `insets S N L T R B`: the text insets, EMU;
+//! - `copylook S N M`: give shape M the text look of shape N;
+//! - `fonts`: count the installed font families and time it.
+//!
+//! - `bg S RRGGBB|none`: give slide S a background colour, or (`none`) its
+//!   layout's again; `bggrad S RRGGBB RRGGBB [DEGREES]`: a gradient;
+//!   `bgpic S FILE`: a picture (PNG, JPEG or GIF file); `bgall RRGGBB`: every
+//!   slide gets this colour;
+//! - `hidegfx S 1|0`: hide (1) or show the layout's graphics on slide S;
+//! - `hide S`: hide slide S from the show; `delmany S S ...`: delete these
+//!   slides in one step;
+//! - `size W H fit|keep`: the slide size in EMU, the content scaled to fit
+//!   the new page or kept as it is (`fit` and `keep` as in
+//!   `aster_slides::deck::SizeScale`);
+//! - `footer SCOPE ITEMS`: SCOPE is `all` or a slide number; ITEMS are
+//!   comma-separated: `number`, `date` or `dateN` (a field, format N 1 to
+//!   13), `datetext:TEXT`, `text:TEXT` (the footer), `skiptitle`;
+//! - `pasteinto OTHER.pptx S`: copy slide S of the input and paste it at the
+//!   end of OTHER; what follows edits OTHER, and OTHER's result is the
+//!   output.
+//!
+//! - `link S N URL|slide:K|next|prev|first|last|end|none`: link all of shape
+//!   N's text (a web or e-mail address, slide K, a jump of the show, or no
+//!   link);
+//! - `shapelink S N URL|slide:K|next|prev|first|last|end|none`: the same for
+//!   the shape itself (what a click on it does in the show);
+//! - `links`: print how many links of each kind the deck has, and on which
+//!   slides (never the addresses); after a save the saved file is counted too.
+//!
+//! - for the group edits below, an object is a shape number `N`, or `gK`
+//!   for the Kth group of the slide in file order (`g` is the first), and `S`
+//!   may be `g`, the first slide that has a group;
+//! - `group S N M ...`: make a group of the objects (`group s` takes the
+//!   first two shapes of the first slide that can have them grouped);
+//! - `ungroup S N`: take the group N apart (one level);
+//! - `order S N front|back|forward|backward`: move an object in the drawing
+//!   order among the objects in its place;
+//! - `scale S FACTOR N M ...`: scale the objects about the top left of the
+//!   box around them (a group by its own box), FACTOR times as large;
+//! - `gradient S N RRGGBB RRGGBB ANGLE`: fill shape N with a linear gradient
+//!   from the first colour to the second, ANGLE degrees clockwise from left
+//!   to right;
+//! - `arrowsize S N HEAD_W HEAD_LEN TAIL_W TAIL_LEN`: the sizes (`sm`, `med`,
+//!   `lg`) of the arrowheads of line N, where it has them;
+//!
+//! - `adjust S N NAME VALUE`: set the adjust value NAME (`adj`, `adj1` ...;
+//!   100000 is a whole) of preset shape N;
+//! - `presets S [GROUP]`: put every preset shape the shapes crate draws (or
+//!   those of one group: `basic`, `arrows`, `stars`, `callouts`,
+//!   `flowchart`, `brackets`, `math`, `connectors`) in a grid on slide S.
+//!   `shape S KIND` takes any of these names too.
 //!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
@@ -57,8 +143,8 @@ use std::sync::Arc;
 use aster_ooxml::pptx_save::save;
 use aster_slides::edit::TextPos;
 use aster_slides::{
-    Anchor, Arrow, ArrowKind, ArrowSize, Dash, Fill, Frame, Geometry, LineSpacing, Outline,
-    ParaSpace, Role, Shape,
+    Anchor, Arrow, ArrowKind, ArrowSize, Dash, Fill, Frame, Geometry, LineSpacing, LinkKind,
+    Object, Order, Outline, ParaSpace, Pose, Role, Shape,
 };
 
 fn color(text: &str) -> Option<[u8; 4]> {
@@ -94,6 +180,36 @@ fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
             (entry.name().to_owned(), data)
         })
         .collect()
+}
+
+/// How many `spid` values in the timings of the slides name no shape of
+/// their slide.
+fn dangling_ids(bytes: &[u8]) -> usize {
+    let mut count = 0;
+    for (name, data) in parts(bytes) {
+        if !(name.starts_with("ppt/slides/slide") && name.ends_with(".xml")) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&data);
+        let Some(at) = text.find("<p:timing").or_else(|| text.find("<timing")) else {
+            continue;
+        };
+        let value = |from: &str, key: &str| -> Vec<String> {
+            from.match_indices(key)
+                .filter_map(|(i, _)| {
+                    let rest = &from[i + key.len()..];
+                    Some(rest[..rest.find('"')?].to_owned())
+                })
+                .collect()
+        };
+        let ids = value(&text[..at], "cNvPr id=\"");
+        let tree = &text[at..];
+        count += value(tree, "spid=\"")
+            .iter()
+            .filter(|id| !ids.contains(id))
+            .count();
+    }
+    count
 }
 
 fn number(text: Option<&String>) -> usize {
@@ -137,9 +253,190 @@ fn locate(
     (slide, shape)
 }
 
+/// The slide an edit names must be there, else the usage line.
+fn exists(presentation: &aster_slides::Presentation, s: usize) {
+    if s >= presentation.slides.len() {
+        eprintln!("no slide {}", s + 1);
+        usage();
+    }
+}
+
+fn set_bg(
+    presentation: &mut aster_slides::Presentation,
+    s: usize,
+    fill: &aster_slides::deck::BackgroundFill,
+) {
+    exists(presentation, s);
+    let layout = presentation.slides[s]
+        .layout
+        .and_then(|l| presentation.layouts.get(l))
+        .cloned();
+    aster_slides::deck::set_background(&mut presentation.slides[s], layout.as_ref(), fill);
+}
+
+/// `footer SCOPE ITEMS`: the date, footer and slide number as the dialog
+/// sets them.
+fn footer(presentation: &mut aster_slides::Presentation, scope: &str, items: &str) {
+    use aster_slides::footers::{DateOption, FooterOptions};
+    let mut options = FooterOptions::default();
+    for item in items.split(',') {
+        match item {
+            "number" => options.number = true,
+            "skiptitle" => options.skip_title_slide = true,
+            "date" => options.date = DateOption::Auto(1),
+            other => {
+                if let Some(text) = other.strip_prefix("datetext:") {
+                    options.date = DateOption::Fixed(text.to_owned());
+                } else if let Some(text) = other.strip_prefix("text:") {
+                    options.footer = Some(text.to_owned());
+                } else if let Some(n) = other.strip_prefix("date").and_then(|n| n.parse().ok()) {
+                    options.date = DateOption::Auto(n);
+                } else {
+                    usage();
+                }
+            }
+        }
+    }
+    let targets: Vec<usize> = match scope {
+        "all" => (0..presentation.slides.len()).collect(),
+        n => vec![
+            n.parse::<usize>()
+                .ok()
+                .filter(|n| *n >= 1)
+                .unwrap_or_else(|| usage())
+                - 1,
+        ],
+    };
+    let layouts = presentation.layouts.clone();
+    let first = presentation.first_slide_number;
+    let mut seed = 1;
+    let (mut changed, mut missing) = (0, 0);
+    for i in targets {
+        let slide = &mut presentation.slides[i];
+        let layout = slide.layout.and_then(|l| layouts.get(l));
+        let done = aster_slides::footers::apply(
+            slide,
+            layout,
+            &options,
+            i as u32 + first,
+            aster_slides::fields::Date::today(),
+            &mut seed,
+        );
+        changed += usize::from(done.changed);
+        missing += done.missing;
+    }
+    presentation.show_special_on_title = !options.skip_title_slide;
+    println!("footers: {changed} slides changed, {missing} placeholders missing on their layout");
+}
+/// A link target as the words of `link` give it.
+fn link_kind(presentation: &mut aster_slides::Presentation, word: &str) -> Option<LinkKind> {
+    presentation.assign_slide_ids();
+    Some(match word {
+        "none" => return None,
+        "next" => LinkKind::Next,
+        "prev" => LinkKind::Previous,
+        "first" => LinkKind::First,
+        "last" => LinkKind::Last,
+        "end" => LinkKind::EndShow,
+        w if w.starts_with("slide:") => {
+            let k: usize = w[6..].parse().unwrap_or_else(|_| usage());
+            LinkKind::Slide(presentation.slides[k - 1].id)
+        }
+        url => LinkKind::address(url).unwrap_or_else(|e| panic!("not an address: {e:?}")),
+    })
+}
+
+/// How many links of each kind the deck has: address, slide, jump (next,
+/// previous, first, last, end of show), other; on text and on shapes.
+fn count_links(presentation: &aster_slides::Presentation, label: &str) {
+    let mut total = [0usize; 4];
+    let (mut on_shapes, mut on_text) = (0usize, 0usize);
+    for (i, slide) in presentation.slides.iter().enumerate() {
+        let mut here = [0usize; 4];
+        let mut tally = |link: &aster_slides::Link| {
+            let k = match link.kind {
+                LinkKind::Address(_) => 0,
+                LinkKind::Slide(_) => 1,
+                LinkKind::Other(_) => 3,
+                _ => 2,
+            };
+            here[k] += 1;
+        };
+        for shape in slide.shapes.iter().filter(|s| !s.inherited) {
+            if let Some(link) = &shape.link {
+                tally(link);
+                on_shapes += 1;
+            }
+        }
+        let all = aster_slides::link::links_of(slide);
+        let own = slide
+            .shapes
+            .iter()
+            .filter(|s| !s.inherited && s.link.is_some())
+            .count();
+        for link in all.iter().skip(own) {
+            tally(link);
+            on_text += 1;
+        }
+        if here.iter().sum::<usize>() > 0 {
+            println!(
+                "{label} slide {}: address {} slide {} jump {} other {}",
+                i + 1,
+                here[0],
+                here[1],
+                here[2],
+                here[3]
+            );
+        }
+        for (t, h) in total.iter_mut().zip(here) {
+            *t += h;
+        }
+    }
+    println!(
+        "{label} links: address {} slide {} jump {} other {} (on text {on_text}, on shapes {on_shapes})",
+        total[0], total[1], total[2], total[3]
+    );
+}
+/// The slide a group edit names: a number, or `g` for the first slide that
+/// has a group.
+fn group_slide(presentation: &aster_slides::Presentation, text: Option<&String>) -> usize {
+    match text.map(String::as_str) {
+        Some("g") => presentation
+            .slides
+            .iter()
+            .position(|slide| !slide.groups.is_empty())
+            .expect("no group in the file"),
+        _ => number(text),
+    }
+}
+
+/// The object a group edit names on a slide: `N` for the Nth own shape, `gK`
+/// for the Kth group.
+fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
+    let text = text.unwrap_or_else(|| usage());
+    if let Some(k) = text.strip_prefix('g') {
+        let k = if k.is_empty() {
+            1
+        } else {
+            k.parse::<usize>().unwrap_or_else(|_| usage())
+        };
+        return Object::Group(slide.groups.get(k - 1).expect("no such group").id);
+    }
+    let n = number(Some(text));
+    let i = slide
+        .shapes
+        .iter()
+        .enumerate()
+        .filter(|(_, shape)| !shape.inherited)
+        .nth(n)
+        .map(|(i, _)| i)
+        .expect("no such shape");
+    Object::Shape(i)
+}
+
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP]] ..."
     );
     std::process::exit(2);
 }
@@ -149,7 +446,7 @@ fn main() {
     let (Some(input), Some(output)) = (args.first(), args.get(1)) else {
         usage();
     };
-    let source = if input == "blank" {
+    let mut source = if input == "blank" {
         aster_ooxml::pptx_save::blank::presentation(&[
             "Title Slide",
             "Title and Content",
@@ -162,6 +459,7 @@ fn main() {
     };
     let mut presentation = aster_ooxml::pptx::read(source.clone()).expect("decode");
     let mut rest = args[2..].iter();
+    let mut timing = false;
     while let Some(command) = rest.next() {
         let own = |presentation: &mut aster_slides::Presentation, s: usize, n: usize| -> usize {
             presentation.slides[s]
@@ -310,8 +608,12 @@ fn main() {
                     "line" | "arrow" => Geometry::Line,
                     name => Geometry::Other(name.to_owned()),
                 };
-                let flat = matches!(geometry, Geometry::Line);
-                let height = if flat { 0 } else { 1_000_000 };
+                let flat = geometry.is_line();
+                let height = if matches!(geometry, Geometry::Line) {
+                    0
+                } else {
+                    1_000_000
+                };
                 let mut shape = Shape::new(
                     Frame::new(w / 2 - 1_000_000, h / 2 - height / 2, 2_000_000, height),
                     geometry,
@@ -339,19 +641,43 @@ fn main() {
                     .clone();
                 presentation.slides.push(slide);
             }
+            "link" | "shapelink" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let word = rest.next().unwrap_or_else(|| usage()).clone();
+                let kind = link_kind(&mut presentation, &word);
+                let link = kind.map(aster_slides::Link::new);
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                if command == "shapelink" {
+                    shape.link = link;
+                } else if let Some(body) = shape.text.as_mut() {
+                    let end = body.end();
+                    body.set_link(TextPos::default(), end, link);
+                }
+            }
+            "links" => count_links(&presentation, "now"),
             "copy" => {
                 let s = number(rest.next());
+                presentation.assign_slide_ids();
                 let mut copy = presentation.slides[s].clone();
+                copy.id = 0;
                 if let Some(source) = &copy.source {
                     let mut source = (**source).clone();
                     source.copy = true;
                     copy.source = Some(Arc::new(source));
                 }
                 presentation.slides.push(copy);
+                presentation.assign_slide_ids();
             }
             "delete" => {
                 let s = number(rest.next());
-                presentation.slides.remove(s);
+                let gone = presentation.slides.remove(s);
+                if gone.id != 0 {
+                    aster_slides::link::drop_links_to(
+                        &mut presentation.slides,
+                        &std::collections::HashSet::from([gone.id]),
+                    );
+                }
             }
             "notes" => {
                 let s = number(rest.next());
@@ -534,6 +860,714 @@ fn main() {
                     .shapes
                     .push(aster_slides::table::new_table_shape(table, size));
             }
+            "border" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let first = (number(rest.next()), number(rest.next()));
+                let last = (number(rest.next()), number(rest.next()));
+                let mut edges = aster_slides::Edges::NONE;
+                for name in rest.next().unwrap_or_else(|| usage()).split('+') {
+                    edges = edges
+                        | match name {
+                            "top" => aster_slides::Edges::TOP,
+                            "bottom" => aster_slides::Edges::BOTTOM,
+                            "left" => aster_slides::Edges::LEFT,
+                            "right" => aster_slides::Edges::RIGHT,
+                            "insideh" => aster_slides::Edges::INSIDE_H,
+                            "insidev" => aster_slides::Edges::INSIDE_V,
+                            "diagdown" => aster_slides::Edges::DIAGONAL_DOWN,
+                            "diagup" => aster_slides::Edges::DIAGONAL_UP,
+                            "all" => aster_slides::Edges::ALL,
+                            "outside" => aster_slides::Edges::OUTSIDE,
+                            "inside" => aster_slides::Edges::INSIDE,
+                            "every" => aster_slides::Edges::EVERY,
+                            _ => usage(),
+                        };
+                }
+                let color_text = rest.next().unwrap_or_else(|| usage());
+                let line = if color_text == "none" {
+                    None
+                } else {
+                    Some(color(color_text).unwrap_or_else(|| usage()))
+                };
+                let mut outline = line.map(|c| Outline::new(c, 12_700));
+                let mut look = rest.as_slice().iter().take(2).cloned().collect::<Vec<_>>();
+                if let (Some(outline), Some(width)) = (outline.as_mut(), look.first())
+                    && let Ok(points) = width.parse::<f64>()
+                {
+                    outline.width = (points * 12_700.0).round() as i64;
+                    rest.next();
+                    look.remove(0);
+                }
+                if let (Some(outline), Some(name)) = (outline.as_mut(), look.first())
+                    && [
+                        "solid", "dot", "dash", "lgDash", "dashDot", "sysDot", "sysDash",
+                    ]
+                    .contains(&name.as_str())
+                {
+                    outline.dash = Dash::from_name(name);
+                    rest.next();
+                }
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_borders(aster_slides::CellRange::new(first, last), edges, outline);
+            }
+            "cellmargin" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let at = (number(rest.next()), number(rest.next()));
+                let mut side = || {
+                    let text = rest.next().unwrap_or_else(|| usage());
+                    (text != "-").then(|| text.parse::<i64>().unwrap_or_else(|_| usage()))
+                };
+                let (l, r, t, b) = (side(), side(), side(), side());
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_margins(aster_slides::CellRange::new(at, at), [l, t, r, b]);
+            }
+            "tableopt" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let option = match rest.next().map(String::as_str) {
+                    Some("header") => aster_slides::TableOption::HeaderRow,
+                    Some("total") => aster_slides::TableOption::TotalRow,
+                    Some("bandrows") => aster_slides::TableOption::BandedRows,
+                    Some("firstcol") => aster_slides::TableOption::FirstColumn,
+                    Some("lastcol") => aster_slides::TableOption::LastColumn,
+                    Some("bandcols") => aster_slides::TableOption::BandedColumns,
+                    _ => usage(),
+                };
+                let on = match rest.next().map(String::as_str) {
+                    Some("on") => true,
+                    Some("off") => false,
+                    _ => usage(),
+                };
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_option(option, on);
+            }
+            "tablestyle" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let id = rest.next().unwrap_or_else(|| usage());
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                if id == "list" {
+                    for choice in table.style_choices() {
+                        println!("{} {}", choice.id, choice.name);
+                    }
+                } else {
+                    table.set_style(id);
+                }
+            }
+            "pastecells" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let at = (number(rest.next()), number(rest.next()));
+                let text = rest
+                    .next()
+                    .unwrap_or_else(|| usage())
+                    .replace("\\t", "\t")
+                    .replace("\\n", "\n");
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                if table.paste_text(at, &text).is_ok() {
+                    aster_slides::table::fit_frame(&mut presentation.slides[s].shapes[i]);
+                }
+            }
+            "copycells" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let first = (number(rest.next()), number(rest.next()));
+                let last = (number(rest.next()), number(rest.next()));
+                let at = (number(rest.next()), number(rest.next()));
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                let clip = table.extract(aster_slides::CellRange::new(first, last));
+                if table.paste_cells(at, &clip, None).is_ok() {
+                    aster_slides::table::fit_frame(&mut presentation.slides[s].shapes[i]);
+                }
+            }
+            "transition" => {
+                let which = rest.next().unwrap_or_else(|| usage()).clone();
+                let kind = rest.next().unwrap_or_else(|| usage()).clone();
+                let mut transition = (kind != "none").then(|| {
+                    aster_slides::Transition::new(aster_slides::TransitionKind::from_name(&kind))
+                });
+                // Words that belong to this edit follow it.
+                loop {
+                    let mut peek = rest.clone();
+                    match peek.next().map(String::as_str) {
+                        Some(ms) if ms.parse::<u32>().is_ok() => {
+                            if let Some(t) = transition.as_mut() {
+                                t.duration_ms = ms.parse().unwrap_or(750);
+                            }
+                        }
+                        Some("after") => {
+                            peek.next();
+                            if let Some(t) = transition.as_mut() {
+                                t.after_ms = peek.next().and_then(|v| v.parse().ok());
+                            }
+                            rest.next();
+                            rest.next();
+                            continue;
+                        }
+                        Some("noclick") => {
+                            if let Some(t) = transition.as_mut() {
+                                t.on_click = false;
+                            }
+                        }
+                        Some("dir") => {
+                            peek.next();
+                            let word = peek.next().cloned().unwrap_or_default();
+                            if let Some(t) = transition.as_mut() {
+                                t.direction = aster_slides::Direction::from_word(&word);
+                            }
+                            rest.next();
+                            rest.next();
+                            continue;
+                        }
+                        _ => break,
+                    }
+                    rest.next();
+                }
+                let targets: Vec<usize> = if which == "all" {
+                    (0..presentation.slides.len()).collect()
+                } else {
+                    vec![number(Some(&which))]
+                };
+                for s in targets {
+                    presentation.slides[s].transition = transition.clone();
+                }
+            }
+            "noanim" => {
+                let which = rest.next().unwrap_or_else(|| usage()).clone();
+                let targets: Vec<usize> = if which == "all" {
+                    (0..presentation.slides.len()).collect()
+                } else {
+                    vec![number(Some(&which))]
+                };
+                for s in targets {
+                    presentation.slides[s].remove_animations(None);
+                }
+            }
+            "delanim" => {
+                let found = presentation
+                    .slides
+                    .iter()
+                    .enumerate()
+                    .find_map(|(s, slide)| {
+                        let id = slide
+                            .animation
+                            .iter()
+                            .flat_map(|st| &st.effects)
+                            .find_map(|e| slide.shape_with_id(e.shape).map(|i| (i, e.shape)))?;
+                        Some((s, id.0))
+                    });
+                match found {
+                    Some((s, i)) => {
+                        presentation.slides[s].shapes.remove(i);
+                    }
+                    None => println!("no slide has an animation"),
+                }
+            }
+            "timing" => timing = true,
+            "bullet" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let spec = rest.next().unwrap_or_else(|| usage()).clone();
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    for paragraph in &mut body.paragraphs {
+                        paragraph.list = match spec.split_once(':') {
+                            None if spec == "none" => None,
+                            Some(("char", c)) => Some(aster_slides::List::Char(c.to_owned())),
+                            Some(("num", tail)) => {
+                                let (scheme, start) = tail.split_once(':').unwrap_or((tail, "1"));
+                                Some(aster_slides::List::Number(
+                                    scheme.to_owned(),
+                                    start.parse().unwrap_or_else(|_| usage()),
+                                ))
+                            }
+                            _ => usage(),
+                        };
+                    }
+                    body.renumber();
+                }
+            }
+            "indent" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let left: i64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let first: i64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    for paragraph in &mut body.paragraphs {
+                        paragraph.margin = left;
+                        paragraph.indent = first;
+                    }
+                }
+            }
+            "strike" | "spacing-ch" | "highlight" | "case" | "clearfmt" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let arg = if command == "clearfmt" || command == "strike" {
+                    String::new()
+                } else {
+                    rest.next().unwrap_or_else(|| usage()).clone()
+                };
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    let end = body.end();
+                    match command.as_str() {
+                        "strike" => body.format(TextPos::default(), end, |r| r.strike = true),
+                        "spacing-ch" => {
+                            let v: f32 = arg.parse().unwrap_or_else(|_| usage());
+                            body.format(TextPos::default(), end, |r| r.spacing = v);
+                        }
+                        "highlight" => {
+                            let c = if arg == "none" {
+                                None
+                            } else {
+                                Some(color(&arg).unwrap_or_else(|| usage()))
+                            };
+                            body.format(TextPos::default(), end, |r| r.highlight = c);
+                        }
+                        "case" => {
+                            let change = match arg.as_str() {
+                                "upper" => aster_slides::CaseChange::Upper,
+                                "lower" => aster_slides::CaseChange::Lower,
+                                "title" => aster_slides::CaseChange::Title,
+                                "sentence" => aster_slides::CaseChange::Sentence,
+                                "toggle" => aster_slides::CaseChange::Toggle,
+                                _ => usage(),
+                            };
+                            body.change_case(TextPos::default(), end, change);
+                        }
+                        _ => {
+                            let levels = body.level_looks();
+                            for p in 0..body.paragraphs.len() {
+                                let level = body.paragraphs[p].level;
+                                let len = body.paragraphs[p].len();
+                                body.format(TextPos::new(p, 0), TextPos::new(p, len), |r| {
+                                    r.clear_format(level, &levels)
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            "autofit" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let fit = match rest.next().map(String::as_str) {
+                    Some("none") => aster_slides::AutoFit::None,
+                    Some("shrink") => aster_slides::AutoFit::Shrink,
+                    Some("grow") => aster_slides::AutoFit::Grow,
+                    _ => usage(),
+                };
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    body.set_fit(fit);
+                }
+            }
+            "insets" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let mut v = [0i64; 4];
+                for slot in &mut v {
+                    *slot = rest
+                        .next()
+                        .and_then(|t| t.parse().ok())
+                        .unwrap_or_else(|| usage());
+                }
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    body.insets = v;
+                }
+            }
+            "copylook" => {
+                use aster_slides::format::{BodyFormat, CharFormat, ParaFormat};
+                let (s, n, m) = (
+                    number(rest.next()),
+                    number(rest.next()),
+                    number(rest.next()),
+                );
+                let (a, b) = (own(&mut presentation, s, n), own(&mut presentation, s, m));
+                let from = presentation.slides[s].shapes[a].text.clone();
+                if let (Some(from), Some(to)) =
+                    (from, presentation.slides[s].shapes[b].text.as_mut())
+                {
+                    if let Some(p) = from.paragraphs.first() {
+                        let run = p.runs.first().unwrap_or(&p.end);
+                        let (c, pf) = (CharFormat::of(run), ParaFormat::of(p));
+                        let end = to.end();
+                        to.format(TextPos::default(), end, |r| c.apply(r));
+                        for p in &mut to.paragraphs {
+                            pf.apply(p);
+                        }
+                        to.renumber();
+                    }
+                    BodyFormat::of(&from).apply(to);
+                }
+            }
+            "fonts" => {
+                let start = std::time::Instant::now();
+                let families = aster_text::installed_families();
+                println!(
+                    "{} families in {:?} ({} han, {} kana, {} hangul)",
+                    families.len(),
+                    start.elapsed(),
+                    families.iter().filter(|f| f.han).count(),
+                    families.iter().filter(|f| f.kana).count(),
+                    families.iter().filter(|f| f.hangul).count()
+                );
+            }
+            "bg" => {
+                let s = number(rest.next());
+                let value = rest.next().unwrap_or_else(|| usage());
+                let fill = match value.as_str() {
+                    "none" => aster_slides::deck::BackgroundFill::Layout,
+                    hex => aster_slides::deck::BackgroundFill::Solid(
+                        color(hex).unwrap_or_else(|| usage()),
+                    ),
+                };
+                set_bg(&mut presentation, s, &fill);
+            }
+            "bggrad" => {
+                let s = number(rest.next());
+                let one = color(rest.next().unwrap_or_else(|| usage())).unwrap_or_else(|| usage());
+                let two = color(rest.next().unwrap_or_else(|| usage())).unwrap_or_else(|| usage());
+                let angle = rest
+                    .as_slice()
+                    .first()
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .inspect(|_| {
+                        rest.next();
+                    })
+                    .unwrap_or(90.0);
+                let fill = aster_slides::deck::BackgroundFill::Gradient {
+                    stops: vec![(0.0, one), (1.0, two)],
+                    angle,
+                };
+                set_bg(&mut presentation, s, &fill);
+            }
+            "bgpic" => {
+                let s = number(rest.next());
+                let file = rest.next().unwrap_or_else(|| usage());
+                let bytes: Arc<[u8]> = std::fs::read(file).expect("the picture").into();
+                set_bg(
+                    &mut presentation,
+                    s,
+                    &aster_slides::deck::BackgroundFill::Picture(bytes),
+                );
+            }
+            "bgall" => {
+                let fill = aster_slides::deck::BackgroundFill::Solid(
+                    color(rest.next().unwrap_or_else(|| usage())).unwrap_or_else(|| usage()),
+                );
+                for s in 0..presentation.slides.len() {
+                    set_bg(&mut presentation, s, &fill);
+                }
+            }
+            "hidegfx" => {
+                let s = number(rest.next());
+                let hide = rest.next().map(String::as_str) == Some("1");
+                exists(&presentation, s);
+                let layout = presentation.slides[s]
+                    .layout
+                    .and_then(|l| presentation.layouts.get(l))
+                    .cloned();
+                aster_slides::deck::set_hide_background_graphics(
+                    &mut presentation.slides[s],
+                    layout.as_ref(),
+                    hide,
+                );
+            }
+            "hide" => {
+                let s = number(rest.next());
+                exists(&presentation, s);
+                presentation.slides[s].hidden = true;
+            }
+            "delmany" => {
+                let mut gone: Vec<usize> = Vec::new();
+                while let Some(n) = rest
+                    .as_slice()
+                    .first()
+                    .and_then(|v| v.parse::<usize>().ok())
+                {
+                    rest.next();
+                    gone.push(n.checked_sub(1).unwrap_or_else(|| usage()));
+                }
+                gone.sort_unstable();
+                gone.dedup();
+                for &i in gone.iter().rev() {
+                    exists(&presentation, i);
+                    presentation.slides.remove(i);
+                }
+            }
+            "size" => {
+                let w: i64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let h: i64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let mode = match rest.next().map(String::as_str) {
+                    Some("fit") => aster_slides::deck::SizeScale::Fit,
+                    Some("keep") => aster_slides::deck::SizeScale::Keep,
+                    _ => usage(),
+                };
+                if !presentation.set_slide_size((w, h), mode) {
+                    eprintln!("the size is out of range or the one it is");
+                }
+            }
+            "footer" => {
+                let scope = rest.next().unwrap_or_else(|| usage()).clone();
+                let items = rest.next().unwrap_or_else(|| usage()).clone();
+                footer(&mut presentation, &scope, &items);
+            }
+            "pasteinto" => {
+                let other = rest.next().unwrap_or_else(|| usage());
+                let s = number(rest.next());
+                let bytes = std::fs::read(other).expect("read the other file");
+                let mut target = aster_ooxml::pptx::read(bytes.clone()).expect("decode the other");
+                exists(&presentation, s);
+                let slide = presentation.slides[s].clone();
+                let layout = slide
+                    .layout
+                    .and_then(|l| presentation.layouts.get(l))
+                    .map(aster_slides::clip::ClipLayout::of);
+                let mut seed = 1;
+                let number = target.slides.len() as u32 + target.first_slide_number;
+                let done = aster_slides::import::import_slide(
+                    &slide,
+                    layout.as_ref(),
+                    presentation.size,
+                    &target,
+                    number,
+                    aster_slides::fields::Date::today(),
+                    &mut seed,
+                )
+                .expect("the other file has a layout");
+                println!("pasted; {} shapes left out", done.left_out);
+                target.slides.push(done.slide);
+                source = bytes;
+                presentation = target;
+            }
+            "group" => {
+                let first = rest.next();
+                if first.map(String::as_str) == Some("s") {
+                    // The first slide with two shapes that can be grouped.
+                    let (s, objects) = (0..presentation.slides.len())
+                        .find_map(|s| {
+                            let slide = &presentation.slides[s];
+                            let two: Vec<Object> = slide
+                                .objects_in(None)
+                                .into_iter()
+                                .filter(|o| match *o {
+                                    Object::Shape(i) => {
+                                        let shape = &slide.shapes[i];
+                                        shape.placeholder.is_none()
+                                            && !matches!(
+                                                shape.role,
+                                                Role::Title | Role::Body | Role::Footer
+                                            )
+                                    }
+                                    Object::Group(_) => true,
+                                })
+                                .take(2)
+                                .collect();
+                            (two.len() == 2 && slide.can_group(&two)).then_some((s, two))
+                        })
+                        .expect("no slide with two shapes to group");
+                    presentation.slides[s]
+                        .group_objects(&objects)
+                        .expect("the group was refused");
+                    continue;
+                }
+                let s = group_slide(&presentation, first);
+                let slide = &presentation.slides[s];
+                let mut objects = Vec::new();
+                while let Some(next) = rest.clone().next() {
+                    if next.parse::<usize>().is_err() && !next.starts_with('g') {
+                        break;
+                    }
+                    objects.push(group_object(slide, rest.next()));
+                }
+                presentation.slides[s]
+                    .group_objects(&objects)
+                    .expect("the group was refused");
+            }
+            "ungroup" => {
+                let s = group_slide(&presentation, rest.next());
+                let Object::Group(id) = group_object(&presentation.slides[s], rest.next()) else {
+                    usage()
+                };
+                assert!(!presentation.slides[s].ungroup(id).is_empty());
+            }
+            "order" => {
+                let s = group_slide(&presentation, rest.next());
+                let object = group_object(&presentation.slides[s], rest.next());
+                let order = match rest.next().map(String::as_str) {
+                    Some("front") => Order::Front,
+                    Some("back") => Order::Back,
+                    Some("forward") => Order::Forward,
+                    Some("backward") => Order::Backward,
+                    _ => usage(),
+                };
+                // Nothing to move is not a failure.
+                let _ = presentation.slides[s].order_objects(&[object], order);
+            }
+            "scale" => {
+                let s = group_slide(&presentation, rest.next());
+                let factor: f64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|f: &f64| f.is_finite() && *f > 0.0)
+                    .unwrap_or_else(|| usage());
+                let slide = &presentation.slides[s];
+                let mut objects = Vec::new();
+                while let Some(next) = rest.clone().next() {
+                    if next.parse::<usize>().is_err() && !next.starts_with('g') {
+                        break;
+                    }
+                    objects.push(group_object(slide, rest.next()));
+                }
+                let slide = &mut presentation.slides[s];
+                match objects.as_slice() {
+                    [Object::Group(id)] => {
+                        let mut pose = slide.group_at(*id).expect("the group").pose;
+                        pose.frame.width = (pose.frame.width as f64 * factor).round() as i64;
+                        pose.frame.height = (pose.frame.height as f64 * factor).round() as i64;
+                        slide.transform_group(*id, pose);
+                    }
+                    _ => {
+                        let (l, t, r, b) = slide.bounds_of(&objects).expect("objects");
+                        let from = Pose::new(Frame::new(
+                            l as i64,
+                            t as i64,
+                            ((r - l) as i64).max(1),
+                            ((b - t) as i64).max(1),
+                        ));
+                        let mut to = from;
+                        to.frame.width = (from.frame.width as f64 * factor).round() as i64;
+                        to.frame.height = (from.frame.height as f64 * factor).round() as i64;
+                        slide.remap_objects(&objects, &from, &to, true);
+                    }
+                }
+            }
+            "gradient" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let first = rest
+                    .next()
+                    .and_then(|c| color(c))
+                    .unwrap_or_else(|| usage());
+                let last = rest
+                    .next()
+                    .and_then(|c| color(c))
+                    .unwrap_or_else(|| usage());
+                let angle: f64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                presentation.slides[s].shapes[i].fill =
+                    Some(Fill::linear(vec![(0.0, first), (1.0, last)], angle));
+            }
+            "arrowsize" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let mut sizes = [ArrowSize::Medium; 4];
+                for size in &mut sizes {
+                    *size = match rest.next().map(String::as_str) {
+                        Some("sm") => ArrowSize::Small,
+                        Some("med") => ArrowSize::Medium,
+                        Some("lg") => ArrowSize::Large,
+                        _ => usage(),
+                    };
+                }
+                let i = own(&mut presentation, s, n);
+                let Some(line) = presentation.slides[s].shapes[i].line.as_mut() else {
+                    eprintln!("arrowsize: shape {n} of slide {s} has no outline, skipped");
+                    continue;
+                };
+                if let Some(head) = line.head.as_mut() {
+                    head.width = sizes[0];
+                    head.length = sizes[1];
+                }
+                if let Some(tail) = line.tail.as_mut() {
+                    tail.width = sizes[2];
+                    tail.length = sizes[3];
+                }
+            }
+            "adjust" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let name = rest.next().unwrap_or_else(|| usage()).clone();
+                let value: f64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                shape.adjust.retain(|(k, _)| *k != name);
+                shape.adjust.push((name, value));
+            }
+            "presets" => {
+                // Every preset the shapes crate draws (or those of one
+                // group), in a grid on slide S: to look at them.
+                let s = number(rest.next());
+                let group = rest
+                    .clone()
+                    .next()
+                    .filter(|g| aster_shapes::FAMILY_NAMES.iter().any(|(n, _)| n == g))
+                    .cloned();
+                if group.is_some() {
+                    rest.next();
+                }
+                let names: Vec<&str> = match &group {
+                    Some(g) => aster_shapes::FAMILY_NAMES
+                        .iter()
+                        .filter(|(n, _)| n == g)
+                        .flat_map(|(_, names)| names.iter().copied())
+                        .collect(),
+                    None => aster_shapes::preset_names(),
+                };
+                let (w, h) = presentation.size;
+                let columns = 12_i64;
+                let rows = (names.len() as i64 + columns - 1) / columns;
+                let (cw, ch) = (w / columns, h / rows.max(1));
+                let slide = &mut presentation.slides[s];
+                for (i, name) in names.iter().enumerate() {
+                    let (col, row) = (i as i64 % columns, i as i64 / columns);
+                    let geometry = match *name {
+                        "straightConnector1" | "line" => Geometry::Line,
+                        other => Geometry::Other(other.to_owned()),
+                    };
+                    let frame = Frame::new(
+                        col * cw + cw / 10,
+                        row * ch + ch / 10,
+                        cw * 4 / 5,
+                        ch * 4 / 5,
+                    );
+                    let mut shape = Shape::new(frame, geometry.clone(), Role::Shape);
+                    if geometry.is_line() {
+                        shape.line = Some(Outline::new(slide.look.accent, 19_050));
+                    } else {
+                        shape.fill = Some(Fill::Solid(slide.look.accent));
+                        shape.line = Some(Outline::new(slide.look.accent_line, 12_700));
+                    }
+                    slide.shapes.push(shape);
+                }
+            }
             _ => usage(),
         }
     }
@@ -555,6 +1589,40 @@ fn main() {
         }
     }
     println!("{same} of {} parts byte for byte the same", before.len());
+    let dangling = dangling_ids(&bytes);
+    if dangling > 0 {
+        println!("{dangling} shape ids in timings name no shape");
+    }
+    if timing {
+        for (i, slide) in again.slides.iter().enumerate() {
+            let t = slide.transition.as_ref().map_or("none".to_owned(), |t| {
+                format!(
+                    "{} {}ms click={} after={:?}",
+                    t.kind.name(),
+                    t.duration_ms,
+                    t.on_click,
+                    t.after_ms
+                )
+            });
+            let c = slide.animation_count();
+            println!(
+                "slide {}: transition {t}; {} steps, entrance {} exit {} emphasis {} path {} other {}",
+                i + 1,
+                c.steps,
+                c.entrance,
+                c.exit,
+                c.emphasis,
+                c.path,
+                c.other
+            );
+        }
+    }
+    if args[2..]
+        .iter()
+        .any(|w| matches!(w.as_str(), "link" | "shapelink" | "links"))
+    {
+        count_links(&again, "saved");
+    }
     for (i, slide) in again.slides.iter().enumerate() {
         let notes = slide.notes.as_deref().map_or(String::new(), |n| {
             format!(" — notes: {}", n.replace('\n', " / "))

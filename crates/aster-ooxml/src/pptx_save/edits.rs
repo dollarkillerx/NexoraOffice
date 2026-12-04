@@ -115,6 +115,7 @@ pub fn layout_frame(context: &Context<'_>, placeholder: &Placeholder) -> Option<
                 .slide
                 .shapes
                 .iter()
+                .chain(&layout.footers)
                 .find(|s| s.placeholder.as_ref() == Some(placeholder))
                 .map(|s| s.frame)
         })

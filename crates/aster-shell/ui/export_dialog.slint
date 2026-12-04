@@ -1,0 +1,123 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { Chips, CheckLine } from "dialog_parts.slint";
+
+// Export a presentation as a PDF or as pictures: what goes in. As a PDF the
+// choices are the hidden slides and the speaker notes; as pictures they are
+// the current slide or all, the width and the hidden slides. Return accepts,
+// Escape cancels; there is nothing to get wrong, so OK always closes it.
+export component ExportDialog inherits Rectangle {
+    // Pictures (true) or a PDF (false).
+    in property <bool> pictures;
+    in-out property <int> hidden;
+    in-out property <int> notes;
+    // 0 the current slide, 1 all.
+    in-out property <int> scope;
+    // Index into `widths`.
+    in-out property <int> width-choice;
+    in property <[string]> widths;
+    callback confirmed();
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            self.focus();
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                root.confirmed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 360px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: root.pictures ? Strings.export-dialog-pictures : Strings.export-dialog-pdf;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                if root.pictures: Chips {
+                    items: [Strings.export-scope-current, Strings.export-scope-all];
+                    selected: root.scope;
+                    chosen(index) => {
+                        root.scope = index;
+                    }
+                }
+
+                if root.pictures: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Strings.export-width;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Chips {
+                        items: root.widths;
+                        selected: root.width-choice;
+                        chosen(index) => {
+                            root.width-choice = index;
+                        }
+                    }
+                }
+
+                CheckLine {
+                    label: Strings.export-hidden;
+                    state <=> root.hidden;
+                }
+
+                if !root.pictures: CheckLine {
+                    label: Strings.export-notes;
+                    state <=> root.notes;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.confirmed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

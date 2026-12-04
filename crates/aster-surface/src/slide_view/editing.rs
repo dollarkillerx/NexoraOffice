@@ -11,14 +11,57 @@
 //! join the step before them while the caret stays in the same text.
 
 pub(super) mod clipboard;
+pub use boxopts::BoxOptions;
+pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
+pub use charfmt::{CharState, Strike};
+mod links;
+pub use deck::{BackgroundState, SlideSelect};
+mod text_clip;
+pub use links::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub use multi::AlignEdge;
+mod boxopts;
+mod bullets;
+mod charfmt;
+mod connector_hit;
+mod deck;
+mod looks;
 mod multi;
 mod slide_commands;
+mod targets;
+#[cfg(test)]
+mod tests_assist;
 #[cfg(test)]
 mod tests_batch2;
+#[cfg(test)]
+mod tests_deck;
+#[cfg(test)]
+mod tests_fields;
+#[cfg(test)]
+mod tests_groups;
+#[cfg(test)]
+mod tests_links;
+#[cfg(test)]
+mod tests_seams;
+#[cfg(test)]
+mod tests_seams_more;
+#[cfg(test)]
+mod tests_seams_scale;
+#[cfg(test)]
+mod tests_seams_tables;
+#[cfg(test)]
+mod tests_show_links;
+#[cfg(test)]
+mod tests_size_text;
+#[cfg(test)]
+mod tests_text_clip;
+#[cfg(test)]
+mod tests_text_h;
+#[cfg(test)]
+mod tests_x2;
 
 use std::sync::Arc;
 
+mod assist;
 mod body;
 mod find;
 mod formats;
@@ -27,14 +70,16 @@ mod tests_cross;
 #[cfg(test)]
 mod text_tests;
 
+pub use assist::SlideEdit;
 pub(crate) use find::SearchState;
 pub use find::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use tables::CellMargins;
 pub(in crate::slide_view) use tables::origins as tables_origins;
 
 use aster_slides::edit::{LINE_BREAK, TextPos};
 use aster_slides::{
     Align as SlideAlign, Anchor, Arrow, ArrowKind, ArrowSize, Fill, Frame, Geometry, LineSpacing,
-    List, Outline, ParaSpace, Paragraph, Picture, Role, Shape, Slide, TextBody,
+    List, Object, Outline, ParaSpace, Paragraph, Picture, Pose, Role, Shape, Slide, TextBody,
 };
 use vello_cpu::kurbo::{Affine, Point, Rect, Shape as _, Stroke, Vec2};
 
@@ -44,6 +89,8 @@ use super::{
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
 
+mod grouped;
+mod groups;
 mod tables;
 
 /// What is selected on the current slide.
@@ -71,13 +118,23 @@ pub enum Selection {
         anchor: (usize, usize),
         head: (usize, usize),
     },
+    /// One or more groups of shapes, perhaps with other shapes: `groups`
+    /// are the selected groups (ascending ids; never one inside another),
+    /// `shapes` every shape of the selection, those in the groups too
+    /// (ascending). Built with [`SlideView::select_objects`]; a selection
+    /// of shapes only is a [`Selection::Shape`] or [`Selection::Shapes`].
+    Objects {
+        shapes: Vec<usize>,
+        groups: Vec<u32>,
+    },
 }
 
 impl Selection {
-    /// The one selected shape; `None` for nothing or for several.
+    /// The one selected shape; `None` for nothing or for several, and for
+    /// groups.
     pub fn shape(&self) -> Option<usize> {
         match self {
-            Selection::None | Selection::Shapes(_) => None,
+            Selection::None | Selection::Shapes(_) | Selection::Objects { .. } => None,
             Selection::Shape(shape)
             | Selection::Text { shape, .. }
             | Selection::Cells { shape, .. } => Some(*shape),
@@ -99,10 +156,10 @@ impl Selection {
     /// Every selected shape, in drawing order: one for a shape or a caret
     /// in its text. Commands that act on shapes (fill, outline, order,
     /// align) take their shapes from here, so that they follow a selection
-    /// of several shapes.
+    /// of several shapes. For groups: the shapes in them.
     pub fn shapes(&self) -> Vec<usize> {
         match self {
-            Selection::Shapes(shapes) => shapes.clone(),
+            Selection::Shapes(shapes) | Selection::Objects { shapes, .. } => shapes.clone(),
             _ => self.shape().into_iter().collect(),
         }
     }
@@ -135,6 +192,11 @@ pub enum NewShape {
     RightArrow,
     /// A line with an arrowhead at its end.
     Arrow,
+    /// Any preset shape `aster_shapes::is_preset` knows, by its name
+    /// (`star5`, `wedgeRectCallout`, `bentConnector3` ...). `insert_shape`
+    /// refuses a name that has no outline. An elbow or curved connector is a
+    /// line: no fill, no text.
+    Preset(&'static str),
 }
 
 /// A formatting command.
@@ -306,7 +368,27 @@ pub(crate) enum Drag {
         before: Box<Slide>,
         moved: bool,
         collapse: Option<usize>,
+        /// The boxes of the selected groups (and the groups in them), which
+        /// move with their shapes.
+        groups: Vec<(u32, Frame)>,
+        /// What a click that does not move selects instead (a shape inside
+        /// the selected group, say), when set; it goes before `collapse`.
+        then: Option<Selection>,
     },
+    /// Resizing the box around a group or around several shapes by one of
+    /// its handles (see `groups.rs`).
+    Box {
+        handle: Handle,
+        from: Point,
+        /// The box when the press began, and what is in it.
+        pose: Pose,
+        objects: Vec<Object>,
+        /// The group, when the box is one group's.
+        group: Option<u32>,
+        before: Box<Slide>,
+    },
+    /// Turning a group by its rotation handle.
+    BoxRotate { group: u32, before: Box<Slide> },
     /// A rubber band from an empty place: it selects `base` and the shapes
     /// it touches.
     Band {
@@ -323,6 +405,8 @@ enum Change {
     Slide(usize, Box<Slide>, Box<Slide>),
     /// The whole list of slides.
     Deck(Vec<Slide>, Vec<Slide>),
+    /// The whole presentation: its size, layouts and slides.
+    Whole(Box<Presentation>, Box<Presentation>),
 }
 
 #[derive(Clone, Debug)]
@@ -434,6 +518,10 @@ impl SlideView {
     /// but the file is a new starting point.
     pub fn replace_presentation(&mut self, presentation: Arc<Presentation>) {
         self.presentation = presentation;
+        self.search.forget_positions();
+        if !self.presentation.has_slide_ids() {
+            Arc::make_mut(&mut self.presentation).assign_slide_ids();
+        }
         self.forget(None);
     }
 
@@ -468,6 +556,7 @@ impl SlideView {
     }
 
     fn after_history(&mut self) {
+        self.reset_slide_selection();
         self.drag = None;
         self.goal_x = None;
         self.forget(None);
@@ -489,6 +578,13 @@ impl SlideView {
             Change::Deck(before, after) => {
                 presentation.slides = if undo { before.clone() } else { after.clone() };
             }
+            Change::Whole(before, after) => {
+                *presentation = if undo {
+                    (**before).clone()
+                } else {
+                    (**after).clone()
+                };
+            }
         }
     }
 
@@ -504,6 +600,7 @@ impl SlideView {
                     .filter(|&i| i < slide.shapes.len())
                     .collect(),
             ),
+            Selection::Objects { shapes, groups } => groups::valid_objects(slide, shapes, groups),
             Selection::Text {
                 shape,
                 cell,
@@ -576,6 +673,10 @@ impl SlideView {
         if !f(&mut slide, &mut selection, size) {
             return false;
         }
+        // A slide that is written anyway gets the text its fields show
+        // into the text they cache.
+        let number = index as u32 + self.presentation.first_slide_number;
+        aster_slides::fields::refresh_cached(&mut slide, number, &self.field_clock());
         Arc::make_mut(&mut self.presentation).slides[index] = slide;
         let selection_before = std::mem::replace(&mut self.selection, selection);
         if let Some(shape) = self.selection.shape() {
@@ -610,13 +711,43 @@ impl SlideView {
     }
 
     /// Change the list of slides in one step; `f` may move to another slide.
-    fn edit_deck(&mut self, f: impl FnOnce(&mut Vec<Slide>, &mut usize) -> bool) -> bool {
+    pub(super) fn edit_deck(
+        &mut self,
+        f: impl FnOnce(&mut Vec<Slide>, &mut usize) -> bool,
+    ) -> bool {
         self.commit_preedit();
         let before = self.presentation.slides.clone();
         let mut slides = before.clone();
         let mut current = self.current;
         if !f(&mut slides, &mut current) {
             return false;
+        }
+        // Slides new to the deck get an id, and the links to slides that are
+        // gone go with them, in this same step.
+        aster_slides::link::assign_ids(&mut slides);
+        let kept: std::collections::HashSet<u64> = slides.iter().map(|s| s.id).collect();
+        let gone: std::collections::HashSet<u64> = before
+            .iter()
+            .map(|s| s.id)
+            .filter(|id| *id != 0 && !kept.contains(id))
+            .collect();
+        aster_slides::link::drop_links_to(&mut slides, &gone);
+        // Slides the edit changed (or made) are written anyway: what their
+        // fields show goes into the text they cache; the others stay as
+        // they are.
+        {
+            let old: std::collections::HashMap<u64, &Slide> = before
+                .iter()
+                .filter(|s| s.id != 0)
+                .map(|s| (s.id, s))
+                .collect();
+            let first = self.presentation.first_slide_number;
+            let clock = self.field_clock();
+            for (i, slide) in slides.iter_mut().enumerate() {
+                if old.get(&slide.id).is_none_or(|was| **was != *slide) {
+                    aster_slides::fields::refresh_cached(slide, i as u32 + first, &clock);
+                }
+            }
         }
         let from = (self.current, self.selection.clone());
         Arc::make_mut(&mut self.presentation).slides = slides.clone();
@@ -637,6 +768,29 @@ impl SlideView {
         true
     }
 
+    /// Change the whole presentation (its size, layouts, slides) in one
+    /// step; `f` returns whether it changed anything.
+    fn edit_whole(&mut self, f: impl FnOnce(&mut Presentation) -> bool) -> bool {
+        self.commit_preedit();
+        let before = (*self.presentation).clone();
+        let mut after = before.clone();
+        if !f(&mut after) {
+            return false;
+        }
+        let from = (self.current, self.selection.clone());
+        self.presentation = Arc::new(after.clone());
+        self.current = self.current.min(after.slides.len().saturating_sub(1));
+        self.push(Step {
+            change: Change::Whole(Box::new(before), Box::new(after)),
+            before: from,
+            after: (self.current, self.selection.clone()),
+            typing: None,
+        });
+        self.selection = self.valid(self.selection.clone());
+        self.after_history();
+        true
+    }
+
     /// A text box that fits its text takes the height of it.
     fn grow(&mut self, index: usize, shape: usize) {
         let Some(found) = self.presentation.slides[index].shapes.get(shape) else {
@@ -649,8 +803,8 @@ impl SlideView {
         let Some(body) = found.text.as_ref().filter(|b| b.grow) else {
             return;
         };
-        // Laid out at one pixel a point.
-        let per_emu = 1.0 / aster_slides::EMU_PER_POINT;
+        // Laid out as precisely as the shrink fit is.
+        let per_emu = body::FIT_PIXELS_PER_POINT / aster_slides::EMU_PER_POINT;
         let (_, _, used) = lay_out_paragraphs(
             &mut self.shaper,
             body,
@@ -707,6 +861,8 @@ impl SlideView {
                 let hit = if shape.geometry == Geometry::Line {
                     let (a, b) = (Point::new(rect.x0, rect.y0), Point::new(rect.x1, rect.y1));
                     distance_to_segment(local, a, b) <= 5.0 * s
+                } else if let Some(near) = connector_hit::distance(shape, rect, local) {
+                    near <= 5.0 * s
                 } else {
                     rect.inflate(2.0 * s, 2.0 * s).contains(local)
                 };
@@ -910,15 +1066,30 @@ impl SlideView {
             // selected.
             self.leave_text();
             self.selection = Selection::None;
-            let moved = self.go_to(index);
             self.strip_focus = true;
-            self.drag = Some(Drag::Slide {
-                from: index,
-                y,
-                moving: false,
-            });
+            if toggle || shift {
+                // Cmd/Ctrl adds or takes out a slide, Shift selects a range.
+                let mode = if toggle {
+                    deck::SlideSelect::Toggle
+                } else {
+                    deck::SlideSelect::Range
+                };
+                self.select_slide(index, mode);
+                self.drag = None;
+            } else {
+                // A press on a slide of a group keeps the group (it may be
+                // dragged); a click that does not move selects it alone.
+                if !(self.slides_selected.len() > 1 && self.slides_selected.contains(&index)) {
+                    self.select_slide(index, deck::SlideSelect::Only);
+                }
+                self.drag = Some(Drag::Slide {
+                    from: index,
+                    y,
+                    moving: false,
+                });
+            }
             self.touch();
-            return moved || true;
+            return true;
         }
         if x < self.strip_width() {
             return false;
@@ -940,6 +1111,12 @@ impl SlideView {
                 before: Box::new(self.presentation.slides[self.current].clone()),
             });
             return true;
+        }
+        if !toggle && let Some(done) = self.box_press(point) {
+            return done;
+        }
+        if let Some(done) = self.group_press(point, shift, toggle, was_strip, clicks) {
+            return done;
         }
         // A press over a table cell goes to the table (caret, range, border)
         // unless it takes part in a selection of several shapes: Cmd/Ctrl or
@@ -1069,6 +1246,8 @@ impl SlideView {
         }
         match drag {
             Drag::Many { .. } | Drag::Band { .. } => self.multi_drag(drag, point, shift),
+            Drag::Box { .. } => self.box_drag(drag, point, shift),
+            Drag::BoxRotate { group, .. } => self.box_rotate_drag(group, point, shift),
             Drag::Pending { shape, from, .. } => {
                 if (point - from).hypot() <= CLICK_SLOP * s {
                     return false;
@@ -1101,14 +1280,14 @@ impl SlideView {
                     y: frame.y + delta.y.round() as i64,
                     ..frame
                 };
-                self.set_frame(shape, moved)
+                self.set_frame(shape, moved, None)
             }
             Drag::Resize {
                 shape,
                 handle,
                 from,
                 frame,
-                ..
+                before,
             } => {
                 let (_, per) = self.page();
                 let Some(found) = self.presentation.slides[self.current].shapes.get(shape) else {
@@ -1131,7 +1310,9 @@ impl SlideView {
                     found.rotation,
                     (found.flip_h, found.flip_v),
                 );
-                self.set_frame(shape, resized)
+                // A table is scaled from the table the drag began with, not
+                // from the last step, so that going small and back is exact.
+                self.set_frame(shape, resized, Some(&before))
             }
             Drag::Rotate { shape, .. } => self.rotate_drag(shape, point, shift),
             Drag::Text {
@@ -1200,7 +1381,7 @@ impl SlideView {
     }
 
     /// Set a shape's frame while dragging, outside the history.
-    fn set_frame(&mut self, shape: usize, frame: Frame) -> bool {
+    fn set_frame(&mut self, shape: usize, frame: Frame, original: Option<&Slide>) -> bool {
         let index = self.current;
         let slide = &mut Arc::make_mut(&mut self.presentation).slides[index];
         let Some(found) = slide.shapes.get_mut(shape) else {
@@ -1212,7 +1393,16 @@ impl SlideView {
         let from = found.frame;
         found.frame = frame;
         if let Some(table) = found.table.as_mut() {
-            tables::scale(table, from, frame);
+            match original
+                .and_then(|slide| slide.shapes.get(shape))
+                .filter(|first| first.table.is_some())
+            {
+                Some(first) => {
+                    *table = first.table.clone().unwrap_or_default();
+                    tables::scale(table, first.frame, frame);
+                }
+                None => tables::scale(table, from, frame),
+            }
         }
         // A body that shrinks its text on overflow follows the frame while
         // it is dragged (the release works it out again, with no change).
@@ -1263,11 +1453,20 @@ impl SlideView {
             }
             Drag::Move { before, .. }
             | Drag::Resize { before, .. }
-            | Drag::Rotate { before, .. } => {
+            | Drag::Rotate { before, .. }
+            | Drag::Box { before, .. }
+            | Drag::BoxRotate { before, .. } => {
                 let index = self.current;
                 // A body that shrinks its text on overflow is fitted to the
                 // new frame.
                 self.fit_changed(index, &before);
+                // A table's rows grew to their text (and the frame with
+                // them) while it was resized.
+                if let Some(shape) = self.selection.shape()
+                    && self.is_table(shape)
+                {
+                    self.grow_table(index, shape);
+                }
                 let after = self.presentation.slides[index].clone();
                 if after == *before {
                     return false;
@@ -1287,8 +1486,15 @@ impl SlideView {
                 self.touch();
                 if moving {
                     let slot = self.drop_slot(y);
+                    if self.slides_selected.len() > 1 && self.slides_selected.contains(&from) {
+                        return self.move_selected_slides(slot);
+                    }
                     let to = if slot > from { slot - 1 } else { slot };
                     return self.move_slide(from, to);
+                }
+                // A click on a slide of a group: it alone.
+                if self.slides_selected.len() > 1 {
+                    self.select_slide(from, deck::SlideSelect::Only);
                 }
                 true
             }
@@ -1314,8 +1520,16 @@ impl SlideView {
         if let Some(cursor) = self.rotation_cursor(point) {
             return cursor;
         }
-        if let Some((_, handle)) = self.handle_at(point) {
-            return handle.cursor();
+        if let Some(cursor) = self.box_cursor(point) {
+            return cursor;
+        }
+        if let Some((shape, handle)) = self.handle_at(point) {
+            return match self.presentation.slides[self.current].shapes.get(shape) {
+                Some(found) => {
+                    groups::handle_cursor(handle, found.rotation, (found.flip_h, found.flip_v))
+                }
+                None => handle.cursor(),
+            };
         }
         if let Some(cursor) = self.table_cursor(x, y) {
             return cursor;
@@ -1353,9 +1567,10 @@ impl SlideView {
         let Selection::Text { shape, cell, .. } = self.selection else {
             return false;
         };
+        let ends_a_word = text.ends_with(char::is_whitespace);
         let text = text.to_owned();
         self.goal_x = None;
-        self.edit(
+        let changed = self.edit(
             Some(tables::typing_key(shape, cell)),
             move |slide, selection, _| {
                 let Selection::Text { anchor, caret, .. } = selection.clone() else {
@@ -1374,7 +1589,13 @@ impl SlideView {
                 };
                 true
             },
-        )
+        );
+        if changed && ends_a_word {
+            // A web address before a space becomes a link, in a step of its
+            // own.
+            self.auto_link();
+        }
+        changed
     }
 
     /// With a shape selected, typing replaces its text: select all of it.
@@ -1410,7 +1631,7 @@ impl SlideView {
                 };
                 true
             }
-            Selection::None | Selection::Shapes(_) => false,
+            Selection::None | Selection::Shapes(_) | Selection::Objects { .. } => false,
         }
     }
 
@@ -1549,7 +1770,9 @@ impl SlideView {
                     true
                 })
             }
-            Selection::Shape(_) | Selection::Shapes(_) => self.delete_shape(),
+            Selection::Shape(_) | Selection::Shapes(_) | Selection::Objects { .. } => {
+                self.delete_shape()
+            }
             Selection::None => false,
         }
     }
@@ -1569,7 +1792,7 @@ impl SlideView {
             };
         };
         self.goal_x = None;
-        self.edit(None, move |slide, selection, _| {
+        let changed = self.edit(None, move |slide, selection, _| {
             let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                 return false;
             };
@@ -1586,7 +1809,11 @@ impl SlideView {
                 caret: at,
             };
             true
-        })
+        });
+        if changed && !line_break {
+            self.auto_link();
+        }
+        changed
     }
 
     /// Tab: at the start of a paragraph, or over several, one level deeper
@@ -1613,8 +1840,11 @@ impl SlideView {
                 self.leave_text();
                 true
             }
-            Selection::Shape(_) | Selection::Shapes(_) => {
-                self.selection = Selection::None;
+            Selection::Shape(_) | Selection::Shapes(_) | Selection::Objects { .. } => {
+                // A shape in a group: the group; then nothing.
+                if !self.select_parent() {
+                    self.selection = Selection::None;
+                }
                 self.touch();
                 true
             }
@@ -1624,6 +1854,9 @@ impl SlideView {
 
     /// Select all of the text being typed into.
     pub fn select_all(&mut self) -> bool {
+        if self.strip_focus {
+            return self.select_all_slides();
+        }
         let Selection::Text { shape, cell, .. } = self.selection else {
             return self.select_all_cells() || self.select_all_shapes();
         };
@@ -1843,6 +2076,10 @@ impl SlideView {
 
     pub fn paste(&mut self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        // Text with tabs (or lines, over cells) goes one field to a cell.
+        if let Some(done) = self.paste_into_cells(&text) {
+            return done;
+        }
         self.type_text(&text)
     }
 
@@ -1862,7 +2099,10 @@ impl SlideView {
                 let body = self.body(shape)?;
                 Some((shape, TextPos::default(), body.end()))
             }
-            Selection::Cells { .. } | Selection::None | Selection::Shapes(_) => None,
+            Selection::Cells { .. }
+            | Selection::None
+            | Selection::Shapes(_)
+            | Selection::Objects { .. } => None,
         }
     }
 
@@ -1871,7 +2111,7 @@ impl SlideView {
         if let Some(look) = self.cells_look() {
             return look;
         }
-        if let Selection::Shapes(list) = &self.selection {
+        if let Selection::Shapes(list) | Selection::Objects { shapes: list, .. } = &self.selection {
             return self.shapes_look(list);
         }
         let (shape, start, end) = self.format_range()?;
@@ -1882,7 +2122,9 @@ impl SlideView {
     /// Apply a format to the text the toolbar acts on.
     pub fn format(&mut self, format: TextFormat) -> bool {
         self.commit_preedit();
-        if let Selection::Shapes(list) = self.selection.clone() {
+        if let Selection::Shapes(list) | Selection::Objects { shapes: list, .. } =
+            self.selection.clone()
+        {
             return self.format_shapes(&list, &format);
         }
         if let Some(done) = self.format_cells(&format) {
@@ -1907,8 +2149,14 @@ impl SlideView {
             match &format {
                 TextFormat::Bold => body.format(start, end, |r| r.bold = !look.bold),
                 TextFormat::Italic => body.format(start, end, |r| r.italic = !look.italic),
-                TextFormat::Underline => body.format(start, end, |r| r.underline = !look.underline),
-                TextFormat::Strike => body.format(start, end, |r| r.strike = !look.strike),
+                TextFormat::Underline => body.format(start, end, |r| {
+                    r.underline = !look.underline;
+                    r.underline_kind = aster_slides::UnderlineKind::Single;
+                }),
+                TextFormat::Strike => body.format(start, end, |r| {
+                    r.strike = !look.strike;
+                    r.strike_double = false;
+                }),
                 TextFormat::Size(size) => {
                     let size = size.clamp(1.0, 4000.0);
                     body.format(start, end, |r| r.size = size)
@@ -1950,6 +2198,11 @@ impl SlideView {
                                 _ => Some(List::Char("•".into())),
                             },
                         };
+                        // The bullet character is drawn in Arial unless the
+                        // level says another typeface.
+                        if on && !numbers && paragraph.bullet_look.font.is_none() {
+                            paragraph.bullet_look.font = Some("Arial".into());
+                        }
                         // A bulleted line hangs its bullet in a margin.
                         if on && paragraph.margin == 0 {
                             paragraph.margin = 342_900;
@@ -2020,7 +2273,7 @@ impl SlideView {
                             paragraph.level.saturating_sub(1)
                         };
                         if level != paragraph.level {
-                            paragraph.set_level(level, &levels);
+                            paragraph.move_to_level(level, &levels);
                         }
                     }
                     body.renumber();
@@ -2039,11 +2292,17 @@ impl SlideView {
         if self.count() == 0 {
             return false;
         }
+        if let NewShape::Preset(name) = kind
+            && !aster_shapes::is_preset(name)
+        {
+            return false;
+        }
         self.edit(None, |slide, selection, (w, h)| {
             let look = slide.look.clone();
             let (width, height) = match kind {
                 NewShape::TextBox => (4.0 * INCH, 0.5 * INCH),
                 NewShape::Line | NewShape::Arrow => (3.0 * INCH, 0.0),
+                NewShape::Preset(name) if aster_shapes::is_connector(name) => (2.0 * INCH, INCH),
                 _ => (2.0 * INCH, 1.5 * INCH),
             };
             let (width, height) = (width as i64, height as i64);
@@ -2055,6 +2314,11 @@ impl SlideView {
                 NewShape::Line | NewShape::Arrow => Geometry::Line,
                 NewShape::Triangle => Geometry::Other("triangle".to_owned()),
                 NewShape::RightArrow => Geometry::Other("rightArrow".to_owned()),
+                NewShape::Preset("straightConnector1" | "line") => Geometry::Line,
+                NewShape::Preset("rect") => Geometry::Rect,
+                NewShape::Preset("roundRect") => Geometry::RoundRect,
+                NewShape::Preset("ellipse") => Geometry::Ellipse,
+                NewShape::Preset(name) => Geometry::Other(name.to_owned()),
             };
             let mut shape = Shape::new(frame, geometry, Role::Shape);
             match kind {
@@ -2077,6 +2341,9 @@ impl SlideView {
                         });
                     }
                     shape.line = Some(line);
+                }
+                NewShape::Preset(name) if aster_shapes::is_connector(name) => {
+                    shape.line = Some(Outline::new(look.accent, 12_700));
                 }
                 _ => {
                     shape.fill = Some(Fill::Solid(look.accent));
@@ -2147,6 +2414,7 @@ impl SlideView {
                 changed = true;
             }
             if changed {
+                slide.tidy_groups();
                 *selection = Selection::None;
             }
             changed
@@ -2160,6 +2428,9 @@ impl SlideView {
         let shapes = self.selection.shapes();
         if shapes.is_empty() {
             return false;
+        }
+        if self.in_groups() {
+            return self.duplicate_objects_selected();
         }
         self.edit(None, |slide, selection, _| {
             let mut made = Vec::new();
@@ -2193,6 +2464,13 @@ impl SlideView {
         let shapes = self.selection.shapes();
         if shapes.is_empty() {
             return false;
+        }
+        if self.in_groups() {
+            return self.order(if front {
+                aster_slides::Order::Front
+            } else {
+                aster_slides::Order::Back
+            });
         }
         self.edit(None, |slide, selection, _| {
             let shapes: Vec<usize> = shapes
@@ -2245,6 +2523,9 @@ impl SlideView {
     /// Move the selected shape, or all the selected shapes, by EMU, or with
     /// nothing selected change nothing.
     pub fn nudge(&mut self, dx: i64, dy: i64) -> bool {
+        if matches!(self.selection, Selection::Objects { .. }) {
+            return self.nudge_objects(dx, dy);
+        }
         let shapes = match &self.selection {
             Selection::Shape(_) | Selection::Shapes(_) => self.selection.shapes(),
             _ => return false,
@@ -2289,33 +2570,15 @@ impl SlideView {
         })
     }
 
-    /// A copy of the current slide after it.
+    /// A copy of the current slide after it (of each selected slide, as a
+    /// block after the last of them, when several are selected).
     pub fn duplicate_slide(&mut self) -> bool {
-        self.edit_deck(|slides, current| {
-            let Some(slide) = slides.get(*current) else {
-                return false;
-            };
-            let mut copy = slide.clone();
-            if let Some(source) = &copy.source {
-                let mut source = (**source).clone();
-                source.copy = true;
-                copy.source = Some(Arc::new(source));
-            }
-            slides.insert(*current + 1, copy);
-            *current += 1;
-            true
-        })
+        self.duplicate_slides()
     }
 
+    /// Delete the current slide (every selected slide).
     pub fn delete_slide(&mut self) -> bool {
-        self.edit_deck(|slides, current| {
-            if *current >= slides.len() {
-                return false;
-            }
-            slides.remove(*current);
-            *current = (*current).min(slides.len().saturating_sub(1));
-            true
-        })
+        self.delete_slides()
     }
 
     /// Move slide `from` to be slide `to`.
@@ -2357,34 +2620,14 @@ impl SlideView {
         self.commit_preedit();
         self.presenting = true;
         self.drag = None;
+        self.begin_show();
         self.touch();
     }
 
     pub fn end_show(&mut self) {
         self.presenting = false;
+        self.finish_show();
         self.touch();
-    }
-
-    /// The next (or previous) slide not hidden. `None` past the end, which
-    /// ends the show going forward.
-    pub fn show_step(&mut self, forward: bool) -> Option<usize> {
-        let slides = &self.presentation.slides;
-        let found = if forward {
-            (self.current + 1..slides.len()).find(|&i| !slides[i].hidden)
-        } else {
-            (0..self.current).rev().find(|&i| !slides[i].hidden)
-        };
-        match found {
-            Some(index) => {
-                self.go_to(index);
-                Some(index)
-            }
-            None if forward => {
-                self.end_show();
-                None
-            }
-            None => None,
-        }
     }
 
     // --- Drawing ---
@@ -2522,6 +2765,7 @@ impl SlideView {
         };
         let per = page.width() / presentation.size.0.max(1) as f64;
         self.draw_multi(page);
+        self.draw_objects(page);
         let Some(shape_index) = self.selection.shape() else {
             return;
         };

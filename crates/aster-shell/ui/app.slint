@@ -16,6 +16,7 @@ import { AssistantPanel } from "assistant.slint";
 import { Dialog } from "dialog.slint";
 import { LinkDialog } from "link_dialog.slint";
 import { TableDialog } from "table_dialog.slint";
+import { ExportDialog } from "export_dialog.slint";
 import { SplitDialog } from "split_dialog.slint";
 import { CommentsPanel } from "comments.slint";
 import { PromptDialog } from "prompt_dialog.slint";
@@ -33,7 +34,12 @@ import { LevelsDialog } from "levels_dialog.slint";
 import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { ColourDialog } from "colour_dialog.slint";
+import { DeckForm, DeckDialogs, ShowOverlay } from "deck_dialogs.slint";
 import { SpacingDialog } from "spacing_dialog.slint";
+import { GradientDialog, GradRow } from "gradient_dialog.slint";
+import { AlphaDialog } from "alpha_dialog.slint";
+import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
+import { FormRow, SlideForm, SlideFormDialog, SlideMenu } from "slide_form.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
 import { RecoveryDialog } from "recovery.slint";
@@ -42,7 +48,8 @@ import { FindBar } from "findbar.slint";
 import { FormulaBar, SheetBar } from "sheetbar.slint";
 import { NotesPanel } from "notes.slint";
 
-export { Tokens, Icons, Strings, ChatItem, ApprovalItem }
+export { Tokens, Icons, Strings, ChatItem, ApprovalItem, DeckForm }
+export { FormRow, SlideForm, SlideMenu }
 
 export component AppWindow inherits Window {
     title: root.active-title == "" ? "Aster Office" : root.active-title + " — Aster Office";
@@ -792,7 +799,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1044,8 +1051,96 @@ export component AppWindow inherits Window {
     // rotate right and left, 12 and 13 flip horizontally and vertically,
     // 14 to 19 align (left, centre, right, top, middle, bottom), 20 and 21
     // distribute horizontally and vertically, 22 hide or show the slide, 23
-    // select all shapes, 30 to 45 a layout.
+    // select all shapes, 30 to 45 a layout; 300 to 399 are the deck, the
+    // links and the show (`slides_deck.rs`, `slides_links.rs`,
+    // `slides_show.rs`).
     callback slide-command(int);
+    // The shapes of a presentation (windows of `slides_arrange`,
+    // `slides_fill`, `slides_insert`): the Slide menu's 100 to 103 group,
+    // ungroup, bring forward, send backward; 110 the gradient dialog; 111 to
+    // 117 the fill's transparency (0, 10, 25, 50, 75, 90 percent, the
+    // dialog); 118 to 124 the outline's; 130 to 132 and 133 to 135 the size
+    // of the arrowhead at the start and the end (small, medium, large); 140
+    // Adjust Shape. `slide-gallery(family, index)` inserts a shape of the
+    // gallery in the Shape menu; its families list their shapes' names.
+    callback slide-gallery(int, int);
+    in property <[string]> gallery-basic;
+    in property <[string]> gallery-arrows;
+    in property <[string]> gallery-stars;
+    in property <[string]> gallery-callouts;
+    in property <[string]> gallery-flowchart;
+    in property <[string]> gallery-brackets;
+    in property <[string]> gallery-equation;
+    in property <[string]> gallery-lines;
+    in property <bool> slide-can-group;
+    in property <bool> slide-can-ungroup;
+    in property <bool> slide-can-order;
+    in property <bool> slide-can-gradient;
+    in property <bool> slide-can-falpha;
+    in property <bool> slide-can-lalpha;
+    in property <bool> slide-can-asize;
+    in property <bool> slide-can-adjust;
+    // The transparency in effect for the fill and the outline (the index in
+    // the menu's 0, 10, 25, 50, 75, 90 percent), the size of the arrowhead at
+    // the start and the end (small, medium, large): -1 for none of them.
+    in property <int> slide-falpha: -1;
+    in property <int> slide-lalpha: -1;
+    in property <int> slide-ssize: -1;
+    in property <int> slide-esize: -1;
+    in-out property <bool> mark-falpha-0;
+    in-out property <bool> mark-falpha-1;
+    in-out property <bool> mark-falpha-2;
+    in-out property <bool> mark-falpha-3;
+    in-out property <bool> mark-falpha-4;
+    in-out property <bool> mark-falpha-5;
+    in-out property <bool> mark-lalpha-0;
+    in-out property <bool> mark-lalpha-1;
+    in-out property <bool> mark-lalpha-2;
+    in-out property <bool> mark-lalpha-3;
+    in-out property <bool> mark-lalpha-4;
+    in-out property <bool> mark-lalpha-5;
+    in-out property <bool> mark-ssize-0;
+    in-out property <bool> mark-ssize-1;
+    in-out property <bool> mark-ssize-2;
+    in-out property <bool> mark-esize-0;
+    in-out property <bool> mark-esize-1;
+    in-out property <bool> mark-esize-2;
+    // The gradient dialog: its stops, what the stops' colours and the
+    // preview's five stops show, the angle, and what is wrong.
+    in property <bool> grad-open;
+    in property <[GradRow]> grad-rows;
+    in property <[color]> grad-colors;
+    in property <[color]> grad-swatches;
+    in property <[color]> grad-preview-colors;
+    in property <[float]> grad-preview-positions;
+    in property <float> grad-preview-angle;
+    in-out property <string> grad-angle;
+    in property <string> grad-problem;
+    in property <bool> grad-can-add;
+    callback grad-edited(int, int, string);
+    callback grad-angle-edited();
+    callback grad-focus(int);
+    callback grad-add();
+    callback grad-remove(int);
+    callback grad-direction(int);
+    callback grad-pick(int);
+    callback grad-accept();
+    callback grad-cancel();
+    // The transparency dialog.
+    in property <bool> alp-open;
+    in property <string> alp-title;
+    in-out property <string> alp-value;
+    in property <string> alp-problem;
+    callback alp-accept();
+    callback alp-cancel();
+    // The adjust dialog.
+    in property <bool> adj-open;
+    in property <[AdjRow]> adj-rows;
+    in property <string> adj-problem;
+    callback adj-edited(int, string);
+    callback adj-reset(int);
+    callback adj-accept();
+    callback adj-cancel();
     // The notes of the current slide were typed into.
     callback notes-edited(string);
     // The slide show: its picture, its size, and a key or click in it.
@@ -1054,7 +1149,8 @@ export component AppWindow inherits Window {
     out property <length> show-width: root.width;
     out property <length> show-height: root.height;
     callback show-key(string, bool);
-    callback show-click();
+    // A click in the show, where (logical pixels of the window).
+    callback show-click(length, length);
     in-out property <bool> notes-expanded: true;
 
     // Writer and Markdown tabs and the viewers show the custom-drawn surface.
@@ -1097,6 +1193,17 @@ export component AppWindow inherits Window {
     callback file-save-as();
     callback file-export-html();
     callback file-export-pdf();
+    callback file-export-pictures();
+    // The export dialog of a presentation (PDF or pictures) and its choices.
+    in property <bool> export-open;
+    in property <bool> export-pictures;
+    in-out property <int> export-hidden;
+    in-out property <int> export-notes;
+    in-out property <int> export-scope;
+    in-out property <int> export-width;
+    in property <[string]> export-widths;
+    callback export-accept();
+    callback export-cancel();
     callback file-close();
     callback quit-requested();
     callback edit-undo();
@@ -1418,9 +1525,17 @@ export component AppWindow inherits Window {
 
             MenuItem {
                 title: Strings.menu-export-pdf;
-                enabled: root.editing || root.doc-editing;
+                enabled: root.editing || root.doc-editing || root.viewer == 2;
                 activated => {
                     root.file-export-pdf();
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-export-pictures;
+                enabled: root.viewer == 2;
+                activated => {
+                    root.file-export-pictures();
                 }
             }
 
@@ -2390,6 +2505,413 @@ export component AppWindow inherits Window {
 
             }
 
+            if root.viewer == 2: MenuItem {
+                title: Strings.font-double-strike;
+                checkable: true;
+                checked <=> SlideMenu.mk-strike-dbl;
+                icon: root.menu-epoch;
+                enabled: SlideMenu.can-char;
+                activated => {
+                    root.format(208);
+                    root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: Menu {
+                title: Strings.sx-underline-style;
+
+                MenuItem {
+                    title: Strings.sx-ul-single;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-ul-0;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(201);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-ul-double;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-ul-1;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(202);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-ul-thick;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-ul-2;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(203);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-ul-dotted;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-ul-3;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(204);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-ul-dashed;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-ul-4;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(205);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-ul-wavy;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-ul-5;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(206);
+                        root.menu-marks();
+                    }
+                }
+
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.font-small-caps;
+                checkable: true;
+                checked <=> SlideMenu.mk-small-caps;
+                icon: root.menu-epoch;
+                enabled: SlideMenu.can-char;
+                activated => {
+                    root.format(209);
+                    root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.font-all-caps;
+                checkable: true;
+                checked <=> SlideMenu.mk-all-caps;
+                icon: root.menu-epoch;
+                enabled: SlideMenu.can-char;
+                activated => {
+                    root.format(210);
+                    root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: Menu {
+                title: Strings.font-spacing;
+
+                MenuItem {
+                    title: Strings.sx-spc-very-tight;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-sp-0;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(211);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-spc-tight;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-sp-1;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(212);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-spc-normal;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-sp-2;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(213);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-spc-loose;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-sp-3;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(214);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-spc-very-loose;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-sp-4;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(215);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.sx-more;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(216);
+                    }
+                }
+
+            }
+
+            if root.viewer == 2: Menu {
+                title: Strings.sx-highlight;
+
+                MenuItem {
+                    title: Strings.color-yellow;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-0;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(225);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-light-green;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-1;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(226);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-pale-blue;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-2;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(227);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-pale-orange;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-3;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(228);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-orange;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-4;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(229);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-red;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-5;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(230);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-purple;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-6;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(231);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.color-light-gray;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-7;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(232);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.list-none;
+                    checkable: true;
+                    checked <=> SlideMenu.mk-hl-none;
+                    icon: root.menu-epoch;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(233);
+                        root.menu-marks();
+                    }
+                }
+
+            }
+
+            if root.viewer == 2: Menu {
+                title: Strings.sx-change-case;
+
+                MenuItem {
+                    title: Strings.sx-case-upper;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(240);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-case-lower;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(241);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-case-title;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(242);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-case-sentence;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(243);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-case-toggle;
+                    enabled: SlideMenu.can-char;
+                    activated => {
+                        root.format(244);
+                    }
+                }
+
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.format-clear;
+                shortcut: @keys(Control + "\\");
+                enabled: SlideMenu.can-char;
+                activated => {
+                    root.format(245);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.sx-copy-look;
+                shortcut: @keys(Control + Shift + C);
+                enabled: SlideMenu.can-copy-look;
+                activated => {
+                    root.format(246);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.sx-paste-look;
+                shortcut: @keys(Control + Shift + V);
+                enabled: SlideMenu.can-paste-look;
+                activated => {
+                    root.format(247);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.sx-bullets-item;
+                enabled: SlideMenu.can-bullets;
+                activated => {
+                    root.format(250);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.sx-indent-item;
+                enabled: SlideMenu.can-bullets;
+                activated => {
+                    root.format(251);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.sx-box-item;
+                enabled: SlideMenu.can-box;
+                activated => {
+                    root.format(252);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: Strings.sx-more-fonts;
+                enabled: SlideMenu.can-fonts;
+                activated => {
+                    root.format(253);
+                }
+            }
+
             MenuItem {
                 title: Strings.format-code;
                 checkable: true;
@@ -2470,7 +2992,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.format-link;
                 shortcut: @keys(Control + K);
-                enabled: root.formatting || root.doc-editing;
+                enabled: root.formatting || root.doc-editing || (root.viewer == 2 && DeckForm.can-link);
                 activated => {
                     root.format(8);
                 }
@@ -2492,7 +3014,8 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.viewer == 4 || root.viewer == 2: Menu {
+            // A Word document's shapes (the seven of codes 145 to 151).
+            if root.viewer == 4: Menu {
                 title: Strings.menu-shape;
 
                 MenuItem {
@@ -2548,6 +3071,118 @@ export component AppWindow inherits Window {
                     enabled: root.shapes-on && root.doc-can-shape;
                     activated => {
                         root.format(151);
+                    }
+                }
+            }
+
+            // A presentation's shapes: a submenu for each family of the
+            // gallery (`slide-gallery(family, index)`) and Adjust Shape.
+            if root.viewer == 2: Menu {
+                title: Strings.menu-shape;
+
+                Menu {
+                    title: Strings.family-basic;
+
+                    for name[index] in root.gallery-basic: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(0, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-arrows;
+
+                    for name[index] in root.gallery-arrows: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(1, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-stars;
+
+                    for name[index] in root.gallery-stars: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(2, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-callouts;
+
+                    for name[index] in root.gallery-callouts: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(3, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-flowchart;
+
+                    for name[index] in root.gallery-flowchart: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(4, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-brackets;
+
+                    for name[index] in root.gallery-brackets: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(5, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-equation;
+
+                    for name[index] in root.gallery-equation: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(6, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-lines;
+
+                    for name[index] in root.gallery-lines: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(7, index);
+                        }
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.menu-adjust-shape;
+                    enabled: root.viewer == 2 && root.slide-can-adjust;
+                    activated => {
+                        root.slide-command(140);
                     }
                 }
             }
@@ -3555,6 +4190,382 @@ export component AppWindow inherits Window {
                         enabled: root.viewer == 2 && root.slide-can-anchor;
                         activated => {
                             root.format(342);
+                            root.menu-marks();
+                        }
+                    }
+
+                }
+
+                MenuSeparator { }
+
+                Menu {
+                    title: Strings.cell-borders;
+
+                    MenuItem {
+                        title: Strings.border-all;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(260);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.border-outside;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(261);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.border-inside;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(262);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-border-top;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(263);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-border-bottom;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(264);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-border-left;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(265);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-border-right;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(266);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-border-inside-h;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(267);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-border-inside-v;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(268);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-border-diag-down;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(269);
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-border-diag-up;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(270);
+                        }
+                    }
+
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: Strings.border-none;
+                        enabled: SlideMenu.can-borders;
+                        activated => {
+                            root.format(271);
+                        }
+                    }
+
+                }
+
+                MenuItem {
+                    title: Strings.sx-border-style;
+                    enabled: SlideMenu.can-borders;
+                    activated => {
+                        root.format(272);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.sx-cell-margins;
+                    enabled: SlideMenu.can-margins;
+                    activated => {
+                        root.format(273);
+                    }
+                }
+
+                Menu {
+                    title: Strings.sx-text-direction;
+
+                    MenuItem {
+                        title: Strings.sx-dir-horizontal;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-dir-0;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.format(274);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-dir-rotate90;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-dir-1;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.format(275);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-dir-rotate270;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-dir-2;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.format(276);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-dir-stacked;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-dir-3;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.format(277);
+                            root.menu-marks();
+                        }
+                    }
+
+                }
+
+                Menu {
+                    title: Strings.sx-table-options;
+
+                    MenuItem {
+                        title: Strings.sx-opt-header;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-opt-0;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(278);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-opt-total;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-opt-1;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(279);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-opt-banded-rows;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-opt-2;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(280);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-opt-first-col;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-opt-3;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(281);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-opt-last-col;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-opt-4;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(282);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.sx-opt-banded-cols;
+                        checkable: true;
+                        checked <=> SlideMenu.mk-opt-5;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(283);
+                            root.menu-marks();
+                        }
+                    }
+
+                }
+
+                if SlideMenu.styles.length > 0: Menu {
+                    title: Strings.sx-table-style;
+
+                    if SlideMenu.styles.length > 0: MenuItem {
+                        title: SlideMenu.styles[0];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-0;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(290);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 1: MenuItem {
+                        title: SlideMenu.styles[1];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-1;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(291);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 2: MenuItem {
+                        title: SlideMenu.styles[2];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-2;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(292);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 3: MenuItem {
+                        title: SlideMenu.styles[3];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-3;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(293);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 4: MenuItem {
+                        title: SlideMenu.styles[4];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-4;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(294);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 5: MenuItem {
+                        title: SlideMenu.styles[5];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-5;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(295);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 6: MenuItem {
+                        title: SlideMenu.styles[6];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-6;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(296);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 7: MenuItem {
+                        title: SlideMenu.styles[7];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-7;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(297);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 8: MenuItem {
+                        title: SlideMenu.styles[8];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-8;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(298);
+                            root.menu-marks();
+                        }
+                    }
+
+                    if SlideMenu.styles.length > 9: MenuItem {
+                        title: SlideMenu.styles[9];
+                        checkable: true;
+                        checked <=> SlideMenu.mk-style-9;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-options;
+                        activated => {
+                            root.format(299);
                             root.menu-marks();
                         }
                     }
@@ -4625,6 +5636,100 @@ export component AppWindow inherits Window {
                         root.format(300);
                     }
                 }
+
+                if root.viewer == 2: MenuItem {
+                    title: Strings.menu-gradient;
+                    enabled: root.slide-can-gradient;
+                    activated => {
+                        root.slide-command(110);
+                    }
+                }
+
+                if root.viewer == 2: Menu {
+                    title: Strings.menu-transparency;
+
+                    MenuItem {
+                        title: "0 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-0;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(111);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "10 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-1;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(112);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "25 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-2;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(113);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "50 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-3;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(114);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "75 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-4;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(115);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "90 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-5;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(116);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: Strings.menu-transparency-more;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(117);
+                        }
+                    }
+                }
             }
 
             if root.viewer == 4 || root.viewer == 2: Menu {
@@ -4846,6 +5951,92 @@ export component AppWindow inherits Window {
                         enabled: root.line-on;
                         activated => {
                             root.format(301);
+                        }
+                    }
+                }
+
+                if root.viewer == 2: Menu {
+                    title: Strings.menu-transparency;
+
+                    MenuItem {
+                        title: "0 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-0;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(118);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "10 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-1;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(119);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "25 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-2;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(120);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "50 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-3;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(121);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "75 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-4;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(122);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "90 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-5;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(123);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: Strings.menu-transparency-more;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(124);
                         }
                     }
                 }
@@ -5196,6 +6387,87 @@ export component AppWindow inherits Window {
 
                 }
 
+                // The size of an arrowhead: width and length the same.
+                Menu {
+                    title: Strings.menu-arrow-size-start;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> root.mark-ssize-0;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(130);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> root.mark-ssize-1;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(131);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> root.mark-ssize-2;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(132);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.menu-arrow-size-end;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> root.mark-esize-0;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(133);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> root.mark-esize-1;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(134);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> root.mark-esize-2;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(135);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
             }
 
             if root.viewer == 4: MenuItem {
@@ -5350,7 +6622,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-bring-front;
                 shortcut: @keys(Control + Shift + "]");
-                enabled: root.viewer == 2 && root.slide-shape;
+                enabled: root.viewer == 2 && root.slide-can-order;
                 activated => {
                     root.slide-command(5);
                 }
@@ -5359,15 +6631,51 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-send-back;
                 shortcut: @keys(Control + Shift + "[");
-                enabled: root.viewer == 2 && root.slide-shape;
+                enabled: root.viewer == 2 && root.slide-can-order;
                 activated => {
                     root.slide-command(6);
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-bring-forward;
+                enabled: root.viewer == 2 && root.slide-can-order;
+                activated => {
+                    root.slide-command(102);
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-send-backward;
+                enabled: root.viewer == 2 && root.slide-can-order;
+                activated => {
+                    root.slide-command(103);
                 }
             }
 
             Menu {
                 title: Strings.menu-arrange;
                 enabled: root.viewer == 2;
+
+                MenuItem {
+                    title: Strings.menu-group;
+                    shortcut: @keys(Control + Alt + G);
+                    enabled: root.viewer == 2 && root.slide-can-group;
+                    activated => {
+                        root.slide-command(100);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.menu-ungroup;
+                    shortcut: @keys(Control + Alt + Shift + G);
+                    enabled: root.viewer == 2 && root.slide-can-ungroup;
+                    activated => {
+                        root.slide-command(101);
+                    }
+                }
+
+                MenuSeparator { }
 
                 MenuItem {
                     title: Strings.arrange-rotate-right;
@@ -5718,6 +7026,537 @@ export component AppWindow inherits Window {
                 enabled: root.viewer == 2 && root.viewer-note == "";
                 activated => {
                     root.slide-command(9);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: DeckForm.dk-menu-play-first;
+                shortcut: @keys(Control + Shift + Return);
+                enabled: root.viewer == 2 && DeckForm.can-play;
+                activated => {
+                    root.slide-command(303);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-timings;
+                checkable: true;
+                checked <=> DeckForm.mark-timings;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && root.viewer-note == "";
+                activated => {
+                    root.slide-command(304);
+                    root.menu-marks();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: DeckForm.dk-menu-background;
+                enabled: root.viewer == 2 && DeckForm.can-background;
+                activated => {
+                    root.slide-command(300);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-slide-size;
+                enabled: root.viewer == 2 && DeckForm.can-size;
+                activated => {
+                    root.slide-command(301);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-footer;
+                enabled: root.viewer == 2 && DeckForm.can-footer;
+                activated => {
+                    root.slide-command(302);
+                }
+            }
+
+            MenuSeparator { }
+
+            Menu {
+                title: DeckForm.dk-menu-transition;
+                enabled: root.viewer == 2 && DeckForm.can-transition;
+
+                MenuItem {
+                    title: DeckForm.dk-tr-none;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-0;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(320);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-fade;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-1;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(321);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-fade-black;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-2;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(322);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-push;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-3;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(323);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-wipe;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-4;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(324);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-split;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-5;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(325);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-cover;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-6;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(326);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-pull;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-7;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(327);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-dissolve;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-8;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(328);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-random-bar;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-9;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(329);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-blinds;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-10;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(330);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-checker;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-11;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(331);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-circle;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-12;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(332);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-diamond;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-13;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(333);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-plus;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-14;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(334);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-wedge;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-15;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(335);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-wheel;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-16;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(336);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-strips;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-17;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(337);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-comb;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-18;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(338);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                Menu {
+                    title: DeckForm.dk-menu-direction;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-left;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-0;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-0;
+                        activated => {
+                            root.slide-command(340);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-right;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-1;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-1;
+                        activated => {
+                            root.slide-command(341);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-up;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-2;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-2;
+                        activated => {
+                            root.slide-command(342);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-down;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-3;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-3;
+                        activated => {
+                            root.slide-command(343);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-left-up;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-4;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-4;
+                        activated => {
+                            root.slide-command(344);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-right-up;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-5;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-5;
+                        activated => {
+                            root.slide-command(345);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-left-down;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-6;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-6;
+                        activated => {
+                            root.slide-command(346);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-right-down;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-7;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-7;
+                        activated => {
+                            root.slide-command(347);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-horizontal;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-8;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-8;
+                        activated => {
+                            root.slide-command(348);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-vertical;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-9;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-9;
+                        activated => {
+                            root.slide-command(349);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-h-out;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-10;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-10;
+                        activated => {
+                            root.slide-command(350);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-h-in;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-11;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-11;
+                        activated => {
+                            root.slide-command(351);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-v-out;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-12;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-12;
+                        activated => {
+                            root.slide-command(352);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-v-in;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-13;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-13;
+                        activated => {
+                            root.slide-command(353);
+                            root.menu-marks();
+                        }
+                    }
+
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-menu-duration;
+                    enabled: root.viewer == 2 && DeckForm.can-duration;
+                    activated => {
+                        root.slide-command(307);
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-menu-advance-after;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(308);
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-menu-advance-click;
+                    checkable: true;
+                    checked <=> DeckForm.mark-adv-click;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(310);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-menu-apply-all;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(309);
+                    }
+                }
+
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-remove-anim;
+                enabled: root.viewer == 2 && DeckForm.can-remove-anim;
+                activated => {
+                    root.slide-command(305);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-remove-anim-all;
+                enabled: root.viewer == 2 && DeckForm.can-remove-anim-all;
+                activated => {
+                    root.slide-command(306);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: DeckForm.dk-menu-open-link;
+                enabled: root.viewer == 2 && DeckForm.can-open-link;
+                activated => {
+                    root.slide-command(312);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-remove-link;
+                enabled: root.viewer == 2 && DeckForm.can-remove-link;
+                activated => {
+                    root.slide-command(313);
                 }
             }
         }
@@ -6602,6 +8441,21 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.export-open: ExportDialog {
+        pictures: root.export-pictures;
+        hidden <=> root.export-hidden;
+        notes <=> root.export-notes;
+        scope <=> root.export-scope;
+        width-choice <=> root.export-width;
+        widths: root.export-widths;
+        confirmed => {
+            root.export-accept();
+        }
+        dismissed => {
+            root.export-cancel();
+        }
+    }
+
     if root.table-open: TableDialog {
         rows <=> root.table-rows;
         columns <=> root.table-columns;
@@ -6782,6 +8636,76 @@ export component AppWindow inherits Window {
             root.spc-cancel();
         }
     }
+
+    if root.grad-open: GradientDialog {
+        rows: root.grad-rows;
+        colors: root.grad-colors;
+        swatches: root.grad-swatches;
+        preview-colors: root.grad-preview-colors;
+        preview-positions: root.grad-preview-positions;
+        preview-angle: root.grad-preview-angle;
+        angle <=> root.grad-angle;
+        problem: root.grad-problem;
+        can-add: root.grad-can-add;
+        edited(row, field, text) => {
+            root.grad-edited(row, field, text);
+        }
+        angle-edited => {
+            root.grad-angle-edited();
+        }
+        focused(row) => {
+            root.grad-focus(row);
+        }
+        add => {
+            root.grad-add();
+        }
+        remove(row) => {
+            root.grad-remove(row);
+        }
+        direction(index) => {
+            root.grad-direction(index);
+        }
+        pick(index) => {
+            root.grad-pick(index);
+        }
+        confirmed => {
+            root.grad-accept();
+        }
+        dismissed => {
+            root.grad-cancel();
+        }
+    }
+
+    if root.alp-open: AlphaDialog {
+        title: root.alp-title;
+        value <=> root.alp-value;
+        problem: root.alp-problem;
+        confirmed => {
+            root.alp-accept();
+        }
+        dismissed => {
+            root.alp-cancel();
+        }
+    }
+
+    if root.adj-open: AdjustDialog {
+        rows: root.adj-rows;
+        problem: root.adj-problem;
+        edited(row, text) => {
+            root.adj-edited(row, text);
+        }
+        reset(row) => {
+            root.adj-reset(row);
+        }
+        confirmed => {
+            root.adj-accept();
+        }
+        dismissed => {
+            root.adj-cancel();
+        }
+    }
+    if SlideForm.open: SlideFormDialog { }
+    if DeckForm.open != 0: DeckDialogs { }
 
     if root.colour-open: ColourDialog {
         hex <=> root.colour-hex;
@@ -7102,8 +9026,13 @@ export component AppWindow inherits Window {
                 mouse-cursor: MouseCursor.none;
                 clicked => {
                     show-scope.focus();
-                    root.show-click();
+                    root.show-click(self.mouse-x, self.mouse-y);
                 }
+            }
+
+            ShowOverlay {
+                width: 100%;
+                height: 100%;
             }
         }
     }

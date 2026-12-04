@@ -15,6 +15,9 @@ pub mod doc_tools;
 pub mod files;
 pub mod formula_hints;
 pub mod i18n;
+pub mod i18n_shapes;
+#[cfg(test)]
+mod i18n_shapes_tests;
 pub mod icons;
 pub mod list_forms;
 pub mod office;
@@ -26,6 +29,7 @@ pub mod review;
 pub mod settings;
 pub mod sheet_tools;
 pub mod sidebar;
+pub mod slide_tools;
 pub mod stats;
 pub mod style_forms;
 pub mod tabs;

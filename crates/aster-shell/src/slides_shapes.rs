@@ -19,7 +19,11 @@
 //! left, 12 and 13 flip horizontally and vertically, 14 to 19 align (left,
 //! centre, right, top, middle, bottom), 20 and 21 distribute horizontally
 //! and vertically, 22 hide or show the slide, 23 select all shapes, 30 to 45
-//! a layout of the list.
+//! a layout of the list. 100 to 149 are answered first by the modules of the
+//! shape batch: `slides_arrange` (100 to 103: group, ungroup, forward,
+//! backward), `slides_fill` (110 to 135: gradient, transparency, arrowhead
+//! sizes) and `slides_insert` (140: adjust shape). The shape gallery has its
+//! own callback, `slide-gallery(family, index)`.
 //!
 //! Nothing here acts while an input method composes: the items are disabled
 //! and [`format`] and [`arrange`] return.
@@ -27,7 +31,7 @@
 use aster_shell::i18n::Strings;
 use aster_shell::office::SlidesTab;
 use aster_shell::toolbar::PALETTE;
-use aster_slides::{Arrow, ArrowKind, ArrowSize, Dash, Geometry, Role};
+use aster_slides::{Arrow, ArrowKind, ArrowSize, Dash, Role};
 use aster_surface::slide_view::{AlignEdge, FillState, LineStyle, NewShape, Selection, SlideView};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -177,6 +181,9 @@ pub(crate) fn sync(ui: &AppWindow, tab: &SlidesTab) {
             .and_then(|l| i32::try_from(l).ok())
             .unwrap_or(-1),
     );
+    super::slides_arrange::sync(ui, view);
+    super::slides_fill::sync(ui, view);
+    super::slides_insert::sync(ui, view);
 }
 
 /// The layout names of the submenu, set only when they differ (a new list
@@ -235,6 +242,7 @@ pub(crate) fn sync_marks(ui: &AppWindow) {
     ui.set_mark_layout_13(layout == 13);
     ui.set_mark_layout_14(layout == 14);
     ui.set_mark_layout_15(layout == 15);
+    super::slides_fill::sync_marks(ui);
 }
 
 /// Set the fill of the selected shapes (`None`: no fill). For the colour
@@ -324,6 +332,21 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
             super::slides_text::format(ui, shell, code);
             return;
         }
+        // The character formats, copy formatting, More Fonts (201 to 249,
+        // 253), bullets, indents and the text box (250 to 252), the lines,
+        // margins, options and styles of table cells (260 to 299).
+        201..=249 | 253 => {
+            super::slides_chars::format(ui, shell, code);
+            return;
+        }
+        250..=252 => {
+            super::slides_para::format(ui, shell, code);
+            return;
+        }
+        260..=299 => {
+            super::slides_cells::format(ui, shell, code);
+            return;
+        }
         _ => false,
     };
     if done {
@@ -361,6 +384,14 @@ fn set_arrowhead(view: &mut SlideView, tail: bool, kind: usize) -> bool {
 /// The Slide menu's arrange, hide, select-all and layout items (see the
 /// module documentation). Returns whether the item was one of these.
 pub(crate) fn arrange(ui: &AppWindow, shell: &mut Shell, item: i32) -> bool {
+    // 100 to 149: groups and order, fills and arrowhead sizes, adjust values
+    // (the codes of `slides_arrange`, `slides_fill` and `slides_insert`).
+    if super::slides_arrange::command(ui, shell, item)
+        || super::slides_fill::command(ui, shell, item)
+        || super::slides_insert::command(ui, shell, item)
+    {
+        return true;
+    }
     if !matches!(item, 10..=23 | 30..=45) {
         return false;
     }
@@ -401,38 +432,18 @@ pub(crate) fn arrange(ui: &AppWindow, shell: &mut Shell, item: i32) -> bool {
 /// one shape is selected (the shapes of the layout and master are not
 /// selectable). Returns whether the selection moved.
 pub(crate) fn cycle(view: &mut SlideView, backwards: bool) -> bool {
-    let Selection::Shape(now) = *view.selection() else {
-        return false;
-    };
-    let Some(slide) = view.presentation().slides.get(view.current()) else {
-        return false;
-    };
-    let own: Vec<usize> = slide
-        .shapes
-        .iter()
-        .enumerate()
-        .filter(|(_, shape)| !shape.inherited)
-        .map(|(i, _)| i)
-        .collect();
-    let Some(at) = own.iter().position(|&i| i == now) else {
-        return false;
-    };
-    let next = if backwards {
-        own[(at + own.len() - 1) % own.len()]
-    } else {
-        own[(at + 1) % own.len()]
-    };
-    if next == now {
-        return false;
-    }
-    view.select_shape(next);
-    true
+    // A group counts as one shape (see `SlideView::cycle_selection`).
+    view.cycle_selection(backwards)
 }
 
 /// What the status bar calls what is selected: a shape, line, picture, table
 /// or chart; "N shapes selected" for several; nothing for no selection or
 /// text being typed.
 pub(crate) fn selection_name(strings: &Strings, view: &SlideView) -> Option<String> {
+    // A group, or several objects of which one is a group.
+    if let Some(name) = super::slides_arrange::objects_name(strings, view) {
+        return Some(name);
+    }
     match view.selection() {
         Selection::Shape(index) => {
             let shape = view
@@ -446,12 +457,12 @@ pub(crate) fn selection_name(strings: &Strings, view: &SlideView) -> Option<Stri
                 Role::Table => strings.shape_table,
                 Role::Chart => strings.shape_chart,
                 Role::Graphic => strings.shape_graphic,
-                _ if shape.geometry == Geometry::Line => strings.shape_line,
+                _ if shape.geometry.is_line() => strings.shape_line,
                 _ => strings.menu_shape,
             };
             Some(name.to_owned())
         }
-        Selection::Shapes(shapes) => Some(i18n::fill(
+        Selection::Shapes(shapes) | Selection::Objects { shapes, .. } => Some(i18n::fill(
             strings.slide_shapes_selected,
             "count",
             &shapes.len().to_string(),

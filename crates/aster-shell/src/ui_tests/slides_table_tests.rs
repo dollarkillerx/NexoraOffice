@@ -759,10 +759,11 @@ fn find_and_replace_reach_the_cells_of_a_table() {
     select_cells(&app, (0, 0), (1, 1));
     ui.invoke_menu_find();
     ui.invoke_find_query_edited("needle".into());
-    assert_eq!(
+    assert!(super::slides_text_tests::counts(
         ui.get_find_position().as_str(),
-        aster_shell::i18n::fill(s.find_found, "count", "2")
-    );
+        &aster_shell::i18n::fill(s.find_found, "count", "2"),
+        "2"
+    ));
     // The next match is selected in its cell.
     ui.invoke_find_next();
     let in_cell = |app: &App| match selection(app) {

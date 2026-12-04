@@ -1,0 +1,851 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { LabeledInput } from "link_dialog.slint";
+import { Chips, CheckLine, MessageLine } from "dialog_parts.slint";
+
+// The dialogs of the deck, the links and the show of a presentation (the
+// Background, Slide Size, Header and Footer and Link dialogs and the
+// one-number question of the transition's time), the state of the Slide menu
+// items that belong to them and the two words the slide show draws over the
+// picture. Everything the Rust side (`src/slides_deck.rs`, `slides_links.rs`,
+// `slides_show.rs`) reads or writes is a property of this global, so the
+// main window needs only the one `DeckDialogs` element and the menu items.
+//
+// `open` says which dialog is up: 1 background, 2 slide size, 3 header and
+// footer, 4 link, 5 a question for one number (`pr-*`), 0 none. A dialog
+// keeps what is typed in its fields here; OK and the other buttons call
+// `accept` with the button's number, Escape and Cancel call `cancel`,
+// `changed` and `action` tell the Rust side about what it has to answer
+// (see the numbers in the Rust files).
+export global DeckForm {
+    in-out property <int> open;
+    callback accept(int);
+    callback cancel();
+    callback changed(int);
+    callback action(int);
+
+    // The Slide menu's state.
+    in property <bool> can-background;
+    in property <bool> can-size;
+    in property <bool> can-footer;
+    in property <bool> can-transition;
+    in property <bool> can-duration;
+    in property <bool> can-remove-anim;
+    in property <bool> can-remove-anim-all;
+    in property <bool> can-link;
+    in property <bool> can-open-link;
+    in property <bool> can-remove-link;
+    in property <bool> can-play;
+    in-out property <bool> mark-timings;
+    in-out property <bool> mark-adv-click;
+    // The current slide's transition, for the marks: the kind and direction
+    // as the menu counts them (-1 for none of the listed), whether a click
+    // advances, and whether timings are used in the show.
+    in property <int> tr-kind: -1;
+    in property <int> tr-dir: -1;
+    in property <bool> tr-click;
+    in property <bool> timings;
+    in-out property <bool> mark-tr-0;
+    in-out property <bool> mark-tr-1;
+    in-out property <bool> mark-tr-2;
+    in-out property <bool> mark-tr-3;
+    in-out property <bool> mark-tr-4;
+    in-out property <bool> mark-tr-5;
+    in-out property <bool> mark-tr-6;
+    in-out property <bool> mark-tr-7;
+    in-out property <bool> mark-tr-8;
+    in-out property <bool> mark-tr-9;
+    in-out property <bool> mark-tr-10;
+    in-out property <bool> mark-tr-11;
+    in-out property <bool> mark-tr-12;
+    in-out property <bool> mark-tr-13;
+    in-out property <bool> mark-tr-14;
+    in-out property <bool> mark-tr-15;
+    in-out property <bool> mark-tr-16;
+    in-out property <bool> mark-tr-17;
+    in-out property <bool> mark-tr-18;
+    in-out property <bool> mark-dir-0;
+    in-out property <bool> mark-dir-1;
+    in-out property <bool> mark-dir-2;
+    in-out property <bool> mark-dir-3;
+    in-out property <bool> mark-dir-4;
+    in-out property <bool> mark-dir-5;
+    in-out property <bool> mark-dir-6;
+    in-out property <bool> mark-dir-7;
+    in-out property <bool> mark-dir-8;
+    in-out property <bool> mark-dir-9;
+    in-out property <bool> mark-dir-10;
+    in-out property <bool> mark-dir-11;
+    in-out property <bool> mark-dir-12;
+    in-out property <bool> mark-dir-13;
+    in property <bool> dir-on-0;
+    in property <bool> dir-on-1;
+    in property <bool> dir-on-2;
+    in property <bool> dir-on-3;
+    in property <bool> dir-on-4;
+    in property <bool> dir-on-5;
+    in property <bool> dir-on-6;
+    in property <bool> dir-on-7;
+    in property <bool> dir-on-8;
+    in property <bool> dir-on-9;
+    in property <bool> dir-on-10;
+    in property <bool> dir-on-11;
+    in property <bool> dir-on-12;
+    in property <bool> dir-on-13;
+    // What the slide show draws over the slide.
+    in property <string> show-digits;
+    in property <bool> show-ended;
+
+    // Background.
+    in-out property <int> bg-mode;
+    in-out property <string> bg-color1;
+    in-out property <string> bg-color2;
+    in-out property <string> bg-angle;
+    in property <color> bg-swatch1;
+    in property <color> bg-swatch2;
+    in property <string> bg-picture;
+    in-out property <int> bg-hide;
+    in property <string> bg-problem;
+    // Slide size.
+    in-out property <int> sz-preset;
+    in-out property <string> sz-width;
+    in-out property <string> sz-height;
+    in-out property <int> sz-scale;
+    in property <string> sz-hint;
+    in property <string> sz-problem;
+    // Header and footer.
+    in-out property <int> ft-date;
+    in-out property <int> ft-date-mode;
+    in-out property <int> ft-format;
+    in property <[string]> ft-formats;
+    in-out property <string> ft-fixed;
+    in-out property <int> ft-number;
+    in-out property <int> ft-footer-on;
+    in-out property <string> ft-footer;
+    in-out property <int> ft-skip;
+    in property <string> ft-message;
+    // The options were applied and the dialog stays to say what was left out.
+    in property <bool> ft-applied;
+    // Link.
+    in-out property <int> lk-kind;
+    in-out property <string> lk-address;
+    in-out property <int> lk-jump;
+    in property <[string]> lk-slides;
+    in-out property <int> lk-slide;
+    in-out property <string> lk-tooltip;
+    in property <bool> lk-can-remove;
+    in property <string> lk-problem;
+    // A question for one number.
+    in property <string> pr-title;
+    in property <string> pr-label;
+    in-out property <string> pr-text;
+    in property <string> pr-problem;
+
+    // Interface text.
+    in property <string> dk-menu-play-first;
+    in property <string> dk-menu-timings;
+    in property <string> dk-menu-background;
+    in property <string> dk-menu-slide-size;
+    in property <string> dk-menu-footer;
+    in property <string> dk-menu-transition;
+    in property <string> dk-menu-direction;
+    in property <string> dk-menu-duration;
+    in property <string> dk-menu-advance-after;
+    in property <string> dk-menu-advance-click;
+    in property <string> dk-menu-apply-all;
+    in property <string> dk-menu-remove-anim;
+    in property <string> dk-menu-remove-anim-all;
+    in property <string> dk-menu-open-link;
+    in property <string> dk-menu-remove-link;
+    in property <string> dk-tr-none;
+    in property <string> dk-tr-fade;
+    in property <string> dk-tr-fade-black;
+    in property <string> dk-tr-push;
+    in property <string> dk-tr-wipe;
+    in property <string> dk-tr-split;
+    in property <string> dk-tr-cover;
+    in property <string> dk-tr-pull;
+    in property <string> dk-tr-dissolve;
+    in property <string> dk-tr-random-bar;
+    in property <string> dk-tr-blinds;
+    in property <string> dk-tr-checker;
+    in property <string> dk-tr-circle;
+    in property <string> dk-tr-diamond;
+    in property <string> dk-tr-plus;
+    in property <string> dk-tr-wedge;
+    in property <string> dk-tr-wheel;
+    in property <string> dk-tr-strips;
+    in property <string> dk-tr-comb;
+    in property <string> dk-dir-left;
+    in property <string> dk-dir-right;
+    in property <string> dk-dir-up;
+    in property <string> dk-dir-down;
+    in property <string> dk-dir-left-up;
+    in property <string> dk-dir-right-up;
+    in property <string> dk-dir-left-down;
+    in property <string> dk-dir-right-down;
+    in property <string> dk-dir-horizontal;
+    in property <string> dk-dir-vertical;
+    in property <string> dk-dir-h-out;
+    in property <string> dk-dir-h-in;
+    in property <string> dk-dir-v-out;
+    in property <string> dk-dir-v-in;
+    in property <string> dk-apply;
+    in property <string> dk-apply-all;
+    in property <string> dk-close;
+    in property <string> dk-bg-title;
+    in property <string> dk-bg-layout;
+    in property <string> dk-bg-solid;
+    in property <string> dk-bg-gradient;
+    in property <string> dk-bg-picture;
+    in property <string> dk-bg-color;
+    in property <string> dk-bg-color-from;
+    in property <string> dk-bg-color-to;
+    in property <string> dk-bg-more-colours;
+    in property <string> dk-bg-angle;
+    in property <string> dk-bg-choose;
+    in property <string> dk-bg-no-picture;
+    in property <string> dk-bg-hide-graphics;
+    in property <string> dk-bg-err-angle;
+    in property <string> dk-bg-err-picture;
+    in property <string> dk-bg-err-read;
+    in property <string> dk-size-title;
+    in property <string> dk-size-widescreen;
+    in property <string> dk-size-standard;
+    in property <string> dk-size-custom;
+    in property <string> dk-size-width;
+    in property <string> dk-size-height;
+    in property <string> dk-size-fit;
+    in property <string> dk-size-keep;
+    in property <string> dk-size-hint;
+    in property <string> dk-size-err-number;
+    in property <string> dk-size-err-range;
+    in property <string> dk-footer-title;
+    in property <string> dk-footer-date;
+    in property <string> dk-footer-auto;
+    in property <string> dk-footer-fixed;
+    in property <string> dk-footer-fixed-text;
+    in property <string> dk-footer-number;
+    in property <string> dk-footer-text;
+    in property <string> dk-footer-skip-title;
+    in property <string> dk-link-kind-address;
+    in property <string> dk-link-kind-slide;
+    in property <string> dk-link-kind-jump;
+    in property <string> dk-link-next;
+    in property <string> dk-link-previous;
+    in property <string> dk-link-first;
+    in property <string> dk-link-last;
+    in property <string> dk-link-end;
+    in property <string> dk-link-tooltip;
+    in property <string> dk-link-remove;
+    in property <string> dk-link-slides;
+    in property <string> dk-link-err-empty;
+    in property <string> dk-link-err-long;
+    in property <string> dk-link-err-char;
+    in property <string> dk-link-err-scheme;
+    in property <string> dk-link-err-slide;
+    in property <string> dk-duration-title;
+    in property <string> dk-duration-label;
+    in property <string> dk-advance-title;
+    in property <string> dk-advance-label;
+    in property <string> dk-seconds-err;
+    in property <string> dk-show-end;
+}
+
+// A colour typed as hex digits, with a small swatch that opens the colour
+// dialog.
+component ColourField inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <string> text;
+    in property <color> swatch;
+    // The field was typed into.
+    callback edited();
+    // The swatch was clicked.
+    callback pick();
+    callback accepted();
+    spacing: Tokens.space-md;
+    LabeledInput {
+        label: root.label;
+        text <=> root.text;
+        accepted => {
+            root.accepted();
+        }
+        edited => {
+            root.edited();
+        }
+    }
+
+    VerticalLayout {
+        alignment: end;
+        Rectangle {
+            width: 56px;
+            height: Tokens.control-height;
+            border-radius: Tokens.radius-md;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: root.swatch;
+            accessible-role: button;
+            accessible-label: DeckForm.dk-bg-more-colours;
+            accessible-action-default => {
+                root.pick();
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.pick();
+                }
+            }
+        }
+    }
+}
+
+// The card every dialog of this file is drawn on, over a dimmed window.
+component Card inherits Rectangle {
+    in property <length> card-width: 460px;
+    in property <string> title;
+    // Escape was pressed.
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            self.focus();
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: root.card-width;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: root.title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                @children
+            }
+        }
+    }
+}
+
+component BackgroundDialog inherits Card {
+    title: DeckForm.dk-bg-title;
+    dismissed => {
+        DeckForm.cancel();
+    }
+
+    Chips {
+        items: [DeckForm.dk-bg-layout, DeckForm.dk-bg-solid, DeckForm.dk-bg-gradient, DeckForm.dk-bg-picture];
+        selected: DeckForm.bg-mode;
+        chosen(index) => {
+            DeckForm.bg-mode = index;
+            DeckForm.changed(1);
+        }
+    }
+
+    if DeckForm.bg-mode == 1: ColourField {
+        label: DeckForm.dk-bg-color;
+        text <=> DeckForm.bg-color1;
+        swatch: DeckForm.bg-swatch1;
+        edited => {
+            DeckForm.changed(2);
+        }
+        pick => {
+            DeckForm.action(1);
+        }
+        accepted => {
+            DeckForm.accept(0);
+        }
+    }
+
+    if DeckForm.bg-mode == 2: VerticalLayout {
+        spacing: Tokens.space-md;
+        ColourField {
+            label: DeckForm.dk-bg-color-from;
+            text <=> DeckForm.bg-color1;
+            swatch: DeckForm.bg-swatch1;
+            edited => {
+                DeckForm.changed(2);
+            }
+            pick => {
+                DeckForm.action(1);
+            }
+            accepted => {
+                DeckForm.accept(0);
+            }
+        }
+
+        ColourField {
+            label: DeckForm.dk-bg-color-to;
+            text <=> DeckForm.bg-color2;
+            swatch: DeckForm.bg-swatch2;
+            edited => {
+                DeckForm.changed(3);
+            }
+            pick => {
+                DeckForm.action(2);
+            }
+            accepted => {
+                DeckForm.accept(0);
+            }
+        }
+
+        LabeledInput {
+            label: DeckForm.dk-bg-angle;
+            text <=> DeckForm.bg-angle;
+            accepted => {
+                DeckForm.accept(0);
+            }
+        }
+    }
+
+    if DeckForm.bg-mode == 3: HorizontalLayout {
+        spacing: Tokens.space-md;
+        TextButton {
+            text: DeckForm.dk-bg-choose;
+            clicked => {
+                DeckForm.action(3);
+            }
+        }
+
+        Text {
+            text: DeckForm.bg-picture != "" ? DeckForm.bg-picture : DeckForm.dk-bg-no-picture;
+            font-size: Tokens.font-md;
+            color: DeckForm.bg-picture != "" ? Tokens.text : Tokens.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    CheckLine {
+        label: DeckForm.dk-bg-hide-graphics;
+        state <=> DeckForm.bg-hide;
+    }
+
+    MessageLine {
+        text: DeckForm.bg-problem;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: Tokens.space-sm;
+        TextButton {
+            text: Strings.button-cancel;
+            clicked => {
+                DeckForm.cancel();
+            }
+        }
+
+        TextButton {
+            text: DeckForm.dk-apply;
+            clicked => {
+                DeckForm.accept(0);
+            }
+        }
+
+        TextButton {
+            text: DeckForm.dk-apply-all;
+            primary: true;
+            clicked => {
+                DeckForm.accept(1);
+            }
+        }
+    }
+}
+
+component SlideSizeDialog inherits Card {
+    title: DeckForm.dk-size-title;
+    dismissed => {
+        DeckForm.cancel();
+    }
+
+    Chips {
+        items: [DeckForm.dk-size-widescreen, DeckForm.dk-size-standard, "16:10", "A4", DeckForm.dk-size-custom];
+        selected: DeckForm.sz-preset;
+        chosen(index) => {
+            DeckForm.sz-preset = index;
+            DeckForm.changed(10);
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Tokens.space-md;
+        LabeledInput {
+            label: DeckForm.dk-size-width;
+            text <=> DeckForm.sz-width;
+            accepted => {
+                DeckForm.accept(0);
+            }
+            edited => {
+                DeckForm.changed(11);
+            }
+        }
+
+        LabeledInput {
+            label: DeckForm.dk-size-height;
+            text <=> DeckForm.sz-height;
+            accepted => {
+                DeckForm.accept(0);
+            }
+            edited => {
+                DeckForm.changed(11);
+            }
+        }
+    }
+
+    Chips {
+        items: [DeckForm.dk-size-fit, DeckForm.dk-size-keep];
+        selected: DeckForm.sz-scale;
+        chosen(index) => {
+            DeckForm.sz-scale = index;
+        }
+    }
+
+    Text {
+        text: DeckForm.sz-problem != "" ? DeckForm.sz-problem : DeckForm.sz-hint;
+        font-size: Tokens.font-sm;
+        color: DeckForm.sz-problem != "" ? Tokens.text : Tokens.text-secondary;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: Tokens.space-sm;
+        TextButton {
+            text: Strings.button-cancel;
+            clicked => {
+                DeckForm.cancel();
+            }
+        }
+
+        TextButton {
+            text: Strings.button-ok;
+            primary: true;
+            clicked => {
+                DeckForm.accept(0);
+            }
+        }
+    }
+}
+
+component FooterDialog inherits Card {
+    title: DeckForm.dk-footer-title;
+    dismissed => {
+        DeckForm.cancel();
+    }
+
+    CheckLine {
+        label: DeckForm.dk-footer-date;
+        state <=> DeckForm.ft-date;
+    }
+
+    if DeckForm.ft-date == 1: VerticalLayout {
+        spacing: Tokens.space-sm;
+        padding-left: Tokens.space-lg;
+        Chips {
+            items: [DeckForm.dk-footer-auto, DeckForm.dk-footer-fixed];
+            selected: DeckForm.ft-date-mode;
+            chosen(index) => {
+                DeckForm.ft-date-mode = index;
+            }
+        }
+
+        if DeckForm.ft-date-mode == 0: Chips {
+            items: DeckForm.ft-formats;
+            selected: DeckForm.ft-format;
+            chosen(index) => {
+                DeckForm.ft-format = index;
+            }
+        }
+
+        if DeckForm.ft-date-mode == 1: LabeledInput {
+            label: DeckForm.dk-footer-fixed-text;
+            text <=> DeckForm.ft-fixed;
+            accepted => {
+                DeckForm.accept(0);
+            }
+        }
+    }
+
+    CheckLine {
+        label: DeckForm.dk-footer-number;
+        state <=> DeckForm.ft-number;
+    }
+
+    CheckLine {
+        label: DeckForm.dk-footer-text;
+        state <=> DeckForm.ft-footer-on;
+    }
+
+    if DeckForm.ft-footer-on == 1: LabeledInput {
+        label: DeckForm.dk-footer-text;
+        text <=> DeckForm.ft-footer;
+        accepted => {
+            DeckForm.accept(0);
+        }
+    }
+
+    CheckLine {
+        label: DeckForm.dk-footer-skip-title;
+        state <=> DeckForm.ft-skip;
+    }
+
+    if DeckForm.ft-message != "": Text {
+        text: DeckForm.ft-message;
+        font-size: Tokens.font-sm;
+        color: Tokens.text;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: Tokens.space-sm;
+        TextButton {
+            text: DeckForm.ft-applied ? DeckForm.dk-close : Strings.button-cancel;
+            clicked => {
+                DeckForm.cancel();
+            }
+        }
+
+        if !DeckForm.ft-applied: TextButton {
+            text: DeckForm.dk-apply;
+            clicked => {
+                DeckForm.accept(0);
+            }
+        }
+
+        if !DeckForm.ft-applied: TextButton {
+            text: DeckForm.dk-apply-all;
+            primary: true;
+            clicked => {
+                DeckForm.accept(1);
+            }
+        }
+    }
+}
+
+component SlideLinkDialog inherits Card {
+    title: Strings.link-title;
+    card-width: 480px;
+    dismissed => {
+        DeckForm.cancel();
+    }
+
+    Chips {
+        items: [DeckForm.dk-link-kind-address, DeckForm.dk-link-kind-slide, DeckForm.dk-link-kind-jump];
+        selected: DeckForm.lk-kind;
+        chosen(index) => {
+            DeckForm.lk-kind = index;
+        }
+    }
+
+    if DeckForm.lk-kind == 0: LabeledInput {
+        label: Strings.link-address;
+        text <=> DeckForm.lk-address;
+        accepted => {
+            DeckForm.accept(0);
+        }
+    }
+
+    if DeckForm.lk-kind == 1: VerticalLayout {
+        spacing: 4px;
+        Text {
+            text: DeckForm.dk-link-slides;
+            font-size: Tokens.font-sm;
+            color: Tokens.text-secondary;
+        }
+
+        Rectangle {
+            height: min(DeckForm.lk-slides.length, 6) * (Tokens.control-height + 2px);
+            border-radius: Tokens.radius-md;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            clip: true;
+            Flickable {
+                content-height: DeckForm.lk-slides.length * (Tokens.control-height + 2px);
+                for name[index] in DeckForm.lk-slides: Rectangle {
+                    y: index * (Tokens.control-height + 2px);
+                    height: Tokens.control-height + 2px;
+                    width: parent.width;
+                    background: DeckForm.lk-slide == index ? Tokens.accent-soft : pick.has-hover ? Tokens.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: name;
+                    accessible-action-default => {
+                        DeckForm.lk-slide = index;
+                    }
+                    Text {
+                        x: Tokens.space-sm;
+                        width: parent.width - 2 * Tokens.space-sm;
+                        text: name;
+                        font-size: Tokens.font-md;
+                        color: Tokens.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    pick := TouchArea {
+                        clicked => {
+                            DeckForm.lk-slide = index;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if DeckForm.lk-kind == 2: Chips {
+        items: [DeckForm.dk-link-next, DeckForm.dk-link-previous, DeckForm.dk-link-first];
+        selected: DeckForm.lk-jump;
+        chosen(index) => {
+            DeckForm.lk-jump = index;
+        }
+    }
+
+    if DeckForm.lk-kind == 2: Chips {
+        items: [DeckForm.dk-link-last, DeckForm.dk-link-end];
+        selected: DeckForm.lk-jump - 3;
+        chosen(index) => {
+            DeckForm.lk-jump = index + 3;
+        }
+    }
+
+    LabeledInput {
+        label: DeckForm.dk-link-tooltip;
+        text <=> DeckForm.lk-tooltip;
+        accepted => {
+            DeckForm.accept(0);
+        }
+    }
+
+    MessageLine {
+        text: DeckForm.lk-problem;
+    }
+
+    HorizontalLayout {
+        spacing: Tokens.space-sm;
+        if DeckForm.lk-can-remove: TextButton {
+            text: DeckForm.dk-link-remove;
+            clicked => {
+                DeckForm.accept(1);
+            }
+        }
+
+        Rectangle { }
+
+        TextButton {
+            text: Strings.button-cancel;
+            clicked => {
+                DeckForm.cancel();
+            }
+        }
+
+        TextButton {
+            text: Strings.button-ok;
+            primary: true;
+            clicked => {
+                DeckForm.accept(0);
+            }
+        }
+    }
+}
+
+component NumberDialog inherits Card {
+    title: DeckForm.pr-title;
+    card-width: 420px;
+    dismissed => {
+        DeckForm.cancel();
+    }
+
+    LabeledInput {
+        label: DeckForm.pr-label;
+        text <=> DeckForm.pr-text;
+        accepted => {
+            DeckForm.accept(0);
+        }
+    }
+
+    MessageLine {
+        text: DeckForm.pr-problem;
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: Tokens.space-sm;
+        TextButton {
+            text: Strings.button-cancel;
+            clicked => {
+                DeckForm.cancel();
+            }
+        }
+
+        TextButton {
+            text: Strings.button-ok;
+            primary: true;
+            clicked => {
+                DeckForm.accept(0);
+            }
+        }
+    }
+}
+
+// The dialog that is up (see `DeckForm.open`).
+export component DeckDialogs inherits Rectangle {
+    if DeckForm.open == 1: BackgroundDialog { }
+    if DeckForm.open == 2: SlideSizeDialog { }
+    if DeckForm.open == 3: FooterDialog { }
+    if DeckForm.open == 4: SlideLinkDialog { }
+    if DeckForm.open == 5: NumberDialog { }
+}
+
+// What the slide show says over the slide: the number being typed for a
+// jump, and the end of the show.
+export component ShowOverlay inherits Rectangle {
+    if DeckForm.show-digits != "": Rectangle {
+        x: parent.width - self.width - 24px;
+        y: 24px;
+        width: digits.preferred-width + 24px;
+        height: 36px;
+        border-radius: 8px;
+        background: #000000b0;
+        digits := Text {
+            text: DeckForm.show-digits;
+            font-size: 18px;
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if DeckForm.show-ended: Text {
+        text: DeckForm.dk-show-end;
+        font-size: 18px;
+        color: #cccccc;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

@@ -1,0 +1,144 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { MessageLine } from "dialog_parts.slint";
+import { ShapeField } from "shape_fields.slint";
+
+// One adjust value of a preset shape: its name, the value as typed (percent
+// of the shape's shorter side) and the range the preset allows.
+export struct AdjRow {
+    label: string,
+    value: string,
+    range: string,
+}
+
+// Adjust Shape: a field for each adjust value of the selected shape with its
+// range and a Reset. The Rust side keeps what was typed (`edited`), puts the
+// default back (`reset`, which sends the rows again) and says what is wrong
+// in `problem` without closing. Return accepts, Escape cancels.
+export component AdjustDialog inherits Rectangle {
+    in property <[AdjRow]> rows;
+    in property <string> problem;
+    callback edited(int, string);
+    callback reset(int);
+    callback confirmed();
+    callback dismissed();
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 440px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: Strings.adjust-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                Text {
+                    text: Strings.adjust-hint;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                    wrap: word-wrap;
+                }
+
+                VerticalLayout {
+                    spacing: Tokens.space-sm;
+                    for row[index] in root.rows: HorizontalLayout {
+                        spacing: Tokens.space-md;
+                        Text {
+                            text: row.label;
+                            width: 120px;
+                            font-size: Tokens.font-md;
+                            color: Tokens.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        field := ShapeField {
+                            horizontal-stretch: 1;
+                            text: row.value;
+                            label: row.label;
+                            init => {
+                                if (index == 0) {
+                                    self.focus-input();
+                                }
+                            }
+                            edited => {
+                                root.edited(index, self.text);
+                            }
+                            accepted => {
+                                root.confirmed();
+                            }
+                        }
+
+                        Text {
+                            text: row.range;
+                            width: 90px;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
+
+                        TextButton {
+                            text: Strings.adjust-reset;
+                            clicked => {
+                                root.reset(index);
+                            }
+                        }
+                    }
+                }
+
+                MessageLine {
+                    text: root.problem;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.confirmed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -18,6 +18,19 @@
 //!   change (a chart that is shown as the picture of an `mc:AlternateContent`
 //!   moves in its chart element; the fallback picture, which only a program
 //!   that does not know the chart reads, keeps the frame it had);
+//! - links (see `links.rs`): a run whose link changed gets its `a:hlinkClick`
+//!   written (or taken out) in its properties, a shape whose link changed in
+//!   its `p:cNvPr`; the slide's relationships for addresses and slides are
+//!   added (an existing one reused) or taken out when nothing names them any
+//!   more, and the `.rels` part is written only then;
+//! - a group is saved by `pptx_save/groups.rs`: an untouched group keeps its
+//!   bytes; a moved, scaled, turned or flipped one gets new `off`, `ext`,
+//!   `rot` and flip attributes in its own `a:xfrm` (`chOff` and `chExt`
+//!   stay); a shape moved inside a group is written in the group's child
+//!   space; a new group (`p:grpSp`, fresh id and name, child space equal to
+//!   its box) wraps the elements of its members, which keep their bytes;
+//!   a dissolved group's wrapper goes and each child's `a:xfrm` becomes a
+//!   slide transform;
 //! - new shapes, slides, notes and pictures become new elements and parts
 //!   with their relationships and content types; a copied slide is a copy
 //!   of its part with its own notes;
@@ -43,12 +56,18 @@ use crate::xml_edit::{
     free_rel_number, inner, is_bare, prefix_of, remove_attribute, rename, set_attribute, text_of,
 };
 
+mod adjust;
 mod app;
 pub mod blank;
+mod deck;
 mod edits;
+mod groups;
+mod links;
 mod look;
 mod notes;
+mod show;
 mod table;
+mod table_lines;
 mod text;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -384,6 +403,30 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
         .find(|rel| rel.kind == "notesMaster")
         .and_then(|rel| rel.target.clone());
 
+    // The part of each slide as written: a new slide's name is chosen up
+    // front, so that links can point at it.
+    let stem = format!("{}slide", slides_folder(&entries));
+    let mut reserved: HashSet<String> = HashSet::new();
+    let planned: Vec<String> = presentation
+        .slides
+        .iter()
+        .map(|slide| match slide.source.as_deref() {
+            Some(source) if !source.copy => source.part.clone(),
+            _ => {
+                let name = (1..)
+                    .map(|n| format!("{stem}{n}.xml"))
+                    .find(|name| {
+                        !parts.has(name)
+                            && !parts.removed.contains(&Parts::key(name))
+                            && !reserved.contains(name)
+                    })
+                    .expect("some number is free");
+                reserved.insert(name.clone());
+                name
+            }
+        })
+        .collect();
+    let link_targets = links::targets(&presentation.slides, &planned);
     // Each slide in order: its entry in the list.
     let mut items: Vec<String> = Vec::new();
     // For each slide of the output: its number in the list, whether it
@@ -392,7 +435,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
     let mut written_parts: Vec<String> = Vec::new();
     // What happened to each slide, for the document properties.
     let mut facts: Vec<app::Fact> = Vec::new();
-    for slide in &presentation.slides {
+    for (slide_number, slide) in presentation.slides.iter().enumerate() {
         match slide.source.as_deref() {
             Some(source) if !source.copy => {
                 let part = source.part.clone();
@@ -401,7 +444,13 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     .find(|e| e.1.as_deref() == Some(part.as_str()))
                     .map(|e| e.0.clone());
                 let original = text_of(&parts.get(&part)?);
+                // A change of the slide size moved every frame: the part is
+                // taken as scaled, and what the model says is written on it.
+                let scaled = deck::scaled_part(&original.1, &presentation.size_map);
+                let base_text: &str = scaled.as_deref().unwrap_or(&original.1);
                 let mut rels = Rels::load(&mut parts, &part)?;
+                let link_ids =
+                    links::prepare(slide, &original.1, &part, &mut rels, &kinds, &link_targets);
                 let mut context = Context {
                     presentation,
                     slide,
@@ -412,12 +461,33 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     kinds: &kinds,
                     part: &part,
                     ea: ea.as_deref(),
+                    links: &link_ids,
                 };
-                let mut written = write_slide(&original.1, slide, false, &mut context)?;
+                let mut written = write_slide(base_text, slide, false, &mut context)?;
+                if written.is_none() && scaled.is_some() {
+                    written = scaled.clone();
+                }
                 if let Some(shown) =
-                    edits::with_show(written.as_deref().unwrap_or(&original.1), slide.hidden)
+                    edits::with_show(written.as_deref().unwrap_or(base_text), slide.hidden)
                 {
                     written = Some(shown);
+                }
+                if let Some(shown) =
+                    show::edit(&original.1, written.as_deref().unwrap_or(base_text), slide)
+                {
+                    written = Some(shown);
+                }
+                if let Some(deck) = deck::with_slide_deck(
+                    written.as_deref().unwrap_or(base_text),
+                    slide,
+                    source.own_background.as_ref(),
+                    &mut context,
+                )? {
+                    written = Some(deck);
+                }
+                // The relationships of links the slide no longer has go.
+                if let Some(new) = &written {
+                    links::drop_unused(&mut rels, &original.1, new);
                 }
                 if let Some(written) = written {
                     let mut bytes = original.0;
@@ -468,7 +538,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
             }
             source => {
                 // A new slide, or a copy of one read.
-                let part = parts.free(&format!("{}slide", slides_folder(&entries)), "xml");
+                let part = planned[slide_number].clone();
                 let mut rels = Rels {
                     part: rels_name(&part),
                     text: String::new(),
@@ -486,7 +556,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                         rels.remove_kind("notesSlide");
                         let current = layout_of(&mut parts.package, &source.part);
                         sync_layout(&mut rels, &part, current.as_deref(), slide, presentation);
-                        text
+                        deck::scaled_part(&text, &presentation.size_map).unwrap_or(text)
                     }
                     None => {
                         rels.text = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>".to_owned();
@@ -503,6 +573,8 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 if rels.text.is_empty() {
                     rels.text = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>".to_owned();
                 }
+                let link_ids =
+                    links::prepare(slide, &base, &part, &mut rels, &kinds, &link_targets);
                 let mut context = Context {
                     presentation,
                     slide,
@@ -513,10 +585,20 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     kinds: &kinds,
                     part: &part,
                     ea: ea.as_deref(),
+                    links: &link_ids,
                 };
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
                 let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
+                let written = show::edit(&base, &written, slide).unwrap_or(written);
+                let written = deck::with_slide_deck(
+                    &written,
+                    slide,
+                    source.and_then(|s| s.own_background.as_ref()),
+                    &mut context,
+                )?
+                .unwrap_or(written);
+                links::drop_unused(&mut rels, &base, &written);
                 let mut bytes = XML_DECLARATION.as_bytes().to_vec();
                 bytes.extend_from_slice(strip_declaration(&written).as_bytes());
                 parts.put(&part, bytes);
@@ -628,6 +710,16 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
             None => {}
         }
         follow_in_sections(&mut pres, &order);
+    }
+    deck::scale_templates(&mut parts, &main_rels, &presentation.size_map)?;
+    if let Some(new) = deck::with_slide_size(&pres, presentation.size) {
+        pres = new;
+    }
+    if let Some(new) = deck::scaled_default_text(&pres, &presentation.size_map) {
+        pres = new;
+    }
+    if let Some(new) = deck::with_special_on_title(&pres, presentation.show_special_on_title) {
+        pres = new;
     }
     let pres_bytes = [pres_bom.as_slice(), pres.as_bytes()].concat();
     if pres_bytes != parts.package.read(&main)? {
@@ -927,24 +1019,16 @@ struct Context<'a> {
     /// The slide's part (new name for a new one).
     part: &'a str,
     ea: Option<&'a str>,
-}
-
-/// A shape element found in a slide part, in the reader's order.
-#[derive(Clone, Debug)]
-struct FileShape {
-    start: usize,
-    end: usize,
-    /// The child of the shape tree it is in (itself, a group, or
-    /// `AlternateContent`).
-    unit: usize,
+    /// The relationship ids of the links this slide's writers need.
+    links: &'a links::LinkIds,
 }
 
 /// The shape tree of a slide part.
 struct Tree {
     /// Where its children are.
     inner: (usize, usize),
-    units: Vec<Span>,
-    shapes: Vec<FileShape>,
+    /// Its shapes and groups (see [`groups`]).
+    found: groups::Found,
     /// The highest shape id in the part.
     max_id: u32,
 }
@@ -953,18 +1037,7 @@ fn scan(xml: &str) -> Option<Tree> {
     let tree = find_all(xml, "spTree").into_iter().next()?;
     let element = &xml[tree.start..tree.end];
     let (open, close) = inner(element);
-    let units: Vec<Span> = children(element)
-        .into_iter()
-        .map(|s| Span {
-            name: s.name,
-            start: s.start + tree.start,
-            end: s.end + tree.start,
-        })
-        .collect();
-    let mut shapes = Vec::new();
-    for (unit, span) in units.iter().enumerate() {
-        collect_shapes(xml, span, unit, &mut shapes);
-    }
+    let found = groups::find_tree(xml, tree.start, tree.end);
     let max_id = find_all(xml, "cNvPr")
         .iter()
         .filter_map(|s| attribute(&xml[s.start..s.end], "id")?.parse::<u32>().ok())
@@ -972,47 +1045,9 @@ fn scan(xml: &str) -> Option<Tree> {
         .unwrap_or(1);
     Some(Tree {
         inner: (tree.start + open, tree.start + close),
-        units,
-        shapes,
+        found,
         max_id,
     })
-}
-
-/// Shapes in a child of the tree, as the reader flattens them.
-fn collect_shapes(xml: &str, span: &Span, unit: usize, out: &mut Vec<FileShape>) {
-    match span.name.as_str() {
-        "sp" | "cxnSp" | "pic" | "graphicFrame" => out.push(FileShape {
-            start: span.start,
-            end: span.end,
-            unit,
-        }),
-        "grpSp" => {
-            for child in children(&xml[span.start..span.end]) {
-                let child = Span {
-                    name: child.name,
-                    start: child.start + span.start,
-                    end: child.end + span.start,
-                };
-                collect_shapes(xml, &child, unit, out);
-            }
-        }
-        "AlternateContent" => {
-            if let Some(choice) = children(&xml[span.start..span.end])
-                .into_iter()
-                .find(|c| c.name == "Choice")
-            {
-                for child in children(&xml[span.start + choice.start..span.start + choice.end]) {
-                    let child = Span {
-                        name: child.name,
-                        start: child.start + span.start + choice.start,
-                        end: child.end + span.start + choice.start,
-                    };
-                    collect_shapes(xml, &child, unit, out);
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Whether a shape read from the file differs from how it was read.
@@ -1022,6 +1057,8 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
         || text_changed(shape, source)
         || text::body_changed(shape, source)
         || look::look_changed(shape, source)
+        || links::shape_changed(shape)
+        || adjust::changed(shape, source)
         || shape.table.as_ref().is_some_and(table::changed)
 }
 
@@ -1030,9 +1067,51 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
 fn file_changed(xml: &str, tree: &Tree, index: usize, shape: &Shape, source: &ShapeSource) -> bool {
     shape_changed(shape, source)
         || shape.placeholder.is_some() && {
-            let file = &tree.shapes[index];
-            edits::placeholder_differs(&xml[file.start..file.end], shape)
+            let (start, end) = tree.found.shapes[index];
+            edits::placeholder_differs(&xml[start..end], shape)
         }
+}
+
+/// [`file_changed`] for a shape that may be in a group, or that has been
+/// in one: what the element says is compared with what the groups make of it
+/// (see [`groups::adjusted`]).
+fn file_changed_in(
+    xml: &str,
+    tree: &Tree,
+    index: usize,
+    slide: &Slide,
+    shape: &Shape,
+    source: &ShapeSource,
+) -> bool {
+    match groups::adjusted(slide, shape, source) {
+        None => file_changed(xml, tree, index, shape, source),
+        Some((moved, then)) => {
+            file_changed(xml, tree, index, moved.as_ref().unwrap_or(shape), &then)
+        }
+    }
+}
+
+/// [`patch_shape`] for a shape that may be in a group.
+fn patch_for(
+    element: &str,
+    shape: &Shape,
+    source: &ShapeSource,
+    new_id: Option<u32>,
+    slide: &Slide,
+    a: &str,
+    context: &mut Context<'_>,
+) -> Result<String> {
+    match groups::adjusted(slide, shape, source) {
+        None => patch_shape(element, shape, source, new_id, a, context),
+        Some((moved, then)) => patch_shape(
+            element,
+            moved.as_ref().unwrap_or(shape),
+            &then,
+            new_id,
+            a,
+            context,
+        ),
+    }
 }
 
 fn text_changed(shape: &Shape, source: &ShapeSource) -> bool {
@@ -1076,11 +1155,18 @@ fn write_slide(
     let Some(tree) = scan(xml) else {
         return Ok(None);
     };
-    let own: Vec<&Shape> = slide.shapes.iter().filter(|s| !s.inherited).collect();
+    let places: Vec<usize> = slide
+        .shapes
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.inherited)
+        .map(|(i, _)| i)
+        .collect();
+    let own: Vec<&Shape> = places.iter().map(|&i| &slide.shapes[i]).collect();
     let items: Vec<Item<'_>> = own
         .iter()
         .map(|shape| match &shape.source {
-            Some(source) if (source.index as usize) < tree.shapes.len() => {
+            Some(source) if (source.index as usize) < tree.found.shapes.len() => {
                 if source.copy {
                     Item::Copy(source.index as usize, shape)
                 } else {
@@ -1094,6 +1180,11 @@ fn write_slide(
         .source
         .as_ref()
         .map(|s| s.shapes.iter().map(|&i| i as usize).collect())
+        .unwrap_or_default();
+    let represented_groups: HashSet<usize> = slide
+        .source
+        .as_ref()
+        .map(|s| s.groups.iter().map(|&i| i as usize).collect())
         .unwrap_or_default();
     let present: BTreeSet<usize> = items
         .iter()
@@ -1110,121 +1201,51 @@ fn write_slide(
     let unchanged = !all
         && deleted.is_empty()
         && items.len() == represented.len()
+        && groups::groups_unchanged(slide, &represented_groups)
         && items.iter().zip(&represented).all(|(item, &index)| {
             matches!(item, Item::File(i, shape) if *i == index
-                && !file_changed(xml, &tree, *i, shape, shape.source.as_ref().expect("from the file")))
+                && shape.group == shape.source.as_ref().and_then(|s| s.child_in)
+                && !file_changed_in(xml, &tree, *i, slide, shape, shape.source.as_ref().expect("from the file")))
         });
     if unchanged {
         return Ok(None);
     }
 
     let a = drawing_prefix(xml);
-    let mut next_id = tree.max_id + 1;
     // Patched elements of shapes read, by file index.
     let mut patched: HashMap<usize, String> = HashMap::new();
     for item in &items {
         if let Item::File(index, shape) = item {
             let source = shape.source.as_ref().expect("from the file");
-            if file_changed(xml, &tree, *index, shape, source) {
-                let file = &tree.shapes[*index];
-                let element = &xml[file.start..file.end];
+            if file_changed_in(xml, &tree, *index, slide, shape, source) {
+                let (start, end) = tree.found.shapes[*index];
+                let element = &xml[start..end];
                 patched.insert(
                     *index,
-                    patch_shape(element, shape, source, None, &a, context)?,
+                    patch_for(element, shape, source, None, slide, &a, context)?,
                 );
             }
         }
     }
-    // Shapes in each unit.
-    let mut in_unit: Vec<Vec<usize>> = vec![Vec::new(); tree.units.len()];
-    for (index, shape) in tree.shapes.iter().enumerate() {
-        in_unit[shape.unit].push(index);
-    }
-    let is_single = |unit: usize| {
-        in_unit[unit].len() == 1
-            && matches!(
-                tree.units[unit].name.as_str(),
-                "sp" | "cxnSp" | "pic" | "graphicFrame"
-            )
+    let represented: HashSet<usize> = represented.into_iter().collect();
+    let mut writer = groups::Writer {
+        xml,
+        found: &tree.found,
+        slide,
+        items: &items,
+        places: &places,
+        patched: &patched,
+        represented: &represented,
+        represented_groups: &represented_groups,
+        deleted: &deleted,
+        a: &a,
+        next_id: tree.max_id + 1,
+        emitted: HashSet::new(),
     };
-    let mut emitted = vec![false; tree.units.len()];
-    // A unit is kept in place when none of its shapes are in the model.
-    let unrepresented = |unit: usize| in_unit[unit].iter().all(|i| !represented.contains(i));
+    let (body, _) = writer.children(None, Some(&tree.found.root), context)?;
     let mut out = String::with_capacity(xml.len() + 1024);
     out.push_str(&xml[..tree.inner.0]);
-    let mut cursor_unit = 0;
-    // Everything before the first shape (the group's own properties).
-    let flush = |upto: usize, out: &mut String, emitted: &mut Vec<bool>, cursor: &mut usize| {
-        while *cursor < upto {
-            let unit = *cursor;
-            if !emitted[unit] && unrepresented(unit) {
-                let span = &tree.units[unit];
-                out.push_str(&xml[span.start..span.end]);
-                emitted[unit] = true;
-            }
-            *cursor += 1;
-        }
-    };
-    let first_shape_unit = tree
-        .units
-        .iter()
-        .position(|u| u.name != "nvGrpSpPr" && u.name != "grpSpPr")
-        .unwrap_or(tree.units.len());
-    flush(first_shape_unit, &mut out, &mut emitted, &mut cursor_unit);
-    for item in &items {
-        match item {
-            Item::File(index, _) => {
-                let unit = tree.shapes[*index].unit;
-                if emitted[unit] {
-                    continue;
-                }
-                if unit > cursor_unit {
-                    flush(unit, &mut out, &mut emitted, &mut cursor_unit);
-                }
-                let span = &tree.units[unit];
-                if is_single(unit) {
-                    match patched.get(index) {
-                        Some(new) => out.push_str(new),
-                        None => out.push_str(&xml[span.start..span.end]),
-                    }
-                } else {
-                    // A group: its shapes patched or taken out inside it.
-                    let mut text = xml[span.start..span.end].to_owned();
-                    let mut edits: Vec<(usize, usize, String)> = Vec::new();
-                    for &i in &in_unit[unit] {
-                        let file = &tree.shapes[i];
-                        let (start, end) = (file.start - span.start, file.end - span.start);
-                        if deleted.contains(&i) {
-                            edits.push((start, end, String::new()));
-                        } else if let Some(new) = patched.get(&i) {
-                            edits.push((start, end, new.clone()));
-                        }
-                    }
-                    edits.sort_by_key(|e| std::cmp::Reverse(e.0));
-                    for (start, end, new) in edits {
-                        text.replace_range(start..end, &new);
-                    }
-                    out.push_str(&text);
-                }
-                emitted[unit] = true;
-            }
-            Item::Copy(index, shape) => {
-                let file = &tree.shapes[*index];
-                let element = &xml[file.start..file.end];
-                let source = shape.source.as_ref().expect("from the file");
-                let id = next_id;
-                next_id += 1;
-                out.push_str(&patch_shape(element, shape, source, Some(id), &a, context)?);
-            }
-            Item::New(shape) => {
-                let id = next_id;
-                next_id += 1;
-                out.push_str(&new_shape(shape, id, &a, context)?);
-            }
-        }
-    }
-    // What is left: shapes not in the model, the tree's extensions.
-    flush(tree.units.len(), &mut out, &mut emitted, &mut cursor_unit);
+    out.push_str(&body);
     out.push_str(&xml[tree.inner.1..]);
     Ok(Some(out))
 }
@@ -1299,10 +1320,16 @@ fn patch_shape(
     if look::look_changed(shape, source) {
         out = look::patch_look(&out, shape, source, group, a);
     }
+    if adjust::changed(shape, source) {
+        out = adjust::patch(&out, shape, source);
+    }
     if let Some(table) = &shape.table
         && table::changed(table)
     {
         out = table::patch(&out, table, a, context)?;
+    }
+    if links::shape_changed(shape) {
+        out = links::with_shape_link(&out, shape.link.as_ref(), context.links, a);
     }
     Ok(out)
 }
@@ -1449,12 +1476,24 @@ fn paragraphs_xml(
         ));
     }
     for paragraph in &body.paragraphs {
-        out.push_str(&paragraph_xml(paragraph, baseline, a, context.ea));
+        out.push_str(&paragraph_xml(
+            paragraph,
+            baseline,
+            a,
+            context.ea,
+            context.links,
+        ));
     }
     Ok(out)
 }
 
-fn paragraph_xml(paragraph: &Paragraph, baseline: &Levels, a: &str, ea: Option<&str>) -> String {
+fn paragraph_xml(
+    paragraph: &Paragraph,
+    baseline: &Levels,
+    a: &str,
+    ea: Option<&str>,
+    ids: &links::LinkIds,
+) -> String {
     if let Some(source) = &paragraph.source
         && !source.xml.is_empty()
         && paragraph.same_as(&source.original)
@@ -1518,6 +1557,11 @@ fn paragraph_xml(paragraph: &Paragraph, baseline: &Levels, a: &str, ea: Option<&
     );
     let list_same = original.is_some_and(|o| o.list == paragraph.list) && level_same;
     props = text::with_spacing(&props, paragraph, original, look, a);
+    if original.is_none_or(|o| o.bullet_look != paragraph.bullet_look) {
+        props = text::with_bullet_look(&props, paragraph, original, look, a);
+    } else if !level_same && paragraph.bullet_look == look.bullet {
+        props = text::without_bullet_look(&props);
+    }
     if !list_same {
         let bullets = ["buNone", "buAutoNum", "buChar", "buBlip"];
         let order = ["tabLst", "defRPr", "extLst"];
@@ -1554,7 +1598,7 @@ fn paragraph_xml(paragraph: &Paragraph, baseline: &Levels, a: &str, ea: Option<&
         out.push_str(&props);
     }
     for run in &paragraph.runs {
-        out.push_str(&run_xml(run, look, a, ea));
+        out.push_str(&run_xml(run, look, a, ea, ids));
     }
     out.push_str(&end_xml(&paragraph.end, look, a, ea));
     out.push_str(&format!("</{a}p>"));
@@ -1606,22 +1650,25 @@ fn run_props(base: &str, run: &Run, original: Option<&Run>, look: &LevelLook, a:
         original.map(|o| o.italic),
         look.italic,
     );
-    if original.map(|o| o.underline) != Some(run.underline) && (original.is_some() || run.underline)
-    {
+    let was_underlined = original.map_or(look.underline, |o| o.underline);
+    if was_underlined != run.underline {
         props = if run.underline {
             set_attribute(&props, "u", "sng")
-        } else if attribute(&props, "u").is_some() {
+        } else if was_underlined || attribute(&props, "u").is_some() {
             set_attribute(&props, "u", "none")
         } else {
             props
         };
     }
-    if original.map(|o| o.strike) != Some(run.strike) && (original.is_some() || run.strike) {
-        props = set_attribute(
-            &props,
-            "strike",
-            if run.strike { "sngStrike" } else { "noStrike" },
-        );
+    let was_struck = original.map_or(look.strike, |o| o.strike);
+    if was_struck != run.strike {
+        props = if run.strike {
+            set_attribute(&props, "strike", "sngStrike")
+        } else if was_struck || attribute(&props, "strike").is_some() {
+            set_attribute(&props, "strike", "noStrike")
+        } else {
+            props
+        };
     }
     let color_changed = match original {
         Some(o) => o.color != run.color,
@@ -1662,10 +1709,11 @@ fn run_props(base: &str, run: &Run, original: Option<&Run>, look: &LevelLook, a:
         };
         props = edit_children(&props, &fills, &fill, &after);
     }
-    text::with_baseline_and_fonts(&props, run, original, look, a)
+    let props = text::with_baseline_and_fonts(&props, run, original, look, a);
+    text::with_char_formats(&props, run, original, look, a)
 }
 
-fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {
+fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>, ids: &links::LinkIds) -> String {
     let source = run.source.as_deref();
     if let Some(source) = source
         && !source.xml.is_empty()
@@ -1696,6 +1744,7 @@ fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {
         ),
     };
     let props = run_props(&base, run, source.map(|s| &s.original), look, a);
+    let props = links::with_run_link(&props, run, source.map(|s| &s.original), ids, a);
     // Text of another presentation keeps its typefaces.
     let props = if source.is_none() {
         edits::with_fonts(
@@ -1841,7 +1890,7 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             frame_xml(shape, a)
         ));
     }
-    if shape.geometry == Geometry::Line {
+    if shape.geometry.is_line() {
         // The default look (one point in the accent colour) is the theme's.
         let ln = if shape.line == Some(Outline::new(look.accent, 12_700)) {
             format!(
@@ -1850,8 +1899,22 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         } else {
             look::line_xml(shape.line.as_ref(), a)
         };
+        // An elbow or curved connector keeps its preset and adjust values.
+        let (kind, geometry) = match &shape.geometry {
+            Geometry::Other(name) if name.starts_with("bent") => {
+                ("Elbow", geometry_xml(shape, a).0)
+            }
+            Geometry::Other(name) if name.starts_with("curved") => {
+                ("Curved", geometry_xml(shape, a).0)
+            }
+            Geometry::Other(_) => ("Straight", geometry_xml(shape, a).0),
+            _ => (
+                "Straight",
+                format!("<{a}prstGeom prst=\"line\"><{a}avLst/></{a}prstGeom>"),
+            ),
+        };
         return Ok(format!(
-            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"Straight Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}<{a}prstGeom prst=\"line\"><{a}avLst/></{a}prstGeom>{ln}</{p}spPr></{p}cxnSp>",
+            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"{kind} Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}{geometry}{ln}</{p}spPr></{p}cxnSp>",
             frame_xml(shape, a)
         ));
     }
@@ -1868,6 +1931,7 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
                     .slide
                     .shapes
                     .iter()
+                    .chain(&layout.footers)
                     .find(|s| s.placeholder.as_ref() == Some(placeholder))
             });
         // Only what differs from the layout's shape is written.
@@ -1902,6 +1966,9 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             "subTitle" => "Subtitle",
             "body" | "obj" => "Content Placeholder",
             "pic" => "Picture Placeholder",
+            "dt" => "Date Placeholder",
+            "ftr" => "Footer Placeholder",
+            "sldNum" => "Slide Number Placeholder",
             _ => "Placeholder",
         };
         let baseline = body.level_looks();

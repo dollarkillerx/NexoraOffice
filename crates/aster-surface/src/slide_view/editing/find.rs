@@ -121,6 +121,26 @@ pub(crate) struct SearchState {
     query: String,
     options: FindOptions,
     last: Option<Match>,
+    /// Every match of one search at one revision, for
+    /// [`SlideView::match_position`].
+    positions: std::cell::RefCell<Option<Positions>>,
+}
+
+impl SearchState {
+    /// Forget the matches counted for the position (the presentation was
+    /// replaced).
+    pub(crate) fn forget_positions(&self) {
+        *self.positions.borrow_mut() = None;
+    }
+}
+
+/// The matches of a search, in order, at the revision they were found.
+#[derive(Clone, Debug)]
+struct Positions {
+    version: u64,
+    query: String,
+    options: FindOptions,
+    all: Vec<Match>,
 }
 
 /// A match with the order it comes in.
@@ -354,6 +374,15 @@ impl SlideView {
         self.count() > 0 && !self.presenting
     }
 
+    /// Every match of `query` in all the slides, in the order they are
+    /// searched.
+    pub fn find_all(&self, query: &str, options: FindOptions) -> Vec<Match> {
+        hits(&self.presentation.slides, query, options)
+            .iter()
+            .map(Hit::found)
+            .collect()
+    }
+
     /// How many matches `query` has in all the slides.
     pub fn match_count(&self, query: &str, options: FindOptions) -> usize {
         hits(&self.presentation.slides, query, options).len()
@@ -430,7 +459,7 @@ impl SlideView {
                 )
             }
             // Several shapes: the search goes on from the first of them.
-            (Selection::Shapes(shapes), _) => {
+            (Selection::Shapes(shapes) | Selection::Objects { shapes, .. }, _) => {
                 let at = (current, shapes.first().copied().unwrap_or(0), 0, 0, 0);
                 (at, at)
             }
@@ -662,5 +691,64 @@ impl SlideView {
             true
         });
         count
+    }
+}
+
+impl SlideView {
+    /// Where the selection stands among the matches of `query`: the number
+    /// of the match it is (counting from 1, in the order of the search:
+    /// slides in order, shapes in drawing order, table cells row by row,
+    /// then the notes) and how many matches there are in all. `None` when
+    /// the query is empty, there is no match, or the selection is not at one
+    /// (a text selected exactly as a match, or the match in the notes the
+    /// last [`SlideView::find`] went to). The matches are counted once per
+    /// revision of the presentation and per query, so this is cheap enough
+    /// to ask after every step.
+    pub fn match_position(&self, query: &str, options: FindOptions) -> Option<(usize, usize)> {
+        if query.is_empty() || self.count() == 0 {
+            return None;
+        }
+        let mut cache = self.search.positions.borrow_mut();
+        let stale = cache.as_ref().is_none_or(|c| {
+            c.version != self.history.version || c.query != query || c.options != options
+        });
+        if stale {
+            let all = hits(&self.presentation.slides, query, options)
+                .iter()
+                .map(Hit::found)
+                .collect();
+            *cache = Some(Positions {
+                version: self.history.version,
+                query: query.to_owned(),
+                options,
+                all,
+            });
+        }
+        let all = &cache.as_ref()?.all;
+        let place = match &self.selection {
+            Selection::Text {
+                shape,
+                cell,
+                anchor,
+                caret,
+            } => MatchPlace::Shape {
+                shape: *shape,
+                cell: *cell,
+                start: *anchor.min(caret),
+                end: *anchor.max(caret),
+            },
+            Selection::None => match &self.search.last {
+                Some(Match {
+                    slide,
+                    place: place @ MatchPlace::Notes { .. },
+                }) if *slide == self.current => place.clone(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let index = all
+            .iter()
+            .position(|m| m.slide == self.current && m.place == place)?;
+        Some((index + 1, all.len()))
     }
 }

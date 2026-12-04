@@ -13,6 +13,14 @@
 //! Every command refuses while an input method composes (it commits the
 //! composition first, as the other commands do), is one step of undo, and
 //! has a `can_…` query.
+//!
+//! Beyond text, `cell_commands` has the lines around cells, margins, the
+//! direction of the text, the table's options and style, and selecting a row,
+//! a column or all cells; `cell_clip` copies and pastes ranges of cells and
+//! text with tabs. A table's rows grow with its text ([`grow_to_rows`]); the
+//! rows that grew since the file was read have the height they are drawn at
+//! when saved, and resizing a table by its handles scales it from the table
+//! the drag began with.
 
 use std::sync::{Arc, OnceLock};
 
@@ -193,21 +201,58 @@ pub(super) fn body_look(body: &TextBody) -> Option<TextLook> {
     look_of_range(body, TextPos::default(), body.end())
 }
 
-/// The frame of a table is as high as its rows are drawn when the text made
-/// them taller. Returns whether it grew.
+/// The rows of a table are as high as they are drawn when its text made them
+/// taller, and so is its frame. A row grows only for what happened since the
+/// file was read: a row that already needed more room as read (our fonts
+/// are not the ones that made the file) keeps the height the file gave it,
+/// so that saving does not rewrite every row of a table nobody changed.
+/// What is written for a row that grew is the height it is drawn at. Rows do
+/// not shrink again when text goes. Returns whether anything grew.
 pub(super) fn grow_to_rows(shaper: &mut aster_text::Shaper, shape: &mut Shape) -> bool {
     let Some(table) = shape.table.as_ref() else {
         return false;
     };
     let per_emu = 1.0 / EMU_PER_POINT;
+    let heights = |ys: &[f64]| -> Vec<i64> {
+        ys.windows(2)
+            .map(|w| ((w[1] - w[0]) / per_emu).round() as i64)
+            .collect()
+    };
     let (_, _, ys) = lay_out_table(shaper, table, per_emu);
+    let drawn_rows = heights(&ys);
     let drawn = ys.last().map_or(0, |y| (y / per_emu).round() as i64);
+    // How the rows were drawn as read, when some now need more than they have.
+    let as_read: Option<Vec<i64>> = table
+        .source
+        .as_ref()
+        .filter(|_| {
+            drawn_rows
+                .iter()
+                .zip(&table.rows)
+                .any(|(drawn, row)| *drawn > row.height)
+        })
+        .map(|source| heights(&lay_out_table(shaper, &source.original, per_emu).2));
+    let mut grew = false;
+    if let Some(table) = shape.table.as_mut() {
+        for (row, drawn) in table.rows.iter_mut().zip(&drawn_rows) {
+            if *drawn <= row.height {
+                continue;
+            }
+            let before = row
+                .origin
+                .and_then(|o| as_read.as_ref()?.get(o as usize).copied());
+            if before.is_some_and(|before| *drawn <= before + 1) {
+                continue;
+            }
+            row.height = *drawn;
+            grew = true;
+        }
+    }
     if drawn > shape.frame.height {
         shape.frame.height = drawn;
-        true
-    } else {
-        false
+        grew = true;
     }
+    grew
 }
 
 impl SlideView {
@@ -752,8 +797,22 @@ impl SlideView {
         if let Some(found) = self.target() {
             return Some(found);
         }
-        let Selection::Shape(shape) = self.selection else {
-            return None;
+        let shape = match &self.selection {
+            Selection::Shape(shape) => *shape,
+            // A group (or several objects) with exactly one table in it: the
+            // commands on one table act on that table.
+            Selection::Objects { shapes, .. } => {
+                let mut tables = shapes
+                    .iter()
+                    .copied()
+                    .filter(|&s| self.table_of(s).is_some());
+                let only = tables.next()?;
+                if tables.next().is_some() {
+                    return None;
+                }
+                only
+            }
+            _ => return None,
         };
         let table = self.table_of(shape)?;
         let last = (
@@ -922,7 +981,8 @@ impl SlideView {
     }
 
     /// The frame is as high as the rows are drawn when the text made them
-    /// taller.
+    /// taller, and the rows that grew have their drawn heights (see
+    /// [`grow_to_rows`]).
     pub(super) fn grow_table(&mut self, index: usize, shape: usize) {
         let Some(found) = self.presentation.slides[index].shapes.get(shape) else {
             return;
@@ -930,7 +990,7 @@ impl SlideView {
         let mut grown = found.clone();
         if grow_to_rows(&mut self.shaper, &mut grown) {
             let slide = &mut Arc::make_mut(&mut self.presentation).slides[index];
-            slide.shapes[shape].frame.height = grown.frame.height;
+            slide.shapes[shape] = grown;
         }
     }
 
@@ -1324,5 +1384,11 @@ impl SlideView {
     }
 }
 
+mod cell_clip;
+mod cell_commands;
+pub use cell_commands::CellMargins;
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_batch3;

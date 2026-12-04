@@ -157,7 +157,7 @@ impl Parser<'_> {
                     Some(FillSpec::Gradient(stops, _)) => {
                         stops.first().map(|(_, c)| Some(self.resolve(c)))
                     }
-                    Some(FillSpec::Pattern(fg, bg)) => fg.or(bg).map(|c| Some(self.resolve(&c))),
+                    Some(FillSpec::Pattern(fg, bg, _)) => fg.or(bg).map(|c| Some(self.resolve(&c))),
                     _ => None,
                 };
                 Ok(())

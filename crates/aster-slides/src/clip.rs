@@ -16,11 +16,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::table::DEFAULT_STYLE_ID;
-use crate::{Geometry, Paragraph, Role, Run, Shape, Slide, Table, TextBody};
+use crate::{Geometry, Group, Layout, Paragraph, Role, Run, Shape, Slide, Table, TextBody};
+
+pub use crate::text_clip::TextClip;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-fn next_id() -> u64 {
+pub(crate) fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
@@ -37,6 +39,10 @@ pub struct ShapeClip {
     pub from_view: u64,
     pub from_slide: String,
     pub size: (i64, i64),
+    /// The groups the shapes are in, as they were on the slide (with the
+    /// ids the shapes' `group` say); empty when none is. A group is here
+    /// when all its shapes are.
+    pub groups: Vec<Group>,
 }
 
 impl ShapeClip {
@@ -47,26 +53,116 @@ impl ShapeClip {
             from_view,
             from_slide,
             size,
+            groups: Vec::new(),
         }
     }
 }
 
-/// A slide copied in the strip.
+/// A range of table cells copied: the cells themselves, with their text and
+/// looks, as a small table; the window keeps it like a [`ShapeClip`] and
+/// gives it back to paste (see `table_cells`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct SlideClip {
+pub struct CellClip {
     pub id: u64,
-    pub slide: Slide,
+    /// The cells of the range, with the widths of their columns and the
+    /// heights of their rows, merges inside the range kept. Fills and
+    /// lines in it are the final looks, whatever gave them.
+    pub table: Table,
+    /// The range was the whole table: a paste that makes a new table keeps
+    /// its style and options.
+    pub whole_table: bool,
+    /// The cells' text, tab between cells and a line break between rows:
+    /// what goes on the system clipboard.
+    pub text: String,
     pub from_view: u64,
 }
 
-impl SlideClip {
-    pub fn new(slide: Slide, from_view: u64) -> Self {
+impl CellClip {
+    pub fn new(table: Table, whole_table: bool, text: String, from_view: u64) -> Self {
         Self {
             id: next_id(),
-            slide,
+            table,
+            whole_table,
+            text,
             from_view,
         }
     }
+}
+
+/// How a copied slide's layout is told in another presentation: its name,
+/// its `type`, and what placeholders it has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipLayout {
+    pub name: String,
+    pub kind: Option<String>,
+    pub signature: String,
+}
+
+impl ClipLayout {
+    pub fn of(layout: &Layout) -> Self {
+        Self {
+            name: layout.name.clone(),
+            kind: layout.kind.clone(),
+            signature: layout_signature(layout),
+        }
+    }
+}
+
+/// The placeholder kinds a layout has, in a form that is equal for two
+/// layouts that have the same ones (and so, most likely, the same use).
+pub fn layout_signature(layout: &Layout) -> String {
+    let mut kinds: Vec<String> = layout
+        .slide
+        .shapes
+        .iter()
+        .filter(|s| !s.inherited)
+        .filter_map(|s| s.placeholder.as_ref())
+        .map(|p| p.kind.clone())
+        .collect();
+    kinds.sort();
+    kinds.join(",")
+}
+
+/// Slides copied in the strip: everything needed to put them in this
+/// presentation (a copy of their parts) or in another (new slides made from
+/// what they show, see [`crate::import`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlideClip {
+    pub id: u64,
+    /// The slides, in the order of the presentation.
+    pub slides: Vec<Slide>,
+    pub from_view: u64,
+    /// The layout each slide is on, in the presentation it came from.
+    pub layouts: Vec<Option<ClipLayout>>,
+    /// The slide size of that presentation, EMU.
+    pub size: (i64, i64),
+}
+
+impl SlideClip {
+    pub fn new(
+        slides: Vec<Slide>,
+        from_view: u64,
+        layouts: Vec<Option<ClipLayout>>,
+        size: (i64, i64),
+    ) -> Self {
+        Self {
+            id: next_id(),
+            slides,
+            from_view,
+            layouts,
+            size,
+        }
+    }
+}
+
+/// What pasting slides did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlidePaste {
+    /// Slides put in the presentation.
+    pub pasted: usize,
+    /// Shapes of those slides that could not be written in another
+    /// presentation (charts, diagrams, other graphics) and were left out.
+    pub left_out: usize,
 }
 
 /// What a paste did.
@@ -171,7 +267,7 @@ pub fn table_as_new(table: &Table) -> Table {
     out
 }
 
-fn plain_body(body: &TextBody) -> TextBody {
+pub(crate) fn plain_body(body: &TextBody) -> TextBody {
     let paragraph = |p: &Paragraph| Paragraph {
         runs: p.runs.iter().map(plain_run).collect(),
         end: plain_run(&p.end),

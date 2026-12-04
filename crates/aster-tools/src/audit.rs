@@ -18,7 +18,7 @@ const KEPT: usize = 500;
 /// Arguments whose values are recorded as a length only: they hold the
 /// user's text.
 const TEXT_ARGUMENTS: &[&str] = &[
-    "text", "find", "replace", "query", "title", "phrase", "link",
+    "text", "find", "replace", "query", "title", "phrase", "link", "notes",
 ];
 
 #[derive(Clone, Debug, PartialEq)]

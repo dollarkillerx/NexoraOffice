@@ -19,6 +19,11 @@
 //! - a cell fill is written into the cell's `a:tcPr` in the place the
 //!   schema has fills; the vertical alignment is the `anchor` attribute of
 //!   `a:tcPr`;
+//! - margins, text direction, the sides and the diagonals of a cell are
+//!   written in its `a:tcPr` where they changed (see [`super::table_lines`]);
+//! - the options (`firstRow`, `bandRow` and the rest) are the attributes of
+//!   `a:tblPr` and the style is its `a:tableStyleId`; only those that were
+//!   switched are written, the rest of `a:tblPr` keeps its bytes;
 //! - the frame's `a:ext` follows the table's size (the view keeps the
 //!   frame at the sum of the columns and rows).
 //!
@@ -36,6 +41,7 @@
 
 use aster_slides::{Anchor, Fill, Paragraph, Shape, Table, TableCell, TextBody};
 
+use super::table_lines;
 use super::{Context, escape_attribute, frame_xml, paragraphs_xml, with_paragraphs};
 use crate::error::Result;
 use crate::xml_edit::{
@@ -116,6 +122,7 @@ fn cell_changed(cell: &TableCell, was: &TableCell) -> bool {
         || cell.merged != was.merged
         || cell.own_fill != was.own_fill
         || anchor_of(cell) != anchor_of(was)
+        || table_lines::props_changed(cell, was)
         || text_changed(cell.text.as_ref(), was.text.as_ref())
 }
 
@@ -128,6 +135,8 @@ pub(super) fn changed(table: &Table) -> bool {
     if table.columns != was.columns
         || table.column_origin != was.column_origin
         || table.rows.len() != was.rows.len()
+        || table.flags != was.flags
+        || table.style_id != was.style_id
     {
         return true;
     }
@@ -203,6 +212,14 @@ pub(super) fn patch(
         edits.push((grid.start, grid.end, new));
     }
 
+    // The options and the style.
+    if (table.flags != was.flags || table.style_id != was.style_id)
+        && let Some(props) = kids.iter().find(|s| s.name == "tblPr")
+    {
+        let new = props_xml(table, was, &text[props.start..props.end], a);
+        edits.push((props.start, props.end, new));
+    }
+
     // The rows: in place when they are the file's, in the file's order.
     let in_place = table.rows.len() == rows.file_rows.len()
         && table
@@ -240,6 +257,41 @@ pub(super) fn patch(
         &element[..tbl.start],
         &element[tbl.end..]
     ))
+}
+
+/// `a:tblPr` with the options and the style that were switched written; the
+/// rest of it keeps its bytes.
+fn props_xml(table: &Table, was: &Table, old: &str, a: &str) -> String {
+    let mut out = old.to_owned();
+    let (now, then) = (table.flags, was.flags);
+    for (name, on, before) in [
+        ("firstRow", now.first_row, then.first_row),
+        ("firstCol", now.first_col, then.first_col),
+        ("lastRow", now.last_row, then.last_row),
+        ("lastCol", now.last_col, then.last_col),
+        ("bandRow", now.band_row, then.band_row),
+        ("bandCol", now.band_col, then.band_col),
+    ] {
+        if on == before {
+            continue;
+        }
+        out = if on {
+            set_attribute(&out, name, "1")
+        } else {
+            remove_attribute(&out, name)
+        };
+    }
+    if table.style_id != was.style_id
+        && let Some(id) = &table.style_id
+    {
+        let element = format!(
+            "<{a}tableStyleId>{}</{a}tableStyleId>",
+            escape_attribute(id)
+        );
+        // `a:tblPr` has its fill and effect first, the style id after them.
+        out = edit_children(&out, &["tableStyleId"], &element, &["extLst"]);
+    }
+    out
 }
 
 /// `a:tblGrid` with the table's columns: each column of the file keeps its
@@ -409,7 +461,8 @@ impl Rows<'_, '_, '_> {
         }
         // The cell's properties.
         let anchor_changed = cell.text.is_some() && anchor_of(cell) != anchor_of(was_cell);
-        if cell.own_fill != was_cell.own_fill || anchor_changed {
+        let lines_changed = table_lines::props_changed(cell, was_cell);
+        if cell.own_fill != was_cell.own_fill || anchor_changed || lines_changed {
             let p = prefix_of(&out);
             let kids = children(&out);
             let mut props = match kids.iter().find(|s| s.name == "tcPr") {
@@ -421,6 +474,9 @@ impl Rows<'_, '_, '_> {
                     Some(value) => set_attribute(&props, "anchor", value),
                     None => remove_attribute(&props, "anchor"),
                 };
+            }
+            if lines_changed {
+                props = table_lines::patch_props(&props, cell, was_cell, a);
             }
             if cell.own_fill != was_cell.own_fill {
                 let fill = own_fill_xml(&cell.own_fill, a);
@@ -490,33 +546,11 @@ fn new_cell(
     let empty = TextBody::default();
     let body = cell.text.as_ref().unwrap_or(&empty);
     let paragraphs = cell_paragraphs(body, a, context)?;
-    let mut props = String::new();
-    let defaults = TextBody::default().insets;
-    for (name, (value, default)) in ["marL", "marT", "marR", "marB"]
-        .iter()
-        .zip(body.insets.iter().zip(defaults))
-    {
-        if *value != default {
-            props.push_str(&format!(" {name}=\"{value}\""));
-        }
-    }
+    let mut props = table_lines::new_attributes(cell);
     if let Some(anchor) = anchor_value(body.anchor) {
         props.push_str(&format!(" anchor=\"{anchor}\""));
     }
-    let mut lines = String::new();
-    // The schema's order: left, right, top, bottom.
-    for (side, name) in [(0, "lnL"), (2, "lnR"), (1, "lnT"), (3, "lnB")] {
-        if !cell.own_borders[side] {
-            continue;
-        }
-        match cell.borders[side] {
-            Some(line) => lines.push_str(&format!(
-                "<{a}{name} w=\"{}\"><{a}solidFill><{a}srgbClr val=\"{:02X}{:02X}{:02X}\"/></{a}solidFill></{a}{name}>",
-                line.width, line.color[0], line.color[1], line.color[2]
-            )),
-            None => lines.push_str(&format!("<{a}{name} w=\"12700\"><{a}noFill/></{a}{name}>")),
-        }
-    }
+    let lines = table_lines::new_lines(cell, a);
     let fill = own_fill_xml(&cell.own_fill, a);
     let tc_pr = if props.is_empty() && lines.is_empty() && fill.is_empty() {
         format!("<{a}tcPr/>")

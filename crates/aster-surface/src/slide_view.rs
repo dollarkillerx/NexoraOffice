@@ -12,11 +12,25 @@
 //! per size, so moving through the slides and scrolling the strip do not
 //! lay text out again; pictures are decoded once.
 
+mod adjust;
+#[cfg(test)]
+mod adjust_tests;
 mod editing;
+mod export;
+mod fill_commands;
+#[cfg(test)]
+mod fill_tests;
+mod fills;
 #[cfg(test)]
 mod look_tests;
 mod rotate;
+mod runs;
+mod shadow;
 mod shapes;
+mod show;
+mod show_commands;
+mod show_links;
+mod show_transition;
 mod styling;
 
 use std::collections::HashMap;
@@ -27,11 +41,24 @@ use aster_slides::{
     Role, Shape, Slide, Table, TextBody,
 };
 
+pub use adjust::AdjustSpec;
 use aster_text::{
-    Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle,
+    Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Spec, Style as TextStyle,
 };
+pub use editing::CellMargins;
+pub use editing::SlideEdit;
 pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
+pub use editing::{BackgroundState, SlideSelect};
+pub use editing::{
+    BoxOptions, BulletChoice, BulletState, CharState, IndentState, NUMBER_SCHEMES, Strike,
+};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
+pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
+pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};
+pub use show::{Blank, ShowClick, ShowMove, ShowStatus};
+pub use show_commands::AnimationScope;
+pub use show_transition::is_real as transition_is_drawn;
 pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};
 use vello_cpu::kurbo::{Affine, BezPath, Line, Rect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill as FillRule};
@@ -159,7 +186,10 @@ struct LaidCell {
     /// Physical pixels from the frame's top-left.
     rect: Rect,
     fill: Option<Fill>,
-    borders: [Option<Outline>; 4],
+    /// The cell's diagonal lines: top left to bottom right, bottom left to
+    /// top right. Its sides are drawn from the table's edge grid, where the
+    /// cells that meet agree on one line.
+    diagonals: [Option<Outline>; 2],
     /// Relative to the cell's top-left.
     texts: Vec<(f64, f64, Paragraph)>,
 }
@@ -205,10 +235,32 @@ pub struct SlideView {
     search: editing::SearchState,
     /// Which view this is and how far its clip was pasted.
     pasting: editing::clipboard::Pasting,
+    /// The slide show in progress (see `show`).
+    show: show::ShowState,
+    /// The slides selected in the strip (the current one is always one of
+    /// them) and the one a range from the keyboard or Shift+click starts at.
+    slides_selected: std::collections::BTreeSet<usize>,
+    slide_anchor: usize,
+    /// Today for date fields; the system's date (UTC) when not set.
+    today: Option<aster_slides::fields::Date>,
+    /// The time of day for time fields (`set_clock`) and the names of
+    /// months and weekdays for the date formats that spell them
+    /// (`set_date_words`); without them such fields show what the file
+    /// cached.
+    clock_time: Option<aster_slides::fields::Time>,
+    date_words: Option<Arc<aster_slides::fields::DateWords>>,
+    /// Makes the ids of new fields.
+    field_seed: u64,
+    /// Drawing for export (see `export`): no prompts, no editing.
+    exporting: bool,
 }
 
 impl SlideView {
-    pub fn new(presentation: Arc<Presentation>) -> Self {
+    pub fn new(mut presentation: Arc<Presentation>) -> Self {
+        // Every slide has an id of its own, for the links that point at it.
+        if !presentation.has_slide_ids() {
+            Arc::make_mut(&mut presentation).assign_slide_ids();
+        }
         let mut shaper = Shaper::new();
         shaper.set_han_fallbacks(&HAN_FALLBACK_FAMILIES);
         Self {
@@ -242,6 +294,16 @@ impl SlideView {
             goal_x: None,
             search: editing::SearchState::default(),
             pasting: Default::default(),
+            show: Default::default(),
+            slides_selected: Default::default(),
+            slide_anchor: 0,
+            today: None,
+            clock_time: None,
+            date_words: None,
+            field_seed: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64),
+            exporting: false,
         }
     }
 
@@ -344,8 +406,20 @@ impl SlideView {
         self.strip_scroll = self.strip_scroll.clamp(0.0, max);
     }
 
-    /// Show slide `index`. Returns whether it changed.
+    /// Show slide `index`, and select it alone in the strip. Returns
+    /// whether it changed.
     pub fn go_to(&mut self, index: usize) -> bool {
+        let moved = self.show_slide(index);
+        if moved {
+            self.slides_selected.clear();
+            self.slides_selected.insert(self.current);
+            self.slide_anchor = self.current;
+        }
+        moved
+    }
+
+    /// Show slide `index`, the strip's selection left as it is.
+    fn show_slide(&mut self, index: usize) -> bool {
         if self.count() == 0 {
             return false;
         }
@@ -488,6 +562,10 @@ impl SlideView {
             return &self.pixmap;
         }
         self.drawn = Some(self.state());
+        if self.presenting {
+            self.paint_show();
+            return &self.pixmap;
+        }
         let (w, h) = (f64::from(self.width), f64::from(self.height));
         let s = self.s();
         let style = self.style.clone();
@@ -536,7 +614,8 @@ impl SlideView {
                 );
                 self.draw_slide(index, rect, false);
                 let selected = index == self.current;
-                if selected {
+                let in_group = !selected && self.slides_selected.contains(&index);
+                if selected || in_group {
                     let border = (2.0 * s).round();
                     self.ctx.set_paint(color(style.accent));
                     self.ctx.set_stroke(Stroke::new(border));
@@ -553,7 +632,7 @@ impl SlideView {
                     self.ctx.stroke_rect(&rect.inset(-border * 1.5));
                 }
                 let hidden = self.presentation.slides[index].hidden;
-                let number = self.number(index, selected);
+                let number = self.number(index, selected || in_group);
                 let x = thumb_x - 8.0 * s - f64::from(number.width());
                 self.paint(&number, x, y);
                 if hidden {
@@ -616,9 +695,22 @@ impl SlideView {
         let px_per_emu = page.width() / self.presentation.size.0.max(1) as f64;
         let presentation = self.presentation.clone();
         let slide = &presentation.slides[index];
+        let today = self.today_date();
         let mut shapes = Vec::new();
         for (i, shape) in slide.shapes.iter().enumerate() {
-            let (texts, paras) = match &shape.text {
+            // Slide number and date fields show what they stand for.
+            let live = shape.text.as_ref().and_then(|body| {
+                aster_slides::fields::live_body_at(
+                    body,
+                    index as u32 + presentation.first_slide_number,
+                    &aster_slides::fields::Clock {
+                        date: today,
+                        time: self.clock_time,
+                        words: self.date_words.as_deref(),
+                    },
+                )
+            });
+            let (texts, paras) = match live.as_ref().or(shape.text.as_ref()) {
                 Some(body) => shapes::lay_out_shape_text(&mut self.shaper, shape, body, px_per_emu),
                 None => (Vec::new(), Vec::new()),
             };
@@ -675,50 +767,17 @@ impl SlideView {
         laid
     }
 
-    /// Paint `fill` over `area` (a path in `frame`, before `transform`).
-    fn fill_area(&mut self, fill: &Fill, area: &BezPath, frame: Rect, transform: Affine) {
-        self.ctx.set_transform(transform);
-        match fill {
-            Fill::Solid(rgba) => {
-                self.ctx.set_paint(color(*rgba));
-                self.ctx.fill_path(area);
-            }
-            Fill::Gradient { stops, angle } => {
-                let stops: Vec<(f32, Color)> =
-                    stops.iter().map(|(at, rgba)| (*at, color(*rgba))).collect();
-                if stops.len() < 2 {
-                    if let Some((_, only)) = stops.first() {
-                        self.ctx.set_paint(*only);
-                        self.ctx.fill_path(area);
-                    }
-                } else {
-                    // Clockwise from left to right, across the whole frame.
-                    let (sin, cos) = angle.to_radians().sin_cos();
-                    let half = (frame.width() * cos.abs() + frame.height() * sin.abs()) / 2.0;
-                    let center = frame.center();
-                    let start = (center.x - cos * half, center.y - sin * half);
-                    let end = (center.x + cos * half, center.y + sin * half);
-                    self.ctx.set_paint(
-                        vello_cpu::peniko::Gradient::new_linear(start, end).with_stops(&stops[..]),
-                    );
-                    self.ctx.fill_path(area);
-                }
-            }
-            Fill::Picture(picture) => {
-                if let Some(image) = self.images.get(&picture.image) {
-                    self.ctx.push_clip_layer(area);
-                    draw_image(&mut self.ctx, &image, frame, Some(picture.crop), transform);
-                    self.ctx.pop_layer();
-                }
-            }
-        }
-        self.ctx.set_transform(Affine::IDENTITY);
-    }
-
     fn draw_slide(&mut self, index: usize, page: Rect, main: bool) {
         let mut laid = self.laid_slide(index, page);
         // The text being typed into, with its composition.
+        let show_look = if main && self.presenting {
+            self.show.look.clone()
+        } else {
+            None
+        };
         if main
+            && !self.presenting
+            && !self.exporting
             && index == self.current
             && let Some(edited) = self.edited_layout(page)
         {
@@ -743,11 +802,17 @@ impl SlideView {
         self.ctx.fill_rect(&page);
         self.ctx.push_clip_layer(&page.to_path(0.1));
         if let Some(background) = &slide.background {
-            self.fill_area(background, &page.to_path(0.1), page, Affine::IDENTITY);
+            self.fill_area(
+                background,
+                &page.to_path(0.1),
+                page,
+                Affine::IDENTITY,
+                fills::FillAt::flat(px_per_emu),
+            );
         }
         // Hairlines stay visible however small the page.
         let min_line = if main { s.max(1.0) * 0.75 } else { 0.5 };
-        let prompts = main && !self.presenting && index == self.current;
+        let prompts = main && !self.presenting && !self.exporting && index == self.current;
         for laid_shape in laid.shapes.iter() {
             if !laid_shape.visible {
                 // Nothing to draw but, in an empty placeholder, its prompt.
@@ -764,13 +829,31 @@ impl SlideView {
                 page.x0 + (shape.frame.x + shape.frame.width) as f64 * px_per_emu,
                 page.y0 + (shape.frame.y + shape.frame.height) as f64 * px_per_emu,
             );
-            let transform = shape_transform(shape, frame);
+            // In a show, a shape in the middle of an effect (or not shown
+            // yet) is drawn in its state.
+            let shape_look = show_look
+                .as_ref()
+                .and_then(|look| look.get(&laid_shape.index));
+            let mut layers = 0u32;
+            let mut moved = Affine::IDENTITY;
+            if let Some(part) = shape_look.and_then(|look| look.whole) {
+                if part.alpha <= 0.0 {
+                    continue;
+                }
+                moved = self.begin_part(&part, frame, page, &mut layers);
+            }
+            let transform = moved * shape_transform(shape, frame);
             let parts = shapes::shape_parts(shape, frame);
+            self.draw_shadow(shape, &parts, frame, transform, px_per_emu, main);
             if let Some(fill) = &shape.fill
-                && shape.geometry != Geometry::Line
+                && !shape.geometry.is_line()
             {
+                let at = fills::FillAt {
+                    turn: shape.rotation,
+                    px_per_emu,
+                };
                 for part in parts.iter().filter(|part| part.fill) {
-                    self.fill_area(fill, &part.path, frame, transform);
+                    self.fill_area(fill, &part.path, frame, transform, at);
                 }
             }
             let mut boxed = laid_shape.label.is_some() && shape.role != Role::Picture;
@@ -837,7 +920,18 @@ impl SlideView {
                 }
             }
             if !laid_shape.cells.is_empty() {
-                self.draw_table(&laid_shape.cells, frame, transform, px_per_emu, min_line);
+                let lines = match (&shape.table, &laid_shape.grid) {
+                    (Some(table), Some(grid)) => Some((table, grid)),
+                    _ => None,
+                };
+                self.draw_table(
+                    &laid_shape.cells,
+                    lines,
+                    frame,
+                    transform,
+                    px_per_emu,
+                    min_line,
+                );
             }
             if let Some(line) = shape.line {
                 let px = (line.width as f64 * px_per_emu).max(min_line);
@@ -845,7 +939,7 @@ impl SlideView {
                 self.ctx.set_paint(color(line.color));
                 self.ctx.set_stroke(shapes::stroke_of(&line, px));
                 for part in parts.iter().filter(|part| part.stroke) {
-                    self.ctx.stroke_path(&part.path);
+                    self.ctx.stroke_path(&shapes::stroke_path(part, &line, px));
                 }
                 // Arrowheads at the ends of open paths.
                 for part in parts.iter().filter(|part| part.stroke) {
@@ -863,8 +957,17 @@ impl SlideView {
                 }
             }
             // Text turns with the shape but is not mirrored by a flip.
-            let text_transform = shapes::text_transform(shape, frame);
+            let text_transform = moved * shapes::text_transform(shape, frame);
             for (x, y, paragraph) in &laid_shape.texts {
+                let mut text_layers = 0u32;
+                if let Some(look) = shape_look
+                    && let Some(part) = show::paragraph_part(look, &laid_shape.paras, *y)
+                {
+                    if part.alpha <= 0.0 {
+                        continue;
+                    }
+                    self.begin_part(&part, frame, page, &mut text_layers);
+                }
                 self.ctx.set_transform(
                     text_transform * Affine::translate((frame.x0 + x, frame.y0 + y)),
                 );
@@ -877,6 +980,10 @@ impl SlideView {
                     self.scale,
                     &mut self.glyphs,
                 );
+                self.ctx.set_transform(Affine::IDENTITY);
+                for _ in 0..text_layers {
+                    self.ctx.pop_layer();
+                }
             }
             // The prompt of an empty placeholder, at its place in the
             // stacking order.
@@ -884,15 +991,24 @@ impl SlideView {
                 self.draw_prompt(laid_shape.index, page);
                 self.ctx.set_transform(Affine::IDENTITY);
             }
+            self.ctx.set_transform(Affine::IDENTITY);
+            for _ in 0..layers {
+                self.ctx.pop_layer();
+            }
         }
         self.ctx.set_transform(Affine::IDENTITY);
         self.ctx.pop_layer();
     }
 
-    /// A table's cells: fills, then texts, then borders over both.
+    /// A table's cells: fills, then texts, then the lines between cells over
+    /// both (each edge once, as the table's edge grid works it out: a side a
+    /// cell sets itself beats the style's, runs of one line are drawn in one
+    /// piece so that a dash goes on across cells), then the diagonals.
+    #[allow(clippy::type_complexity)]
     fn draw_table(
         &mut self,
         cells: &[LaidCell],
+        lines: Option<(&Table, &(Vec<f64>, Vec<f64>))>,
         frame: Rect,
         transform: Affine,
         px_per_emu: f64,
@@ -902,7 +1018,13 @@ impl SlideView {
         for cell in cells {
             if let Some(fill) = &cell.fill {
                 let rect = at(cell);
-                self.fill_area(fill, &rect.to_path(0.1), rect, transform);
+                self.fill_area(
+                    fill,
+                    &rect.to_path(0.1),
+                    rect,
+                    transform,
+                    fills::FillAt::flat(px_per_emu),
+                );
             }
         }
         for cell in cells {
@@ -925,23 +1047,71 @@ impl SlideView {
             self.ctx.pop_layer();
         }
         self.ctx.set_transform(transform);
+        let origin = frame.origin();
+        let stroke = |ctx: &mut RenderContext, outline: &Outline, a: (f64, f64), b: (f64, f64)| {
+            ctx.set_paint(color(outline.color));
+            ctx.set_stroke(shapes::stroke_of(
+                outline,
+                (outline.width as f64 * px_per_emu).max(min_line),
+            ));
+            ctx.stroke_path(&Line::new(a, b).to_path(0.1));
+        };
+        if let Some((table, (xs, ys))) = lines {
+            for run in table.edge_grid().segments() {
+                let (Some(from), Some(to)) = (
+                    if run.horizontal {
+                        xs.get(run.from)
+                    } else {
+                        ys.get(run.from)
+                    },
+                    if run.horizontal {
+                        xs.get(run.to)
+                    } else {
+                        ys.get(run.to)
+                    },
+                ) else {
+                    continue;
+                };
+                let fixed = if run.horizontal {
+                    ys.get(run.line)
+                } else {
+                    xs.get(run.line)
+                };
+                let Some(fixed) = fixed else {
+                    continue;
+                };
+                let (a, b) = if run.horizontal {
+                    (
+                        (origin.x + from, origin.y + fixed),
+                        (origin.x + to, origin.y + fixed),
+                    )
+                } else {
+                    (
+                        (origin.x + fixed, origin.y + from),
+                        (origin.x + fixed, origin.y + to),
+                    )
+                };
+                stroke(&mut self.ctx, &run.outline, a, b);
+            }
+        }
         for cell in cells {
             let rect = at(cell);
-            let edges = [
-                ((rect.x0, rect.y0), (rect.x0, rect.y1)),
-                ((rect.x0, rect.y0), (rect.x1, rect.y0)),
-                ((rect.x1, rect.y0), (rect.x1, rect.y1)),
-                ((rect.x0, rect.y1), (rect.x1, rect.y1)),
-            ];
-            for (border, (a, b)) in cell.borders.iter().zip(edges) {
-                if let Some(border) = border {
-                    self.ctx.set_paint(color(border.color));
-                    self.ctx.set_stroke(shapes::stroke_of(
-                        border,
-                        (border.width as f64 * px_per_emu).max(min_line),
-                    ));
-                    self.ctx.stroke_path(&Line::new(a, b).to_path(0.1));
-                }
+            let [down, up] = &cell.diagonals;
+            if let Some(outline) = down {
+                stroke(
+                    &mut self.ctx,
+                    outline,
+                    (rect.x0, rect.y0),
+                    (rect.x1, rect.y1),
+                );
+            }
+            if let Some(outline) = up {
+                stroke(
+                    &mut self.ctx,
+                    outline,
+                    (rect.x0, rect.y1),
+                    (rect.x1, rect.y0),
+                );
             }
         }
         self.ctx.set_transform(Affine::IDENTITY);
@@ -1079,8 +1249,10 @@ fn run_style(run: &aster_slides::Run, size: f32) -> TextStyle {
         color: run.color.unwrap_or(PAGE_TEXT),
         bold: run.bold,
         italic: run.italic,
-        underline: run.underline,
-        strike: run.strike,
+        // Other kinds of underline and a double strikethrough are drawn
+        // from the layout's decorations (see `runs`).
+        underline: run.underline && run.underline_kind == aster_slides::UnderlineKind::Single,
+        strike: run.strike && !run.strike_double,
         rise,
     }
 }
@@ -1150,7 +1322,8 @@ fn lay_out_paragraphs(
     for (n, paragraph) in body.paragraphs.iter().enumerate() {
         let margin = paragraph.margin as f64 * px_per_emu;
         let indent = paragraph.indent as f64 * px_per_emu;
-        let text: String = paragraph.runs.iter().map(|run| run.text.as_str()).collect();
+        let pieces = runs::pieces(paragraph, points_to_px, body.link_color);
+        let text = pieces.text.clone();
         let size = (f64::from(paragraph.size()) * points_to_px) as f32;
         // Space before the first paragraph is not kept, as in PowerPoint.
         let text_points = paragraph.size() * body.font_scale;
@@ -1182,16 +1355,7 @@ fn lay_out_paragraphs(
             y += height;
             continue;
         }
-        let mut spans = Vec::with_capacity(paragraph.runs.len());
-        let mut start = 0;
-        for run in &paragraph.runs {
-            let end = start + run.text.len();
-            spans.push(Span {
-                range: start..end,
-                style: run_style(run, (f64::from(run.size) * points_to_px) as f32),
-            });
-            start = end;
-        }
+        let spans = pieces.spans;
         let base = spans
             .first()
             .map(|span| span.style.clone())
@@ -1205,12 +1369,15 @@ fn lay_out_paragraphs(
                 .runs
                 .first()
                 .map_or(size, |run| (f64::from(run.size) * points_to_px) as f32);
-            let mut mark_style = style(first_size, false, false, false);
-            if let Some(first) = paragraph.runs.first() {
-                mark_style.color = first.color.unwrap_or(PAGE_TEXT);
-            }
+            let (bullet, mark_style) = runs::bullet_mark(
+                paragraph,
+                bullet,
+                paragraph.runs.first(),
+                first_size,
+                points_to_px,
+            );
             let mark = shaper.lay_out(&Spec {
-                text: bullet,
+                text: &bullet,
                 base: mark_style,
                 spans: &[],
                 language,
@@ -1246,6 +1413,9 @@ fn lay_out_paragraphs(
             },
             &Extra {
                 line: rule,
+                decor: &pieces.decor,
+                spacing: &pieces.spacing,
+                shading: &pieces.shading,
                 ..Extra::default()
             },
         );
@@ -1335,7 +1505,7 @@ fn lay_out_table(
                 at: (r, c),
                 rect,
                 fill: cell.fill.clone(),
-                borders: cell.borders,
+                diagonals: cell.diagonals,
                 texts,
             });
         }
@@ -1633,10 +1803,10 @@ mod tests {
     #[test]
     fn a_gradient_background_runs_from_its_first_colour_to_its_last() {
         let slide = Slide {
-            background: Some(Fill::Gradient {
-                stops: vec![(0.0, [0xff, 0, 0, 0xff]), (1.0, [0, 0, 0xff, 0xff])],
-                angle: 0.0,
-            }),
+            background: Some(Fill::linear(
+                vec![(0.0, [0xff, 0, 0, 0xff]), (1.0, [0, 0, 0xff, 0xff])],
+                0.0,
+            )),
             ..Slide::default()
         };
         let mut view = SlideView::new(Arc::new(Presentation {

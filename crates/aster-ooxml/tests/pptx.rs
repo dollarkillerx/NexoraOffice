@@ -469,7 +469,7 @@ fn colours_pictures_tables_and_notes() {
     // bg1 maps to dk1 on this master; background style 1002 is the second
     // background fill, a gradient, drawn from its first stop.
     match &slide.background {
-        Some(Fill::Gradient { stops, angle }) => {
+        Some(Fill::Gradient(aster_slides::Gradient { stops, angle, .. })) => {
             assert_eq!(stops[0].1, [0x10, 0x10, 0x10, 0xff]);
             assert_eq!(stops[1].1, [0x08, 0x08, 0x08, 0xff]);
             assert_eq!(*angle, 90.0);
@@ -558,7 +558,7 @@ fn colours_pictures_tables_and_notes() {
     // The second slide's own background, and its override of the map.
     let second = &presentation.slides[1];
     match &second.background {
-        Some(Fill::Gradient { stops, angle }) => {
+        Some(Fill::Gradient(aster_slides::Gradient { stops, angle, .. })) => {
             assert_eq!(stops[0].1, [0xFF, 0, 0, 0xff]);
             assert_eq!(*angle, 0.0);
         }

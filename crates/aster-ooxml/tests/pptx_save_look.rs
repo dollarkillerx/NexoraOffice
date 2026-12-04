@@ -440,8 +440,11 @@ fn adjust_values_dashes_and_arrowheads_are_read() {
     );
     let shape = first_own_shape(&presentation, 2);
     assert_eq!(shape.geometry, Geometry::RoundRect);
-    // A number is kept; a formula is left to the default.
-    assert_eq!(shape.adjust, vec![("adj".to_owned(), 30_000.0)]);
+    // A number is kept; a formula is worked out (the frame is 300 wide).
+    assert_eq!(
+        shape.adjust,
+        vec![("adj".to_owned(), 30_000.0), ("x".to_owned(), 150.0)]
+    );
     let line = shape.line.unwrap();
     assert_eq!((line.width, line.dash), (25_400, Dash::SysDash));
     let head = line.head.unwrap();
@@ -486,10 +489,8 @@ fn custom_geometry_is_read_with_its_paths() {
     assert_eq!((paths[0].w, paths[0].h), (100.0, 50.0));
     assert!(paths[0].fill && !paths[1].fill);
     assert_eq!(paths[0].cmds.len(), 4);
-    // A point that names a guide: drawn as the frame.
-    let presentation = with_shape(
-        r#"<a:custGeom><a:pathLst><a:path><a:moveTo><a:pt x="l" y="t"/></a:moveTo></a:path></a:pathLst></a:custGeom>"#,
-    );
+    // A custom geometry with nothing to draw: drawn as the frame.
+    let presentation = with_shape(r#"<a:custGeom><a:pathLst/></a:custGeom>"#);
     assert_eq!(
         first_own_shape(&presentation, 2).geometry,
         Geometry::Other("custom".to_owned())

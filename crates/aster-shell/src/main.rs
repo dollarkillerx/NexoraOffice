@@ -81,9 +81,21 @@ mod docx_sample;
 
 mod agent;
 mod colour_dialog;
+mod slides_arrange;
+mod slides_cells;
+mod slides_chars;
 mod slides_clip;
+mod slides_clock;
+mod slides_deck;
+mod slides_export;
+mod slides_fill;
 mod slides_find;
+mod slides_form;
+mod slides_insert;
+mod slides_links;
+mod slides_para;
 mod slides_shapes;
+mod slides_show;
 mod slides_table;
 mod slides_text;
 mod slides_ui;
@@ -297,6 +309,25 @@ struct Shell {
     slide_spacing: Option<slides_text::SpacingState>,
     /// The insert table dialog is open for this presentation.
     slide_table_for: Option<TabId>,
+    /// The gradient, transparency and adjust dialogs of a presentation that
+    /// are open (see `slides_fill` and `slides_insert`).
+    shape_dialogs: slides_fill::ShapeDialogs,
+    /// The form dialog of a presentation (bullets, indents, text box, border
+    /// style, cell margins, character spacing, more fonts) that is open.
+    slide_form: Option<slides_form::Open>,
+    /// The dialogs of the deck and the links of a presentation (see
+    /// `slides_deck`), and the slide show's clock and timer (see
+    /// `slides_show`).
+    deck: slides_deck::DeckState,
+    slide_show: slides_show::ShowDriver,
+    /// The local date and time the presentations are given, and its timer
+    /// (see `slides_clock`).
+    clock: slides_clock::ClockDriver,
+    /// The export dialog is open for this presentation (true: pictures).
+    slides_export: Option<(TabId, bool)>,
+    /// A test's answer to where the export goes, so no file dialog opens.
+    #[cfg(test)]
+    slides_export_target: Option<PathBuf>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -422,6 +453,14 @@ impl Shell {
             colour_for: None,
             slide_spacing: None,
             slide_table_for: None,
+            shape_dialogs: slides_fill::ShapeDialogs::default(),
+            slide_form: None,
+            deck: Default::default(),
+            slide_show: Default::default(),
+            clock: Default::default(),
+            slides_export: None,
+            #[cfg(test)]
+            slides_export_target: None,
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -643,8 +682,9 @@ impl Shell {
                 let source = office::blank_presentation(strings);
                 // Our own template: it always reads.
                 if let Ok(presentation) = aster_ooxml::pptx::read(source.clone()) {
-                    let tab =
+                    let mut tab =
                         SlidesTab::new(presentation, Arc::new(source), None, &self.tokens, strings);
+                    self.clock.give(&mut tab.view);
                     self.contents.insert(id, Content::Slides(Box::new(tab)));
                 }
             }
@@ -760,13 +800,17 @@ impl Shell {
                 self.contents.insert(id, Content::Doc(Box::new(tab)));
                 return id;
             }
-            office::Loaded::Presentation(presentation, source) => SlidesTab::new(
-                presentation,
-                source,
-                Some(path),
-                &self.tokens,
-                self.language.strings(),
-            ),
+            office::Loaded::Presentation(presentation, source) => {
+                let mut tab = SlidesTab::new(
+                    presentation,
+                    source,
+                    Some(path),
+                    &self.tokens,
+                    self.language.strings(),
+                );
+                self.clock.give(&mut tab.view);
+                tab
+            }
         };
         let id = self.tabs.open(DocKind::Slides, title);
         self.contents.insert(id, Content::Slides(Box::new(content)));
@@ -2095,6 +2139,55 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_menu_line_spacing(strings.menu_line_spacing.into());
     s.set_menu_line_spacing_options(strings.menu_line_spacing_options.into());
     s.set_spacing_dialog_title(strings.spacing_dialog_title.into());
+    s.set_sx_underline_style(strings.sx_underline_style.into());
+    s.set_sx_ul_single(strings.sx_ul_single.into());
+    s.set_sx_ul_double(strings.sx_ul_double.into());
+    s.set_sx_ul_thick(strings.sx_ul_thick.into());
+    s.set_sx_ul_dotted(strings.sx_ul_dotted.into());
+    s.set_sx_ul_dashed(strings.sx_ul_dashed.into());
+    s.set_sx_ul_wavy(strings.sx_ul_wavy.into());
+    s.set_sx_spc_very_tight(strings.sx_spc_very_tight.into());
+    s.set_sx_spc_tight(strings.sx_spc_tight.into());
+    s.set_sx_spc_normal(strings.sx_spc_normal.into());
+    s.set_sx_spc_loose(strings.sx_spc_loose.into());
+    s.set_sx_spc_very_loose(strings.sx_spc_very_loose.into());
+    s.set_sx_more(strings.sx_more.into());
+    s.set_sx_highlight(strings.sx_highlight.into());
+    s.set_sx_change_case(strings.sx_change_case.into());
+    s.set_sx_case_upper(strings.sx_case_upper.into());
+    s.set_sx_case_lower(strings.sx_case_lower.into());
+    s.set_sx_case_title(strings.sx_case_title.into());
+    s.set_sx_case_sentence(strings.sx_case_sentence.into());
+    s.set_sx_case_toggle(strings.sx_case_toggle.into());
+    s.set_sx_copy_look(strings.sx_copy_look.into());
+    s.set_sx_paste_look(strings.sx_paste_look.into());
+    s.set_sx_bullets_item(strings.sx_bullets_item.into());
+    s.set_sx_indent_item(strings.sx_indent_item.into());
+    s.set_sx_box_item(strings.sx_box_item.into());
+    s.set_sx_more_fonts(strings.sx_more_fonts.into());
+    s.set_sx_border_top(strings.sx_border_top.into());
+    s.set_sx_border_bottom(strings.sx_border_bottom.into());
+    s.set_sx_border_left(strings.sx_border_left.into());
+    s.set_sx_border_right(strings.sx_border_right.into());
+    s.set_sx_border_inside_h(strings.sx_border_inside_h.into());
+    s.set_sx_border_inside_v(strings.sx_border_inside_v.into());
+    s.set_sx_border_diag_down(strings.sx_border_diag_down.into());
+    s.set_sx_border_diag_up(strings.sx_border_diag_up.into());
+    s.set_sx_border_style(strings.sx_border_style.into());
+    s.set_sx_cell_margins(strings.sx_cell_margins.into());
+    s.set_sx_text_direction(strings.sx_text_direction.into());
+    s.set_sx_dir_horizontal(strings.sx_dir_horizontal.into());
+    s.set_sx_dir_rotate90(strings.sx_dir_rotate90.into());
+    s.set_sx_dir_rotate270(strings.sx_dir_rotate270.into());
+    s.set_sx_dir_stacked(strings.sx_dir_stacked.into());
+    s.set_sx_table_options(strings.sx_table_options.into());
+    s.set_sx_opt_header(strings.sx_opt_header.into());
+    s.set_sx_opt_total(strings.sx_opt_total.into());
+    s.set_sx_opt_banded_rows(strings.sx_opt_banded_rows.into());
+    s.set_sx_opt_first_col(strings.sx_opt_first_col.into());
+    s.set_sx_opt_last_col(strings.sx_opt_last_col.into());
+    s.set_sx_opt_banded_cols(strings.sx_opt_banded_cols.into());
+    s.set_sx_table_style(strings.sx_table_style.into());
     s.set_color_white(strings.color_white.into());
     s.set_color_light_gray(strings.color_light_gray.into());
     s.set_color_gray(strings.color_gray.into());
@@ -2115,6 +2208,58 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_shape_round_rect(strings.shape_round_rect.into());
     s.set_shape_ellipse(strings.shape_ellipse.into());
     s.set_shape_line(strings.shape_line.into());
+    s.set_menu_group(strings.menu_group.into());
+    s.set_menu_ungroup(strings.menu_ungroup.into());
+    s.set_menu_bring_forward(strings.menu_bring_forward.into());
+    s.set_menu_send_backward(strings.menu_send_backward.into());
+    s.set_shape_group(strings.shape_group.into());
+    s.set_slide_objects_selected(strings.slide_objects_selected.into());
+    s.set_menu_gradient(strings.menu_gradient.into());
+    s.set_menu_transparency(strings.menu_transparency.into());
+    s.set_menu_transparency_more(strings.menu_transparency_more.into());
+    s.set_menu_arrow_size_start(strings.menu_arrow_size_start.into());
+    s.set_menu_arrow_size_end(strings.menu_arrow_size_end.into());
+    s.set_size_small(strings.size_small.into());
+    s.set_size_medium(strings.size_medium.into());
+    s.set_size_large(strings.size_large.into());
+    s.set_gradient_title(strings.gradient_title.into());
+    s.set_gradient_stop(strings.gradient_stop.into());
+    s.set_gradient_position(strings.gradient_position.into());
+    s.set_gradient_colour(strings.gradient_colour.into());
+    s.set_gradient_angle(strings.gradient_angle.into());
+    s.set_gradient_direction(strings.gradient_direction.into());
+    s.set_gradient_add_stop(strings.gradient_add_stop.into());
+    s.set_gradient_remove_stop(strings.gradient_remove_stop.into());
+    s.set_gradient_err_position(strings.gradient_err_position.into());
+    s.set_gradient_err_angle(strings.gradient_err_angle.into());
+    s.set_transparency_fill_title(strings.transparency_fill_title.into());
+    s.set_transparency_line_title(strings.transparency_line_title.into());
+    s.set_transparency_value(strings.transparency_value.into());
+    s.set_transparency_err(strings.transparency_err.into());
+    s.set_family_basic(strings.family_basic.into());
+    s.set_family_arrows(strings.family_arrows.into());
+    s.set_family_stars(strings.family_stars.into());
+    s.set_family_callouts(strings.family_callouts.into());
+    s.set_family_flowchart(strings.family_flowchart.into());
+    s.set_family_brackets(strings.family_brackets.into());
+    s.set_family_equation(strings.family_equation.into());
+    s.set_family_lines(strings.family_lines.into());
+    s.set_menu_adjust_shape(strings.menu_adjust_shape.into());
+    s.set_adjust_title(strings.adjust_title.into());
+    s.set_adjust_label(strings.adjust_label.into());
+    s.set_adjust_reset(strings.adjust_reset.into());
+    s.set_adjust_err(strings.adjust_err.into());
+    s.set_adjust_hint(strings.adjust_hint.into());
+    slides_insert::set_names(ui, language);
+    slides_deck::install_text(ui, strings);
+    s.set_menu_export_pictures(strings.menu_export_pictures.into());
+    s.set_export_dialog_pdf(strings.export_dialog_pdf.into());
+    s.set_export_dialog_pictures(strings.export_dialog_pictures.into());
+    s.set_export_hidden(strings.export_hidden.into());
+    s.set_export_notes(strings.export_notes.into());
+    s.set_export_scope_current(strings.export_scope_current.into());
+    s.set_export_scope_all(strings.export_scope_all.into());
+    s.set_export_width(strings.export_width.into());
     // Japanese text must not be drawn with Simplified Chinese letterforms, nor
     // the other way round.
     host::configure_shell_fonts_for(language.tag());
@@ -2405,13 +2550,15 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
             std::mem::take(&mut doc_look.style),
         );
     }
+    let language_tag = shell.language.tag();
     if let Some(tab) = shell.active_slides() {
         let (cell, text, list, has_slide) = slides_ui::toolbar_state(tab);
         view.cell = cell;
         view.slide_text = text;
         view.slide_list = list;
         view.has_slide = has_slide;
-        doc_look.font = slides_text::toolbar_look(ui, tab);
+        // The field shows the name of the family in the interface language.
+        doc_look.font = slides_chars::shown_name(&slides_text::toolbar_look(ui, tab), language_tag);
     }
     shell.shown_cell = view.cell;
     shell.shown_heading = view.heading;
@@ -2442,7 +2589,7 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
     let mut items = toolbar::toolbar_for(kind, view, &doc_look, shell.language.strings());
     let strings = shell.language.strings();
     if let Some(tab) = shell.active_slides() {
-        slides_ui::fill_lists(&mut items, tab, strings);
+        slides_ui::fill_lists(&mut items, tab, strings, language_tag);
     }
     if let Some(tab) = shell.active_doc() {
         let styles = tab.style_names(strings);
@@ -2630,7 +2777,23 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                     i18n::fill(strings.notice_replaced, "count", &group_digits(count))
                 }
                 Some(office::SlideNotice::MatchInNotes) => strings.find_in_notes.to_owned(),
-                None => String::new(),
+                Some(office::SlideNotice::ExportedPages(count)) => {
+                    i18n::fill(strings.export_done_pdf, "count", &group_digits(count))
+                }
+                Some(office::SlideNotice::ExportedPictures(count)) => {
+                    i18n::fill(strings.export_done_pictures, "count", &group_digits(count))
+                }
+                Some(office::SlideNotice::LinkRefused) => strings.notice_link_refused.to_owned(),
+                Some(office::SlideNotice::LinkNotFollowed) => {
+                    strings.dk_link_follow_other.to_owned()
+                }
+                Some(office::SlideNotice::LinkGone) => strings.dk_link_missing_slide.to_owned(),
+                Some(notice) => slides_cells::notice_text(strings, notice).unwrap_or_default(),
+                // Over a link: where it goes and how to follow it.
+                None => match &tab.link_hover {
+                    Some(hint) => slides_links::hint_text(strings, tab.view.presentation(), hint),
+                    None => String::new(),
+                },
             };
             ui.set_status_notice(notice.into());
         }
@@ -2699,6 +2862,10 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         };
         if hidden {
             position = format!("{position} · {}", strings.slide_hidden);
+        }
+        // How many slides are selected, how many animations this one has.
+        for part in slides_deck::status_parts(strings, tab) {
+            position = format!("{position} · {part}");
         }
         ui.set_status_words(position.into());
         let selected = slides_shapes::selection_name(strings, &tab.view);
@@ -6108,6 +6275,8 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     let App { ui, shell, _timers } = setup(options)?;
     receive_system_open_requests(&ui, &command_line);
+    // The installed fonts are listed on a worker thread.
+    slides_chars::start_font_scan(&ui);
     ui.run()?;
     if let Ok(mut shell) = shell.try_borrow_mut() {
         agent::shut_down(&mut shell);
@@ -6178,6 +6347,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     SHELL.with(|cell| *cell.borrow_mut() = Some(shell.clone()));
     {
         let mut shell = shell.borrow_mut();
+        slides_clock::start(&ui, &mut shell);
         for kind in options.open {
             shell.open_untitled(kind);
         }
@@ -7135,6 +7305,15 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         }
         writer_ui::accept_table(&ui, shell);
     }));
+    ui.on_file_export_pictures(handler!(|ui, shell| {
+        slides_export::open(&ui, shell, true);
+    }));
+    ui.on_export_accept(handler!(|ui, shell| {
+        slides_export::accept(&ui, shell);
+    }));
+    ui.on_export_cancel(handler!(|ui, shell| {
+        slides_export::cancel(&ui, shell);
+    }));
     ui.on_table_cancel(handler!(|ui, shell| {
         slides_table::cancel(&ui, shell);
     }));
@@ -7712,6 +7891,11 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             return;
         }
         if shell.active_slides().is_some() {
+            // Format -> Link is the presentation's own dialog.
+            if code == 8 {
+                slides_links::open_dialog(&ui, shell);
+                return;
+            }
             slides_shapes::format(&ui, shell, code);
             return;
         }
@@ -7749,18 +7933,68 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_spc_cancel(handler!(|ui, shell| {
         slides_text::cancel_spacing(&ui, shell);
     }));
+    slides_form::wire(&ui, &shell);
     ui.on_slide_command(handler!(|ui, shell, item| {
         slides_ui::menu(&ui, shell, item);
+    }));
+    ui.on_slide_gallery(handler!(|ui, shell, family, index| {
+        slides_insert::insert(&ui, shell, family, index);
+    }));
+    ui.on_grad_accept(handler!(|ui, shell| {
+        slides_fill::accept_gradient(&ui, shell);
+    }));
+    ui.on_grad_cancel(handler!(|ui, shell| {
+        slides_fill::cancel_gradient(&ui, shell);
+    }));
+    ui.on_grad_edited(handler!(|ui, shell, row, field, text| {
+        slides_fill::gradient_edited(&ui, shell, row, field, text.as_str());
+    }));
+    ui.on_grad_angle_edited(handler!(|ui, shell| {
+        slides_fill::gradient_angle_edited(&ui, shell);
+    }));
+    ui.on_grad_focus(handler!(|_ui, shell, row| {
+        slides_fill::gradient_focus(shell, row);
+    }));
+    ui.on_grad_add(handler!(|ui, shell| {
+        slides_fill::gradient_button(&ui, shell, slides_fill::GradientButton::Add);
+    }));
+    ui.on_grad_remove(handler!(|ui, shell, row| {
+        slides_fill::gradient_button(&ui, shell, slides_fill::GradientButton::Remove(row));
+    }));
+    ui.on_grad_direction(handler!(|ui, shell, index| {
+        slides_fill::gradient_button(&ui, shell, slides_fill::GradientButton::Direction(index));
+    }));
+    ui.on_grad_pick(handler!(|ui, shell, index| {
+        slides_fill::gradient_button(&ui, shell, slides_fill::GradientButton::Pick(index));
+    }));
+    ui.on_alp_accept(handler!(|ui, shell| {
+        slides_fill::accept_alpha(&ui, shell);
+    }));
+    ui.on_alp_cancel(handler!(|ui, shell| {
+        slides_fill::cancel_alpha(&ui, shell);
+    }));
+    ui.on_adj_accept(handler!(|ui, shell| {
+        slides_insert::accept_adjust(&ui, shell);
+    }));
+    ui.on_adj_cancel(handler!(|ui, shell| {
+        slides_insert::cancel_adjust(&ui, shell);
+    }));
+    ui.on_adj_edited(handler!(|ui, shell, row, text| {
+        slides_insert::adjust_edited(&ui, shell, row, text.as_str());
+    }));
+    ui.on_adj_reset(handler!(|ui, shell, row| {
+        slides_insert::adjust_reset(&ui, shell, row);
     }));
     ui.on_notes_edited(handler!(|ui, shell, text| {
         slides_ui::notes_edited(&ui, shell, text.as_str());
     }));
     ui.on_show_key(handler!(|ui, shell, text, shift| {
-        slides_ui::show_key(&ui, shell, text.as_str(), shift);
+        slides_show::key(&ui, shell, text.as_str(), shift);
     }));
-    ui.on_show_click(handler!(|ui, shell| {
-        slides_ui::show_click(&ui, shell);
+    ui.on_show_click(handler!(|ui, shell, x, y| {
+        slides_show::click(&ui, shell, x, y);
     }));
+    slides_deck::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
         if shell.active_doc().is_some() {
             writer_ui::format_menu(&ui, shell, code);
@@ -7912,6 +8146,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             };
             if borrowed.active_doc().is_some() {
                 writer_ui::export_pdf(&ui, &mut borrowed);
+                return;
+            }
+            if borrowed.active_slides().is_some() {
+                slides_export::open(&ui, &mut borrowed, false);
                 return;
             }
             let strings = borrowed.language.strings();
@@ -10574,7 +10812,7 @@ mod ui_tests {
         assert!(ui.get_presenting());
         ui.invoke_show_key(char::from(Key::RightArrow).to_string().into(), false);
         assert_eq!(with_slides(&app, |tab| tab.view.current()), 1);
-        ui.invoke_show_click();
+        ui.invoke_show_click(0.0, 0.0);
         assert_eq!(with_slides(&app, |tab| tab.view.current()), 2);
         ui.invoke_show_key(char::from(Key::Escape).to_string().into(), false);
         assert!(!ui.get_presenting());
@@ -13975,7 +14213,16 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_cells_tests;
+    mod slides_chars_tests;
+    mod slides_clip_text_tests;
+    mod slides_clock_tests;
+    mod slides_deck_tests;
+    mod slides_export_tests;
+    mod slides_links_tests;
+    mod slides_shape3_tests;
     mod slides_shape_tests;
+    mod slides_show_tests;
     mod slides_table_tests;
     mod slides_text_tests;
     mod toolbar_tests;

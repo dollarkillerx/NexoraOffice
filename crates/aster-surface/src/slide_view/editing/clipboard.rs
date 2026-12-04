@@ -9,15 +9,12 @@
 //! from, writes copies of the shapes' own elements (as `duplicate_shape`
 //! does); anywhere else the shapes become new shapes, and what the saver
 //! cannot write as new ([`aster_slides::clip::can_write_as_new`]) is left
-//! out and counted. A slide is copied and pasted within its presentation
-//! only; pasting one into another presentation is refused.
+//! out and counted. Slides are copied and pasted in `deck.rs`: within their
+//! presentation as copies of their parts, into another as new slides.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use aster_slides::clip::{
-    PasteOutcome, ShapeClip, SlideClip, as_new_shape, can_write_as_new, slide_key,
-};
+use aster_slides::clip::{PasteOutcome, ShapeClip, as_new_shape, can_write_as_new, slide_key};
 
 use super::Selection;
 use crate::slide_view::SlideView;
@@ -93,17 +90,14 @@ impl SlideView {
             return None;
         }
         let slide = self.presentation.slides.get(self.current)?;
-        let shapes = self
-            .copyable()
-            .into_iter()
-            .map(|i| slide.shapes[i].clone())
-            .collect();
-        let clip = ShapeClip::new(
+        let (shapes, groups) = super::groups::clip_parts(slide, &self.copyable());
+        let mut clip = ShapeClip::new(
             shapes,
             self.pasting.id,
             slide_key(slide, self.current),
             self.presentation.size,
         );
+        clip.groups = groups;
         // A copy leaves the original where it is, so the first paste moves;
         // a cut pastes in the same place first.
         self.pasting.used = Some((clip.id, u32::from(!cut)));
@@ -136,7 +130,12 @@ impl SlideView {
             0
         };
         let (width, height) = self.presentation.size;
+        let ids: std::collections::HashSet<u64> =
+            self.presentation.slides.iter().map(|s| s.id).collect();
         let resized = clip.size != self.presentation.size;
+        if !clip.groups.is_empty() {
+            return self.paste_grouped(clip, own_slide, shift, resized);
+        }
         let mut shapes = Vec::new();
         let mut left_out = 0;
         for shape in &clip.shapes {
@@ -152,6 +151,13 @@ impl SlideView {
                 left_out += 1;
                 continue;
             };
+            // A link to a slide of another presentation points at nothing
+            // here; one to a slide of this presentation that is gone too.
+            if clip.from_view != self.pasting.id {
+                aster_slides::link::drop_slide_links_in_shape(&mut shape);
+            } else {
+                aster_slides::link::drop_dead_slide_links_in_shape(&mut shape, &ids);
+            }
             shape.frame.x += shift;
             shape.frame.y += shift;
             if resized || shift > 0 {
@@ -175,49 +181,5 @@ impl SlideView {
             return PasteOutcome::default();
         }
         PasteOutcome { pasted, left_out }
-    }
-
-    // --- Slides ---
-
-    /// Whether [`SlideView::copy_slide`] has a slide to take.
-    pub fn can_copy_slide(&self) -> bool {
-        self.current < self.count()
-    }
-
-    /// The current slide as a clip; with `cut` it is deleted.
-    pub fn copy_slide(&mut self, cut: bool) -> Option<SlideClip> {
-        self.commit_preedit();
-        let slide = self.presentation.slides.get(self.current)?.clone();
-        let clip = SlideClip::new(slide, self.pasting.id);
-        if cut {
-            self.delete_slide();
-        }
-        Some(clip)
-    }
-
-    /// Whether the clip's slide can be pasted here: only slides of this
-    /// presentation can.
-    pub fn can_paste_slide(&self, clip: &SlideClip) -> bool {
-        clip.from_view == self.pasting.id
-    }
-
-    /// Paste a copy of the clip's slide after the current one.
-    pub fn paste_slide(&mut self, clip: &SlideClip) -> bool {
-        if !self.can_paste_slide(clip) {
-            return false;
-        }
-        let slide = clip.slide.clone();
-        self.edit_deck(|slides, current| {
-            let mut copy = slide;
-            if let Some(source) = &copy.source {
-                let mut source = (**source).clone();
-                source.copy = true;
-                copy.source = Some(Arc::new(source));
-            }
-            let at = if slides.is_empty() { 0 } else { *current + 1 };
-            slides.insert(at.min(slides.len()), copy);
-            *current = at;
-            true
-        })
     }
 }

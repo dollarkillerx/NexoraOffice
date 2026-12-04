@@ -6,13 +6,24 @@
 //! - the turn: the `rot`, `flipH` and `flipV` attributes of its `a:xfrm`
 //!   (nothing else of the transform; an `a:xfrm` a placeholder did not have
 //!   is made with the frame the model has);
-//! - the fill: the fill element (`a:noFill` or `a:solidFill`) is replaced, or
-//!   put in at the place the schema gives (after the geometry, before
-//!   `a:ln`);
-//! - the outline: in `a:ln`, the width (`w`), the colour (the fill element),
-//!   the dash (`a:prstDash`) and the arrowheads (`a:headEnd`, `a:tailEnd`)
-//!   that differ from what was read; its other attributes and children (joins,
-//!   caps, extensions) stay. A shape without `a:ln` gets one in whole.
+//! - the fill: the fill element (`a:noFill`, `a:solidFill` or `a:gradFill`)
+//!   is replaced, or put in at the place the schema gives (after the
+//!   geometry, before `a:ln`). When only the transparency of a solid or
+//!   gradient fill changed, the colour elements stay (a scheme colour stays
+//!   a scheme colour) and only their `a:alpha` is set. A fill that did not
+//!   change is not touched, whatever else of the shape changed. A picture
+//!   fill is never written new (there is no relationship for it);
+//! - the outline: in `a:ln`, the width (`w`), the colour (the fill element,
+//!   or only its `a:alpha` when only the transparency changed), the dash
+//!   (`a:prstDash`) and the arrowheads (`a:headEnd`, `a:tailEnd`) that
+//!   differ from what was read; when only the size of an arrowhead changed,
+//!   only its `w` and `len` attributes. Its other attributes and children
+//!   (joins, caps, extensions) stay. A shape without `a:ln` gets one in
+//!   whole;
+//! - the outer shadow: the shape's `a:effectLst` is replaced (an empty one
+//!   when the shadow was taken away, so that the style's does not show),
+//!   after `a:ln` and before `a:scene3d`; a shadow that did not change is
+//!   not touched.
 //!
 //! A shape's style (`p:style` with `fillRef` and `lnRef`) stays as it is:
 //! explicit properties win over it. A shape without `spPr` (a placeholder
@@ -22,10 +33,13 @@
 //! except that the default look of a new shape is left to its style
 //! references (see [`new_look`]).
 
-use aster_slides::{Arrow, ArrowKind, ArrowSize, Dash, Fill, Outline, Rgba, Shape, ShapeSource};
+use aster_slides::{
+    Arrow, ArrowKind, ArrowSize, Dash, Fill, Gradient, LineCap, LineJoin, Outline, Rgba, Shadow,
+    Shape, ShapeSource,
+};
 
 use crate::xml_edit::{
-    children, edit_children, prefix_of, qualified_name, remove_attribute, set_attribute,
+    attribute, children, edit_children, prefix_of, qualified_name, remove_attribute, set_attribute,
 };
 
 const FILLS: [&str; 6] = [
@@ -52,6 +66,7 @@ pub(super) fn look_changed(shape: &Shape, source: &ShapeSource) -> bool {
     let then = &source.look;
     shape.fill != then.fill
         || shape.line != then.line
+        || shape.shadow != then.shadow
         || turn(shape.rotation) != turn(then.rotation)
         || shape.flip_h != then.flip_h
         || shape.flip_v != then.flip_v
@@ -80,7 +95,8 @@ pub(super) fn patch_look(
         || shape.flip_v != then.flip_v;
     let fill_changed = shape.fill != then.fill && !name.ends_with("pic");
     let line_changed = shape.line != then.line;
-    if !(turned || fill_changed || line_changed) {
+    let shadow_changed = shape.shadow != then.shadow;
+    if !(turned || fill_changed || line_changed || shadow_changed) {
         return out;
     }
     out = with_sp_pr(&out);
@@ -93,14 +109,36 @@ pub(super) fn patch_look(
         props = with_turn(&props, shape, group, a);
     }
     if fill_changed {
-        let fill = match &shape.fill {
-            Some(fill) => fill_xml(fill, a),
-            None => format!("<{a}noFill/>"),
+        let patched = match (&then.fill, &shape.fill) {
+            (Some(was), Some(now)) => patch_fill_alpha(&props, was, now, a),
+            _ => None,
         };
-        props = edit_children(&props, &FILLS, &fill, &AFTER_FILL);
+        props = match patched {
+            Some(patched) => patched,
+            None => {
+                let fill = match &shape.fill {
+                    Some(fill) => fill_xml(fill, a),
+                    None => format!("<{a}noFill/>"),
+                };
+                edit_children(&props, &FILLS, &fill, &AFTER_FILL)
+            }
+        };
     }
     if line_changed {
         props = patch_line(&props, then.line.as_ref(), shape.line.as_ref(), a);
+    }
+    if shadow_changed {
+        // An empty list says "no shadow" where the style would give one.
+        let effects = match &shape.shadow {
+            Some(shadow) => shadow_xml(shadow, a),
+            None => format!("<{a}effectLst/>"),
+        };
+        props = edit_children(
+            &props,
+            &["effectLst", "effectDag"],
+            &effects,
+            &["scene3d", "sp3d", "extLst"],
+        );
     }
     format!("{}{props}{}", &out[..sp_pr.start], &out[sp_pr.end..])
 }
@@ -205,16 +243,172 @@ pub(super) fn solid_fill(a: &str, color: Rgba) -> String {
     )
 }
 
-/// What the saver writes for a fill: a gradient or a picture (which this
-/// program cannot make) is written as its main colour.
+/// What the saver writes for a fill: a solid colour or a gradient. A
+/// picture (which has no relationship here) is written as no fill.
 fn fill_xml(fill: &Fill, a: &str) -> String {
-    match fill.main_color() {
-        Some(color) => solid_fill(a, color),
-        None => format!("<{a}noFill/>"),
+    match fill {
+        Fill::Solid(color) => solid_fill(a, *color),
+        Fill::Gradient(gradient) => gradient_xml(gradient, a),
+        Fill::Picture(_) => format!("<{a}noFill/>"),
     }
 }
 
-/// The fill element of a shape: none, or a solid colour.
+fn alpha_units(alpha: u8) -> i64 {
+    (f64::from(alpha) / 255.0 * 100_000.0).round() as i64
+}
+
+/// `a:gradFill` for a gradient.
+pub(super) fn gradient_xml(gradient: &Gradient, a: &str) -> String {
+    match gradient.stops.as_slice() {
+        [] => return format!("<{a}noFill/>"),
+        [(_, only)] => return solid_fill(a, *only),
+        _ => {}
+    }
+    let mut out = format!(
+        "<{a}gradFill rotWithShape=\"{}\"><{a}gsLst>",
+        u8::from(gradient.rotate_with_shape)
+    );
+    for (position, color) in &gradient.stops {
+        let position = (f64::from(position.clamp(0.0, 1.0)) * 100_000.0).round() as i64;
+        let alpha = match color[3] {
+            255 => String::new(),
+            value => format!("<{a}alpha val=\"{}\"/>", alpha_units(value)),
+        };
+        out.push_str(&format!(
+            "<{a}gs pos=\"{position}\"><{a}srgbClr val=\"{}\">{alpha}</{a}srgbClr></{a}gs>",
+            hex(*color)
+        ));
+    }
+    out.push_str(&format!("</{a}gsLst>"));
+    if let Some(path) = gradient.path {
+        let name = match path {
+            aster_slides::GradientPath::Circle => "circle",
+            aster_slides::GradientPath::Rect => "rect",
+            aster_slides::GradientPath::Shape => "shape",
+        };
+        let [l, t, r, b] = gradient
+            .focus
+            .map(|share| (f64::from(share) * 100_000.0).round() as i64);
+        out.push_str(&format!(
+            "<{a}path path=\"{name}\"><{a}fillToRect l=\"{l}\" t=\"{t}\" r=\"{r}\" b=\"{b}\"/></{a}path>"
+        ));
+    } else {
+        let angle = (gradient.angle.rem_euclid(360.0) * 60_000.0).round() as i64 % 21_600_000;
+        out.push_str(&format!(
+            "<{a}lin ang=\"{angle}\" scaled=\"{}\"/>",
+            u8::from(gradient.scaled)
+        ));
+    }
+    out.push_str(&format!("</{a}gradFill>"));
+    out
+}
+
+const COLORS: [&str; 6] = [
+    "srgbClr",
+    "schemeClr",
+    "sysClr",
+    "prstClr",
+    "scrgbClr",
+    "hslClr",
+];
+
+/// A colour element (`colour`) with its transparency set to `alpha`: any
+/// `a:alpha` and `a:alphaMod` is taken out, and `a:alpha` put in when the
+/// colour is not opaque. Everything else of the element stays.
+fn with_alpha(colour: &str, alpha: u8, a: &str) -> String {
+    let insert = match alpha {
+        255 => String::new(),
+        value => format!("<{a}alpha val=\"{}\"/>", alpha_units(value)),
+    };
+    edit_children(colour, &["alpha", "alphaMod"], &insert, &[])
+}
+
+/// `element` (`a:solidFill`, `a:gs`) with the transparency of its colour
+/// element set; `None` when it has none.
+fn element_with_alpha(element: &str, alpha: u8, a: &str) -> Option<String> {
+    let kids = children(element);
+    let colour = kids.iter().find(|c| COLORS.contains(&c.name.as_str()))?;
+    let patched = with_alpha(&element[colour.start..colour.end], alpha, a);
+    Some(format!(
+        "{}{patched}{}",
+        &element[..colour.start],
+        &element[colour.end..]
+    ))
+}
+
+/// The fill element of `props` for a fill that only differs from `was` in
+/// its transparency: the colours as the file has them, the alpha set. `None`
+/// when the change is more than that, or the element is not as expected.
+fn patch_fill_alpha(props: &str, was: &Fill, now: &Fill, a: &str) -> Option<String> {
+    match (was, now) {
+        (Fill::Solid(old), Fill::Solid(new)) if old[..3] == new[..3] && old[3] != new[3] => {
+            let kids = children(props);
+            let fill = kids.iter().find(|c| c.name == "solidFill")?;
+            let patched = element_with_alpha(&props[fill.start..fill.end], new[3], a)?;
+            Some(format!(
+                "{}{patched}{}",
+                &props[..fill.start],
+                &props[fill.end..]
+            ))
+        }
+        (Fill::Gradient(old), Fill::Gradient(new))
+            if old.stops.len() == new.stops.len()
+                && old
+                    .stops
+                    .iter()
+                    .zip(&new.stops)
+                    .all(|(x, y)| x.0 == y.0 && x.1[..3] == y.1[..3])
+                && (
+                    old.angle,
+                    old.path,
+                    old.scaled,
+                    old.rotate_with_shape,
+                    old.focus,
+                ) == (
+                    new.angle,
+                    new.path,
+                    new.scaled,
+                    new.rotate_with_shape,
+                    new.focus,
+                ) =>
+        {
+            let kids = children(props);
+            let fill = kids.iter().find(|c| c.name == "gradFill")?;
+            let element = &props[fill.start..fill.end];
+            let list = children(element).into_iter().find(|c| c.name == "gsLst")?;
+            let list_xml = &element[list.start..list.end];
+            let stops = children(list_xml);
+            if stops.len() != new.stops.len() {
+                return None;
+            }
+            let mut rebuilt = String::new();
+            let mut at = 0;
+            for (stop, (_, color)) in stops.iter().zip(&new.stops) {
+                rebuilt.push_str(&list_xml[at..stop.start]);
+                rebuilt.push_str(&element_with_alpha(
+                    &list_xml[stop.start..stop.end],
+                    color[3],
+                    a,
+                )?);
+                at = stop.end;
+            }
+            rebuilt.push_str(&list_xml[at..]);
+            let element = format!(
+                "{}{rebuilt}{}",
+                &element[..list.start],
+                &element[list.end..]
+            );
+            Some(format!(
+                "{}{element}{}",
+                &props[..fill.start],
+                &props[fill.end..]
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// The fill element of a shape: none, a solid colour or a gradient.
 pub(super) fn fill_element(fill: Option<&Fill>, a: &str) -> String {
     match fill {
         Some(fill) => fill_xml(fill, a),
@@ -278,13 +472,26 @@ pub(super) fn line_xml(line: Option<&Outline>, a: &str) -> String {
     if line.dash != Dash::Solid {
         inner.push_str(&format!("<{a}prstDash val=\"{}\"/>", dash_name(line.dash)));
     }
+    if line.join != LineJoin::Round {
+        let name = line.join.element();
+        if line.join == LineJoin::Miter {
+            inner.push_str(&format!("<{a}{name} lim=\"800000\"/>"));
+        } else {
+            inner.push_str(&format!("<{a}{name}/>"));
+        }
+    }
     if line.head.is_some() {
         inner.push_str(&end_xml("headEnd", line.head, a));
     }
     if line.tail.is_some() {
         inner.push_str(&end_xml("tailEnd", line.tail, a));
     }
-    format!("<{a}ln w=\"{}\">{inner}</{a}ln>", line.width.max(0))
+    let cap = if line.cap == LineCap::Flat {
+        String::new()
+    } else {
+        format!(" cap=\"{}\"", line.cap.name())
+    };
+    format!("<{a}ln w=\"{}\"{cap}>{inner}</{a}ln>", line.width.max(0))
 }
 
 /// `props` (a `spPr`) with its outline written for `now`, where it differs
@@ -305,7 +512,18 @@ fn patch_line(props: &str, then: Option<&Outline>, now: Option<&Outline>, a: &st
                 ln = set_attribute(&ln, "w", &now.width.max(0).to_string());
             }
             if then.is_none_or(|t| t.color != now.color) {
-                ln = edit_children(&ln, &FILLS, &solid_fill(a, now.color), &IN_LINE_AFTER_FILL);
+                // Only the transparency: the colour element stays.
+                let alpha_only = then
+                    .filter(|t| t.color[..3] == now.color[..3])
+                    .and_then(|t| {
+                        patch_fill_alpha(&ln, &Fill::Solid(t.color), &Fill::Solid(now.color), a)
+                    });
+                ln = match alpha_only {
+                    Some(patched) => patched,
+                    None => {
+                        edit_children(&ln, &FILLS, &solid_fill(a, now.color), &IN_LINE_AFTER_FILL)
+                    }
+                };
             }
             // Without a line before, what the element says about dashes and
             // ends is not known: write them again.
@@ -335,15 +553,36 @@ fn patch_line(props: &str, then: Option<&Outline>, now: Option<&Outline>, a: &st
                     &IN_LINE_AFTER_FILL[7..],
                 ),
             ] {
-                if (then.is_none() && (is.is_some() || has(&ln, &[tag])))
-                    || (then.is_some() && was != is)
-                {
+                if then.is_none() && (is.is_some() || has(&ln, &[tag])) {
                     ln = edit_children(&ln, &[tag], &end_xml(tag, is, a), before);
+                } else if then.is_some() && was != is {
+                    // The same kind of head with another size: only the
+                    // size attributes change.
+                    let resized = match (was, is) {
+                        (Some(old), Some(new)) if old.kind == new.kind => resize_end(&ln, tag, new),
+                        _ => None,
+                    };
+                    ln = match resized {
+                        Some(patched) => patched,
+                        None => edit_children(&ln, &[tag], &end_xml(tag, is, a), before),
+                    };
                 }
             }
         }
     }
     format!("{}{ln}{}", &props[..span.start], &props[span.end..])
+}
+
+/// `ln` with the `w` and `len` of its arrowhead element `tag` set; `None`
+/// when it has no such element.
+fn resize_end(ln: &str, tag: &str, arrow: Arrow) -> Option<String> {
+    let span = children(ln).into_iter().find(|c| c.name == tag)?;
+    let element = &ln[span.start..span.end];
+    // Only an element that says what kind of head it is.
+    attribute(element, "type")?;
+    let element = set_attribute(element, "w", size_name(arrow.width));
+    let element = set_attribute(&element, "len", size_name(arrow.length));
+    Some(format!("{}{element}{}", &ln[..span.start], &ln[span.end..]))
 }
 
 fn has(xml: &str, names: &[&str]) -> bool {
@@ -358,6 +597,36 @@ fn has(xml: &str, names: &[&str]) -> bool {
 /// and outline otherwise. A text box (`plain`) has no style: its fill is
 /// written (none unless given) and its outline when it has one.
 pub(super) fn new_look(
+    shape: &Shape,
+    accent: Rgba,
+    accent_line: Rgba,
+    plain: bool,
+    a: &str,
+) -> String {
+    let mut out = new_fill_and_line(shape, accent, accent_line, plain, a);
+    if let Some(shadow) = &shape.shadow {
+        out.push_str(&shadow_xml(shadow, a));
+    }
+    out
+}
+
+/// `a:effectLst` with an outer shadow.
+fn shadow_xml(shadow: &Shadow, a: &str) -> String {
+    let alpha = match shadow.color[3] {
+        255 => String::new(),
+        value => format!("<{a}alpha val=\"{}\"/>", alpha_units(value)),
+    };
+    let direction = (shadow.direction.rem_euclid(360.0) * 60_000.0).round() as i64 % 21_600_000;
+    format!(
+        "<{a}effectLst><{a}outerShdw blurRad=\"{}\" dist=\"{}\" dir=\"{direction}\" algn=\"ctr\" rotWithShape=\"{}\"><{a}srgbClr val=\"{}\">{alpha}</{a}srgbClr></{a}outerShdw></{a}effectLst>",
+        shadow.blur.max(0),
+        shadow.distance,
+        u8::from(shadow.rotate_with_shape),
+        hex(shadow.color)
+    )
+}
+
+fn new_fill_and_line(
     shape: &Shape,
     accent: Rgba,
     accent_line: Rgba,

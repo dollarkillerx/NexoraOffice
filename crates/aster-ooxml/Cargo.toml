@@ -14,3 +14,6 @@ aster-slides = { workspace = true }
 aster-writer = { workspace = true }
 quick-xml = { workspace = true }
 zip = { workspace = true }
+
+[dev-dependencies]
+aster-text = { workspace = true }

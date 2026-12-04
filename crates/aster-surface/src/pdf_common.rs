@@ -334,11 +334,12 @@ pub(crate) fn draw_runs(
             ));
         }
         surface.set_fill(Some(fill(run.color)));
-        surface.set_stroke(
-            run.face
-                .embolden
-                .then(|| stroke(run.color, f64::from(size * SYNTHETIC_BOLD))),
-        );
+        surface.set_stroke(run.face.embolden.then(|| {
+            // Round joins, as the screen's made-up bold has.
+            let mut pen = stroke(run.color, f64::from(size * SYNTHETIC_BOLD));
+            pen.line_join = krilla::paint::LineJoin::Round;
+            pen
+        }));
         surface.draw_glyphs(
             Point::from_xy(origin.0 as f32, origin.1 as f32),
             &glyphs,

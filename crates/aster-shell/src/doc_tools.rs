@@ -2025,7 +2025,7 @@ fn table_card(doc: &Document, args: &Value, strings: &Strings) -> (String, Strin
 }
 
 /// What a `format_text` call sets, one line each, in the interface language.
-fn formatting_lines(args: &Value, strings: &Strings) -> String {
+pub(crate) fn formatting_lines(args: &Value, strings: &Strings) -> String {
     let mark = |on: bool| if on { "✓" } else { "✗" };
     let mut lines = Vec::new();
     for (name, label) in [

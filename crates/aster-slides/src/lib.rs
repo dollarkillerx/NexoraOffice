@@ -17,21 +17,53 @@
 //!
 //! Slides, shapes, paragraphs and runs read from a file carry where they came
 //! from ([`SlideSource`], [`ShapeSource`], [`ParaSource`], [`RunSource`]):
-//! the XML as written and the model as read. Saving compares the model with
+//! the XML as written and the model as read ([`link`] has the links on runs
+//! and shapes, and the ids of slides they point at). Saving compares the model with
 //! what was read and writes back as written whatever did not change. Text
 //! bodies also carry what each outline level inherits ([`LevelLook`]), so a
 //! paragraph moved to another level looks as that level does. [`edit`] has
 //! the text edits.
 //!
+//! The deck as a whole is in [`deck`] (a slide's own background, hiding the
+//! layout's graphics, the slide size), [`footers`] (date, footer and slide
+//! number placeholders), [`fields`] (what slide number and date fields show)
+//! and [`import`] (a slide copied from another presentation).
+//!
 //! Nothing here reads files; `aster-ooxml` turns PPTX packages into this
 //! model. Nothing here knows about the GUI toolkit either.
 
+mod case;
 pub mod clip;
+pub mod deck;
 pub mod edit;
+pub mod fields;
+pub mod fill;
+pub mod footers;
+pub mod format;
+pub mod group;
+pub mod import;
 pub mod layout;
+pub mod link;
+pub mod show;
 pub mod table;
+pub mod table_borders;
+pub mod table_cells;
+pub mod table_options;
 
+pub use fill::{Gradient, GradientPath, PictureFill, PictureMode, Shadow, Tile};
+pub use group::{Group, GroupSource, Object, Order, Pose};
+pub use link::{Link, LinkError, LinkKind};
+pub use show::{
+    AnimationCount, Direction, Effect, EffectClass, Scope, Start, Step, Transition, TransitionKind,
+};
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
+pub use table_borders::{EdgeKind, EdgeState, Edges};
+pub use table_options::{CellDirection, TableOption, TableStyleChoice};
+pub mod text_clip;
+pub mod text_props;
+
+pub use case::LEVEL_STEP;
+pub use text_props::{AutoFit, BulletLook, BulletSize, Caps, CaseChange, UnderlineKind};
 
 use std::sync::Arc;
 
@@ -44,7 +76,7 @@ pub const DEFAULT_SIZE: (i64, i64) = (12_192_000, 6_858_000);
 /// Text size when nothing says otherwise.
 pub const DEFAULT_TEXT_POINTS: f32 = 18.0;
 
-pub use aster_shapes::{Arrow, ArrowKind, ArrowSize, CustomPath, Dash};
+pub use aster_shapes::{Arrow, ArrowKind, ArrowSize, CustomPath, Dash, LineCap, LineJoin};
 
 /// Red, green, blue, alpha.
 pub type Rgba = [u8; 4];
@@ -53,22 +85,24 @@ pub type Rgba = [u8; 4];
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
     Solid(Rgba),
-    /// Stops (position 0 to 1, colour) and the direction in degrees,
-    /// clockwise from left to right.
-    Gradient {
-        stops: Vec<(f32, Rgba)>,
-        angle: f64,
-    },
-    /// A picture stretched over the area.
-    Picture(Picture),
+    /// Linear or path gradient.
+    Gradient(Gradient),
+    /// A picture, stretched or tiled.
+    Picture(PictureFill),
 }
 
 impl Fill {
+    /// A linear gradient from stops (position 0 to 1, colour) in a
+    /// direction in degrees, clockwise from left to right.
+    pub fn linear(stops: Vec<(f32, Rgba)>, angle: f64) -> Fill {
+        Fill::Gradient(Gradient::linear(stops, angle))
+    }
+
     /// The colour that best stands for the fill: a gradient's first stop.
     pub fn main_color(&self) -> Option<Rgba> {
         match self {
             Fill::Solid(color) => Some(*color),
-            Fill::Gradient { stops, .. } => stops.first().map(|(_, color)| *color),
+            Fill::Gradient(gradient) => gradient.stops.first().map(|(_, color)| *color),
             Fill::Picture(_) => None,
         }
     }
@@ -95,6 +129,10 @@ pub struct Outline {
     /// (`a:headEnd`, `a:tailEnd`); none on a table cell's edge.
     pub head: Option<Arrow>,
     pub tail: Option<Arrow>,
+    /// How its ends and its corners look (`cap`, `a:round`, `a:bevel`,
+    /// `a:miter`). A compound line (`cmpd`) is drawn as a single one.
+    pub cap: LineCap,
+    pub join: LineJoin,
 }
 
 impl Outline {
@@ -106,6 +144,8 @@ impl Outline {
             dash: Dash::Solid,
             head: None,
             tail: None,
+            cap: LineCap::Flat,
+            join: LineJoin::Round,
         }
     }
 }
@@ -127,6 +167,17 @@ pub struct Presentation {
     /// The East Asian language the file's text is marked with (`ja-JP`,
     /// `zh-CN` ...), for text typed here.
     pub east_asian_language: Option<String>,
+    /// How the slides, layouts and masters of the file were moved and
+    /// scaled by changes of the slide size since it was read (see
+    /// [`deck`]): the saver applies it to the parts it keeps.
+    pub size_map: deck::SizeMap,
+    /// The number of the first slide (`firstSlideNum`), 1 unless the file
+    /// says otherwise.
+    pub first_slide_number: u32,
+    /// Whether the date, footer and slide number show on slides that use a
+    /// title layout (`showSpecialPlsOnTitleSld`, true unless the file says
+    /// otherwise).
+    pub show_special_on_title: bool,
 }
 
 impl Default for Presentation {
@@ -136,6 +187,9 @@ impl Default for Presentation {
             slides: Vec::new(),
             layouts: Vec::new(),
             east_asian_language: None,
+            size_map: deck::SizeMap::default(),
+            first_slide_number: 1,
+            show_special_on_title: true,
         }
     }
 }
@@ -196,12 +250,23 @@ pub struct Layout {
     /// A new slide on this layout: its placeholders empty, the layout's and
     /// master's shapes behind them.
     pub slide: Slide,
+    /// The layout's `type` (`title`, `obj`, `twoObj` ...), if it has one.
+    pub kind: Option<String>,
+    /// The layout's date, footer and slide number placeholders as a slide
+    /// on it gets them: frame, look and what they say. They are not among
+    /// the placeholders of [`Layout::slide`], since a new slide has none.
+    pub footers: Vec<Shape>,
+    /// What the layout's `hf` element (or else its master's) lets show.
+    pub hf: footers::HeaderFooter,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Slide {
     /// In drawing order: layout and master shapes first.
     pub shapes: Vec<Shape>,
+    /// The groups of its own shapes (see [`group`]); the shapes of a group
+    /// are next to each other in `shapes`.
+    pub groups: Vec<Group>,
     /// Skipped in a slide show.
     pub hidden: bool,
     /// Its own, its layout's or its master's; `None` for white.
@@ -214,19 +279,39 @@ pub struct Slide {
     pub layout: Option<usize>,
     /// How shapes and text boxes inserted on this slide look.
     pub look: Arc<SlideLook>,
+    /// How the show changes to this slide (`p:transition`).
+    pub transition: Option<Transition>,
+    /// The click steps of its main animation sequence (`p:timing`), as
+    /// read; edited only by taking animations away. See [`show`].
+    pub animation: Vec<Step>,
+    /// `background` is the slide's own (`p:bg`), not its layout's or
+    /// master's.
+    pub background_own: bool,
+    /// "Hide background graphics" (`showMasterSp="0"`): the shapes of the
+    /// layout and master are not drawn, and `shapes` has none of them.
+    pub hide_background_graphics: bool,
+    /// Names the slide for the links that point at it, and stays the same
+    /// while slides move; 0 for a slide not given one yet (see
+    /// [`Presentation::assign_slide_ids`]).
+    pub id: u64,
 }
 
 /// A slide as read from its part.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct SlideSource {
     /// The part, `ppt/slides/slide3.xml`.
     pub part: String,
     /// The [`ShapeSource::index`] of each of its own shapes, in order.
     pub shapes: Vec<u32>,
+    /// The [`GroupSource::index`] of each of its groups, in order.
+    pub groups: Vec<u32>,
     /// The speaker notes as read.
     pub notes: Option<String>,
     /// A copy of that slide, to be written as a new part.
     pub copy: bool,
+    /// Its own background as read: `None` when the part has no `p:bg`,
+    /// `Some(None)` for one that draws nothing.
+    pub own_background: Option<Option<Fill>>,
 }
 
 /// The theme colours and text styles a slide gives new shapes.
@@ -274,6 +359,17 @@ pub struct LevelLook {
     pub line_spacing: LineSpacing,
     pub space_before: ParaSpace,
     pub space_after: ParaSpace,
+    /// The colour, size and typeface of its bullets.
+    pub bullet: BulletLook,
+    /// Character properties a level can give its runs: spacing in points,
+    /// capitals, underline and its kind, strikethrough and double, highlight.
+    pub spacing: f32,
+    pub caps: Caps,
+    pub underline: bool,
+    pub underline_kind: UnderlineKind,
+    pub strike: bool,
+    pub strike_double: bool,
+    pub highlight: Option<Rgba>,
 }
 
 impl Default for LevelLook {
@@ -292,6 +388,14 @@ impl Default for LevelLook {
             line_spacing: LineSpacing::default(),
             space_before: ParaSpace::default(),
             space_after: ParaSpace::default(),
+            bullet: BulletLook::default(),
+            spacing: 0.0,
+            caps: Caps::None,
+            underline: false,
+            underline_kind: UnderlineKind::default(),
+            strike: false,
+            strike_double: false,
+            highlight: None,
         }
     }
 }
@@ -364,6 +468,9 @@ impl List {
 
 /// An automatic number in a PowerPoint numbering scheme.
 pub fn number_mark(scheme: &str, n: u32) -> String {
+    if let Some(mark) = east_asian_mark(scheme, n) {
+        return mark;
+    }
     let (digits, rest) = if let Some(rest) = scheme.strip_prefix("arabic") {
         (n.to_string(), rest)
     } else if let Some(rest) = scheme.strip_prefix("alphaLc") {
@@ -374,12 +481,6 @@ pub fn number_mark(scheme: &str, n: u32) -> String {
         (roman(n).to_lowercase(), rest)
     } else if let Some(rest) = scheme.strip_prefix("romanUc") {
         (roman(n), rest)
-    } else if scheme.starts_with("circleNum") {
-        let circled = (1..=20)
-            .contains(&n)
-            .then(|| char::from_u32(0x2460 + n - 1))
-            .flatten();
-        return circled.map_or_else(|| n.to_string(), String::from);
     } else {
         (n.to_string(), "Period")
     };
@@ -387,9 +488,86 @@ pub fn number_mark(scheme: &str, n: u32) -> String {
         "ParenR" => format!("{digits})"),
         "ParenBoth" => format!("({digits})"),
         "Plain" => digits,
-        "Minus" => format!("- {digits} -"),
+        "Minus" | "1Minus" | "2Minus" => format!("- {digits} -"),
         _ => format!("{digits}."),
     }
+}
+
+/// The schemes of East Asian text and the circled numbers. The Chinese
+/// ones stand for the numbering PowerPoint's Chinese interface offers
+/// ("一、二、三、"); the Japanese-Korean ones are drawn the same way.
+fn east_asian_mark(scheme: &str, n: u32) -> Option<String> {
+    let circled = |first: u32| {
+        (1..=10)
+            .contains(&n)
+            .then(|| char::from_u32(first + n - 1))
+            .flatten()
+            .map(String::from)
+    };
+    match scheme {
+        "circleNumDbPlain" => (1..=20)
+            .contains(&n)
+            .then(|| char::from_u32(0x2460 + n - 1))
+            .flatten()
+            .map(String::from)
+            .or_else(|| Some(n.to_string())),
+        // Dingbat circled digits: white, and white on black.
+        "circleNumWdWhitePlain" => circled(0x2780).or_else(|| Some(n.to_string())),
+        "circleNumWdBlackPlain" => circled(0x278A).or_else(|| Some(n.to_string())),
+        "arabicDbPeriod" => Some(format!("{}\u{FF0E}", full_width(n))),
+        "arabicDbPlain" => Some(full_width(n)),
+        "ea1JpnChsDbPeriod" => Some(format!("{}\u{3001}", chinese(n))),
+        "ea1ChsPeriod" | "ea1ChtPeriod" | "ea1JpnKorPeriod" => Some(format!("{}.", chinese(n))),
+        "ea1ChsPlain" | "ea1ChtPlain" | "ea1JpnKorPlain" => Some(chinese(n)),
+        _ if scheme.starts_with("circleNum") => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn full_width(n: u32) -> String {
+    n.to_string()
+        .chars()
+        .filter_map(|c| char::from_u32(0xFF10 + c.to_digit(10)?))
+        .collect()
+}
+
+/// A number in Chinese numerals: 十, 十一, 二十, 一百〇一 ... up to 9999;
+/// bigger ones stay in digits.
+fn chinese(n: u32) -> String {
+    const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    if n == 0 {
+        return "〇".to_owned();
+    }
+    if n > 9_999 {
+        return n.to_string();
+    }
+    let places = [
+        (1_000, Some('千')),
+        (100, Some('百')),
+        (10, Some('十')),
+        (1, None),
+    ];
+    let mut out = String::new();
+    let mut rest = n;
+    let mut zero = false;
+    for (value, unit) in places {
+        let digit = rest / value;
+        rest %= value;
+        if digit == 0 {
+            zero = !out.is_empty();
+            continue;
+        }
+        if zero {
+            out.push('〇');
+            zero = false;
+        }
+        // 10 to 19 are 十, 十一 ... without a one in front.
+        if !(value == 10 && digit == 1 && out.is_empty()) {
+            out.push(DIGITS[digit as usize]);
+        }
+        out.extend(unit);
+    }
+    out
 }
 
 fn alpha(mut n: u32) -> String {
@@ -510,6 +688,16 @@ impl Geometry {
             Geometry::Custom(_) => None,
         }
     }
+
+    /// Whether it is a line, not an area: a straight line, or an elbow or
+    /// curved connector. Such a shape has no fill and takes no text.
+    pub fn is_line(&self) -> bool {
+        match self {
+            Geometry::Line => true,
+            Geometry::Other(name) => aster_shapes::is_connector(name),
+            _ => false,
+        }
+    }
 }
 
 /// Why the shape is there.
@@ -547,16 +735,31 @@ pub struct ShapeSource {
     pub copy: bool,
     /// The frame as read.
     pub frame: Frame,
+    /// The id the file gives the shape (`p:cNvPr id`), which animations name
+    /// it by; 0 when unknown.
+    pub id: u32,
     /// For a shape in a group: how the group's child coordinates map to
     /// the slide's, `slide = offset + child × scale`, as x scale, y scale,
-    /// x offset, y offset.
+    /// x offset, y offset, as read (it ignores the turn and flips of the
+    /// group; see `child`). The saver uses it only for a shape in a group
+    /// that has no [`Group`] of its own (inside an `AlternateContent`).
     pub group: Option<[f64; 4]>,
+    /// For a shape in a group read as a [`Group`]: the transform in the
+    /// element as read, in the group's child coordinates, and which group
+    /// that was. Saving writes the element's transform again only where the
+    /// model no longer is what this and the group make of it (see
+    /// [`group`]).
+    pub child: Option<Pose>,
+    /// The group whose child space `child` is in (`None`: the slide).
+    pub child_in: Option<u32>,
     /// The paragraphs of its text as read, in order.
     pub paragraphs: Vec<Arc<ParaSource>>,
     /// How its text body was set as read; `None` for a shape without one.
     pub body: Option<BodyLook>,
     /// Its fill, outline and turn as read: saving writes again what differs.
     pub look: LookSource,
+    /// Its link as read.
+    pub link: Option<Link>,
 }
 
 /// The fill, outline and turn of a shape as read.
@@ -568,15 +771,25 @@ pub struct LookSource {
     pub rotation: f64,
     pub flip_h: bool,
     pub flip_v: bool,
+    /// The adjust values of its preset as read (see `Shape::adjust`).
+    pub adjust: Vec<(String, f64)>,
+    /// The outer shadow as read (its own or its style's).
+    pub shadow: Option<Shadow>,
 }
 
 /// What of a text body, besides its paragraphs, can be changed and written
-/// back: the vertical anchor and the scale "shrink text on overflow" sets.
+/// back: the vertical anchor, the scale "shrink text on overflow" sets,
+/// the insets, wrapping, how the box fits its text and the columns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BodyLook {
     pub anchor: Anchor,
     pub font_scale: f32,
     pub line_reduction: f32,
+    pub insets: [i64; 4],
+    pub wrap: bool,
+    pub fit: AutoFit,
+    pub columns: u32,
+    pub column_spacing: i64,
 }
 
 impl BodyLook {
@@ -585,6 +798,11 @@ impl BodyLook {
             anchor: body.anchor,
             font_scale: body.font_scale,
             line_reduction: body.line_reduction,
+            insets: body.insets,
+            wrap: body.wrap,
+            fit: body.fit(),
+            columns: body.columns,
+            column_spacing: body.column_spacing,
         }
     }
 }
@@ -600,6 +818,10 @@ pub struct Shape {
     /// The adjust values of a preset (`a:gd name="adj" fmla="val 25000"`:
     /// name and number, 100000 being a whole), empty for the defaults.
     pub adjust: Vec<(String, f64)>,
+    /// The rectangle text goes in for custom geometry (`a:rect`): its left,
+    /// top, right and bottom edges as fractions of the frame. `None`: the
+    /// whole frame (presets have their own, see `aster_shapes::text_insets`).
+    pub text_rect: Option<[f64; 4]>,
     pub role: Role,
     /// What is inside its outline.
     pub fill: Option<Fill>,
@@ -614,12 +836,19 @@ pub struct Shape {
     /// For charts the file has a model of (drawn from the values saved in
     /// the chart part).
     pub chart: Option<Arc<aster_sheets::chart::Chart>>,
+    /// The outer shadow it casts (its own, or its style's).
+    pub shadow: Option<Shadow>,
     /// Comes from the layout or the master, not from the slide itself.
     pub inherited: bool,
     /// For a placeholder: which one.
     pub placeholder: Option<Placeholder>,
     /// Where it was read from; `None` for a shape added since.
     pub source: Option<ShapeSource>,
+    /// What a click on the shape does in the show.
+    pub link: Option<Link>,
+    /// The group it is directly in ([`Slide::groups`]); `None` on the slide
+    /// itself. Its frame, turn and flips are where it is drawn.
+    pub group: Option<u32>,
 }
 
 impl Shape {
@@ -631,6 +860,7 @@ impl Shape {
             flip_v: false,
             geometry,
             adjust: Vec::new(),
+            text_rect: None,
             role,
             fill: None,
             line: None,
@@ -638,9 +868,12 @@ impl Shape {
             picture: None,
             table: None,
             chart: None,
+            shadow: None,
             inherited: false,
             placeholder: None,
             source: None,
+            link: None,
+            group: None,
         }
     }
 
@@ -650,7 +883,7 @@ impl Shape {
         matches!(
             self.role,
             Role::Title | Role::Body | Role::Footer | Role::Shape
-        ) && self.geometry != Geometry::Line
+        ) && !self.geometry.is_line()
             && !self.inherited
     }
 }
@@ -674,6 +907,10 @@ pub struct Table {
     pub column_origin: Vec<Option<u32>>,
     /// The table as read; `None` for a table made here.
     pub source: Option<Arc<TableSource>>,
+    /// The styles the table can be given besides the one it has (those of
+    /// the file's `tableStyles.xml`), with final colours; empty when the
+    /// file has no other.
+    pub styles: Arc<Vec<TableStyleChoice>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -702,6 +939,12 @@ pub struct TableCell {
     pub own_borders: [bool; 4],
     /// The row and column of the file it is; `None` for a cell added.
     pub origin: Option<(u32, u32)>,
+    /// The diagonal lines across the cell: top left to bottom right, then
+    /// bottom left to top right (`a:lnTlToBr`, `a:lnBlToTr`). A table style
+    /// gives none.
+    pub diagonals: [Option<Outline>; 2],
+    /// Which way the cell's text runs (`vert` of `a:tcPr`).
+    pub direction: CellDirection,
 }
 
 impl Default for TableCell {
@@ -715,6 +958,8 @@ impl Default for TableCell {
             own_fill: None,
             own_borders: [false; 4],
             origin: None,
+            diagonals: [None; 2],
+            direction: CellDirection::Horizontal,
         }
     }
 }
@@ -758,7 +1003,65 @@ pub struct TextBody {
     /// What its paragraphs inherit at each level; `None` where nothing
     /// was worked out (table cells).
     pub levels: Option<Arc<Levels>>,
+    /// The number of columns the text runs in (`numCol`), at least 1, and
+    /// the space between them, EMU (`spcCol`).
+    pub columns: u32,
+    pub column_spacing: i64,
+    /// The colour of linked text: the theme's hyperlink colour.
+    pub link_color: Rgba,
+    /// Which way the lines run (`vert` of `a:bodyPr`).
+    pub direction: TextDirection,
 }
+
+/// Which way the lines of a text body run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TextDirection {
+    /// `horz`.
+    #[default]
+    Horizontal,
+    /// `vert`: the body turned a quarter clockwise, lines run down the
+    /// shape from its right side to its left.
+    Down,
+    /// `vert270`: turned a quarter anticlockwise, lines run up.
+    Up,
+    /// `eaVert`: East Asian vertical text. Drawn as `Down` (the characters
+    /// are not stacked one under the other).
+    EastAsian,
+    /// `wordArtVert` and the other values this program does not lay out:
+    /// drawn as `Down`.
+    Stacked,
+}
+
+impl TextDirection {
+    /// The direction a `vert` value names; unknown names are horizontal.
+    pub fn from_name(name: &str) -> TextDirection {
+        match name.trim() {
+            "vert" => TextDirection::Down,
+            "vert270" => TextDirection::Up,
+            "eaVert" => TextDirection::EastAsian,
+            "wordArtVert" | "wordArtVertRtl" | "mongolianVert" => TextDirection::Stacked,
+            _ => TextDirection::Horizontal,
+        }
+    }
+
+    /// The text body is turned by a quarter: its lines run along the
+    /// shape's height.
+    pub fn is_vertical(self) -> bool {
+        self != TextDirection::Horizontal
+    }
+
+    /// The turn of the body, degrees clockwise.
+    pub fn degrees(self) -> f64 {
+        match self {
+            TextDirection::Horizontal => 0.0,
+            TextDirection::Up => 270.0,
+            _ => 90.0,
+        }
+    }
+}
+
+/// Office's hyperlink colour, for text without a theme.
+pub const DEFAULT_LINK_COLOR: Rgba = [0x05, 0x63, 0xC1, 0xFF];
 
 impl Default for TextBody {
     fn default() -> Self {
@@ -774,11 +1077,35 @@ impl Default for TextBody {
             line_reduction: 0.0,
             grow: false,
             levels: None,
+            columns: 1,
+            column_spacing: 0,
+            link_color: DEFAULT_LINK_COLOR,
+            direction: TextDirection::Horizontal,
         }
     }
 }
 
 impl TextBody {
+    /// How the box fits its text.
+    pub fn fit(&self) -> AutoFit {
+        if self.grow {
+            AutoFit::Grow
+        } else if self.shrink {
+            AutoFit::Shrink
+        } else {
+            AutoFit::None
+        }
+    }
+
+    /// Set how the box fits its text. Shrinking starts at no scale (the
+    /// view works the scale out); the others take the scale off.
+    pub fn set_fit(&mut self, fit: AutoFit) {
+        self.grow = fit == AutoFit::Grow;
+        self.shrink = fit == AutoFit::Shrink;
+        self.font_scale = 1.0;
+        self.line_reduction = 0.0;
+    }
+
     pub fn plain_text(&self) -> String {
         self.paragraphs
             .iter()
@@ -813,27 +1140,39 @@ impl TextBody {
     /// without text show no bullet.
     pub fn renumber(&mut self) {
         let mut numbers = [0u32; 9];
+        // The scheme and first number of the numbering going at each level:
+        // another scheme or first number starts a new one.
+        let mut going: [Option<List>; 9] = Default::default();
         for paragraph in &mut self.paragraphs {
             let lvl = usize::from(paragraph.level.min(8));
             let has_text = paragraph.runs.iter().any(|r| !r.text.trim().is_empty());
             paragraph.bullet = match &paragraph.list {
                 _ if !has_text => None,
                 Some(list @ List::Number(..)) => {
+                    if going[lvl].as_ref() != Some(list) {
+                        numbers[lvl] = 0;
+                        going[lvl] = Some(list.clone());
+                    }
                     let mark = list.mark(numbers[lvl]);
                     numbers[lvl] += 1;
                     Some(mark)
                 }
                 Some(list) => {
                     numbers[lvl] = 0;
+                    going[lvl] = None;
                     Some(list.mark(0))
                 }
                 None => {
                     numbers[lvl] = 0;
+                    going[lvl] = None;
                     None
                 }
             };
             for deeper in numbers.iter_mut().skip(lvl + 1) {
                 *deeper = 0;
+            }
+            for deeper in going.iter_mut().skip(lvl + 1) {
+                *deeper = None;
             }
         }
     }
@@ -898,6 +1237,8 @@ pub struct Paragraph {
     pub end_size: f32,
     /// Its bullet or numbering scheme; `bullet` is worked out from it.
     pub list: Option<List>,
+    /// The colour, size and typeface of the bullet.
+    pub bullet_look: BulletLook,
     /// How text typed at the end of an empty paragraph looks (no text).
     pub end: Run,
     /// Where it was read from; `None` for a paragraph made here.
@@ -923,6 +1264,7 @@ impl Paragraph {
         self.align == other.align
             && self.level == other.level
             && self.list == other.list
+            && self.bullet_look == other.bullet_look
             && self.margin == other.margin
             && self.indent == other.indent
             && self.line_spacing == other.line_spacing
@@ -949,6 +1291,7 @@ impl Paragraph {
         }
         if !own.is_some_and(|s| s.own_list) {
             self.list = look.list.clone();
+            self.bullet_look = look.bullet.clone();
         }
         if !own.is_some_and(|s| s.own_margin) {
             self.margin = look.margin;
@@ -994,6 +1337,13 @@ impl Paragraph {
             color: look.color,
             font: look.font.clone(),
             east_asian_font: look.east_asian_font.clone(),
+            spacing: look.spacing,
+            caps: look.caps,
+            underline: look.underline,
+            underline_kind: look.underline_kind,
+            strike: look.strike,
+            strike_double: look.strike_double,
+            highlight: look.highlight,
             ..Run::default()
         };
         Paragraph {
@@ -1008,6 +1358,7 @@ impl Paragraph {
             space_after: look.space_after,
             end_size: look.size,
             list: look.list.clone(),
+            bullet_look: look.bullet.clone(),
             end,
             source: None,
         }
@@ -1033,7 +1384,16 @@ pub struct Run {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// How it is underlined, when `underline` is on.
+    pub underline_kind: UnderlineKind,
     pub strike: bool,
+    /// Struck through twice (`dblStrike`), when `strike` is on.
+    pub strike_double: bool,
+    /// Space added after each character, points; negative to tighten.
+    pub spacing: f32,
+    /// The colour behind the text; `None` for none.
+    pub highlight: Option<Rgba>,
+    pub caps: Caps,
     /// `None` for the default, dark text.
     pub color: Option<Rgba>,
     /// Typefaces for Latin and for East Asian text, as the file names them.
@@ -1042,6 +1402,8 @@ pub struct Run {
     /// Superscript (positive) or subscript (negative): how far the text is
     /// raised or lowered, in percent of its size; 0 for none.
     pub baseline: f32,
+    /// What a click on the text does.
+    pub link: Option<Link>,
     /// Where it was read from; `None` for text typed here in a paragraph
     /// made here.
     pub source: Option<Arc<RunSource>>,
@@ -1061,11 +1423,17 @@ impl Run {
             bold: false,
             italic: false,
             underline: false,
+            underline_kind: UnderlineKind::default(),
             strike: false,
+            strike_double: false,
+            spacing: 0.0,
+            highlight: None,
+            caps: Caps::None,
             color: None,
             font: None,
             east_asian_font: None,
             baseline: 0.0,
+            link: None,
             source: None,
         }
     }
@@ -1076,11 +1444,17 @@ impl Run {
             && self.bold == other.bold
             && self.italic == other.italic
             && self.underline == other.underline
+            && (!self.underline || self.underline_kind == other.underline_kind)
             && self.strike == other.strike
+            && (!self.strike || self.strike_double == other.strike_double)
+            && self.spacing == other.spacing
+            && self.highlight == other.highlight
+            && self.caps == other.caps
             && self.color == other.color
             && self.font == other.font
             && self.east_asian_font == other.east_asian_font
             && self.baseline == other.baseline
+            && self.link == other.link
     }
 
     /// The same look and the same source: two such runs side by side can

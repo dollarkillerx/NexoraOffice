@@ -36,7 +36,7 @@ use super::slides_ui::after_change;
 use super::{AppWindow, Shell};
 
 /// The most typefaces the Format menu's Typeface submenu lists (the toolbar's
-/// list has them all).
+/// list and More Fonts… have them all).
 pub(crate) const MOST_FONTS: usize = 20;
 
 /// The line spacings of the menu, as multiples of single spacing.
@@ -50,9 +50,10 @@ const MAX_MULTIPLE: f32 = 9.99;
 /// The least exact line height the dialog takes, points.
 const MIN_EXACT: f32 = 1.0;
 
-/// The typefaces to choose from: those the presentation uses first (and the
-/// one at the caret, when it is not among them), then the installed
-/// families the Writer toolbar offers.
+/// The typefaces of the Format menu's Typeface submenu: those the
+/// presentation uses first (and the one at the caret, when it is not among
+/// them), then the common families the Writer toolbar offers. The toolbar's
+/// list and More Fonts… have every installed family (`slides_chars`).
 pub(crate) fn fonts(view: &SlideView) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
     let mut add = |name: &str| {
@@ -173,20 +174,6 @@ pub(crate) fn toolbar_look(ui: &AppWindow, tab: &SlidesTab) -> String {
     ui.set_doc_super(look.as_ref().is_some_and(|l| l.superscript));
     ui.set_doc_sub(look.as_ref().is_some_and(|l| l.subscript));
     look.and_then(|l| l.font).unwrap_or_default()
-}
-
-/// A typeface chosen from the toolbar's list.
-pub(crate) fn choose_font(shell: &mut Shell, index: usize) -> bool {
-    let Some(tab) = shell.active_slides() else {
-        return false;
-    };
-    if tab.view.is_composing() {
-        return false;
-    }
-    match fonts(&tab.view).into_iter().nth(index) {
-        Some(name) => tab.view.format(TextFormat::Font(name)),
-        None => false,
-    }
 }
 
 /// "More Colours..." of the toolbar's text colour list or the Format menu:

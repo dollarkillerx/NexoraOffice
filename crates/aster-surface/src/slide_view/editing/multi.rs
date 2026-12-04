@@ -63,7 +63,7 @@ impl SlideView {
             return false;
         }
         self.leave_text();
-        let selection = Selection::of(all);
+        let selection = self.band_selection(all);
         if self.selection == selection {
             return false;
         }
@@ -170,7 +170,7 @@ impl SlideView {
         Some(true)
     }
 
-    fn begin_many(&mut self, point: Point, collapse: Option<usize>) {
+    pub(super) fn begin_many(&mut self, point: Point, collapse: Option<usize>) {
         let index = self.current;
         let slide = &self.presentation.slides[index];
         let frames = self
@@ -179,12 +179,15 @@ impl SlideView {
             .into_iter()
             .filter_map(|i| Some((i, slide.shapes.get(i)?.frame)))
             .collect();
+        let groups = self.moving_groups(slide);
         self.drag = Some(Drag::Many {
             from: point,
             frames,
             before: Box::new(slide.clone()),
             moved: false,
             collapse,
+            groups,
+            then: None,
         });
     }
 
@@ -198,6 +201,8 @@ impl SlideView {
                 before,
                 moved,
                 collapse,
+                groups,
+                then,
             } => {
                 if !moved && (point - from).hypot() <= CLICK_SLOP * s {
                     return false;
@@ -228,12 +233,27 @@ impl SlideView {
                         }
                     }
                 }
+                for (id, frame) in &groups {
+                    if let Some(group) = slide.groups.iter_mut().find(|g| g.id == *id) {
+                        let now = Frame {
+                            x: frame.x + dx,
+                            y: frame.y + dy,
+                            ..*frame
+                        };
+                        if group.pose.frame != now {
+                            group.pose.frame = now;
+                            changed = true;
+                        }
+                    }
+                }
                 self.drag = Some(Drag::Many {
                     from,
                     frames,
                     before,
                     moved: true,
                     collapse,
+                    groups,
+                    then,
                 });
                 if changed {
                     self.forget(Some(index));
@@ -262,7 +282,7 @@ impl SlideView {
                         shapes.push(i);
                     }
                 }
-                self.selection = Selection::of(shapes);
+                self.selection = self.band_selection(shapes);
                 self.drag = Some(Drag::Band {
                     from,
                     to: point,
@@ -283,10 +303,16 @@ impl SlideView {
                 before,
                 moved,
                 collapse,
+                then,
                 ..
             } => {
                 if !moved {
                     // A click on one of them: that one alone.
+                    if let Some(selection) = then {
+                        self.selection = self.valid(selection);
+                        self.touch();
+                        return true;
+                    }
                     if let Some(shape) = collapse {
                         self.selection = Selection::of(vec![shape]);
                         self.touch();
@@ -408,6 +434,9 @@ impl SlideView {
         if shapes.is_empty() {
             return false;
         }
+        if matches!(self.selection, Selection::Objects { .. }) {
+            return self.align_objects(edge);
+        }
         self.edit(None, |slide, _, (width, height)| {
             let bounds: Vec<(f64, f64, f64, f64)> = shapes
                 .iter()
@@ -452,6 +481,9 @@ impl SlideView {
         let shapes = self.arrangeable();
         if shapes.is_empty() {
             return false;
+        }
+        if matches!(self.selection, Selection::Objects { .. }) {
+            return self.distribute_objects(horizontal);
         }
         self.edit(None, |slide, _, (width, height)| {
             // Start and end along the axis, by shape.

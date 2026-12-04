@@ -482,9 +482,12 @@ fn slides_are_copied_and_pasted_within_the_presentation() {
     assert_eq!(view.count(), 0);
     assert!(view.paste_slide(&clip));
     assert_eq!(view.count(), 1);
-    // Not into another presentation.
-    let other = self::view();
-    assert!(!other.can_paste_slide(&clip));
+    // Into another presentation too, as a new slide on a layout there
+    // (see `tests_deck`).
+    let mut other = self::view();
+    assert!(other.can_paste_slide(&clip));
+    assert!(other.paste_slide(&clip));
+    assert_eq!(other.count(), 2);
 }
 
 #[test]

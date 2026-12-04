@@ -12,18 +12,33 @@
 //! program pastes something harmless and the stored value is still
 //! recognised when pasting.
 //!
+//! Selected text is kept the same way (`TextClip`: the runs' formats, links
+//! and the paragraphs' properties, in a shape or in a table cell). Copy and
+//! cut put its plain text on the system clipboard as they always did; a paste
+//! with a caret or a selection in text uses the clip while the clipboard still
+//! holds that text (from one presentation into another too; the view drops what
+//! only means something in the presentation it came from, a link to a slide),
+//! else the plain text.
+//!
 //! Pasting plain text with no caret in text makes a text box with it: the
 //! text box is one step of the history and the text another.
 //!
-//! With a range of table cells selected, Copy puts their text on the
-//! clipboard (tabs between cells, line breaks between rows) and Cut also
-//! clears it; neither takes the table. Pasting text puts it into the first
-//! cell of the range, replacing that cell's text.
+//! With a range of table cells selected, Copy keeps the cells themselves
+//! (`CellClip`: text, looks, merges) and puts their text on the system
+//! clipboard (tabs between cells, line breaks between rows); Cut also clears
+//! the cells; neither takes the table. A paste uses the kept cells while the
+//! clipboard still holds that text: into the table with the caret or the
+//! selection, from its first selected cell on (the table grows), or as a new
+//! table when none is selected. Text with tabs or several lines pasted into a
+//! table goes one field to a cell (`paste_cells_text`). A paste that cuts a
+//! merged cell or makes the table too large is refused and the status bar
+//! says so (`slides_cells::pasted`).
 
 use aster_shell::i18n::Strings;
 use aster_shell::office::SlideNotice;
-use aster_slides::clip::{ShapeClip, SlideClip};
-use aster_surface::slide_view::{NewShape, Selection};
+use aster_slides::clip::{CellClip, ShapeClip, SlideClip};
+use aster_slides::text_clip::TextClip;
+use aster_surface::slide_view::{NewShape, Selection, SlideView};
 use slint::SharedString;
 
 use super::slides_ui::after_change;
@@ -32,14 +47,35 @@ use super::{AppWindow, Shell, refresh_status};
 /// What the last copy from a presentation put on the clipboard.
 #[derive(Clone, Debug)]
 pub(crate) enum SlideClipboard {
-    Shapes { text: String, clip: ShapeClip },
-    Slide { text: String, clip: SlideClip },
+    Shapes {
+        text: String,
+        clip: ShapeClip,
+    },
+    Slide {
+        text: String,
+        clip: SlideClip,
+    },
+    /// A range of table cells, with the text that went on the system
+    /// clipboard (tab between cells, line break between rows).
+    Cells {
+        text: String,
+        clip: CellClip,
+    },
+    /// Selected text with its runs' formats, links and paragraphs; `text` is
+    /// what went on the system clipboard with it.
+    Text {
+        text: String,
+        clip: TextClip,
+    },
 }
 
 impl SlideClipboard {
     fn text(&self) -> &str {
         match self {
-            SlideClipboard::Shapes { text, .. } | SlideClipboard::Slide { text, .. } => text,
+            SlideClipboard::Shapes { text, .. }
+            | SlideClipboard::Slide { text, .. }
+            | SlideClipboard::Cells { text, .. }
+            | SlideClipboard::Text { text, .. } => text,
         }
     }
 }
@@ -61,6 +97,9 @@ fn shapes_text(strings: &Strings, clip: &ShapeClip) -> String {
             .all(|shape| shape.role == aster_slides::Role::Picture);
         if pictures {
             strings.clipboard_picture.to_owned()
+        } else if !clip.groups.is_empty() {
+            // Groups without text: the stand-in names what was copied.
+            strings.shape_group.to_owned()
         } else {
             strings.menu_shape.to_owned()
         }
@@ -71,9 +110,9 @@ fn shapes_text(strings: &Strings, clip: &ShapeClip) -> String {
 
 fn slide_text(strings: &Strings, clip: &SlideClip) -> String {
     let text: Vec<String> = clip
-        .slide
-        .shapes
+        .slides
         .iter()
+        .flat_map(|slide| &slide.shapes)
         .filter(|shape| !shape.inherited)
         .filter_map(|shape| shape.text.as_ref())
         .map(|body| body.plain_text())
@@ -84,6 +123,18 @@ fn slide_text(strings: &Strings, clip: &SlideClip) -> String {
     } else {
         text.join("\n")
     }
+}
+
+/// Copy (or cut) the selected text: its plain text for the system clipboard
+/// and, next to it, the clip with its formats and links. `None` when no text
+/// is selected. A cut is the same copy followed by the plain cut, which takes
+/// the text out in one step.
+fn copy_text(view: &mut SlideView, cut: bool) -> Option<(String, Option<TextClip>)> {
+    let rich = view.copy_text_rich();
+    let text = view.copy(cut)?;
+    // The clip stands for the text only while it is that text.
+    let rich = rich.filter(|clip| clip.text == text);
+    Some((text, rich))
 }
 
 /// Which of the edit commands.
@@ -120,11 +171,22 @@ pub(crate) fn edit(ui: &AppWindow, shell: &mut Shell, what: Edit) -> bool {
                     }
                     None => false,
                 }
-            } else if let Some(text) = tab.view.copy(cut) {
-                ui.invoke_copy_to_clipboard(text.into());
+            } else if let Some((text, rich)) = copy_text(&mut tab.view, cut) {
+                ui.invoke_copy_to_clipboard(text.clone().into());
+                // The formats and links stay in the window, next to the plain
+                // text, for a paste into a presentation (this one or another).
+                if let Some(clip) = rich {
+                    stored = Some(SlideClipboard::Text { text, clip });
+                }
+                cut
+            } else if let Some(clip) = tab.view.copy_cells(cut) {
+                // A range of cells: the cells themselves for a paste here,
+                // their text for any other program. Cut cleared them.
+                let text = clip.text.clone();
+                stored = Some(SlideClipboard::Cells { text, clip });
                 cut
             } else if let Some(text) = super::slides_table::cells_text(&tab.view) {
-                // A range of cells: their text (see `slides_table`).
+                // A range of cells that cannot be a clip: their text.
                 ui.invoke_copy_to_clipboard(text.into());
                 cut && tab.view.delete(false)
             } else {
@@ -169,12 +231,54 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
     let Some(tab) = shell.active_slides() else {
         return false;
     };
+    // A text clip is used only where it can be pasted (a caret or a text
+    // selection); anywhere else the same text is pasted as plain text.
+    let ours = ours.filter(|clip| match clip {
+        SlideClipboard::Text { clip, .. } => tab.view.can_paste_text_rich(clip),
+        _ => true,
+    });
     let mut left_out = 0;
+    let mut refused = None;
     let changed = match ours {
+        Some(SlideClipboard::Cells { clip, .. }) => {
+            if tab.view.strip_has_focus() {
+                false
+            } else {
+                match tab.view.paste_cells(&clip) {
+                    Ok(done) => done,
+                    Err(error) => {
+                        refused = Some(error);
+                        false
+                    }
+                }
+            }
+        }
+        // Text with tabs and lines for the cells of a table: a field to a
+        // cell (the view says what stops it).
+        None if !tab.view.strip_has_focus()
+            && super::slides_cells::text_is_for_cells(&tab.view, text) =>
+        {
+            match tab.view.paste_cells_text(text) {
+                Ok(done) => done,
+                Err(error) => {
+                    refused = Some(error);
+                    false
+                }
+            }
+        }
+        Some(SlideClipboard::Text { clip, .. }) => tab.view.paste_text_rich(&clip),
         Some(SlideClipboard::Slide { clip, .. }) => {
             // Slides go where the thumbnails have the focus; from the slide
             // itself nothing is pasted.
-            tab.view.strip_has_focus() && tab.view.paste_slide(&clip)
+            if tab.view.strip_has_focus() {
+                // Into another presentation the slides arrive on its own
+                // layouts; what it cannot hold is counted.
+                let outcome = tab.view.paste_slides(&clip);
+                left_out = outcome.left_out;
+                outcome.pasted > 0
+            } else {
+                false
+            }
         }
         Some(SlideClipboard::Shapes { clip, .. }) => {
             if tab.view.strip_has_focus() {
@@ -188,7 +292,10 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
         None if text.is_empty() || tab.view.strip_has_focus() => false,
         None => {
             // No caret in a shape's text: a new text box takes the text.
-            let boxed = if matches!(tab.view.selection(), Selection::None | Selection::Shapes(_)) {
+            let boxed = if matches!(
+                tab.view.selection(),
+                Selection::None | Selection::Shapes(_) | Selection::Objects { .. }
+            ) {
                 tab.view.insert_shape(NewShape::TextBox)
             } else {
                 false
@@ -202,6 +309,10 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
         after_change(ui, shell);
     } else {
         super::present(ui, shell);
+    }
+    if let Some(error) = refused {
+        super::slides_cells::pasted(shell, error);
+        refresh_status(ui, shell);
     }
     if left_out > 0
         && let Some(tab) = shell.active_slides()

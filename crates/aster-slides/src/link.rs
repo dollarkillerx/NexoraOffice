@@ -226,8 +226,26 @@ fn looks_like_bare_host(text: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-')
     };
     let last = labels[labels.len() - 1];
+    // `report.pdf` is a file name, not an address, unless a port or a path
+    // (`example.pdf/a`) says it is one.
+    if port.is_none() && end == text.len() && FILE_EXTENSIONS.contains(&last.to_ascii_lowercase().as_str())
+    {
+        return false;
+    }
     labels.iter().all(valid) && last.len() >= 2 && last.bytes().all(|b| b.is_ascii_alphabetic())
 }
+
+/// Last labels that make a bare `name.ext` a file name rather than a host
+/// (a few are also top-level domains, `md` and `app` among them: typed
+/// bare, they are taken for files; with `www.`, a path, a port or
+/// `https://` they are addresses as ever).
+const FILE_EXTENSIONS: &[&str] = &[
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "csv", "md", "png", "jpg",
+    "jpeg", "gif", "bmp", "svg", "zip", "rar", "7z", "mp3", "mp4", "mov", "avi", "html", "htm",
+    "exe", "dmg", "app", "odt", "ods", "odp", "key", "pages", "numbers", "tar", "gz", "json",
+    "xml", "wav", "flac", "mkv", "webp", "heic", "tif", "tiff", "psd", "bat", "msi", "pkg", "iso",
+    "log", "ini",
+];
 
 fn looks_like_email(text: &str) -> bool {
     let Some((name, domain)) = text.split_once('@') else {
@@ -613,6 +631,39 @@ mod tests {
             "a.com@b",
         ] {
             assert_eq!(LinkKind::address(typed), Err(LinkError::Scheme), "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_file_name_is_not_an_address() {
+        for typed in [
+            "report.pdf",
+            "Report.PDF",
+            "notes.md",
+            "my-photo.jpeg",
+            "sub.folder.xlsx",
+            "setup.exe",
+            "index.html",
+            "Foo.app",
+        ] {
+            assert_eq!(LinkKind::address(typed), Err(LinkError::Scheme), "{typed}");
+        }
+        // A path, a port, www. or a scheme makes it an address.
+        for (typed, full) in [
+            ("example.pdf/a", "https://example.pdf/a"),
+            ("example.pdf:8080", "https://example.pdf:8080"),
+            ("example.pdf?x=1", "https://example.pdf?x=1"),
+            ("www.report.pdf", "http://www.report.pdf"),
+            ("https://report.pdf", "https://report.pdf"),
+            ("http://notes.md", "http://notes.md"),
+            ("example.com", "https://example.com"),
+            ("docs.example.org", "https://docs.example.org"),
+        ] {
+            assert_eq!(
+                LinkKind::address(typed),
+                Ok(LinkKind::Address(full.into())),
+                "{typed}"
+            );
         }
     }
 

@@ -229,6 +229,13 @@ pub(super) fn with_body_props(
             set_attribute(&body_pr, "spcCol", &body.column_spacing.to_string())
         };
     }
+    // Which way the lines run and which way the columns: attributes.
+    if then.is_some_and(|t| t.direction != body.direction) {
+        body_pr = set_attribute(&body_pr, "vert", body.direction.name());
+    }
+    if then.is_some_and(|t| t.column_rtl != body.column_rtl) {
+        body_pr = set_attribute(&body_pr, "rtlCol", if body.column_rtl { "1" } else { "0" });
+    }
     // How the box fits its text: the one child replaced.
     if then.is_some_and(|t| t.fit != body.fit()) {
         let fit = match body.fit() {
@@ -341,13 +348,13 @@ pub(super) fn new_body_pr(body: &TextBody, anchor_always: bool, square: bool, a:
             attributes.push_str(&format!(" spcCol=\"{}\"", body.column_spacing));
         }
     }
-    attributes.push_str(" rtlCol=\"0\"");
-    match body.direction {
-        aster_slides::TextDirection::Horizontal => {}
-        aster_slides::TextDirection::Down => attributes.push_str(" vert=\"vert\""),
-        aster_slides::TextDirection::Up => attributes.push_str(" vert=\"vert270\""),
-        aster_slides::TextDirection::EastAsian => attributes.push_str(" vert=\"eaVert\""),
-        aster_slides::TextDirection::Stacked => attributes.push_str(" vert=\"wordArtVert\""),
+    attributes.push_str(if body.column_rtl {
+        " rtlCol=\"1\""
+    } else {
+        " rtlCol=\"0\""
+    });
+    if body.direction != aster_slides::TextDirection::Horizontal {
+        attributes.push_str(&format!(" vert=\"{}\"", body.direction.name()));
     }
     match body.anchor {
         Anchor::Top if anchor_always => attributes.push_str(" anchor=\"t\""),

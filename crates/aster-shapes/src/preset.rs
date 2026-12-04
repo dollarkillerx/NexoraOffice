@@ -12,9 +12,14 @@ mod brackets;
 mod callouts;
 mod connectors;
 mod flowchart;
+mod handles;
 mod math;
 mod pb;
+mod sites;
 mod stars;
+
+pub use handles::{AdjustHandle, Axis, HandleKind};
+pub use sites::{Site, connection_sites, has_own_sites};
 
 /// The names [`preset`] draws.
 const NAMES: [&str; 25] = [
@@ -226,6 +231,12 @@ pub fn adjust_specs(name: &str, w: f64, h: f64) -> Vec<AdjustSpec> {
     // The order the names have (adj1, adj2 ... ), not the order asked.
     list.sort_by(|a, b| a.name.cmp(&b.name));
     list
+}
+
+/// The yellow handles of preset `name` in a frame `w` by `h` for the adjust
+/// values `adjust`; see [`AdjustHandle`]. Empty for a shape without handles.
+pub fn adjust_handles(name: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Vec<AdjustHandle> {
+    handles::handles(name, adjust, w, h)
 }
 
 /// The preset `name` of one of the families.
@@ -576,7 +587,14 @@ pub fn preset(name: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Option<Ve
                 adj: &adj,
                 probe: None,
             };
-            return family(name, &ctx).map(|built| sanitize(built.paths, w, h));
+            return family(name, &ctx).map(|built| {
+                if connectors::is_connector(name) {
+                    // A connector loops out by many times its frame.
+                    sanitize(built.paths, w * 1e4, h * 1e4)
+                } else {
+                    sanitize(built.paths, w, h)
+                }
+            });
         }
     };
     Some(shape)

@@ -1,0 +1,149 @@
+// The state of the fill, shadow and guide windows of a presentation that
+// lives outside the window's own properties: the texts (set from Rust for the
+// language, see `i18n_fill.rs`), the menus' enabled flags and check marks, the
+// gradient dialog's extra fields and the shadow dialog.
+
+export global FillText {
+    in property <string> t-menu-picture-fill;
+    in property <string> t-menu-picture-stretch;
+    in property <string> t-menu-picture-tile;
+    in property <string> t-menu-shadow;
+    in property <string> t-shadow-none;
+    in property <string> t-shadow-br;
+    in property <string> t-shadow-b;
+    in property <string> t-shadow-bl;
+    in property <string> t-shadow-r;
+    in property <string> t-shadow-c;
+    in property <string> t-shadow-l;
+    in property <string> t-shadow-tr;
+    in property <string> t-shadow-t;
+    in property <string> t-shadow-tl;
+    in property <string> t-shadow-options;
+    in property <string> t-menu-arrow-width-start;
+    in property <string> t-menu-arrow-length-start;
+    in property <string> t-menu-arrow-width-end;
+    in property <string> t-menu-arrow-length-end;
+    in property <string> t-menu-smart-guides;
+    in property <string> t-menu-guides;
+    in property <string> t-menu-guide-add-v;
+    in property <string> t-menu-guide-add-h;
+    in property <string> t-menu-guide-clear;
+    in property <string> t-grad-kind;
+    in property <string> t-grad-linear;
+    in property <string> t-grad-radial;
+    in property <string> t-grad-rect;
+    in property <string> t-grad-path;
+    in property <string> t-grad-focus;
+    in property <string> t-focus-center;
+    in property <string> t-focus-tl;
+    in property <string> t-focus-tr;
+    in property <string> t-focus-bl;
+    in property <string> t-focus-br;
+    in property <string> t-grad-rotate;
+    in property <string> t-grad-scaled;
+    in property <string> t-grad-differs;
+    in property <string> t-grad-transparency;
+    in property <string> t-grad-err-transparency;
+    in property <string> t-grad-background-more;
+    in property <string> t-pic-fill-unreadable;
+    in property <string> t-pic-fill-large;
+    in property <string> t-shadow-title;
+    in property <string> t-shadow-colour;
+    in property <string> t-shadow-transparency;
+    in property <string> t-shadow-blur;
+    in property <string> t-shadow-distance;
+    in property <string> t-shadow-angle;
+    in property <string> t-shadow-rotate;
+    in property <string> t-shadow-differs;
+    in property <string> t-shadow-err-colour;
+    in property <string> t-shadow-err-transparency;
+    in property <string> t-shadow-err-blur;
+    in property <string> t-shadow-err-distance;
+    in property <string> t-shadow-err-angle;
+    in property <string> t-guide-status-v;
+    in property <string> t-guide-status-h;
+    in property <string> t-guide-status-delete;
+
+    // Menu state: what the items may do and the check marks (in-out, as the
+    // other marks are: a click on a native menu item flips its mark).
+    in property <bool> can-picture;
+    in property <bool> can-pic-opts;
+    in property <bool> can-shadow;
+    in property <bool> can-awidth;
+    in property <bool> can-guide-add;
+    in property <bool> can-guide-clear;
+    in property <bool> can-view;
+    // What the marks show (set by Rust; -1 for nothing to show): the fill's
+    // kind (0 none, 1 solid, 2 gradient, 3 picture), the picture's mode (0
+    // stretch, 1 tile), the shadow (0 none, 1 to 9 a preset, 10 other), the
+    // size of the arrowheads (width and length of the start and the end).
+    in property <int> st-fill: -1;
+    in property <int> st-mode: -1;
+    in property <int> st-shadow: -1;
+    in property <int> st-aws: -1;
+    in property <int> st-als: -1;
+    in property <int> st-awe: -1;
+    in property <int> st-ale: -1;
+    in property <bool> st-smart;
+    in property <bool> st-guides;
+    in-out property <bool> m-grad;
+    in-out property <bool> m-pic;
+    in-out property <bool> m-stretch;
+    in-out property <bool> m-tile;
+    in-out property <bool> m-sh-none;
+    in-out property <bool> m-sh-0;
+    in-out property <bool> m-sh-1;
+    in-out property <bool> m-sh-2;
+    in-out property <bool> m-sh-3;
+    in-out property <bool> m-sh-4;
+    in-out property <bool> m-sh-5;
+    in-out property <bool> m-sh-6;
+    in-out property <bool> m-sh-7;
+    in-out property <bool> m-sh-8;
+    in-out property <bool> m-aws-0;
+    in-out property <bool> m-aws-1;
+    in-out property <bool> m-aws-2;
+    in-out property <bool> m-als-0;
+    in-out property <bool> m-als-1;
+    in-out property <bool> m-als-2;
+    in-out property <bool> m-awe-0;
+    in-out property <bool> m-awe-1;
+    in-out property <bool> m-awe-2;
+    in-out property <bool> m-ale-0;
+    in-out property <bool> m-ale-1;
+    in-out property <bool> m-ale-2;
+    in-out property <bool> m-smart;
+    in-out property <bool> m-guides;
+
+    // The gradient dialog's fields beyond its stops: the kind (0 linear, 1
+    // radial, 2 rectangular, 3 path), the focus place (-1 for none of the
+    // five), "rotate with shape" and "scaled" (0 off, 1 on) and a note
+    // ("the selected shapes differ").
+    in property <int> grad-kind;
+    in property <int> grad-focus: -1;
+    in-out property <int> grad-rotate;
+    in-out property <int> grad-scaled;
+    in property <string> grad-note;
+    callback grad-kind-chosen(int);
+    callback grad-focus-chosen(int);
+    callback grad-toggled();
+    // The background dialog's button for the full gradient dialog.
+    callback background-gradient();
+
+    // The shadow dialog.
+    in property <bool> shadow-open;
+    in-out property <string> sh-colour;
+    in-out property <string> sh-transp;
+    in-out property <string> sh-blur;
+    in-out property <string> sh-dist;
+    in-out property <string> sh-angle;
+    in-out property <int> sh-rotate;
+    in property <color> sh-swatch;
+    in property <[color]> sh-palette;
+    in property <string> sh-problem;
+    in property <string> sh-note;
+    callback shadow-edited();
+    callback shadow-pick(int);
+    callback shadow-accept();
+    callback shadow-cancel();
+}

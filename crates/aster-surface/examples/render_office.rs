@@ -86,6 +86,27 @@ fn main() {
             view.show_tick(time);
         }
         let steps = view.show_status().steps;
+        if rest.iter().any(|word| word == "frames") {
+            // Five frames of every step while it plays: at 0, 1/4, 1/2, 3/4
+            // and the end of its time, `show-S-step-KK-frame-F.png`.
+            for k in 0..steps {
+                let start = time + 100_000 * (k as u64 + 1);
+                view.show_tick(start);
+                view.show_next();
+                let duration = view.presentation().slides[target]
+                    .animation
+                    .get(k)
+                    .map_or(1000, |step| u64::from(step.end_ms()).max(1));
+                for i in 0..=4u64 {
+                    view.show_tick(start + duration * i / 4 + u64::from(i == 4));
+                    write(
+                        format!("show-{slide}-step-{:02}-frame-{i}.png", k + 1),
+                        view.encode_png().unwrap(),
+                    );
+                }
+            }
+            return;
+        }
         for k in 0..=steps {
             view.show_tick(time + 100_000 * (k as u64 + 1));
             write(

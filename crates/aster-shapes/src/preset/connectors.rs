@@ -21,11 +21,16 @@ pub(super) fn is_connector(name: &str) -> bool {
     name == "line" || name == "lineInv" || name == "straightConnector1" || NAMES.contains(&name)
 }
 
+/// How far an adjust value of a connector may reach (100000 is the frame's
+/// width or height): a connector between shapes that line up has a frame a
+/// point wide and loops out by many times it.
+pub(crate) const MAX_ADJ: f64 = 100_000_000.0;
+
 pub(super) fn build(name: &str, c: &Ctx) -> Option<Built> {
     let (w, h) = (c.w, c.h);
     // The adjust values are fractions of the width or height; they may
     // lie well outside the frame (a connector that loops round).
-    let g = |n: &str| c.a(n, 50_000.0, -500_000.0, 500_000.0) / 100_000.0;
+    let g = |n: &str| c.a(n, 50_000.0, -MAX_ADJ, MAX_ADJ) / 100_000.0;
     let mut p = Pb::at(0.0, 0.0);
     match name {
         "bentConnector2" => {

@@ -1,0 +1,97 @@
+// The audience's window of the slide show: black, the slide fitted, nothing
+// else and no menu of its own. It is the second window of the program while
+// the presenter view runs (see `src/slides_presenter.rs`); keys and clicks in
+// it act on the same show as those of the main window. It has no text input,
+// so the system's input method is never switched on in it.
+//
+// Its texts are properties the Rust side sets; it reads no global of the
+// main window (a window of its own has its own instances of them).
+
+export component AudienceWindow inherits Window {
+    title: root.window-title;
+    background: black;
+    min-width: 160px;
+    min-height: 90px;
+    preferred-width: 960px;
+    preferred-height: 540px;
+    // The picture, and the words over it: the digits being typed for a jump
+    // and the end of the show.
+    in property <image> frame;
+    in property <string> window-title;
+    in property <string> digits;
+    in property <string> ended-text;
+    // The size the picture is made at (logical pixels).
+    out property <length> show-width: root.width;
+    out property <length> show-height: root.height;
+    // A key (Slint's key text, shift) and a click (logical pixels).
+    callback key(string, bool);
+    callback click(length, length);
+    // The pointer moved (logical pixels), and the hand it shows over a link a
+    // click would follow (else the pointer is hidden).
+    callback moved(length, length);
+    in-out property <bool> hand;
+    // The window changed its size.
+    callback resized();
+    changed width => {
+        root.resized();
+    }
+    changed height => {
+        root.resized();
+    }
+
+    scope := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            root.key(event.text, event.modifiers.shift);
+            return accept;
+        }
+        Image {
+            source: root.frame;
+            width: 100%;
+            height: 100%;
+            preferred-width: 0px;
+            preferred-height: 0px;
+            image-fit: fill;
+        }
+
+        TouchArea {
+            mouse-cursor: root.hand ? MouseCursor.pointer : MouseCursor.none;
+            clicked => {
+                scope.focus();
+                root.click(self.mouse-x, self.mouse-y);
+            }
+            changed mouse-x => {
+                root.moved(self.mouse-x, self.mouse-y);
+            }
+            changed mouse-y => {
+                root.moved(self.mouse-x, self.mouse-y);
+            }
+        }
+
+        if root.digits != "": Rectangle {
+            x: parent.width - self.width - 24px;
+            y: 24px;
+            width: digits-text.preferred-width + 24px;
+            height: 36px;
+            border-radius: 8px;
+            background: #000000b0;
+            digits-text := Text {
+                text: root.digits;
+                font-size: 18px;
+                color: white;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.ended-text != "": Text {
+            text: root.ended-text;
+            font-size: 18px;
+            color: #cccccc;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

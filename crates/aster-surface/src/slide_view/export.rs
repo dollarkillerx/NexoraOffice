@@ -44,6 +44,7 @@ use krilla::surface::Surface;
 use vello_cpu::kurbo::{Affine, BezPath, Rect, Shape as _};
 use vello_cpu::{Pixmap, RenderContext};
 
+use super::export_turned::pdf_body_paragraph;
 use super::fills::{FillAt, sample};
 use super::{LaidCell, LaidShape, PAGE, PAGE_BOX, PAGE_LINE, SlideView, shape_transform, shapes};
 use crate::pdf_common::{Fonts, clusters, draw_runs, fill, image, path, stroke};
@@ -94,6 +95,8 @@ pub(crate) struct PdfLink {
 pub(crate) struct PdfState {
     pub fonts: Fonts,
     images: HashMap<usize, Option<Image>>,
+    /// Pictures with their colours adjusted, as images of their own.
+    adjusted: HashMap<(usize, crate::picture_adjust::LookKey), Option<Image>>,
 }
 
 impl PdfState {
@@ -106,6 +109,34 @@ impl PdfState {
         }
         let made = make_image(bytes);
         self.images.insert(key, made.clone());
+        made
+    }
+}
+
+impl PdfState {
+    /// A picture whose look says its colours are changed: decoded, worked
+    /// on and embedded as plain pixels (a JPEG loses its own compression
+    /// then: the page is larger by what the pixels take, which the PDF's
+    /// own deflate makes smaller again). A plain look is [`Self::image_of`].
+    fn adjusted_image_of(
+        &mut self,
+        bytes: &Arc<[u8]>,
+        look: &aster_slides::PictureLook,
+    ) -> Option<Image> {
+        if look.is_plain() {
+            return self.image_of(bytes);
+        }
+        let key = (bytes.as_ptr() as usize, crate::picture_adjust::key(look));
+        if let Some(found) = self.adjusted.get(&key) {
+            return found.clone();
+        }
+        let made = aster_image::decode(bytes, MAX_PICTURE_SIDE)
+            .ok()
+            .map(|mut decoded| {
+                crate::picture_adjust::apply(&mut decoded.pixels, look);
+                Image::from_rgba8(decoded.pixels, decoded.width, decoded.height)
+            });
+        self.adjusted.insert(key, made.clone());
         made
     }
 }
@@ -138,7 +169,7 @@ fn kt(transform: Affine) -> Transform {
 }
 
 /// An affine map of a rectangle's corners as the rectangle that holds them.
-fn bounds_of(transform: Affine, rect: Rect) -> Rect {
+pub(super) fn bounds_of(transform: Affine, rect: Rect) -> Rect {
     (transform * rect.to_path(0.1)).bounding_box()
 }
 
@@ -175,19 +206,7 @@ pub(crate) fn pdf_paragraph(
     x: f64,
     y: f64,
 ) {
-    for ([x0, y0, x1, y1], rgba) in paragraph.shades(f32::MIN, f32::MAX) {
-        let rect = Rect::new(
-            x + f64::from(x0),
-            y + f64::from(y0),
-            x + f64::from(x1),
-            y + f64::from(y1),
-        );
-        if let Some(shape) = path(&rect) {
-            surface.set_fill(Some(fill(rgba)));
-            surface.set_stroke(None);
-            surface.draw_path(&shape);
-        }
-    }
+    pdf_shades(surface, paragraph, x, y);
     let ranges = paragraph.line_ranges();
     for (index, line) in paragraph.lines().iter().enumerate() {
         pdf_line(
@@ -202,6 +221,29 @@ pub(crate) fn pdf_paragraph(
             y,
         );
     }
+    pdf_decorations(surface, paragraph, x, y);
+}
+
+/// The highlights behind a paragraph whose top left corner is at `(x, y)`.
+pub(super) fn pdf_shades(surface: &mut Surface<'_>, paragraph: &Paragraph, x: f64, y: f64) {
+    for ([x0, y0, x1, y1], rgba) in paragraph.shades(f32::MIN, f32::MAX) {
+        let rect = Rect::new(
+            x + f64::from(x0),
+            y + f64::from(y0),
+            x + f64::from(x1),
+            y + f64::from(y1),
+        );
+        if let Some(shape) = path(&rect) {
+            surface.set_fill(Some(fill(rgba)));
+            surface.set_stroke(None);
+            surface.draw_path(&shape);
+        }
+    }
+}
+
+/// The underlines and strikethroughs of a paragraph whose top left corner is
+/// at `(x, y)`.
+pub(super) fn pdf_decorations(surface: &mut Surface<'_>, paragraph: &Paragraph, x: f64, y: f64) {
     for decoration in paragraph.decorations(f32::MIN, f32::MAX, (0.25 * UNITS) as f32) {
         pdf_decoration(surface, &decoration, x, y);
     }
@@ -635,7 +677,7 @@ impl SlideView {
             boxed = false;
         }
         if let Some(picture) = &shape.picture {
-            match state.image_of(&picture.image) {
+            match state.adjusted_image_of(&picture.image, &picture.look) {
                 Some(found) => {
                     // A picture in a shape that is not a rectangle is cut to
                     // it.
@@ -693,6 +735,15 @@ impl SlideView {
                 px_per_emu,
                 zoom,
             );
+            self.pdf_cell_links(
+                shape,
+                &laid_shape.cells,
+                frame,
+                transform,
+                px_per_emu,
+                page,
+                links,
+            );
         }
         if let Some(line) = shape.line {
             let px = (line.width as f64 * px_per_emu).max(HAIRLINE);
@@ -724,20 +775,25 @@ impl SlideView {
         // Text turns with the shape but is not mirrored by a flip.
         let text_transform = shapes::text_transform(shape, frame);
         surface.push_transform(&kt(text_transform));
+        let direction = shape
+            .text
+            .as_ref()
+            .map_or(aster_slides::TextDirection::Horizontal, |b| b.direction);
         for (x, y, paragraph) in &laid_shape.texts {
-            pdf_paragraph(
+            pdf_body_paragraph(
                 surface,
                 &mut state.fonts,
                 paragraph,
                 frame.x0 + x,
                 frame.y0 + y,
+                direction,
             );
         }
         surface.pop();
         // Links: on the text, then on the shape.
         if let Some(body) = &shape.text {
-            for (index, para) in laid_shape.paras.iter().enumerate() {
-                let (Some(paragraph), Some(source)) = (&para.laid, body.paragraphs.get(index))
+            for para in laid_shape.paras.iter() {
+                let (Some(paragraph), Some(source)) = (&para.laid, body.paragraphs.get(para.index))
                 else {
                     continue;
                 };
@@ -937,15 +993,14 @@ impl SlideView {
                 continue;
             };
             surface.push_clip_path(&clip, &PdfRule::NonZero);
+            // A cell's text runs the way it says about the cell's middle.
+            let turn =
+                super::table_layout::cell_turn(cell.direction, (rect.width(), rect.height()));
+            surface.push_transform(&kt(Affine::translate((rect.x0, rect.y0)) * turn));
             for (x, y, paragraph) in &cell.texts {
-                pdf_paragraph(
-                    surface,
-                    &mut state.fonts,
-                    paragraph,
-                    rect.x0 + x,
-                    rect.y0 + y,
-                );
+                pdf_body_paragraph(surface, &mut state.fonts, paragraph, *x, *y, cell.direction);
             }
+            surface.pop();
             surface.pop();
         }
         let origin = frame.origin();
@@ -1142,7 +1197,7 @@ fn pdf_gradient(gradient: &Gradient, frame: Rect, turn: f64) -> Option<Paint> {
 }
 
 /// Where a link goes, if a PDF can follow it.
-fn target_of(link: &Link) -> Option<PdfTarget> {
+pub(super) fn target_of(link: &Link) -> Option<PdfTarget> {
     match &link.kind {
         LinkKind::Address(url) if aster_platform::links::is_openable(url) => {
             Some(PdfTarget::Url(url.clone()))
@@ -1157,7 +1212,7 @@ fn target_of(link: &Link) -> Option<PdfTarget> {
     }
 }
 
-fn push_link(links: &mut Vec<PdfLink>, area: Rect, target: &PdfTarget, page: Rect) {
+pub(super) fn push_link(links: &mut Vec<PdfLink>, area: Rect, target: &PdfTarget, page: Rect) {
     let area = area.intersect(page);
     if area.width() > 0.01 && area.height() > 0.01 && links.len() < 10_000 {
         links.push(PdfLink {

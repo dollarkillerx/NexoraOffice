@@ -1,26 +1,33 @@
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
-import { MessageLine } from "dialog_parts.slint";
+import { MessageLine, Chips, CheckLine } from "dialog_parts.slint";
 import { ShapeField } from "shape_fields.slint";
+import { FillText } from "fill_text.slint";
 
-// One stop of the gradient: its label ("Stop 1"), its position in whole
-// percent and its colour as `RRGGBB`, and whether it may be taken out (the
-// gradient keeps two at least).
+// One stop of the gradient: its label ("Stop 1"), its position in percent,
+// its colour as `RRGGBB` and its transparency in whole percent, and whether
+// it may be taken out (the gradient keeps two at least).
 export struct GradRow {
     label: string,
     position: string,
     hex: string,
+    transparency: string,
     can-remove: bool,
 }
 
-// Gradient Fill: two to five stops, the angle in degrees, eight direction
-// presets, the palette as quick picks for the stop that has the focus, and a
-// preview. The Rust side keeps what was typed (`edited` with the row, the
-// field 0 for the position or 1 for the colour, and the text; `angle-edited`
-// for the angle), keeps `colors` (what each stop's colour shows as) and the
+// Gradient Fill: the kind (linear, radial, rectangular, path), two to ten
+// stops (the list scrolls), for a linear gradient the angle in degrees and
+// eight direction presets, for the others the place of the focus, "rotate
+// with shape", the palette as quick picks for the stop that has the focus,
+// and a preview (a Slint gradient of five stops, linear or radial: the
+// rectangular and path kinds show as radial). The Rust side keeps what was
+// typed (`edited` with the row, the field 0 for the position, 1 for the
+// colour, 2 for the transparency, and the text; `angle-edited` for the
+// angle), keeps `colors` (what each stop's colour shows as) and the
 // preview's five stops in step, rebuilds `rows` after a button (`add`,
 // `remove`, `direction`, `pick`) and says what is wrong in `problem` without
-// closing. Return accepts, Escape cancels.
+// closing. The kind, the focus and the check boxes are in `FillText`. Return
+// accepts, Escape cancels.
 export component GradientDialog inherits Rectangle {
     in property <[GradRow]> rows;
     in property <[color]> colors;
@@ -60,7 +67,7 @@ export component GradientDialog inherits Rectangle {
         }
 
         Rectangle {
-            width: 480px;
+            width: 560px;
             height: card.preferred-height;
             border-radius: Tokens.radius-lg;
             border-width: 1px;
@@ -81,7 +88,22 @@ export component GradientDialog inherits Rectangle {
                     color: Tokens.text;
                 }
 
-                Rectangle {
+                if FillText.grad-note != "": Text {
+                    text: FillText.grad-note;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                    overflow: elide;
+                }
+
+                Chips {
+                    items: [FillText.t-grad-linear, FillText.t-grad-radial, FillText.t-grad-rect, FillText.t-grad-path];
+                    selected: FillText.grad-kind;
+                    chosen(index) => {
+                        FillText.grad-kind-chosen(index);
+                    }
+                }
+
+                if FillText.grad-kind == 0: Rectangle {
                     height: 36px;
                     border-radius: Tokens.radius-md;
                     border-width: 1px;
@@ -89,20 +111,29 @@ export component GradientDialog inherits Rectangle {
                     background: @linear-gradient(root.preview-angle * 1deg, root.preview-colors[0] root.preview-positions[0] * 100%, root.preview-colors[1] root.preview-positions[1] * 100%, root.preview-colors[2] root.preview-positions[2] * 100%, root.preview-colors[3] root.preview-positions[3] * 100%, root.preview-colors[4] root.preview-positions[4] * 100%);
                 }
 
+                if FillText.grad-kind != 0: Rectangle {
+                    height: 36px;
+                    border-radius: Tokens.radius-md;
+                    border-width: 1px;
+                    border-color: Tokens.hairline;
+                    background: @radial-gradient(circle, root.preview-colors[0] root.preview-positions[0] * 100%, root.preview-colors[1] root.preview-positions[1] * 100%, root.preview-colors[2] root.preview-positions[2] * 100%, root.preview-colors[3] root.preview-positions[3] * 100%, root.preview-colors[4] root.preview-positions[4] * 100%);
+                }
+
                 VerticalLayout {
                     spacing: Tokens.space-xs;
                     HorizontalLayout {
                         spacing: Tokens.space-md;
                         Rectangle {
-                            width: 70px;
+                            width: 60px;
                         }
 
                         Text {
                             horizontal-stretch: 0;
-                            width: 90px;
+                            width: 70px;
                             text: Strings.gradient-position;
                             font-size: Tokens.font-sm;
                             color: Tokens.text-secondary;
+                            overflow: elide;
                         }
 
                         Text {
@@ -110,68 +141,109 @@ export component GradientDialog inherits Rectangle {
                             text: Strings.gradient-colour;
                             font-size: Tokens.font-sm;
                             color: Tokens.text-secondary;
-                        }
-                    }
-
-                    for row[index] in root.rows: HorizontalLayout {
-                        spacing: Tokens.space-md;
-                        Text {
-                            width: 70px;
-                            text: row.label;
-                            font-size: Tokens.font-md;
-                            color: Tokens.text;
-                            vertical-alignment: center;
                             overflow: elide;
                         }
 
-                        ShapeField {
-                            width: 90px;
-                            text: row.position;
-                            label: Strings.gradient-position;
-                            init => {
-                                if (index == 0) {
-                                    self.focus-input();
-                                }
-                            }
-                            edited => {
-                                root.edited(index, 0, self.text);
-                            }
-                            focused => {
-                                root.focused(index);
-                            }
-                            accepted => {
-                                root.confirmed();
-                            }
-                        }
-
-                        ShapeField {
-                            horizontal-stretch: 1;
-                            text: row.hex;
-                            label: Strings.gradient-colour;
-                            edited => {
-                                root.edited(index, 1, self.text);
-                            }
-                            focused => {
-                                root.focused(index);
-                            }
-                            accepted => {
-                                root.confirmed();
-                            }
+                        Text {
+                            horizontal-stretch: 0;
+                            width: 70px;
+                            text: FillText.t-grad-transparency;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                            overflow: elide;
                         }
 
                         Rectangle {
-                            width: 28px;
-                            height: Tokens.control-height;
-                            border-radius: Tokens.radius-md;
-                            border-width: 1px;
-                            border-color: Tokens.hairline;
-                            background: root.colors[index];
+                            width: 28px + 56px;
                         }
+                    }
 
-                        if row.can-remove: TextButton {
-                            text: Strings.gradient-remove-stop;
-                            clicked => {
-                                root.remove(index);
+                    // Up to ten stops: more than fit scroll.
+                    stops := Flickable {
+                        height: min(self.content-height, 190px);
+                        content-height: root.rows.length * (Tokens.control-height + Tokens.space-xs);
+                        VerticalLayout {
+                            spacing: Tokens.space-xs;
+                            for row[index] in root.rows: HorizontalLayout {
+                                spacing: Tokens.space-md;
+                                Text {
+                                    width: 60px;
+                                    text: row.label;
+                                    font-size: Tokens.font-md;
+                                    color: Tokens.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                ShapeField {
+                                    width: 70px;
+                                    text: row.position;
+                                    label: Strings.gradient-position;
+                                    init => {
+                                        if (index == 0) {
+                                            self.focus-input();
+                                        }
+                                    }
+                                    edited => {
+                                        root.edited(index, 0, self.text);
+                                    }
+                                    focused => {
+                                        root.focused(index);
+                                    }
+                                    accepted => {
+                                        root.confirmed();
+                                    }
+                                }
+
+                                ShapeField {
+                                    horizontal-stretch: 1;
+                                    text: row.hex;
+                                    label: Strings.gradient-colour;
+                                    edited => {
+                                        root.edited(index, 1, self.text);
+                                    }
+                                    focused => {
+                                        root.focused(index);
+                                    }
+                                    accepted => {
+                                        root.confirmed();
+                                    }
+                                }
+
+                                ShapeField {
+                                    width: 70px;
+                                    text: row.transparency;
+                                    label: FillText.t-grad-transparency;
+                                    edited => {
+                                        root.edited(index, 2, self.text);
+                                    }
+                                    focused => {
+                                        root.focused(index);
+                                    }
+                                    accepted => {
+                                        root.confirmed();
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 28px;
+                                    height: Tokens.control-height;
+                                    border-radius: Tokens.radius-md;
+                                    border-width: 1px;
+                                    border-color: Tokens.hairline;
+                                    background: root.colors[index];
+                                }
+
+                                Rectangle {
+                                    width: 56px;
+                                    if row.can-remove: TextButton {
+                                        width: parent.width;
+                                        text: Strings.gradient-remove-stop;
+                                        clicked => {
+                                            root.remove(index);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -209,11 +281,12 @@ export component GradientDialog inherits Rectangle {
                     }
                 }
 
-                HorizontalLayout {
+                // A linear gradient has an angle; the others a focus.
+                if FillText.grad-kind == 0: HorizontalLayout {
                     spacing: Tokens.space-md;
                     VerticalLayout {
                         spacing: 4px;
-                        width: 150px;
+                        width: 120px;
                         Text {
                             text: Strings.gradient-angle;
                             font-size: Tokens.font-sm;
@@ -270,6 +343,42 @@ export component GradientDialog inherits Rectangle {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                if FillText.grad-kind != 0: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: FillText.t-grad-focus;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Chips {
+                        items: [FillText.t-focus-center, FillText.t-focus-tl, FillText.t-focus-tr, FillText.t-focus-bl, FillText.t-focus-br];
+                        selected: FillText.grad-focus;
+                        chosen(index) => {
+                            FillText.grad-focus-chosen(index);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-lg;
+                    CheckLine {
+                        label: FillText.t-grad-rotate;
+                        state <=> FillText.grad-rotate;
+                        edited => {
+                            FillText.grad-toggled();
+                        }
+                    }
+
+                    if FillText.grad-kind == 0: CheckLine {
+                        label: FillText.t-grad-scaled;
+                        state <=> FillText.grad-scaled;
+                        edited => {
+                            FillText.grad-toggled();
                         }
                     }
                 }

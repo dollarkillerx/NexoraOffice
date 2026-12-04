@@ -46,8 +46,15 @@ pub enum CellDirection {
     Rotate270,
     /// `wordArtVert`: upright letters one below the other.
     Stacked,
-    /// Another value of the file (`eaVert`, `mongolianVert` ...): kept as
-    /// read, not offered, drawn horizontally.
+    /// `eaVert`: East Asian vertical text, characters of that script upright.
+    EastAsian,
+    /// `mongolianVert`: lines run down, stacked from the left to the right.
+    Mongolian,
+    /// `wordArtVertRtl`: upright letters one below the other, lines stacked
+    /// from the right to the left.
+    StackedRtl,
+    /// Another value of the file: kept as read, not offered, drawn
+    /// horizontally.
     Other,
 }
 
@@ -60,6 +67,9 @@ impl CellDirection {
             CellDirection::Rotate90 => Some("vert"),
             CellDirection::Rotate270 => Some("vert270"),
             CellDirection::Stacked => Some("wordArtVert"),
+            CellDirection::EastAsian => Some("eaVert"),
+            CellDirection::Mongolian => Some("mongolianVert"),
+            CellDirection::StackedRtl => Some("wordArtVertRtl"),
             CellDirection::Other => None,
         }
     }
@@ -70,7 +80,24 @@ impl CellDirection {
             "vert" => CellDirection::Rotate90,
             "vert270" => CellDirection::Rotate270,
             "wordArtVert" => CellDirection::Stacked,
+            "eaVert" => CellDirection::EastAsian,
+            "mongolianVert" => CellDirection::Mongolian,
+            "wordArtVertRtl" => CellDirection::StackedRtl,
             _ => CellDirection::Other,
+        }
+    }
+
+    /// The direction of the lines the view lays the cell's text out in.
+    pub fn text_direction(self) -> crate::TextDirection {
+        use crate::TextDirection;
+        match self {
+            CellDirection::Horizontal | CellDirection::Other => TextDirection::Horizontal,
+            CellDirection::Rotate90 => TextDirection::Down,
+            CellDirection::Rotate270 => TextDirection::Up,
+            CellDirection::Stacked => TextDirection::Stacked,
+            CellDirection::EastAsian => TextDirection::EastAsian,
+            CellDirection::Mongolian => TextDirection::Mongolian,
+            CellDirection::StackedRtl => TextDirection::StackedRtl,
         }
     }
 }
@@ -405,8 +432,25 @@ mod tests {
         );
         assert_eq!(
             CellDirection::from_attribute("eaVert"),
-            CellDirection::Other
+            CellDirection::EastAsian
         );
+        assert_eq!(CellDirection::from_attribute("tbRlV"), CellDirection::Other);
         assert_eq!(CellDirection::Other.attribute(), None);
+        for direction in [
+            CellDirection::Horizontal,
+            CellDirection::Rotate90,
+            CellDirection::Rotate270,
+            CellDirection::Stacked,
+            CellDirection::EastAsian,
+            CellDirection::Mongolian,
+            CellDirection::StackedRtl,
+        ] {
+            let name = direction.attribute().unwrap();
+            assert_eq!(CellDirection::from_attribute(name), direction);
+            assert_eq!(
+                direction.text_direction(),
+                crate::TextDirection::from_name(name)
+            );
+        }
     }
 }

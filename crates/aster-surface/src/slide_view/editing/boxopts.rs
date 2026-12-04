@@ -5,10 +5,10 @@
 //! The commands act on the selected shapes that take text (a table's cells
 //! have no such options here); each is one step of undo, commits a
 //! composition first, and works the shrink scale and the height of a box
-//! that fits its text out again. Columns are kept and saved but drawn as
-//! one column.
+//! that fits its text out again. The text direction (`vert`) and the
+//! direction of the columns are options of the same kind.
 
-use aster_slides::{AutoFit, TextBody};
+use aster_slides::{AutoFit, TextBody, TextDirection};
 
 use super::SlideView;
 use super::targets::reduce;
@@ -22,6 +22,10 @@ pub struct BoxOptions {
     pub wrap: Option<bool>,
     /// The number of columns and the space between them, EMU.
     pub columns: Option<(u32, i64)>,
+    /// The columns run from the right to the left.
+    pub column_rtl: Option<bool>,
+    /// Which way the lines run.
+    pub direction: Option<TextDirection>,
 }
 
 /// The most an inset or the space between columns can be, EMU.
@@ -77,6 +81,50 @@ impl SlideView {
                     .map(|b| (b.columns, b.column_spacing))
                     .collect(),
             )?,
+            column_rtl: reduce(bodies.iter().map(|b| b.column_rtl).collect())?,
+            direction: reduce(bodies.iter().map(|b| b.direction).collect())?,
+        })
+    }
+
+    /// Whether [`SlideView::set_text_direction`] has a shape to act on (as
+    /// [`SlideView::can_set_text_box`]).
+    pub fn can_set_text_direction(&self) -> bool {
+        self.can_set_text_box()
+    }
+
+    /// Which way the lines of the selected boxes run; `None` when there is
+    /// no such box or they differ.
+    pub fn text_direction(&self) -> Option<TextDirection> {
+        self.text_box()?.direction
+    }
+
+    /// Make the lines of the selected boxes run this way: across the box
+    /// (`Horizontal`), turned a quarter clockwise or anticlockwise, East
+    /// Asian vertical text, stacked upright letters or Mongolian. The box
+    /// is fitted to its text again (a box that fits its text grows
+    /// sideways when its lines run down). False where there is no box or
+    /// they run this way already; a composition in progress is committed
+    /// first.
+    pub fn set_text_direction(&mut self, direction: TextDirection) -> bool {
+        self.edit_boxes(move |body| {
+            if body.direction == direction {
+                return false;
+            }
+            body.direction = direction;
+            true
+        })
+    }
+
+    /// Make the columns of the selected boxes run from the right to the
+    /// left (or back to left to right). The same refusals as
+    /// [`SlideView::set_columns`].
+    pub fn set_columns_rtl(&mut self, rtl: bool) -> bool {
+        self.edit_boxes(move |body| {
+            if body.column_rtl == rtl {
+                return false;
+            }
+            body.column_rtl = rtl;
+            true
         })
     }
 

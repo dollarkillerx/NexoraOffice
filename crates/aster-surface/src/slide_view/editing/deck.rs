@@ -96,6 +96,20 @@ impl SlideView {
     }
 
     /// The current slide selected alone.
+    /// After an undo of the step at `at`: the slides the strip had selected
+    /// when that step began, as far as they are still there.
+    pub(super) fn restore_strip(&mut self, at: usize) {
+        let Some(place) = self.history.strips.iter().position(|(k, _)| *k == at) else {
+            return;
+        };
+        let slides = self.history.strips[place].1.clone();
+        let count = self.count();
+        let slides: Vec<usize> = slides.into_iter().filter(|&i| i < count).collect();
+        if slides.len() > 1 {
+            self.set_slide_selection(&slides);
+        }
+    }
+
     pub(in crate::slide_view) fn reset_slide_selection(&mut self) {
         self.slides_selected.clear();
         if self.current < self.count() {
@@ -202,7 +216,10 @@ impl SlideView {
 
     /// Change each selected slide with `f` (given the slide and its place)
     /// in one step of the history. `f` returns whether it changed the slide.
-    pub(super) fn edit_slides(&mut self, f: impl Fn(&mut Slide, usize) -> bool) -> bool {
+    pub(in crate::slide_view) fn edit_slides(
+        &mut self,
+        f: impl Fn(&mut Slide, usize) -> bool,
+    ) -> bool {
         self.commit_preedit();
         let targets = self.selected_slides();
         if targets.len() <= 1 {

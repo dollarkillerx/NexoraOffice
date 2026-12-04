@@ -35,11 +35,18 @@ import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { ColourDialog } from "colour_dialog.slint";
 import { DeckForm, DeckDialogs, ShowOverlay } from "deck_dialogs.slint";
+import { PresenterForm, PresenterView, PvThumb } from "presenter.slint";
+import { ShowSetForm, ShowSettingsDialog } from "show_settings.slint";
+export { AudienceWindow } from "audience.slint";
 import { SpacingDialog } from "spacing_dialog.slint";
 import { GradientDialog, GradRow } from "gradient_dialog.slint";
 import { AlphaDialog } from "alpha_dialog.slint";
+import { FillText } from "fill_text.slint";
+import { ShadowDialog } from "shadow_dialog.slint";
 import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
+import { PictureDialog, ReshapeItem } from "pic_dialog.slint";
 import { FormRow, SlideForm, SlideFormDialog, SlideMenu } from "slide_form.slint";
+import { ContextEntry, ContextForm, ContextMenu } from "context_menu.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
 import { RecoveryDialog } from "recovery.slint";
@@ -47,9 +54,14 @@ import { Hairline, ScrollBar, MenuFrame } from "widgets.slint";
 import { FindBar } from "findbar.slint";
 import { FormulaBar, SheetBar } from "sheetbar.slint";
 import { NotesPanel } from "notes.slint";
+import { AnimForm, AnimPane, AnimRow, AnimChoice } from "anim_pane.slint";
 
 export { Tokens, Icons, Strings, ChatItem, ApprovalItem, DeckForm }
 export { FormRow, SlideForm, SlideMenu }
+export { PresenterForm, PvThumb, ShowSetForm }
+export { FillText }
+export { AnimForm, AnimRow, AnimChoice }
+export { ContextEntry, ContextForm }
 
 export component AppWindow inherits Window {
     title: root.active-title == "" ? "Aster Office" : root.active-title + " — Aster Office";
@@ -800,7 +812,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -911,6 +923,8 @@ export component AppWindow inherits Window {
     in property <int> slide-cursor;
     // Shift is held while the pointer moves with the button down.
     out property <bool> drag-shift;
+    // Alt (Option) is held with the pointer: a drag does not snap.
+    out property <bool> drag-alt;
     // Command (Control elsewhere) is held with the pointer: a click on a
     // link in a Word document opens it.
     out property <bool> pointer-primary;
@@ -1056,6 +1070,10 @@ export component AppWindow inherits Window {
     // links and the show (`slides_deck.rs`, `slides_links.rs`,
     // `slides_show.rs`).
     callback slide-command(int);
+    // The right button went down on the slide or the thumbnails (logical
+    // pixels of the document pane): the Rust side selects what is there,
+    // fills `ContextForm.entries` and calls `show-context`.
+    callback context-requested(length, length);
     // The shapes of a presentation (windows of `slides_arrange`,
     // `slides_fill`, `slides_insert`): the Slide menu's 100 to 103 group,
     // ungroup, bring forward, send backward; 110 the gradient dialog; 111 to
@@ -1073,6 +1091,70 @@ export component AppWindow inherits Window {
     in property <[string]> gallery-brackets;
     in property <[string]> gallery-equation;
     in property <[string]> gallery-lines;
+    // Pictures (`slides_picture.rs`: `slide-command` 550 to 599; `pic-labels`
+    // holds the texts of Format → Picture, see the `PIC_*` numbers there; the
+    // state numbers are the item of each list that is in effect, -1 for none
+    // or for pictures that differ) and Change Shape (`slides_reshape.rs`:
+    // `slide-reshape(family, index)`, the lists say which shapes it may go
+    // to).
+    callback slide-reshape(int, int);
+    in property <string> reshape-title;
+    in property <[ReshapeItem]> reshape-basic;
+    in property <[ReshapeItem]> reshape-arrows;
+    in property <[ReshapeItem]> reshape-stars;
+    in property <[ReshapeItem]> reshape-callouts;
+    in property <[ReshapeItem]> reshape-flowchart;
+    in property <[ReshapeItem]> reshape-brackets;
+    in property <[ReshapeItem]> reshape-equation;
+    in property <[ReshapeItem]> reshape-lines;
+    in property <[string]> pic-labels;
+    in property <bool> pic-can-edit;
+    in property <bool> pic-can-look;
+    in property <bool> pic-can-reset-crop;
+    in property <bool> pic-can-reset;
+    in property <bool> pic-can-reset-size;
+    in property <bool> pic-cropping;
+    in property <int> pic-trans: -1;
+    in property <int> pic-bright: -1;
+    in property <int> pic-contrast: -1;
+    in property <int> pic-recolour: -1;
+    in-out property <bool> mark-pic-crop;
+    in-out property <bool> mark-pic-trans-0;
+    in-out property <bool> mark-pic-trans-1;
+    in-out property <bool> mark-pic-trans-2;
+    in-out property <bool> mark-pic-trans-3;
+    in-out property <bool> mark-pic-trans-4;
+    in-out property <bool> mark-pic-trans-5;
+    in-out property <bool> mark-pic-bright-0;
+    in-out property <bool> mark-pic-bright-1;
+    in-out property <bool> mark-pic-bright-2;
+    in-out property <bool> mark-pic-bright-3;
+    in-out property <bool> mark-pic-bright-4;
+    in-out property <bool> mark-pic-contrast-0;
+    in-out property <bool> mark-pic-contrast-1;
+    in-out property <bool> mark-pic-contrast-2;
+    in-out property <bool> mark-pic-contrast-3;
+    in-out property <bool> mark-pic-contrast-4;
+    in-out property <bool> mark-pic-recolour-0;
+    in-out property <bool> mark-pic-recolour-1;
+    in-out property <bool> mark-pic-recolour-2;
+    in-out property <bool> mark-pic-recolour-3;
+    in-out property <bool> mark-pic-recolour-4;
+    in-out property <bool> mark-pic-recolour-5;
+    in-out property <bool> mark-pic-recolour-6;
+    in-out property <bool> mark-pic-recolour-7;
+    in-out property <bool> mark-pic-recolour-8;
+    // The picture colours dialog (More…).
+    in property <bool> pic-open;
+    in property <string> pic-title;
+    in property <[string]> pic-dialog-labels;
+    in property <int> pic-focus;
+    in-out property <string> pic-trans-text;
+    in-out property <string> pic-bright-text;
+    in-out property <string> pic-contrast-text;
+    in property <string> pic-problem;
+    callback pic-accept();
+    callback pic-cancel();
     in property <bool> slide-can-group;
     in property <bool> slide-can-ungroup;
     in property <bool> slide-can-order;
@@ -1152,6 +1234,10 @@ export component AppWindow inherits Window {
     callback show-key(string, bool);
     // A click in the show, where (logical pixels of the window).
     callback show-click(length, length);
+    // The pointer moved in the show, and whether it is over a link a click
+    // would follow (the pointing hand instead of no pointer).
+    callback show-hover(length, length);
+    in-out property <bool> show-hand;
     in-out property <bool> notes-expanded: true;
 
     // Writer and Markdown tabs and the viewers show the custom-drawn surface.
@@ -1342,6 +1428,31 @@ export component AppWindow inherits Window {
 
     public function show-filter-list() {
         filter-popup.show();
+    }
+
+    public function show-context() {
+        context-menu.show();
+    }
+
+    // A row of the context menu of a presentation: the same callbacks the
+    // menu bar's items call. 1 to 3 are Cut, Copy and Paste of the Edit
+    // menu; 1000 + n is `slide-command(n)`, 2000 + n is `format(n)`.
+    public function context-run(action: int) {
+        context-menu.hide();
+        scope.focus();
+        if (action == 1) {
+            root.edit-cut();
+        } else if (action == 2) {
+            root.edit-copy();
+        } else if (action == 3) {
+            root.edit-paste();
+        } else if (action >= 2000) {
+            root.format(action - 2000);
+            root.menu-marks();
+        } else if (action >= 1000) {
+            root.slide-command(action - 1000);
+            root.menu-marks();
+        }
     }
 
     public function focus-document() {
@@ -1919,6 +2030,56 @@ export component AppWindow inherits Window {
                 activated => {
                     root.format(67);
                     root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: MenuSeparator { }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-smart-guides;
+                checkable: true;
+                checked <=> FillText.m-smart;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && FillText.can-view;
+                activated => {
+                    root.slide-command(540);
+                    root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-guides;
+                checkable: true;
+                checked <=> FillText.m-guides;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && FillText.can-view;
+                activated => {
+                    root.slide-command(541);
+                    root.menu-marks();
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-guide-add-v;
+                enabled: root.viewer == 2 && FillText.can-guide-add;
+                activated => {
+                    root.slide-command(542);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-guide-add-h;
+                enabled: root.viewer == 2 && FillText.can-guide-add;
+                activated => {
+                    root.slide-command(543);
+                }
+            }
+
+            if root.viewer == 2: MenuItem {
+                title: FillText.t-menu-guide-clear;
+                enabled: root.viewer == 2 && FillText.can-guide-clear;
+                activated => {
+                    root.slide-command(544);
                 }
             }
         }
@@ -2905,6 +3066,97 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // The direction the lines of the selected boxes run: codes 600
+            // to 606 of the Slide menu's channel (`slides_context.rs`).
+            if root.viewer == 2: Menu {
+                title: ContextForm.td-menu;
+                enabled: ContextForm.can-direction;
+
+                MenuItem {
+                    title: ContextForm.td-0;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-0;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(600);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-1;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-1;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(601);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-2;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-2;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(602);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-3;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-3;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(603);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-4;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-4;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(604);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-5;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-5;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(605);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-6;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-6;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(606);
+                        root.menu-marks();
+                    }
+                }
+            }
+
             if root.viewer == 2: MenuItem {
                 title: Strings.sx-more-fonts;
                 enabled: SlideMenu.can-fonts;
@@ -3184,6 +3436,567 @@ export component AppWindow inherits Window {
                     enabled: root.viewer == 2 && root.slide-can-adjust;
                     activated => {
                         root.slide-command(140);
+                    }
+                }
+
+                MenuSeparator { }
+
+                Menu {
+                    title: root.reshape-title;
+
+                    Menu {
+                        title: Strings.family-basic;
+
+                        for entry[index] in root.reshape-basic: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(0, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-arrows;
+
+                        for entry[index] in root.reshape-arrows: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(1, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-stars;
+
+                        for entry[index] in root.reshape-stars: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(2, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-callouts;
+
+                        for entry[index] in root.reshape-callouts: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(3, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-flowchart;
+
+                        for entry[index] in root.reshape-flowchart: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(4, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-brackets;
+
+                        for entry[index] in root.reshape-brackets: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(5, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-equation;
+
+                        for entry[index] in root.reshape-equation: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(6, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-lines;
+
+                        for entry[index] in root.reshape-lines: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(7, index);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Format → Picture of a presentation (`slides_picture.rs`).
+            if root.viewer == 2: Menu {
+                title: root.pic-labels[0];
+
+                MenuItem {
+                    title: root.pic-labels[1];
+                    checkable: true;
+                    checked <=> root.mark-pic-crop;
+                    icon: root.menu-epoch;
+                    enabled: root.pic-can-edit;
+                    activated => {
+                        root.slide-command(550);
+                        root.menu-marks();
+                    }
+                }
+                Menu {
+                    title: root.pic-labels[2];
+
+                    MenuItem {
+                        title: root.pic-labels[3];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(551);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[4];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(552);
+                        }
+                    }
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: root.pic-labels[6];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(554);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[7];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(555);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[8];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(556);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[9];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(557);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[10];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(558);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[11];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(559);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[12];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(560);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[13];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(561);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[14];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(562);
+                        }
+                    }
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: root.pic-labels[5];
+                        enabled: root.pic-can-reset-crop;
+                        activated => {
+                            root.slide-command(553);
+                        }
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: root.pic-labels[15];
+                    enabled: root.pic-can-edit;
+                    activated => {
+                        root.slide-command(563);
+                    }
+                }
+                MenuItem {
+                    title: root.pic-labels[16];
+                    enabled: root.pic-can-reset;
+                    activated => {
+                        root.slide-command(564);
+                    }
+                }
+                MenuItem {
+                    title: root.pic-labels[17];
+                    enabled: root.pic-can-reset-size;
+                    activated => {
+                        root.slide-command(565);
+                    }
+                }
+                MenuItem {
+                    title: root.pic-labels[18];
+                    enabled: root.pic-can-edit;
+                    activated => {
+                        root.slide-command(566);
+                    }
+                }
+                MenuSeparator { }
+
+                Menu {
+                    title: root.pic-labels[19];
+
+                    MenuItem {
+                        title: root.pic-labels[20];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-0;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(567);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[21];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-1;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(568);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[22];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-2;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(569);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[23];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-3;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(570);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[24];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-4;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(571);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[25];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-5;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(572);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[26];
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(573);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: root.pic-labels[27];
+
+                    MenuItem {
+                        title: root.pic-labels[28];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-0;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(574);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[29];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-1;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(575);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[30];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-2;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(576);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[31];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-3;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(577);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[32];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-4;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(578);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[26];
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(579);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: root.pic-labels[33];
+
+                    MenuItem {
+                        title: root.pic-labels[34];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-0;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(580);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[35];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-1;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(581);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[36];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-2;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(582);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[37];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-3;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(583);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[38];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-4;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(584);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[26];
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(585);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: root.pic-labels[39];
+
+                    MenuItem {
+                        title: root.pic-labels[40];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-0;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(586);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[41];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-1;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(587);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[42];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-2;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(588);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: root.pic-labels[43];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-3;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(589);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[44];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-4;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(590);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[45];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-5;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(591);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[46];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-6;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(592);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[47];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-7;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(593);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[48];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-8;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(594);
+                            root.menu-marks();
+                        }
                     }
                 }
             }
@@ -4365,6 +5178,42 @@ export component AppWindow inherits Window {
                         enabled: SlideMenu.can-direction;
                         activated => {
                             root.format(277);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: ContextForm.td-4;
+                        checkable: true;
+                        checked <=> ContextForm.mk-cd-0;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.slide-command(610);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: ContextForm.td-5;
+                        checkable: true;
+                        checked <=> ContextForm.mk-cd-1;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.slide-command(611);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: ContextForm.td-6;
+                        checkable: true;
+                        checked <=> ContextForm.mk-cd-2;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.slide-command(612);
                             root.menu-marks();
                         }
                     }
@@ -5640,9 +6489,49 @@ export component AppWindow inherits Window {
 
                 if root.viewer == 2: MenuItem {
                     title: Strings.menu-gradient;
+                    checkable: true;
+                    checked <=> FillText.m-grad;
+                    icon: root.menu-epoch;
                     enabled: root.slide-can-gradient;
                     activated => {
                         root.slide-command(110);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.viewer == 2: MenuItem {
+                    title: FillText.t-menu-picture-fill;
+                    checkable: true;
+                    checked <=> FillText.m-pic;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-picture;
+                    activated => {
+                        root.slide-command(500);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.viewer == 2: MenuItem {
+                    title: FillText.t-menu-picture-stretch;
+                    checkable: true;
+                    checked <=> FillText.m-stretch;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-pic-opts;
+                    activated => {
+                        root.slide-command(501);
+                        root.menu-marks();
+                    }
+                }
+
+                if root.viewer == 2: MenuItem {
+                    title: FillText.t-menu-picture-tile;
+                    checkable: true;
+                    checked <=> FillText.m-tile;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-pic-opts;
+                    activated => {
+                        root.slide-command(502);
+                        root.menu-marks();
                     }
                 }
 
@@ -6469,6 +7358,306 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // Width or length of the arrowhead at one end: small, medium, large.
+                Menu {
+                    title: FillText.t-menu-arrow-width-start;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> FillText.m-aws-0;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(520);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> FillText.m-aws-1;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(521);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> FillText.m-aws-2;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(522);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                // Width or length of the arrowhead at one end: small, medium, large.
+                Menu {
+                    title: FillText.t-menu-arrow-length-start;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> FillText.m-als-0;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(523);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> FillText.m-als-1;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(524);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> FillText.m-als-2;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(525);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                // Width or length of the arrowhead at one end: small, medium, large.
+                Menu {
+                    title: FillText.t-menu-arrow-width-end;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> FillText.m-awe-0;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(526);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> FillText.m-awe-1;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(527);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> FillText.m-awe-2;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(528);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                // Width or length of the arrowhead at one end: small, medium, large.
+                Menu {
+                    title: FillText.t-menu-arrow-length-end;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> FillText.m-ale-0;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(529);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> FillText.m-ale-1;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(530);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> FillText.m-ale-2;
+                        icon: root.menu-epoch;
+                        enabled: FillText.can-awidth;
+                        activated => {
+                            root.slide-command(531);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+            }
+
+            if root.viewer == 2: Menu {
+                title: FillText.t-menu-shadow;
+
+                MenuItem {
+                    title: FillText.t-shadow-none;
+                    checkable: true;
+                    checked <=> FillText.m-sh-none;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(505);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: FillText.t-shadow-br;
+                    checkable: true;
+                    checked <=> FillText.m-sh-0;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(506);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-b;
+                    checkable: true;
+                    checked <=> FillText.m-sh-1;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(507);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-bl;
+                    checkable: true;
+                    checked <=> FillText.m-sh-2;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(508);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-r;
+                    checkable: true;
+                    checked <=> FillText.m-sh-3;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(509);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-c;
+                    checkable: true;
+                    checked <=> FillText.m-sh-4;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(510);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-l;
+                    checkable: true;
+                    checked <=> FillText.m-sh-5;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(511);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-tr;
+                    checkable: true;
+                    checked <=> FillText.m-sh-6;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(512);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-t;
+                    checkable: true;
+                    checked <=> FillText.m-sh-7;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(513);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: FillText.t-shadow-tl;
+                    checkable: true;
+                    checked <=> FillText.m-sh-8;
+                    icon: root.menu-epoch;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(514);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: FillText.t-shadow-options;
+                    enabled: FillText.can-shadow;
+                    activated => {
+                        root.slide-command(515);
+                    }
+                }
             }
 
             if root.viewer == 4: MenuItem {
@@ -7546,6 +8735,407 @@ export component AppWindow inherits Window {
             MenuSeparator { }
 
             MenuItem {
+                title: AnimForm.m-pane;
+                checkable: true;
+                checked <=> AnimForm.mark-pane;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && AnimForm.can-pane;
+                activated => {
+                    root.slide-command(490);
+                    root.menu-marks();
+                }
+            }
+            Menu {
+                title: AnimForm.m-add;
+
+                Menu {
+                    title: AnimForm.m-entrance;
+
+                    MenuItem {
+                        title: AnimForm.names[0];
+                        enabled: root.viewer == 2 && AnimForm.add-on[0];
+                        activated => {
+                            root.slide-command(450);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[1];
+                        enabled: root.viewer == 2 && AnimForm.add-on[1];
+                        activated => {
+                            root.slide-command(451);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[2];
+                        enabled: root.viewer == 2 && AnimForm.add-on[2];
+                        activated => {
+                            root.slide-command(452);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[3];
+                        enabled: root.viewer == 2 && AnimForm.add-on[3];
+                        activated => {
+                            root.slide-command(453);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[4];
+                        enabled: root.viewer == 2 && AnimForm.add-on[4];
+                        activated => {
+                            root.slide-command(454);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[5];
+                        enabled: root.viewer == 2 && AnimForm.add-on[5];
+                        activated => {
+                            root.slide-command(455);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[6];
+                        enabled: root.viewer == 2 && AnimForm.add-on[6];
+                        activated => {
+                            root.slide-command(456);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[7];
+                        enabled: root.viewer == 2 && AnimForm.add-on[7];
+                        activated => {
+                            root.slide-command(457);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[8];
+                        enabled: root.viewer == 2 && AnimForm.add-on[8];
+                        activated => {
+                            root.slide-command(458);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[9];
+                        enabled: root.viewer == 2 && AnimForm.add-on[9];
+                        activated => {
+                            root.slide-command(459);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[10];
+                        enabled: root.viewer == 2 && AnimForm.add-on[10];
+                        activated => {
+                            root.slide-command(460);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-emphasis;
+
+                    MenuItem {
+                        title: AnimForm.names[14];
+                        enabled: root.viewer == 2 && AnimForm.add-on[14];
+                        activated => {
+                            root.slide-command(464);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[15];
+                        enabled: root.viewer == 2 && AnimForm.add-on[15];
+                        activated => {
+                            root.slide-command(465);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-exit;
+
+                    MenuItem {
+                        title: AnimForm.names[11];
+                        enabled: root.viewer == 2 && AnimForm.add-on[11];
+                        activated => {
+                            root.slide-command(461);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[12];
+                        enabled: root.viewer == 2 && AnimForm.add-on[12];
+                        activated => {
+                            root.slide-command(462);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[13];
+                        enabled: root.viewer == 2 && AnimForm.add-on[13];
+                        activated => {
+                            root.slide-command(463);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-paths;
+
+                    MenuItem {
+                        title: AnimForm.m-path-up;
+                        enabled: root.viewer == 2 && AnimForm.add-on[16];
+                        activated => {
+                            root.slide-command(466);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.m-path-down;
+                        enabled: root.viewer == 2 && AnimForm.add-on[16];
+                        activated => {
+                            root.slide-command(467);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.m-path-left;
+                        enabled: root.viewer == 2 && AnimForm.add-on[16];
+                        activated => {
+                            root.slide-command(468);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.m-path-right;
+                        enabled: root.viewer == 2 && AnimForm.add-on[16];
+                        activated => {
+                            root.slide-command(469);
+                        }
+                    }
+                }
+            }
+
+            Menu {
+                title: AnimForm.m-change;
+
+                Menu {
+                    title: AnimForm.m-entrance;
+
+                    MenuItem {
+                        title: AnimForm.names[0];
+                        enabled: root.viewer == 2 && AnimForm.change-on[0];
+                        activated => {
+                            root.slide-command(470);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[1];
+                        enabled: root.viewer == 2 && AnimForm.change-on[1];
+                        activated => {
+                            root.slide-command(471);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[2];
+                        enabled: root.viewer == 2 && AnimForm.change-on[2];
+                        activated => {
+                            root.slide-command(472);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[3];
+                        enabled: root.viewer == 2 && AnimForm.change-on[3];
+                        activated => {
+                            root.slide-command(473);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[4];
+                        enabled: root.viewer == 2 && AnimForm.change-on[4];
+                        activated => {
+                            root.slide-command(474);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[5];
+                        enabled: root.viewer == 2 && AnimForm.change-on[5];
+                        activated => {
+                            root.slide-command(475);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[6];
+                        enabled: root.viewer == 2 && AnimForm.change-on[6];
+                        activated => {
+                            root.slide-command(476);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[7];
+                        enabled: root.viewer == 2 && AnimForm.change-on[7];
+                        activated => {
+                            root.slide-command(477);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[8];
+                        enabled: root.viewer == 2 && AnimForm.change-on[8];
+                        activated => {
+                            root.slide-command(478);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[9];
+                        enabled: root.viewer == 2 && AnimForm.change-on[9];
+                        activated => {
+                            root.slide-command(479);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[10];
+                        enabled: root.viewer == 2 && AnimForm.change-on[10];
+                        activated => {
+                            root.slide-command(480);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-emphasis;
+
+                    MenuItem {
+                        title: AnimForm.names[14];
+                        enabled: root.viewer == 2 && AnimForm.change-on[14];
+                        activated => {
+                            root.slide-command(484);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[15];
+                        enabled: root.viewer == 2 && AnimForm.change-on[15];
+                        activated => {
+                            root.slide-command(485);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-exit;
+
+                    MenuItem {
+                        title: AnimForm.names[11];
+                        enabled: root.viewer == 2 && AnimForm.change-on[11];
+                        activated => {
+                            root.slide-command(481);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[12];
+                        enabled: root.viewer == 2 && AnimForm.change-on[12];
+                        activated => {
+                            root.slide-command(482);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[13];
+                        enabled: root.viewer == 2 && AnimForm.change-on[13];
+                        activated => {
+                            root.slide-command(483);
+                        }
+                    }
+                }
+            }
+
+            Menu {
+                title: AnimForm.m-direction;
+
+                if AnimForm.sub-names.length > 0: MenuItem {
+                    title: AnimForm.sub-names[0];
+                    checkable: true;
+                    checked <=> AnimForm.mark-sub-0;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && AnimForm.sub-on[0];
+                    activated => {
+                        root.slide-command(486);
+                        root.menu-marks();
+                    }
+                }
+
+                if AnimForm.sub-names.length > 1: MenuItem {
+                    title: AnimForm.sub-names[1];
+                    checkable: true;
+                    checked <=> AnimForm.mark-sub-1;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && AnimForm.sub-on[1];
+                    activated => {
+                        root.slide-command(487);
+                        root.menu-marks();
+                    }
+                }
+
+                if AnimForm.sub-names.length > 2: MenuItem {
+                    title: AnimForm.sub-names[2];
+                    checkable: true;
+                    checked <=> AnimForm.mark-sub-2;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && AnimForm.sub-on[2];
+                    activated => {
+                        root.slide-command(488);
+                        root.menu-marks();
+                    }
+                }
+
+                if AnimForm.sub-names.length > 3: MenuItem {
+                    title: AnimForm.sub-names[3];
+                    checkable: true;
+                    checked <=> AnimForm.mark-sub-3;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && AnimForm.sub-on[3];
+                    activated => {
+                        root.slide-command(489);
+                        root.menu-marks();
+                    }
+                }
+
+            }
+
+            MenuItem {
+                title: AnimForm.m-by-paragraph;
+                checkable: true;
+                checked <=> AnimForm.mark-para;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && AnimForm.can-para;
+                activated => {
+                    root.slide-command(492);
+                    root.menu-marks();
+                }
+            }
+            MenuItem {
+                title: AnimForm.m-remove;
+                enabled: root.viewer == 2 && AnimForm.can-remove;
+                activated => {
+                    root.slide-command(491);
+                }
+            }
+            MenuItem {
+                title: AnimForm.m-earlier;
+                enabled: root.viewer == 2 && AnimForm.can-up;
+                activated => {
+                    root.slide-command(494);
+                }
+            }
+            MenuItem {
+                title: AnimForm.m-later;
+                enabled: root.viewer == 2 && AnimForm.can-down;
+                activated => {
+                    root.slide-command(495);
+                }
+            }
+            MenuItem {
+                title: AnimForm.m-preview;
+                enabled: root.viewer == 2 && AnimForm.can-preview;
+                activated => {
+                    root.slide-command(493);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
                 title: DeckForm.dk-menu-open-link;
                 enabled: root.viewer == 2 && DeckForm.can-open-link;
                 activated => {
@@ -7558,6 +9148,28 @@ export component AppWindow inherits Window {
                 enabled: root.viewer == 2 && DeckForm.can-remove-link;
                 activated => {
                     root.slide-command(313);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: PresenterForm.t-menu-presenter;
+                checkable: true;
+                checked <=> PresenterForm.mark-presenter;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && PresenterForm.can-presenter;
+                activated => {
+                    root.slide-command(400);
+                    root.menu-marks();
+                }
+            }
+
+            MenuItem {
+                title: PresenterForm.t-menu-settings;
+                enabled: root.viewer == 2 && PresenterForm.can-settings;
+                activated => {
+                    root.slide-command(401);
                 }
             }
         }
@@ -7843,18 +9455,24 @@ export component AppWindow inherits Window {
 
                                 TouchArea {
                                     enabled: root.surface-active && root.view-mode != 2;
-                                    mouse-cursor: root.viewer == 2 ? (root.slide-cursor == 1 ? MouseCursor.text : root.slide-cursor == 2 ? MouseCursor.move : root.slide-cursor == 3 ? MouseCursor.ew-resize : root.slide-cursor == 4 ? MouseCursor.ns-resize : root.slide-cursor == 5 ? MouseCursor.nwse-resize : root.slide-cursor == 6 ? MouseCursor.nesw-resize : root.slide-cursor == 7 ? MouseCursor.grab : MouseCursor.default) : root.resize-cursor == 1 ? MouseCursor.col-resize : root.resize-cursor == 2 ? MouseCursor.row-resize : root.resize-cursor == 3 ? MouseCursor.crosshair : root.resize-cursor == 4 ? MouseCursor.text : root.resize-cursor == 5 ? MouseCursor.pointer : root.resize-cursor == 6 ? MouseCursor.nwse-resize : root.resize-cursor == 7 ? MouseCursor.nesw-resize : root.resize-cursor == 8 ? MouseCursor.move : root.viewer > 0 ? MouseCursor.default : MouseCursor.text;
+                                    mouse-cursor: root.viewer == 2 ? (root.slide-cursor == 1 ? MouseCursor.text : root.slide-cursor == 2 ? MouseCursor.move : root.slide-cursor == 3 ? MouseCursor.ew-resize : root.slide-cursor == 4 ? MouseCursor.ns-resize : root.slide-cursor == 5 ? MouseCursor.nwse-resize : root.slide-cursor == 6 ? MouseCursor.nesw-resize : root.slide-cursor == 7 ? MouseCursor.grab : root.slide-cursor == 8 ? MouseCursor.crosshair : root.slide-cursor == 10 ? MouseCursor.pointer : MouseCursor.default) : root.resize-cursor == 1 ? MouseCursor.col-resize : root.resize-cursor == 2 ? MouseCursor.row-resize : root.resize-cursor == 3 ? MouseCursor.crosshair : root.resize-cursor == 4 ? MouseCursor.text : root.resize-cursor == 5 ? MouseCursor.pointer : root.resize-cursor == 6 ? MouseCursor.nwse-resize : root.resize-cursor == 7 ? MouseCursor.nesw-resize : root.resize-cursor == 8 ? MouseCursor.move : root.viewer > 0 ? MouseCursor.default : MouseCursor.text;
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                                             scope.focus();
                                             root.pointer-primary = event.modifiers.control;
+                                            root.drag-alt = event.modifiers.alt;
                                             root.pointer-down(self.mouse-x, self.mouse-y, event.modifiers.shift);
                                         }
                                         if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
                                             root.pointer-up();
                                         }
+                                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && root.viewer == 2) {
+                                            scope.focus();
+                                            root.context-requested(self.mouse-x, self.mouse-y);
+                                        }
                                         if (event.kind == PointerEventKind.move) {
                                             root.drag-shift = event.modifiers.shift;
+                                            root.drag-alt = event.modifiers.alt;
                                             root.pointer-primary = event.modifiers.control;
                                         }
                                     }
@@ -7880,6 +9498,14 @@ export component AppWindow inherits Window {
                                         root.scrolled(event.delta-x, event.delta-y, self.mouse-x);
                                         return accept;
                                     }
+                                }
+                            }
+
+                            context-menu := ContextMenu {
+                                bound-width: parent.width;
+                                bound-height: parent.height;
+                                run(action) => {
+                                    root.context-run(action);
                                 }
                             }
 
@@ -8249,6 +9875,19 @@ export component AppWindow inherits Window {
                 }
                 close => {
                     root.comments-close();
+                }
+                animate width {
+                    duration: 140ms;
+                    easing: ease-out;
+                }
+            }
+
+            // The animation pane of a presentation: right of the document,
+            // left of the assistant (both can be open; the document gives way).
+            anim-pane := AnimPane {
+                width: root.viewer == 2 && AnimForm.open ? self.panel-width : 0px;
+                leave => {
+                    scope.focus();
                 }
                 animate width {
                     duration: 140ms;
@@ -8639,6 +10278,56 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.alp-open: AlphaDialog {
+        title: root.alp-title;
+        value <=> root.alp-value;
+        problem: root.alp-problem;
+        confirmed => {
+            root.alp-accept();
+        }
+        dismissed => {
+            root.alp-cancel();
+        }
+    }
+
+    if FillText.shadow-open: ShadowDialog { }
+
+    if root.adj-open: AdjustDialog {
+        rows: root.adj-rows;
+        problem: root.adj-problem;
+        edited(row, text) => {
+            root.adj-edited(row, text);
+        }
+        reset(row) => {
+            root.adj-reset(row);
+        }
+        confirmed => {
+            root.adj-accept();
+        }
+        dismissed => {
+            root.adj-cancel();
+        }
+    }
+    if root.pic-open: PictureDialog {
+        title: root.pic-title;
+        labels: root.pic-dialog-labels;
+        first: root.pic-focus;
+        transparency <=> root.pic-trans-text;
+        brightness <=> root.pic-bright-text;
+        contrast <=> root.pic-contrast-text;
+        problem: root.pic-problem;
+        confirmed => {
+            root.pic-accept();
+        }
+        dismissed => {
+            root.pic-cancel();
+        }
+    }
+    if SlideForm.open: SlideFormDialog { }
+    if DeckForm.open != 0: DeckDialogs { }
+    if ShowSetForm.open: ShowSettingsDialog { }
+
+    // Over the background dialog too: its "more gradient options" opens this.
     if root.grad-open: GradientDialog {
         rows: root.grad-rows;
         colors: root.grad-colors;
@@ -8677,37 +10366,6 @@ export component AppWindow inherits Window {
             root.grad-cancel();
         }
     }
-
-    if root.alp-open: AlphaDialog {
-        title: root.alp-title;
-        value <=> root.alp-value;
-        problem: root.alp-problem;
-        confirmed => {
-            root.alp-accept();
-        }
-        dismissed => {
-            root.alp-cancel();
-        }
-    }
-
-    if root.adj-open: AdjustDialog {
-        rows: root.adj-rows;
-        problem: root.adj-problem;
-        edited(row, text) => {
-            root.adj-edited(row, text);
-        }
-        reset(row) => {
-            root.adj-reset(row);
-        }
-        confirmed => {
-            root.adj-accept();
-        }
-        dismissed => {
-            root.adj-cancel();
-        }
-    }
-    if SlideForm.open: SlideFormDialog { }
-    if DeckForm.open != 0: DeckDialogs { }
 
     if root.colour-open: ColourDialog {
         hex <=> root.colour-hex;
@@ -9006,7 +10664,7 @@ export component AppWindow inherits Window {
 
     // The slide show: the slide on black over the whole window. Keys and
     // clicks move through it; Esc leaves.
-    if root.presenting: Rectangle {
+    if root.presenting && !PresenterForm.on: Rectangle {
         background: black;
         show-scope := FocusScope {
             init => {
@@ -9025,10 +10683,16 @@ export component AppWindow inherits Window {
                 image-fit: fill;
             }
             TouchArea {
-                mouse-cursor: MouseCursor.none;
+                mouse-cursor: root.show-hand ? MouseCursor.pointer : MouseCursor.none;
                 clicked => {
                     show-scope.focus();
                     root.show-click(self.mouse-x, self.mouse-y);
+                }
+                changed mouse-x => {
+                    root.show-hover(self.mouse-x, self.mouse-y);
+                }
+                changed mouse-y => {
+                    root.show-hover(self.mouse-x, self.mouse-y);
                 }
             }
 
@@ -9036,6 +10700,14 @@ export component AppWindow inherits Window {
                 width: 100%;
                 height: 100%;
             }
+        }
+    }
+
+    // The presenter view: the same show, for the person presenting (the
+    // audience has its own window).
+    if root.presenting && PresenterForm.on: PresenterView {
+        key(text, shift) => {
+            root.show-key(text, shift);
         }
     }
 

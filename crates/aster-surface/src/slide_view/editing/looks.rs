@@ -9,7 +9,7 @@
 
 use aster_slides::edit::TextPos;
 use aster_slides::format::{BodyFormat, CharFormat, Look, ParaFormat, ShapeFormat};
-use aster_slides::{Fill, Run, TextBody};
+use aster_slides::{Run, TextBody};
 
 use super::targets::Target;
 use super::{Selection, SlideView};
@@ -54,9 +54,8 @@ impl SlideView {
                 .filter(|s| !s.inherited)?;
             if takes_fill(shape) || takes_line(shape) {
                 look.shape = Some(ShapeFormat {
-                    // A picture fill is the picture's, not part of a look.
-                    fill: (takes_fill(shape) && !matches!(shape.fill, Some(Fill::Picture(_))))
-                        .then(|| shape.fill.clone()),
+                    // A picture fill is carried along with its bytes.
+                    fill: takes_fill(shape).then(|| shape.fill.clone()),
                     line: takes_line(shape).then_some(shape.line),
                     shadow: Some(shape.shadow),
                 });

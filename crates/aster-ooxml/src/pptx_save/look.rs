@@ -10,9 +10,10 @@
 //!   is replaced, or put in at the place the schema gives (after the
 //!   geometry, before `a:ln`). When only the transparency of a solid or
 //!   gradient fill changed, the colour elements stay (a scheme colour stays
-//!   a scheme colour) and only their `a:alpha` is set. A fill that did not
-//!   change is not touched, whatever else of the shape changed. A picture
-//!   fill is never written new (there is no relationship for it);
+//!   a scheme colour) and only their `a:alpha` is set. A gradient or picture
+//!   fill that changed is written by [`super::fills`], keeping what of the
+//!   file's element it can. A fill that did not change is not touched,
+//!   whatever else of the shape changed;
 //! - the outline: in `a:ln`, the width (`w`), the colour (the fill element,
 //!   or only its `a:alpha` when only the transparency changed), the dash
 //!   (`a:prstDash`) and the arrowheads (`a:headEnd`, `a:tailEnd`) that
@@ -20,10 +21,9 @@
 //!   only its `w` and `len` attributes. Its other attributes and children
 //!   (joins, caps, extensions) stay. A shape without `a:ln` gets one in
 //!   whole;
-//! - the outer shadow: the shape's `a:effectLst` is replaced (an empty one
-//!   when the shadow was taken away, so that the style's does not show),
-//!   after `a:ln` and before `a:scene3d`; a shadow that did not change is
-//!   not touched.
+//! - the outer shadow: its `a:outerShdw` in the shape's `a:effectLst`, by
+//!   [`super::fills`] (other effects of the list stay); a shadow that did not
+//!   change is not touched.
 //!
 //! A shape's style (`p:style` with `fillRef` and `lnRef`) stays as it is:
 //! explicit properties win over it. A shape without `spPr` (a placeholder
@@ -41,6 +41,8 @@ use aster_slides::{
 use crate::xml_edit::{
     attribute, children, edit_children, prefix_of, qualified_name, remove_attribute, set_attribute,
 };
+
+use super::{Context, fills};
 
 const FILLS: [&str; 6] = [
     "noFill",
@@ -81,6 +83,7 @@ pub(super) fn patch_look(
     source: &ShapeSource,
     group: Option<[f64; 4]>,
     a: &str,
+    context: &Context<'_>,
 ) -> String {
     let then = &source.look;
     let name = qualified_name(element).to_owned();
@@ -116,10 +119,13 @@ pub(super) fn patch_look(
         props = match patched {
             Some(patched) => patched,
             None => {
-                let fill = match &shape.fill {
-                    Some(fill) => fill_xml(fill, a),
-                    None => format!("<{a}noFill/>"),
-                };
+                let fill = fills::fill_for(
+                    Some(&props),
+                    then.fill.as_ref(),
+                    shape.fill.as_ref(),
+                    a,
+                    context,
+                );
                 edit_children(&props, &FILLS, &fill, &AFTER_FILL)
             }
         };
@@ -128,17 +134,8 @@ pub(super) fn patch_look(
         props = patch_line(&props, then.line.as_ref(), shape.line.as_ref(), a);
     }
     if shadow_changed {
-        // An empty list says "no shadow" where the style would give one.
-        let effects = match &shape.shadow {
-            Some(shadow) => shadow_xml(shadow, a),
-            None => format!("<{a}effectLst/>"),
-        };
-        props = edit_children(
-            &props,
-            &["effectLst", "effectDag"],
-            &effects,
-            &["scene3d", "sp3d", "extLst"],
-        );
+        // Only the outer shadow of the list is written (see `fills`).
+        props = fills::patch_shadow(&props, &out, then.shadow.as_ref(), shape.shadow.as_ref(), a);
     }
     format!("{}{props}{}", &out[..sp_pr.start], &out[sp_pr.end..])
 }
@@ -224,7 +221,7 @@ fn with_turn(props: &str, shape: &Shape, group: Option<[f64; 4]>, a: &str) -> St
     format!("{}{tag}{}", &props[..xfrm.start], &props[xfrm.end..])
 }
 
-fn hex(color: Rgba) -> String {
+pub(super) fn hex(color: Rgba) -> String {
     format!("{:02X}{:02X}{:02X}", color[0], color[1], color[2])
 }
 
@@ -243,14 +240,10 @@ pub(super) fn solid_fill(a: &str, color: Rgba) -> String {
     )
 }
 
-/// What the saver writes for a fill: a solid colour or a gradient. A
-/// picture (which has no relationship here) is written as no fill.
-fn fill_xml(fill: &Fill, a: &str) -> String {
-    match fill {
-        Fill::Solid(color) => solid_fill(a, *color),
-        Fill::Gradient(gradient) => gradient_xml(gradient, a),
-        Fill::Picture(_) => format!("<{a}noFill/>"),
-    }
+/// What the saver writes for a new fill: a solid colour, a gradient or a
+/// picture (whose relationship `fills::prepare` made).
+fn fill_xml(fill: &Fill, a: &str, context: &Context<'_>) -> String {
+    fills::fill_for(None, None, Some(fill), a, context)
 }
 
 fn alpha_units(alpha: u8) -> i64 {
@@ -315,7 +308,7 @@ const COLORS: [&str; 6] = [
 /// A colour element (`colour`) with its transparency set to `alpha`: any
 /// `a:alpha` and `a:alphaMod` is taken out, and `a:alpha` put in when the
 /// colour is not opaque. Everything else of the element stays.
-fn with_alpha(colour: &str, alpha: u8, a: &str) -> String {
+pub(super) fn with_alpha(colour: &str, alpha: u8, a: &str) -> String {
     let insert = match alpha {
         255 => String::new(),
         value => format!("<{a}alpha val=\"{}\"/>", alpha_units(value)),
@@ -409,9 +402,9 @@ fn patch_fill_alpha(props: &str, was: &Fill, now: &Fill, a: &str) -> Option<Stri
 }
 
 /// The fill element of a shape: none, a solid colour or a gradient.
-pub(super) fn fill_element(fill: Option<&Fill>, a: &str) -> String {
+pub(super) fn fill_element(fill: Option<&Fill>, a: &str, context: &Context<'_>) -> String {
     match fill {
-        Some(fill) => fill_xml(fill, a),
+        Some(fill) => fill_xml(fill, a, context),
         None => format!("<{a}noFill/>"),
     }
 }
@@ -602,8 +595,9 @@ pub(super) fn new_look(
     accent_line: Rgba,
     plain: bool,
     a: &str,
+    context: &Context<'_>,
 ) -> String {
-    let mut out = new_fill_and_line(shape, accent, accent_line, plain, a);
+    let mut out = new_fill_and_line(shape, accent, accent_line, plain, a, context);
     if let Some(shadow) = &shape.shadow {
         out.push_str(&shadow_xml(shadow, a));
     }
@@ -632,13 +626,14 @@ fn new_fill_and_line(
     accent_line: Rgba,
     plain: bool,
     a: &str,
+    context: &Context<'_>,
 ) -> String {
     let mut out = String::new();
     let default_fill = Some(Fill::Solid(accent));
     let default_line = Outline::new(accent_line, 12_700);
     if plain {
         match &shape.fill {
-            Some(fill) => out.push_str(&fill_xml(fill, a)),
+            Some(fill) => out.push_str(&fill_xml(fill, a, context)),
             None => out.push_str(&format!("<{a}noFill/>")),
         }
         if shape.line.is_some() {
@@ -648,7 +643,7 @@ fn new_fill_and_line(
     }
     if shape.fill != default_fill {
         match &shape.fill {
-            Some(fill) => out.push_str(&fill_xml(fill, a)),
+            Some(fill) => out.push_str(&fill_xml(fill, a, context)),
             None => out.push_str(&format!("<{a}noFill/>")),
         }
     }

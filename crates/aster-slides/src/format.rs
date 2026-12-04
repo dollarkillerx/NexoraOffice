@@ -119,6 +119,11 @@ pub struct BodyFormat {
     pub fit: AutoFit,
     pub columns: u32,
     pub column_spacing: i64,
+    /// The columns run from the right to the left.
+    pub column_rtl: bool,
+    /// Which way the lines run: carried with the columns, which are laid
+    /// out along it.
+    pub direction: crate::TextDirection,
 }
 
 impl BodyFormat {
@@ -130,6 +135,8 @@ impl BodyFormat {
             fit: body.fit(),
             columns: body.columns,
             column_spacing: body.column_spacing,
+            column_rtl: body.column_rtl,
+            direction: body.direction,
         }
     }
 
@@ -144,6 +151,8 @@ impl BodyFormat {
         }
         body.columns = self.columns.max(1);
         body.column_spacing = self.column_spacing.max(0);
+        body.column_rtl = self.column_rtl;
+        body.direction = self.direction;
     }
 }
 
@@ -155,8 +164,8 @@ pub struct ShapeFormat {
     pub fill: Option<Option<Fill>>,
     pub line: Option<Option<Outline>>,
     /// The outer shadow, for a shape that takes a fill or an outline; the
-    /// inner `None`: no shadow. A picture fill is not part of a look (it
-    /// belongs to the picture), a gradient and a shadow are.
+    /// inner `None`: no shadow. A gradient of any kind, a picture fill (with
+    /// its bytes) and a shadow are all part of a look.
     pub shadow: Option<Option<Shadow>>,
 }
 

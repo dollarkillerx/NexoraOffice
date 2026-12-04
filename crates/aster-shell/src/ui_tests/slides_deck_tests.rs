@@ -91,7 +91,7 @@ fn view_click(app: &App, (x, y): (f64, f64), shift: bool, command: bool) {
 }
 
 /// A PNG of one colour, written by hand (stored deflate blocks).
-fn png(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
+pub(crate) fn png(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
     fn crc32(bytes: &[u8]) -> u32 {
         let mut crc = !0u32;
         for &byte in bytes {

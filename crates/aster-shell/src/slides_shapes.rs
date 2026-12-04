@@ -248,6 +248,7 @@ pub(crate) fn sync_marks(ui: &AppWindow) {
     ui.set_mark_layout_14(layout == 14);
     ui.set_mark_layout_15(layout == 15);
     super::slides_fill::sync_marks(ui);
+    super::slides_picture::sync_marks(ui);
 }
 
 /// Set the fill of the selected shapes (`None`: no fill). For the colour
@@ -394,6 +395,8 @@ pub(crate) fn arrange(ui: &AppWindow, shell: &mut Shell, item: i32) -> bool {
     if super::slides_arrange::command(ui, shell, item)
         || super::slides_fill::command(ui, shell, item)
         || super::slides_insert::command(ui, shell, item)
+        || super::slides_shadow::command(ui, shell, item)
+        || super::slides_guides::command(ui, shell, item)
     {
         return true;
     }

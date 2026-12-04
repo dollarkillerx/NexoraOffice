@@ -3,10 +3,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use aster_slides::PictureLook;
 use vello_cpu::kurbo::{Affine, Rect};
 use vello_cpu::peniko::color::PremulRgba8;
 use vello_cpu::peniko::{ImageQuality, ImageSampler};
 use vello_cpu::{Image, ImageSource, Pixmap, RenderContext};
+
+use crate::picture_adjust::{self, LookKey};
 
 /// Longest side a picture is kept at. Enough for a full-window slide on a
 /// 2× screen; larger photos are shrunk when decoded.
@@ -24,7 +27,21 @@ type Entry = (Arc<[u8]>, Option<Arc<Pixmap>>);
 pub(crate) struct ImageCache {
     images: HashMap<usize, Entry>,
     bytes: usize,
+    /// Pictures with their colours adjusted, the least recently made first.
+    adjusted: Vec<Adjusted>,
 }
+
+/// A picture and its look as the key, and the picture adjusted.
+struct Adjusted {
+    key: (usize, LookKey),
+    /// Keeps the address a valid key.
+    _bytes: Arc<[u8]>,
+    pixmap: Option<Arc<Pixmap>>,
+}
+
+/// Adjusted pictures kept at most, and the bytes they may use.
+const ADJUSTED_KEPT: usize = 6;
+const ADJUSTED_BYTES: usize = 160 << 20;
 
 impl ImageCache {
     /// The picture, decoded on first use. `None` for one that cannot be
@@ -48,6 +65,50 @@ impl ImageCache {
         self.bytes += size;
         self.images.insert(key, (bytes.clone(), decoded.clone()));
         decoded
+    }
+}
+
+impl ImageCache {
+    /// The picture with `look` worked into it, made on first use; a plain
+    /// look is the picture itself. `None` for one that cannot be shown.
+    pub(crate) fn get_adjusted(
+        &mut self,
+        bytes: &Arc<[u8]>,
+        look: &PictureLook,
+    ) -> Option<Arc<Pixmap>> {
+        if look.is_plain() {
+            return self.get(bytes);
+        }
+        let key = (bytes.as_ptr() as usize, picture_adjust::key(look));
+        if let Some(found) = self.adjusted.iter().find(|entry| entry.key == key) {
+            return found.pixmap.clone();
+        }
+        let pixmap = aster_image::decode(bytes, MAX_SIDE)
+            .ok()
+            .map(|mut image| {
+                picture_adjust::apply(&mut image.pixels, look);
+                image
+            })
+            .and_then(to_pixmap)
+            .map(Arc::new);
+        self.adjusted.push(Adjusted {
+            key,
+            _bytes: bytes.clone(),
+            pixmap: pixmap.clone(),
+        });
+        let size = |entry: &Adjusted| {
+            entry
+                .pixmap
+                .as_ref()
+                .map_or(0, |p| usize::from(p.width()) * usize::from(p.height()) * 4)
+        };
+        while self.adjusted.len() > 1
+            && (self.adjusted.len() > ADJUSTED_KEPT
+                || self.adjusted.iter().map(size).sum::<usize>() > ADJUSTED_BYTES)
+        {
+            self.adjusted.remove(0);
+        }
+        pixmap
     }
 }
 
@@ -107,7 +168,15 @@ pub(crate) fn draw_image(
         },
     });
     ctx.set_paint_transform(paint);
-    ctx.fill_rect(&rect);
+    // A negative crop is a margin: the picture does not reach the frame's
+    // edge there, and the edge's pixels are not stretched over it.
+    let area = Rect::new(
+        rect.x0 + (-l).max(0.0) * w * rect.width() / source_w,
+        rect.y0 + (-t).max(0.0) * h * rect.height() / source_h,
+        rect.x1 - (-r).max(0.0) * w * rect.width() / source_w,
+        rect.y1 - (-b).max(0.0) * h * rect.height() / source_h,
+    );
+    ctx.fill_rect(&area);
     ctx.set_paint_transform(Affine::IDENTITY);
     ctx.set_transform(Affine::IDENTITY);
 }

@@ -540,7 +540,7 @@ impl SlideView {
     /// [`SlideView::distribute`] with groups.
     pub(super) fn distribute_objects(&mut self, horizontal: bool) -> bool {
         let objects = self.selected_objects();
-        if objects.is_empty() {
+        if objects.len() < 3 {
             return false;
         }
         self.edit(None, |slide, _, (width, height)| {
@@ -1165,13 +1165,49 @@ impl SlideView {
         }
         // How far each outermost group or loose shape moves: by `shift`, and
         // kept on the slide when it moved or came from a larger one.
-        let delta = |frame: Frame| -> (i64, i64) {
+        let base = |frame: Frame| -> (i64, i64) {
             let (mut x, mut y) = (frame.x + shift, frame.y + shift);
             if resized || shift > 0 {
                 x = x.min(width - frame.width).max(0);
                 y = y.min(height - frame.height).max(0);
             }
             (x - frame.x, y - frame.y)
+        };
+        // On another slide the copies, all together, step aside from a shape
+        // that has its corner where theirs is.
+        let (aside_x, aside_y) = if own_slide {
+            (0, 0)
+        } else {
+            let moved = |frame: Frame| {
+                let (dx, dy) = base(frame);
+                Frame {
+                    x: frame.x + dx,
+                    y: frame.y + dy,
+                    ..frame
+                }
+            };
+            let mut frames: Vec<Frame> = clip
+                .groups
+                .iter()
+                .filter(|g| g.parent.is_none())
+                .map(|g| moved(g.pose.frame))
+                .collect();
+            frames.extend(
+                shapes
+                    .iter()
+                    .filter(|s| s.group.is_none())
+                    .map(|s| moved(s.frame)),
+            );
+            self.presentation
+                .slides
+                .get(self.current)
+                .map_or((0, 0), |slide| {
+                    aster_slides::place::step_aside(slide, &frames, (width, height))
+                })
+        };
+        let delta = |frame: Frame| -> (i64, i64) {
+            let (dx, dy) = base(frame);
+            (dx + aside_x, dy + aside_y)
         };
         let root_of = |group: Option<u32>| -> Option<u32> {
             let mut at = group?;
@@ -1240,6 +1276,7 @@ impl SlideView {
                 shape.group = shape.group.and_then(rename);
                 slide.shapes.push(shape);
             }
+            slide.renumber_copies(first);
             slide.tidy_groups();
             let mut objects: Vec<Object> = Vec::new();
             for i in first..slide.shapes.len() {

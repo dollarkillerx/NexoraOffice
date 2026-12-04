@@ -8,7 +8,8 @@ use aster_slides::{Anchor, EMU_PER_POINT, Shape, Slide, TextBody};
 use aster_text::Shaper;
 
 use super::SlideView;
-use crate::slide_view::lay_out_paragraphs;
+use crate::slide_view::flow::{self, Layout};
+use crate::slide_view::turned;
 
 /// The size the text is laid out at to find its shrink scale.
 pub(super) const FIT_PIXELS_PER_POINT: f64 = 4.0;
@@ -156,32 +157,52 @@ impl SlideView {
     }
 }
 
+/// The layout a shape's body fits its text with: at [`FIT_PIXELS_PER_POINT`],
+/// in a rectangle of the shape's frame (the lines as long as the frame is
+/// along them) and the body's insets in text space. Returns it with the
+/// two sides of the frame in EMU: along the lines and across them.
+fn fit_layout(body: &TextBody, frame: aster_slides::Frame) -> (Layout<'_>, i64, i64) {
+    let per_emu = FIT_PIXELS_PER_POINT / EMU_PER_POINT;
+    let direction = body.direction;
+    let (along, across) = if direction.is_vertical() {
+        (frame.height, frame.width)
+    } else {
+        (frame.width, frame.height)
+    };
+    let layout = Layout {
+        body,
+        direction,
+        width: along as f64 * per_emu,
+        height: across as f64 * per_emu,
+        insets: turned::local_insets(direction, body.insets.map(|inset| inset as f64 * per_emu)),
+        wrap: body.wrap,
+        px_per_emu: per_emu,
+    };
+    (layout, along, across)
+}
+
 /// Work out the scale of a shape's body that shrinks its text on overflow:
-/// the first of [`SHRINK_STEPS`] at which the text fits the frame, or the
-/// last. Returns whether the body changed.
+/// the first of [`SHRINK_STEPS`] at which the text fits the frame (all the
+/// columns of it), or the last. Returns whether the body changed.
 pub(super) fn shrink_to_fit(shaper: &mut Shaper, shape: &mut Shape) -> bool {
     let frame = shape.frame;
     let Some(body) = shape.text.as_mut().filter(|b| b.shrink) else {
         return false;
     };
-    // At four pixels a point: at one, the glyph advances of small sizes are
-    // rounded so much that lines break differently from the drawn ones.
-    let per_emu = FIT_PIXELS_PER_POINT / EMU_PER_POINT;
-    // Text that runs down the shape has the shape's height to wrap at and
-    // its width to fit in.
-    let (along, across) = if body.direction.is_vertical() {
-        (frame.height, frame.width)
-    } else {
-        (frame.width, frame.height)
+    // The room the lines stack in: the frame across them, less the insets
+    // that are on that side. Measured at four pixels a point: at one, the
+    // glyph advances of small sizes are rounded so much that lines break
+    // differently from the drawn ones.
+    let room = {
+        let (layout, _, _) = fit_layout(body, frame);
+        layout.height - layout.insets[1] - layout.insets[3]
     };
-    let room = (across - body.insets[1] - body.insets[3]) as f64 * per_emu;
-    let width = along as f64 * per_emu;
     let (scale, reduction) = (body.font_scale, body.line_reduction);
     let mut fits = |body: &mut TextBody, step: (f32, f32)| {
         body.font_scale = step.0;
         body.line_reduction = step.1;
-        let (_, _, used) = lay_out_paragraphs(shaper, body, width, per_emu);
-        used <= room + 0.5
+        let (layout, _, _) = fit_layout(body, frame);
+        flow::lay_out(shaper, &layout).used <= room + 0.5
     };
     // The text only gets taller down the steps: find the first that fits.
     let (mut low, mut high) = (0, SHRINK_STEPS.len() - 1);
@@ -202,19 +223,23 @@ pub(super) fn shrink_to_fit(shaper: &mut Shaper, shape: &mut Shape) -> bool {
     (scale, reduction) != (body.font_scale, body.line_reduction)
 }
 
-/// A text box that fits its text takes the height of it.
+/// A text box that fits its text takes the size of it across its lines:
+/// the height of the text of a box whose lines run along its width, the
+/// width of one whose lines run down. With columns that is the least height
+/// at which the text fits them (the last column does not run past it).
 pub(super) fn grow_to_fit(shaper: &mut Shaper, shape: &mut Shape) {
-    // A body that runs down the shape does not grow in height.
-    let Some(body) = shape
-        .text
-        .as_ref()
-        .filter(|b| b.grow && !b.direction.is_vertical())
-    else {
+    let frame = shape.frame;
+    let Some(body) = shape.text.as_ref().filter(|b| b.grow) else {
         return;
     };
-    let per_emu = FIT_PIXELS_PER_POINT / EMU_PER_POINT;
-    let (_, _, used) =
-        lay_out_paragraphs(shaper, body, shape.frame.width as f64 * per_emu, per_emu);
-    let height = (used / per_emu).round() as i64 + body.insets[1] + body.insets[3];
-    shape.frame.height = height.max(1);
+    let (layout, _, _) = fit_layout(body, frame);
+    let per_emu = layout.px_per_emu;
+    let used = flow::fitting_height(shaper, &layout);
+    let insets = turned::local_insets(body.direction, body.insets);
+    let size = ((used / per_emu).round() as i64 + insets[1] + insets[3]).max(1);
+    if body.direction.is_vertical() {
+        shape.frame.width = size;
+    } else {
+        shape.frame.height = size;
+    }
 }

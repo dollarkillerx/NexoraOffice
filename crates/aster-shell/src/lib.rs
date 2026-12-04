@@ -15,6 +15,10 @@ pub mod doc_tools;
 pub mod files;
 pub mod formula_hints;
 pub mod i18n;
+pub mod i18n_anim;
+#[cfg(test)]
+mod i18n_anim_tests;
+pub mod i18n_fill;
 pub mod i18n_shapes;
 #[cfg(test)]
 mod i18n_shapes_tests;

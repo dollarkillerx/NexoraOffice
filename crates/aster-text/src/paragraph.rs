@@ -451,6 +451,14 @@ pub struct FormatMark {
     pub size: f32,
 }
 
+/// Which characters of a paragraph [`Paragraph::runs_of`] draws upright.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Upright {
+    No,
+    EastAsian,
+    All,
+}
+
 /// A font at a size, as one run of the shaped text used it.
 #[derive(Clone, Debug)]
 pub struct Face {
@@ -500,8 +508,10 @@ pub struct DrawRun<'a> {
     /// With `upright`: the glyphs are commas and full stops, which stand in
     /// the top right of their box in a vertical line.
     pub corner: bool,
-    /// With `upright`: how far above the baseline the middle of an em box
-    /// is, and each glyph's advance (same length as `glyphs`); empty
+    /// How far above the baseline the middle of an em box is, and each
+    /// glyph's advance (same length as `glyphs`); in the runs of
+    /// [`Paragraph::draw_runs_vertical_in`] and
+    /// [`Paragraph::draw_runs_stacked_in`], whether upright or not; empty
     /// otherwise.
     pub mid: f32,
     pub advances: Vec<f32>,
@@ -1533,12 +1543,12 @@ impl Paragraph {
     /// The glyphs on the lines that overlap `top..bottom`, grouped by face,
     /// colour and slant.
     pub fn draw_runs(&self, top: f32, bottom: f32) -> Vec<DrawRun<'_>> {
-        self.runs_of(self.visible_lines(top, bottom), false)
+        self.runs_of(self.visible_lines(top, bottom), Upright::No)
     }
 
     /// The glyphs of lines `lines`.
     pub fn draw_runs_in(&self, lines: Range<usize>) -> Vec<DrawRun<'_>> {
-        self.runs_of(self.lines_in(lines), false)
+        self.runs_of(self.lines_in(lines), Upright::No)
     }
 
     /// The glyphs of lines `lines` of a paragraph that is set in lines that
@@ -1546,7 +1556,37 @@ impl Paragraph {
     /// [`class::is_upright`](crate::class::is_upright)) are in runs of their
     /// own, marked `upright`.
     pub fn draw_runs_vertical_in(&self, lines: Range<usize>) -> Vec<DrawRun<'_>> {
-        self.runs_of(self.lines_in(lines), true)
+        self.runs_of(self.lines_in(lines), Upright::EastAsian)
+    }
+
+    /// The glyphs of lines `lines` of a paragraph whose every character
+    /// stands upright in a line that runs down the page (stacked letters):
+    /// all runs are marked `upright`, with the middle of the em box and
+    /// the advance of each glyph, the commas and full stops of East Asian
+    /// text marked `corner` as in [`Paragraph::draw_runs_vertical_in`].
+    pub fn draw_runs_stacked_in(&self, lines: Range<usize>) -> Vec<DrawRun<'_>> {
+        self.runs_of(self.lines_in(lines), Upright::All)
+    }
+
+    /// A paragraph of the lines `lines` of this one only (counted from 0),
+    /// moved up so that the first of them is at the top. The text and its
+    /// byte offsets stay those of the whole paragraph: a point on a line of
+    /// the view gives the same offset as on the whole, the rectangles of a
+    /// range are those of the lines of the view only. For text that flows
+    /// from one column to the next.
+    pub fn lines_view(&self, lines: Range<usize>) -> Paragraph {
+        let end = lines.end.min(self.lines.len());
+        let start = lines.start.min(end);
+        let mut view = self.clone();
+        view.lines = self.lines[start..end].to_vec();
+        let top = view.lines.first().map_or(0.0, |line| line.top);
+        for line in &mut view.lines {
+            line.top -= top;
+            line.baseline -= top;
+        }
+        view.height = view.lines.last().map_or(0.0, |line| line.top + line.height);
+        view.width = view.lines.iter().map(|line| line.width).fold(0.0, f32::max);
+        view
     }
 
     fn lines_in(&self, lines: Range<usize>) -> impl Iterator<Item = &LineBox> {
@@ -1558,7 +1598,7 @@ impl Paragraph {
     fn runs_of<'a>(
         &'a self,
         lines: impl Iterator<Item = &'a LineBox>,
-        vertical: bool,
+        upright_mode: Upright,
     ) -> Vec<DrawRun<'a>> {
         let mut runs: Vec<DrawRun<'_>> = Vec::new();
         for line in lines {
@@ -1576,7 +1616,11 @@ impl Paragraph {
                 let first = self.text[self.clusters[placed.index].text.clone()]
                     .chars()
                     .next();
-                let upright = vertical && first.is_some_and(crate::class::is_upright);
+                let upright = match upright_mode {
+                    Upright::No => false,
+                    Upright::EastAsian => first.is_some_and(crate::class::is_upright),
+                    Upright::All => true,
+                };
                 let corner = upright
                     && first.is_some_and(|c| {
                         matches!(
@@ -1601,7 +1645,7 @@ impl Paragraph {
                         glyphs: Vec::new(),
                         upright,
                         corner,
-                        mid: if upright {
+                        mid: if upright_mode != Upright::No {
                             (face.ascent - face.descent) / 2.0
                         } else {
                             0.0
@@ -1618,7 +1662,7 @@ impl Paragraph {
                         x: pen + glyph.x * look.xscale,
                         y: baseline + glyph.y,
                     });
-                    if upright {
+                    if upright_mode != Upright::No {
                         run.advances.push(glyph.advance * look.xscale);
                     }
                     pen += glyph.advance * look.xscale;
@@ -2865,5 +2909,47 @@ mod extra_tests {
         assert_eq!(broken.lines().len(), 2);
         assert_eq!(broken.caret(3).0, 1);
         assert_eq!(broken.caret(2).0, 0);
+    }
+
+    #[test]
+    fn a_view_of_some_lines_starts_at_the_top_and_keeps_the_offsets() {
+        let mut shaper = Shaper::new();
+        let text = "Some words to wrap over a few lines of text, and a few more of them.";
+        let whole = shaper.lay_out(&spec(text, Some(100.0)));
+        let count = whole.lines().len();
+        assert!(count >= 3, "{count} lines");
+        let view = whole.lines_view(1..count);
+        assert_eq!(view.lines().len(), count - 1);
+        assert!(view.lines()[0].top.abs() < 0.001);
+        assert!(view.lines()[0].baseline <= view.lines()[0].height + 0.001);
+        let last = view.lines().last().unwrap();
+        assert!((view.height() - (last.top + last.height)).abs() < 0.001);
+        assert!(view.height() < whole.height());
+        let widest = view.lines().iter().map(|l| l.width).fold(0.0, f32::max);
+        assert!((view.width() - widest).abs() < 0.001);
+        // The offsets are those of the whole text.
+        let first = whole.line_ranges()[1].start;
+        assert_eq!(view.line_ranges()[0].start, first);
+        assert_eq!(view.caret(first).0, 0);
+        // Out of range is kept in range; an empty view has no height.
+        assert_eq!(whole.lines_view(2..99).lines().len(), count - 2);
+        let none = whole.lines_view(count..count + 3);
+        assert!(none.lines().is_empty());
+        assert_eq!(none.height(), 0.0);
+        assert_eq!(none.width(), 0.0);
+    }
+
+    #[test]
+    fn stacked_runs_are_all_upright_and_vertical_runs_only_east_asian_ones() {
+        let mut shaper = Shaper::new();
+        let paragraph = shaper.lay_out(&spec("abc def", None));
+        let range = 0..paragraph.lines().len();
+        let stacked = paragraph.draw_runs_stacked_in(range.clone());
+        assert!(!stacked.is_empty());
+        assert!(stacked.iter().all(|run| run.upright));
+        let vertical = paragraph.draw_runs_vertical_in(range);
+        assert!(vertical.iter().all(|run| !run.upright), "Latin lies down");
+        // No lines, no runs.
+        assert!(paragraph.draw_runs_stacked_in(5..9).is_empty());
     }
 }

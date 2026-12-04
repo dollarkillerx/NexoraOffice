@@ -32,29 +32,38 @@
 //! Nothing here reads files; `aster-ooxml` turns PPTX packages into this
 //! model. Nothing here knows about the GUI toolkit either.
 
+pub mod animate;
+pub mod behave;
 mod case;
 pub mod clip;
+pub mod connect;
 pub mod deck;
 pub mod edit;
 pub mod fields;
 pub mod fill;
+pub mod fill_set;
 pub mod footers;
 pub mod format;
 pub mod group;
 pub mod import;
 pub mod layout;
 pub mod link;
+pub mod picture;
 pub mod show;
 pub mod table;
 pub mod table_borders;
 pub mod table_cells;
 pub mod table_options;
 
+pub use connect::Connection;
 pub use fill::{Gradient, GradientPath, PictureFill, PictureMode, Shadow, Tile};
+pub use fill_set::{FocusPlace, GradientKind, ShadowPreset};
 pub use group::{Group, GroupSource, Object, Order, Pose};
 pub use link::{Link, LinkError, LinkKind};
+pub use picture::{PictureLook, Recolour};
 pub use show::{
-    AnimationCount, Direction, Effect, EffectClass, Scope, Start, Step, Transition, TransitionKind,
+    AnimationCount, AnimationLock, Direction, Effect, EffectClass, Scope, Start, Step, Transition,
+    TransitionKind,
 };
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 pub use table_borders::{EdgeKind, EdgeState, Edges};
@@ -110,11 +119,18 @@ impl Fill {
 
 /// A picture: the file's own bytes (PNG, JPEG or another format), decoded
 /// when drawn, and how much is cropped off each side.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Picture {
     pub image: std::sync::Arc<[u8]>,
-    /// Shares of the picture cut off the left, top, right and bottom.
+    /// Shares of the picture cut off the left, top, right and bottom
+    /// (negative: a margin); see [`picture`].
     pub crop: [f64; 4],
+    /// What the file says about its colours (transparency, brightness,
+    /// contrast, recolouring).
+    pub look: PictureLook,
+    /// `a:picLocks noChangeAspect`: resizing by a corner keeps the ratio
+    /// (Shift gives it up).
+    pub lock_aspect: bool,
 }
 
 /// A line around a shape or along a table cell's edge.
@@ -178,6 +194,8 @@ pub struct Presentation {
     /// title layout (`showSpecialPlsOnTitleSld`, true unless the file says
     /// otherwise).
     pub show_special_on_title: bool,
+    /// The drawing guides of the file (see [`guides`]).
+    pub guides: Vec<guides::Guide>,
 }
 
 impl Default for Presentation {
@@ -190,6 +208,7 @@ impl Default for Presentation {
             size_map: deck::SizeMap::default(),
             first_slide_number: 1,
             show_special_on_title: true,
+            guides: Vec::new(),
         }
     }
 }
@@ -282,8 +301,13 @@ pub struct Slide {
     /// How the show changes to this slide (`p:transition`).
     pub transition: Option<Transition>,
     /// The click steps of its main animation sequence (`p:timing`), as
-    /// read; edited only by taking animations away. See [`show`].
+    /// read; edited by the commands of [`animate`] (and by taking them
+    /// away). See [`show`].
     pub animation: Vec<Step>,
+    /// Why the animations of this slide cannot be edited (its timing is
+    /// built in a way saving would not keep); `None`: they can. Set when
+    /// the slide is read.
+    pub animation_lock: Option<AnimationLock>,
     /// `background` is the slide's own (`p:bg`), not its layout's or
     /// master's.
     pub background_own: bool,
@@ -760,6 +784,25 @@ pub struct ShapeSource {
     pub look: LookSource,
     /// Its link as read.
     pub link: Option<Link>,
+    /// The shapes its two ends were glued to as read (`a:stCxn` and
+    /// `a:endCxn`): start and end.
+    pub connections: [Option<Connection>; 2],
+    /// The element is a connector (`p:cxnSp`), which is the only kind that
+    /// can carry connections.
+    pub connector: bool,
+    /// The name of the preset in its own `a:prstGeom` as read; `None` for
+    /// custom geometry and for a shape without geometry of its own.
+    pub preset: Option<String>,
+    /// For a picture: the image, crop and look as read.
+    pub picture: Option<PictureSource>,
+}
+
+/// A picture as read: saving writes again what differs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureSource {
+    pub image: Arc<[u8]>,
+    pub crop: [f64; 4],
+    pub look: PictureLook,
 }
 
 /// The fill, outline and turn of a shape as read.
@@ -790,6 +833,8 @@ pub struct BodyLook {
     pub fit: AutoFit,
     pub columns: u32,
     pub column_spacing: i64,
+    pub column_rtl: bool,
+    pub direction: TextDirection,
 }
 
 impl BodyLook {
@@ -803,6 +848,8 @@ impl BodyLook {
             fit: body.fit(),
             columns: body.columns,
             column_spacing: body.column_spacing,
+            column_rtl: body.column_rtl,
+            direction: body.direction,
         }
     }
 }
@@ -849,6 +896,19 @@ pub struct Shape {
     /// The group it is directly in ([`Slide::groups`]); `None` on the slide
     /// itself. Its frame, turn and flips are where it is drawn.
     pub group: Option<u32>,
+    /// What animation effects made here call the shape, when it has no id
+    /// in the file (a shape added or copied since): 0 for none. It is
+    /// unique on the slide and out of the range of the file's ids, and
+    /// saving gives the shape its real id and the effects with it (see
+    /// [`animate`]).
+    pub anim_id: u32,
+    /// What connections name the shape by: unique among the slide's own
+    /// shapes (see [`connect`]), the id the file gave it when read; 0 for a
+    /// shape not given one yet.
+    pub uid: u32,
+    /// For a line or connector: the shapes its start and its end stick to
+    /// (see [`connect`]).
+    pub connections: [Option<Connection>; 2],
 }
 
 impl Shape {
@@ -874,6 +934,9 @@ impl Shape {
             source: None,
             link: None,
             group: None,
+            anim_id: 0,
+            uid: 0,
+            connections: [None, None],
         }
     }
 
@@ -1007,6 +1070,8 @@ pub struct TextBody {
     /// the space between them, EMU (`spcCol`).
     pub columns: u32,
     pub column_spacing: i64,
+    /// The columns run from the right to the left (`rtlCol`).
+    pub column_rtl: bool,
     /// The colour of linked text: the theme's hyperlink colour.
     pub link_color: Rgba,
     /// Which way the lines run (`vert` of `a:bodyPr`).
@@ -1024,12 +1089,20 @@ pub enum TextDirection {
     Down,
     /// `vert270`: turned a quarter anticlockwise, lines run up.
     Up,
-    /// `eaVert`: East Asian vertical text. Drawn as `Down` (the characters
-    /// are not stacked one under the other).
+    /// `eaVert`: East Asian vertical text. Lines run down and stack from the
+    /// right to the left like `Down`, but Han characters, kana, hangul and
+    /// full-width forms stand upright; Latin letters and digits lie on
+    /// their side.
     EastAsian,
-    /// `wordArtVert` and the other values this program does not lay out:
-    /// drawn as `Down`.
+    /// `wordArtVert`: every character upright, one under the other; lines
+    /// stack from the left to the right.
     Stacked,
+    /// `mongolianVert`: lines run down like `Down` (letters on their side)
+    /// but stack from the left to the right.
+    Mongolian,
+    /// `wordArtVertRtl`: like `Stacked`, but lines stack from the right to
+    /// the left.
+    StackedRtl,
 }
 
 impl TextDirection {
@@ -1039,8 +1112,23 @@ impl TextDirection {
             "vert" => TextDirection::Down,
             "vert270" => TextDirection::Up,
             "eaVert" => TextDirection::EastAsian,
-            "wordArtVert" | "wordArtVertRtl" | "mongolianVert" => TextDirection::Stacked,
+            "wordArtVert" => TextDirection::Stacked,
+            "wordArtVertRtl" => TextDirection::StackedRtl,
+            "mongolianVert" => TextDirection::Mongolian,
             _ => TextDirection::Horizontal,
+        }
+    }
+
+    /// The value of the `vert` attribute.
+    pub fn name(self) -> &'static str {
+        match self {
+            TextDirection::Horizontal => "horz",
+            TextDirection::Down => "vert",
+            TextDirection::Up => "vert270",
+            TextDirection::EastAsian => "eaVert",
+            TextDirection::Stacked => "wordArtVert",
+            TextDirection::StackedRtl => "wordArtVertRtl",
+            TextDirection::Mongolian => "mongolianVert",
         }
     }
 
@@ -1050,7 +1138,16 @@ impl TextDirection {
         self != TextDirection::Horizontal
     }
 
-    /// The turn of the body, degrees clockwise.
+    /// Every character stands upright, one under the other (`wordArtVert`
+    /// and its right to left form).
+    pub fn is_stacked(self) -> bool {
+        matches!(self, TextDirection::Stacked | TextDirection::StackedRtl)
+    }
+
+    /// The turn of the body, degrees clockwise, for the directions that are
+    /// a plain quarter turn of a horizontal body (`Down`, `Up`; the others
+    /// that run down stack their lines the other way round or turn single
+    /// characters back, which the view does).
     pub fn degrees(self) -> f64 {
         match self {
             TextDirection::Horizontal => 0.0,
@@ -1079,6 +1176,7 @@ impl Default for TextBody {
             levels: None,
             columns: 1,
             column_spacing: 0,
+            column_rtl: false,
             link_color: DEFAULT_LINK_COLOR,
             direction: TextDirection::Horizontal,
         }
@@ -1468,6 +1566,10 @@ impl Run {
             }
     }
 }
+
+pub mod guides;
+pub mod place;
+pub use guides::{Guide, GuideOrientation, GuideOrigin};
 
 #[cfg(test)]
 mod word_caret_tests;

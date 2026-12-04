@@ -204,6 +204,7 @@ fn a_link_on_a_shape_that_has_not_come_in_is_not_there() {
             start: Start::OnClick,
             delay_ms: 0,
             duration_ms: 0,
+            ..Default::default()
         }],
         auto: false,
     }];

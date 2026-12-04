@@ -1,0 +1,94 @@
+import { Tokens } from "tokens.slint";
+import { MenuFrame, MenuRow, MenuRule } from "widgets.slint";
+
+// One row of the context menu of a presentation. `action` is what the window
+// does when the row is chosen (see `context-run` in `app.slint`); a rule is
+// a thin line between groups of rows.
+export struct ContextEntry {
+    label: string,
+    action: int,
+    enabled: bool,
+    rule: bool,
+}
+
+// What the context menu of a presentation (right click on the slide or on a
+// thumbnail) and the Format menu's Text Direction items need. The Rust side
+// (`src/slides_context.rs`) fills the rows each time the menu is asked for,
+// from the same queries that enable the items of the menu bar.
+export global ContextForm {
+    in property <[ContextEntry]> entries;
+    // Where the menu opens, in the coordinates of the document pane.
+    in-out property <length> x;
+    in-out property <length> y;
+
+    // The Format menu's Text Direction submenu: its title, the seven words,
+    // whether it may be used and the check marks.
+    in property <bool> can-direction;
+    in property <string> td-menu;
+    in property <string> td-0;
+    in property <string> td-1;
+    in property <string> td-2;
+    in property <string> td-3;
+    in property <string> td-4;
+    in property <string> td-5;
+    in property <string> td-6;
+    in-out property <bool> mk-td-0;
+    in-out property <bool> mk-td-1;
+    in-out property <bool> mk-td-2;
+    in-out property <bool> mk-td-3;
+    in-out property <bool> mk-td-4;
+    in-out property <bool> mk-td-5;
+    in-out property <bool> mk-td-6;
+    // Which of the seven the selected boxes have (-1: none, or they differ);
+    // the marks are made from it again after every command.
+    in property <int> td-state: -1;
+    in property <int> cd-state: -1;
+    // The three directions of a table cell's text that the Table menu has
+    // besides horizontal, rotated and stacked: stacked right to left,
+    // East Asian vertical, Mongolian.
+    in-out property <bool> mk-cd-0;
+    in-out property <bool> mk-cd-1;
+    in-out property <bool> mk-cd-2;
+}
+
+// The menu itself. It is drawn by Slint, not by the system: a native context
+// menu runs its own event loop inside winit's handler, and on macOS winit
+// panics on the next event (see `RecentMenuItems`).
+export component ContextMenu inherits Rectangle {
+    // The size of the pane the menu opens in, so that it stays inside.
+    in property <length> bound-width;
+    in property <length> bound-height;
+    callback run(int);
+    width: 0px;
+    height: 0px;
+
+    public function show() {
+        popup.show();
+    }
+
+    public function hide() {
+        popup.close();
+    }
+
+    popup := PopupWindow {
+        x: max(0px, min(ContextForm.x + 2px, root.bound-width - self.width));
+        y: max(0px, min(ContextForm.y + 2px, root.bound-height - rows.preferred-height));
+        width: max(220px, rows.preferred-width);
+        MenuFrame { }
+
+        rows := VerticalLayout {
+            padding: Tokens.space-xs + 2px;
+            spacing: 1px;
+            for entry[index] in ContextForm.entries: VerticalLayout {
+                if entry.rule: MenuRule { }
+                if !entry.rule: MenuRow {
+                    text: entry.label;
+                    enabled: entry.enabled;
+                    clicked => {
+                        root.run(entry.action);
+                    }
+                }
+            }
+        }
+    }
+}

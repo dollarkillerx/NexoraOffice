@@ -23,7 +23,8 @@ use slint::ComponentHandle;
 use super::{
     AfterSave, AppWindow, Content, Shell, deliver, files, i18n, is_typed, present, refresh_chrome,
     refresh_find, refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar, refresh_viewer,
-    show_dialog, slides_deck, slides_links, slides_shapes, slides_show, slides_text, writer_ui,
+    show_dialog, slides_deck, slides_guides, slides_links, slides_presenter, slides_shapes,
+    slides_show, slides_text, writer_ui,
 };
 
 /// After anything changed on the slides: tab marks, toolbar, notes,
@@ -58,6 +59,9 @@ pub(crate) fn refresh(ui: &AppWindow, tab: &SlidesTab) {
     super::slides_para::sync(ui, tab);
     super::slides_cells::sync(ui, tab);
     slides_deck::sync(ui, tab);
+    super::slides_context::sync(ui, tab);
+    super::slides_picture::sync(ui, &tab.view);
+    super::slides_reshape::sync(ui, &tab.view);
     let view = &tab.view;
     let notes = view
         .presentation()
@@ -238,6 +242,25 @@ pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
         slides_deck::menu(ui, shell, item);
         return;
     }
+    // The presenter view and the show's settings (400 to 449).
+    if (400..450).contains(&item) {
+        super::slides_presenter::menu(ui, shell, item);
+        return;
+    }
+    // The animations: the pane, adding, changing and the preview (450 to 499).
+    if (super::slides_anim::FIRST_CODE..=super::slides_anim::LAST_CODE).contains(&item) {
+        super::slides_anim::menu(ui, shell, item);
+        return;
+    }
+    // Text directions and Edit Text (600 to 649).
+    if (600..650).contains(&item) {
+        super::slides_context::menu(ui, shell, item);
+        return;
+    }
+    // Pictures (550 to 599).
+    if super::slides_picture::command(ui, shell, item) {
+        return;
+    }
     if item == 9 {
         start_show(ui, shell);
         return;
@@ -321,10 +344,19 @@ pub(crate) fn ime(ui: &AppWindow, shell: &mut Shell, event: aster_surface::ImeEv
     if tab.view.is_presenting() {
         return;
     }
+    let was_composing = tab.view.is_composing();
     if tab.view.ime(event) {
         if committed {
             after_change(ui, shell);
         } else {
+            // The items of the menus are off while the input method
+            // composes: they are asked again when that starts or ends.
+            if shell
+                .active_slides()
+                .is_some_and(|tab| tab.view.is_composing() != was_composing)
+            {
+                refresh_viewer(ui, shell);
+            }
             present(ui, shell);
         }
     }
@@ -519,12 +551,16 @@ pub(crate) fn pointer_down(
 
 pub(crate) fn pointer_drag(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
     let shift = ui.get_drag_shift();
+    let alt = ui.get_drag_alt();
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    if tab.view.drag(x, y, shift) {
+    if tab.view.drag_with(x, y, shift, alt) {
         present(ui, shell);
+        super::slides_reshape::drag_status(ui, shell);
     }
+    // A guide being dragged: where it is, in the status bar.
+    slides_guides::drag_status(ui, shell);
 }
 
 pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {
@@ -538,13 +574,29 @@ pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {
     after_change(ui, shell);
 }
 
+/// The number of the pointing hand among the window's `slide-cursor` values
+/// (the numbers below it are those of `slides_arrange::cursor_code`).
+const POINTING_HAND: i32 = 10;
+
+/// The cursor code of the arrow over a shape that a drag would move (see
+/// `slides_arrange::cursor_code`).
+const MOVE_CURSOR: i32 = 2;
+
 pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
     slides_links::hover(ui, shell, x, y);
     let Some(tab) = shell.active_slides() else {
         return;
     };
     // The numbers of the cursors: see `slides_arrange::cursor_code`.
-    let cursor = super::slides_arrange::cursor_code(tab.view.cursor_at(x, y));
+    let mut cursor = super::slides_arrange::cursor_code(tab.view.cursor_at(x, y));
+    // Cmd (Ctrl elsewhere) held over a link: a click follows it, and the
+    // pointer says so. The key is known from the pointer's last move.
+    if (cursor == 0 || cursor == MOVE_CURSOR)
+        && ui.get_pointer_primary()
+        && tab.link_hover.is_some()
+    {
+        cursor = POINTING_HAND;
+    }
     if cursor != ui.get_slide_cursor() {
         ui.set_slide_cursor(cursor);
     }
@@ -609,7 +661,7 @@ pub(crate) fn insert_picture(ui: &AppWindow, shell: &mut Shell) {
 }
 
 /// A PNG's or JPEG's size in pixels, from its header.
-fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.starts_with(b"\x89PNG") && bytes.len() >= 24 {
         let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
         let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
@@ -710,9 +762,16 @@ pub(crate) fn start_show(ui: &AppWindow, shell: &mut Shell) {
 
 /// Draw the slide show if one is running. Returns whether it is.
 pub(crate) fn present_show(ui: &AppWindow, shell: &mut Shell) -> bool {
-    let scale = ui.window().scale_factor();
-    let width = aster_surface::host::to_px(ui.get_show_width(), scale);
-    let height = aster_surface::host::to_px(ui.get_show_height(), scale);
+    // The picture is made at the size of the window that shows it: the
+    // audience window's when the presenter view runs, else the main one's.
+    let (width, height, scale) = slides_presenter::show_size(shell).unwrap_or_else(|| {
+        let scale = ui.window().scale_factor();
+        (
+            aster_surface::host::to_px(ui.get_show_width(), scale),
+            aster_surface::host::to_px(ui.get_show_height(), scale),
+            scale,
+        )
+    });
     let Some(tab) = shell.active_slides() else {
         return false;
     };
@@ -720,10 +779,17 @@ pub(crate) fn present_show(ui: &AppWindow, shell: &mut Shell) -> bool {
         return false;
     }
     tab.view.resize(width.max(1), height.max(1), scale);
-    if let Some(frame) = aster_surface::host::render_frame(&mut tab.view) {
-        ui.set_show_frame(frame);
+    let frame = aster_surface::host::render_frame(&mut tab.view);
+    if let Some(frame) = frame {
+        if slides_presenter::active(shell) {
+            slides_presenter::sync_show(ui, shell, frame);
+        } else {
+            ui.set_show_frame(frame);
+        }
     }
-    slides_show::overlay(ui, &tab.view);
+    if let Some(tab) = shell.active_slides() {
+        slides_show::overlay(ui, &tab.view);
+    }
     true
 }
 

@@ -137,6 +137,147 @@ fn links_become_annotations() {
 }
 
 #[test]
+fn a_link_in_a_table_cell_becomes_an_annotation() {
+    use aster_slides::{Table, TableCell, TableRow};
+    let mut run = Run::new("cell link", 20.0);
+    run.link = Some(Link::new(LinkKind::Address("https://cell.example/".into())));
+    let linked = TableCell {
+        text: Some(TextBody {
+            paragraphs: vec![Paragraph {
+                runs: vec![run],
+                ..Paragraph::default()
+            }],
+            ..TextBody::default()
+        }),
+        ..TableCell::default()
+    };
+    let plain = TableCell {
+        text: Some(TextBody {
+            paragraphs: vec![Paragraph {
+                runs: vec![Run::new("no link", 20.0)],
+                ..Paragraph::default()
+            }],
+            ..TextBody::default()
+        }),
+        ..TableCell::default()
+    };
+    let mut table = Shape::new(
+        Frame::new(500_000, 500_000, 6_000_000, 1_000_000),
+        Geometry::Rect,
+        Role::Table,
+    );
+    table.table = Some(Table {
+        columns: vec![3_000_000, 3_000_000],
+        rows: vec![TableRow {
+            height: 1_000_000,
+            cells: vec![plain, linked],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let slide = Slide {
+        shapes: vec![table],
+        ..Slide::default()
+    };
+    let deck = Arc::new(Presentation {
+        size: (9_144_000, 6_858_000),
+        slides: vec![slide],
+        ..Presentation::default()
+    });
+    let bytes = export_slides_pdf(&deck, &SlidesPdfOptions::default(), &mut |_, _| true).unwrap();
+    assert_eq!(count(&bytes, b"/Subtype/Link"), 1);
+    assert!(contains(&bytes, b"https://cell.example/"));
+}
+
+/// The rectangles (`/Rect [x0 y0 x1 y1]`) of the link annotations of a PDF.
+fn link_rects(bytes: &[u8]) -> Vec<[f64; 4]> {
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(found) = text[at..].find("/Rect") {
+        let start = at + found + 5;
+        at = start;
+        let Some(open) = text[start..].find('[') else {
+            continue;
+        };
+        let Some(close) = text[start + open..].find(']') else {
+            continue;
+        };
+        let numbers: Vec<f64> = text[start + open + 1..start + open + close]
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        if let [a, b, c, d] = numbers[..] {
+            out.push([a, b, c, d]);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_link_in_a_turned_table_cell_lands_inside_the_cell() {
+    use aster_slides::{CellDirection, Table, TableCell, TableRow};
+    for direction in [
+        CellDirection::Rotate90,
+        CellDirection::Rotate270,
+        CellDirection::EastAsian,
+        CellDirection::Stacked,
+    ] {
+        let mut run = Run::new("cell link", 20.0);
+        run.link = Some(Link::new(LinkKind::Address("https://cell.example/".into())));
+        let linked = TableCell {
+            text: Some(TextBody {
+                paragraphs: vec![Paragraph {
+                    runs: vec![run],
+                    ..Paragraph::default()
+                }],
+                ..TextBody::default()
+            }),
+            direction,
+            ..TableCell::default()
+        };
+        let mut table = Shape::new(
+            Frame::new(500_000, 500_000, 3_000_000, 3_000_000),
+            Geometry::Rect,
+            Role::Table,
+        );
+        table.table = Some(Table {
+            columns: vec![3_000_000],
+            rows: vec![TableRow {
+                height: 3_000_000,
+                cells: vec![linked],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let deck = Arc::new(Presentation {
+            size: (9_144_000, 6_858_000),
+            slides: vec![Slide {
+                shapes: vec![table],
+                ..Slide::default()
+            }],
+            ..Presentation::default()
+        });
+        let bytes =
+            export_slides_pdf(&deck, &SlidesPdfOptions::default(), &mut |_, _| true).unwrap();
+        let rects = link_rects(&bytes);
+        assert_eq!(rects.len(), 1, "{direction:?}: one link annotation");
+        // The cell, in points from the bottom left of the 720 by 540 page.
+        let (left, right) = (500_000.0 / 12_700.0, 3_500_000.0 / 12_700.0);
+        let (bottom, top) = (540.0 - 3_500_000.0 / 12_700.0, 540.0 - 500_000.0 / 12_700.0);
+        let [x0, y0, x1, y1] = rects[0];
+        let (x0, x1) = (x0.min(x1), x0.max(x1));
+        let (y0, y1) = (y0.min(y1), y0.max(y1));
+        assert!(
+            x0 >= left - 1.0 && x1 <= right + 1.0 && y0 >= bottom - 1.0 && y1 <= top + 1.0,
+            "{direction:?}: {:?} is not inside the cell",
+            rects[0]
+        );
+        assert!(x1 - x0 > 1.0 && y1 - y0 > 1.0, "{direction:?}: not empty");
+    }
+}
+
+#[test]
 fn notes_follow_their_slide_on_pages_of_their_own() {
     let bytes = pdf(&SlidesPdfOptions {
         notes: true,

@@ -81,25 +81,34 @@ mod docx_sample;
 
 mod agent;
 mod colour_dialog;
+mod slides_anim;
 mod slides_arrange;
 mod slides_cells;
 mod slides_chars;
 mod slides_clip;
 mod slides_clock;
+mod slides_context;
 mod slides_deck;
 mod slides_dialogs;
 mod slides_export;
 mod slides_fill;
+mod slides_fill_text;
 mod slides_find;
 mod slides_form;
+mod slides_guides;
 mod slides_insert;
 mod slides_links;
 mod slides_para;
+mod slides_picture;
+mod slides_presenter;
+mod slides_reshape;
+mod slides_shadow;
 mod slides_shapes;
 mod slides_show;
 mod slides_table;
 mod slides_text;
 mod slides_ui;
+mod tab_dialogs;
 mod writer_borders;
 mod writer_dialogs;
 mod writer_lists;
@@ -326,6 +335,8 @@ struct Shell {
     /// `slides_show`).
     deck: slides_deck::DeckState,
     slide_show: slides_show::ShowDriver,
+    /// The animation pane's selection and what it showed (see `slides_anim`).
+    anim: slides_anim::AnimState,
     /// The local date and time the presentations are given, and its timer
     /// (see `slides_clock`).
     clock: slides_clock::ClockDriver,
@@ -434,6 +445,7 @@ impl Shell {
             preview_drag_at: None,
             clicks: content::ClickCounter::default(),
             drag_timer: Timer::default(),
+            anim: Default::default(),
             encoding_for: None,
             writer: None,
             next_key: 0,
@@ -591,6 +603,16 @@ impl Shell {
         }
     }
 
+    /// Give every open presentation the setting of the smart guides.
+    fn give_smart_guides(&mut self) {
+        let on = self.settings.smart_guides.unwrap_or(true);
+        for content in self.contents.values_mut() {
+            if let Content::Slides(tab) = content {
+                tab.view.set_smart_guides(on);
+            }
+        }
+    }
+
     /// Change the reviewer (an application setting) and keep it for the
     /// next start.
     fn set_reviewer(&mut self, reviewer: review::Reviewer) {
@@ -696,6 +718,8 @@ impl Shell {
                     let mut tab =
                         SlidesTab::new(presentation, Arc::new(source), None, &self.tokens, strings);
                     self.clock.give(&mut tab.view);
+                    tab.view
+                        .set_smart_guides(self.settings.smart_guides.unwrap_or(true));
                     self.contents.insert(id, Content::Slides(Box::new(tab)));
                 }
             }
@@ -820,6 +844,8 @@ impl Shell {
                     self.language.strings(),
                 );
                 self.clock.give(&mut tab.view);
+                tab.view
+                    .set_smart_guides(self.settings.smart_guides.unwrap_or(true));
                 tab
             }
         };
@@ -2262,7 +2288,12 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_adjust_err(strings.adjust_err.into());
     s.set_adjust_hint(strings.adjust_hint.into());
     slides_insert::set_names(ui, language);
+    slides_picture::set_labels(ui, language);
     slides_deck::install_text(ui, strings);
+    slides_presenter::install_text(ui, strings);
+    slides_fill_text::install_text(ui, language);
+    slides_anim::install_text(ui, language);
+    slides_context::install_text(ui, strings);
     s.set_menu_export_pictures(strings.menu_export_pictures.into());
     s.set_export_dialog_pdf(strings.export_dialog_pdf.into());
     s.set_export_dialog_pictures(strings.export_dialog_pictures.into());
@@ -2808,6 +2839,15 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 }
                 Some(office::SlideNotice::LinkGone) => strings.dk_link_missing_slide.to_owned(),
                 Some(notice) => slides_cells::notice_text(strings, notice).unwrap_or_default(),
+                // The crop mode, a connector's end or an adjust handle being
+                // dragged: what is going on.
+                None if slides_picture::crop_notice(strings, &tab.view).is_some()
+                    || slides_reshape::notice(strings, &tab.view).is_some() =>
+                {
+                    slides_picture::crop_notice(strings, &tab.view)
+                        .or_else(|| slides_reshape::notice(strings, &tab.view))
+                        .unwrap_or_default()
+                }
                 // Over a link: where it goes and how to follow it.
                 None => match &tab.link_hover {
                     Some(hint) => slides_links::hint_text(strings, tab.view.presentation(), hint),
@@ -2888,6 +2928,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         }
         ui.set_status_words(position.into());
         let selected = slides_shapes::selection_name(strings, &tab.view);
+        let selected = slides_context::with_group_hint(strings, &tab.view, selected);
         ui.set_status_note(selected.unwrap_or_default().into());
         ui.set_status_chars(SharedString::new());
         ui.set_status_ime(SharedString::new());
@@ -3172,6 +3213,8 @@ fn after_tab_change(ui: &AppWindow, shell: &mut Shell) {
     if front != shell.dialog_tab {
         shell.dialog_tab = front;
         slides_dialogs::close_all(ui, shell);
+        // The Markdown, Word and Sheets dialogs go the same way.
+        tab_dialogs::close_all(ui, shell);
     }
     // What a PDF tab showed in the toolbar was another tab's.
     shell.shown_pdf = None;
@@ -5501,7 +5544,10 @@ fn refresh_viewer(ui: &AppWindow, shell: &mut Shell) {
         };
         ui.set_viewer(2);
         ui.set_viewer_note(note.into());
+        let idle = !tab.view.is_composing() && !tab.view.is_presenting();
         slides_ui::refresh(ui, tab);
+        slides_presenter::sync(ui, shell, idle);
+        slides_anim::sync(ui, shell, idle);
         return;
     }
     if shell.active_doc().is_some() {
@@ -6228,6 +6274,8 @@ fn close_tab(ui: &AppWindow, shell: &mut Shell, index: usize) {
 /// Quit, or ask first if documents have unsaved changes. Returns whether the
 /// application is going to quit now.
 fn request_quit(ui: &AppWindow, shell: &mut Shell) -> bool {
+    // A show that is running ends first (and its audience window with it).
+    slides_show::abort(ui, shell);
     shell.sync_modified();
     let unsaved = shell.tabs.modified_count();
     if unsaved == 0 {
@@ -6299,6 +6347,31 @@ struct App {
     ui: AppWindow,
     shell: Rc<RefCell<Shell>>,
     _timers: [Timer; 2],
+    /// Lets go of the documents when a test's app goes (see [`Release`]).
+    #[cfg(test)]
+    _release: Release,
+}
+
+/// What a test's app gives back when the test is over.
+///
+/// The window of a test is never closed, so the window and the shell its
+/// handlers hold stay in memory until the test program ends, and with them
+/// every view of every document. A view draws with a pool of threads of its
+/// own; a few hundred tests' worth of them is more threads than a program
+/// may have, and the tests that run last then cannot draw. Dropping the
+/// documents when the test's `App` goes ends their threads.
+#[cfg(test)]
+struct Release(Rc<RefCell<Shell>>);
+
+#[cfg(test)]
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Ok(mut shell) = self.0.try_borrow_mut() {
+            shell.contents.clear();
+            shell.previews = None;
+            shell.preview_builder = None;
+        }
+    }
 }
 
 fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
@@ -6308,7 +6381,9 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|path| aster_platform::open_requests::absolute(path))
         .collect();
-    let App { ui, shell, _timers } = setup(options)?;
+    let App {
+        ui, shell, _timers, ..
+    } = setup(options)?;
     receive_system_open_requests(&ui, &command_line);
     // The installed fonts are listed on a worker thread.
     slides_chars::start_font_scan(&ui);
@@ -8022,6 +8097,19 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_alp_cancel(handler!(|ui, shell| {
         slides_fill::cancel_alpha(&ui, shell);
     }));
+    ui.on_slide_reshape(handler!(|ui, shell, family, index| {
+        if slides_composing(shell) {
+            return;
+        }
+        slides_dialogs::close_all(&ui, shell);
+        slides_reshape::reshape(&ui, shell, family, index);
+    }));
+    ui.on_pic_accept(handler!(|ui, shell| {
+        slides_picture::accept_look(&ui, shell);
+    }));
+    ui.on_pic_cancel(handler!(|ui, shell| {
+        slides_picture::cancel_look(&ui, shell);
+    }));
     ui.on_adj_accept(handler!(|ui, shell| {
         slides_insert::accept_adjust(&ui, shell);
     }));
@@ -8043,7 +8131,16 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_show_click(handler!(|ui, shell, x, y| {
         slides_show::click(&ui, shell, x, y);
     }));
+    ui.on_show_hover(handler!(|ui, shell, x, y| {
+        slides_context::show_hover(&ui, shell, x, y);
+    }));
+    ui.on_context_requested(handler!(|ui, shell, x, y| {
+        slides_context::requested(&ui, shell, x, y);
+    }));
     slides_deck::connect(&ui, &shell);
+    slides_fill::connect(&ui, &shell);
+    slides_presenter::connect(&ui, &shell);
+    slides_anim::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
         if slides_composing(shell) {
             return;
@@ -9410,6 +9507,8 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
 
     Ok(App {
         ui,
+        #[cfg(test)]
+        _release: Release(shell.clone()),
         shell,
         _timers: [record_tick, ticker],
     })
@@ -14295,17 +14394,23 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;
     mod slides_chars_tests;
     mod slides_clip_text_tests;
     mod slides_clock_tests;
     mod slides_composing_tests;
+    mod slides_context_tests;
     mod slides_deck_tests;
     mod slides_dialog_tests;
     mod slides_export_tests;
+    mod slides_fill4_tests;
     mod slides_links_tests;
     mod slides_marks_tests;
+    mod slides_picture_tests;
+    mod slides_presenter_tests;
+    mod slides_reshape_tests;
     mod slides_shape3_tests;
     mod slides_shape_tests;
     mod slides_show_ime_tests;

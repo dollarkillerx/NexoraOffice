@@ -57,14 +57,19 @@ use crate::xml_edit::{
 };
 
 mod adjust;
+mod anim;
 mod app;
 pub mod blank;
+mod connect;
 mod deck;
 mod edits;
+mod fills;
 mod groups;
+mod guides;
 mod links;
 mod look;
 mod notes;
+mod picture;
 mod show;
 mod table;
 mod table_lines;
@@ -124,6 +129,22 @@ impl Parts {
         if self.package.has(name) {
             self.removed.insert(key);
         }
+    }
+
+    /// A media part of the package (not taken away) that holds exactly these
+    /// bytes. Only the first few hundred are looked at.
+    fn media_with(&mut self, image: &[u8]) -> Option<String> {
+        let names: Vec<String> = self
+            .package
+            .part_names()
+            .into_iter()
+            .chain(self.added.iter().map(|(n, _)| n.clone()))
+            .filter(|n| n.to_ascii_lowercase().starts_with("ppt/media/") && self.has(n))
+            .take(512)
+            .collect();
+        names
+            .into_iter()
+            .find(|name| self.get(name).is_ok_and(|bytes| bytes == image))
     }
 
     /// A free part name `{stem}{n}.{extension}`.
@@ -309,6 +330,9 @@ impl Types {
 #[derive(Default)]
 struct Media {
     written: Vec<(Arc<[u8]>, String)>,
+    /// Media parts whose relationship was taken out of a slide: they go
+    /// when no other relationship names them.
+    dropped: BTreeSet<String>,
 }
 
 impl Media {
@@ -319,6 +343,12 @@ impl Media {
             .find(|(bytes, _)| Arc::ptr_eq(bytes, image) || **bytes == **image)
         {
             return name.clone();
+        }
+        // An image the package already holds is used again (a picture and a
+        // fill, or a picture put back, share one part).
+        if let Some(name) = parts.media_with(image) {
+            self.written.push((image.clone(), name.clone()));
+            return name;
         }
         let (extension, content_type) = image_type(image);
         let name = parts.free("ppt/media/image", extension);
@@ -462,7 +492,10 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                     links: &link_ids,
+                    assigned: HashMap::new(),
+                    pictures: Vec::new(),
                 };
+                fills::prepare(&mut context);
                 let mut written = write_slide(base_text, slide, false, &mut context)?;
                 if written.is_none() && scaled.is_some() {
                     written = scaled.clone();
@@ -472,9 +505,12 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 {
                     written = Some(shown);
                 }
-                if let Some(shown) =
-                    show::edit(&original.1, written.as_deref().unwrap_or(base_text), slide)
-                {
+                if let Some(shown) = show::edit(
+                    &original.1,
+                    written.as_deref().unwrap_or(base_text),
+                    slide,
+                    &context.assigned,
+                ) {
                     written = Some(shown);
                 }
                 if let Some(deck) = deck::with_slide_deck(
@@ -488,6 +524,13 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 // The relationships of links the slide no longer has go.
                 if let Some(new) = &written {
                     links::drop_unused(&mut rels, &original.1, new);
+                    picture::drop_unused_images(
+                        &mut rels,
+                        &original.1,
+                        new,
+                        &part,
+                        &mut media.dropped,
+                    );
                 }
                 if let Some(written) = written {
                     let mut bytes = original.0;
@@ -586,11 +629,15 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                     links: &link_ids,
+                    assigned: HashMap::new(),
+                    pictures: Vec::new(),
                 };
+                fills::prepare(&mut context);
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
                 let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
-                let written = show::edit(&base, &written, slide).unwrap_or(written);
+                let written =
+                    show::edit(&base, &written, slide, &context.assigned).unwrap_or(written);
                 let written = deck::with_slide_deck(
                     &written,
                     slide,
@@ -599,6 +646,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 )?
                 .unwrap_or(written);
                 links::drop_unused(&mut rels, &base, &written);
+                picture::drop_unused_images(&mut rels, &base, &written, &part, &mut media.dropped);
                 let mut bytes = XML_DECLARATION.as_bytes().to_vec();
                 bytes.extend_from_slice(strip_declaration(&written).as_bytes());
                 parts.put(&part, bytes);
@@ -721,6 +769,12 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
     if let Some(new) = deck::with_special_on_title(&pres, presentation.show_special_on_title) {
         pres = new;
     }
+    {
+        let older = guides::older_guides(&mut parts, &main_rels);
+        if let Some(new) = guides::with_guides(&pres, &older, &presentation.guides) {
+            pres = new;
+        }
+    }
     let pres_bytes = [pres_bom.as_slice(), pres.as_bytes()].concat();
     if pres_bytes != parts.package.read(&main)? {
         parts.put(&main, pres_bytes);
@@ -731,6 +785,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
         let bytes = [types.bom.as_slice(), types.text.as_bytes()].concat();
         parts.put(TYPES, bytes);
     }
+    picture::drop_orphan_media(&mut parts, &media.dropped);
     let Parts {
         mut package,
         replaced,
@@ -1021,6 +1076,11 @@ struct Context<'a> {
     ea: Option<&'a str>,
     /// The relationship ids of the links this slide's writers need.
     links: &'a links::LinkIds,
+    /// The ids shapes made here were written with, by `Shape::anim_id`.
+    assigned: HashMap<u32, u32>,
+    /// The pictures this slide's fills use, with the relationship id of each
+    /// (see [`fills::prepare`]).
+    pictures: Vec<(Arc<[u8]>, String)>,
 }
 
 /// The shape tree of a slide part.
@@ -1059,6 +1119,9 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
         || look::look_changed(shape, source)
         || links::shape_changed(shape)
         || adjust::changed(shape, source)
+        || picture::changed(shape, source)
+        || connect::changed(shape, source)
+        || connect::geometry_changed(shape, source)
         || shape.table.as_ref().is_some_and(table::changed)
 }
 
@@ -1241,8 +1304,20 @@ fn write_slide(
         a: &a,
         next_id: tree.max_id + 1,
         emitted: HashSet::new(),
+        ids: items
+            .iter()
+            .filter_map(|item| match item {
+                Item::File(_, shape) => shape
+                    .source
+                    .as_ref()
+                    .filter(|s| s.id != 0)
+                    .map(|s| (shape.uid, s.id)),
+                _ => None,
+            })
+            .collect(),
     };
     let (body, _) = writer.children(None, Some(&tree.found.root), context)?;
+    let body = connect::resolve(&body, &writer.ids);
     let mut out = String::with_capacity(xml.len() + 1024);
     out.push_str(&xml[..tree.inner.0]);
     out.push_str(&body);
@@ -1318,10 +1393,19 @@ fn patch_shape(
         out = text::with_body_props(&out, body, source, a);
     }
     if look::look_changed(shape, source) {
-        out = look::patch_look(&out, shape, source, group, a);
+        out = look::patch_look(&out, shape, source, group, a, context);
     }
-    if adjust::changed(shape, source) {
+    if connect::geometry_changed(shape, source) {
+        // The preset changed: its adjust list is the model's.
+        out = connect::with_geometry(&out, &geometry_xml(shape, a).0);
+    } else if adjust::changed(shape, source) {
         out = adjust::patch(&out, shape, source);
+    }
+    if picture::changed(shape, source) {
+        out = picture::patch(&out, shape, source, a, context)?;
+    }
+    if (new_id.is_some() && source.connector) || connect::changed(shape, source) {
+        out = connect::with_connections(&out, shape, a);
     }
     if let Some(table) = &shape.table
         && table::changed(table)
@@ -1867,18 +1951,20 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         let rel = context
             .rels
             .add(&context.kinds.of("image"), &relative(context.part, &media));
-        // The crop, the outline's shape and the line round it are kept.
-        let mut crop = String::new();
-        if picture.crop.iter().any(|c| *c != 0.0) {
-            crop.push_str(&format!("<{a}srcRect"));
-            for (name, share) in ["l", "t", "r", "b"].iter().zip(picture.crop) {
-                let value = (share.clamp(-1.0, 1.0) * 100_000.0).round() as i64;
-                if value != 0 {
-                    crop.push_str(&format!(" {name}=\"{value}\""));
-                }
-            }
-            crop.push_str("/>");
-        }
+        // The crop, the colours, the outline's shape and the line round it
+        // are kept.
+        let crop = picture::crop_xml(picture.crop, a);
+        let colours = picture::look_xml(&picture.look, a);
+        let blip = if colours.is_empty() {
+            format!("<{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/>")
+        } else {
+            format!("<{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\">{colours}</{a}blip>")
+        };
+        let lock = if picture.lock_aspect {
+            format!("<{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr>")
+        } else {
+            format!("<{p}cNvPicPr/>")
+        };
         let (geometry, _) = geometry_xml(shape, a);
         let outline = if shape.line.is_some() {
             look::line_xml(shape.line.as_ref(), a)
@@ -1886,7 +1972,7 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             String::new()
         };
         return Ok(format!(
-            "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/><{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr><{p}nvPr/></{p}nvPicPr><{p}blipFill><{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/>{crop}<{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}{geometry}{outline}</{p}spPr></{p}pic>",
+            "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/>{lock}<{p}nvPr/></{p}nvPicPr><{p}blipFill>{blip}{crop}<{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}{geometry}{outline}</{p}spPr></{p}pic>",
             frame_xml(shape, a)
         ));
     }
@@ -1914,7 +2000,11 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             ),
         };
         return Ok(format!(
-            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"{kind} Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}{geometry}{ln}</{p}spPr></{p}cxnSp>",
+            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"{kind} Connector {name_number}\"/>{}<{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}{geometry}{ln}</{p}spPr></{p}cxnSp>",
+            match connect::connection_xml(shape, a) {
+                glue if glue.is_empty() => format!("<{p}cNvCxnSpPr/>"),
+                glue => format!("<{p}cNvCxnSpPr>{glue}</{p}cNvCxnSpPr>"),
+            },
             frame_xml(shape, a)
         ));
     }
@@ -1942,7 +2032,7 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         }
         if let Some(layout_shape) = layout_shape {
             if shape.fill != layout_shape.fill {
-                own.push_str(&look::fill_element(shape.fill.as_ref(), a));
+                own.push_str(&look::fill_element(shape.fill.as_ref(), a, context));
             }
             if shape.line != layout_shape.line {
                 own.push_str(&look::line_xml(shape.line.as_ref(), a));
@@ -1985,14 +2075,14 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         let baseline = look.text.clone();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
         let body_pr = text::new_body_pr(body, false, true, a);
-        let plain = look::new_look(shape, look.accent, look.accent_line, true, a);
+        let plain = look::new_look(shape, look.accent, look.accent_line, true, a, context);
         return Ok(format!(
             "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"TextBox {name_number}\"/><{p}cNvSpPr txBox=\"1\"/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom>{plain}</{p}spPr><{p}txBody>{body_pr}<{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
             frame_xml(shape, a)
         ));
     }
     let (geometry, name) = geometry_xml(shape, a);
-    let own_look = look::new_look(shape, look.accent, look.accent_line, false, a);
+    let own_look = look::new_look(shape, look.accent, look.accent_line, false, a, context);
     let body_pr = text::new_body_pr(body, true, false, a);
     // What a shape's text inherits: the text styles in the shape style's
     // colour, left aligned.

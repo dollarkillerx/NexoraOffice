@@ -11,7 +11,7 @@
 //! to another tab. This is done in one place (`after_tab_change` and the
 //! menu handlers call it) rather than in each dialog.
 
-use super::{AppWindow, DeckForm, Shell, SlideForm};
+use super::{AppWindow, DeckForm, FillText, Shell, SlideForm};
 use slint::ComponentHandle;
 
 /// Whether a dialog of a presentation is open.
@@ -20,10 +20,13 @@ pub(crate) fn any_open(ui: &AppWindow, shell: &Shell) -> bool {
         || ui.global::<DeckForm>().get_open() != 0
         || ui.get_grad_open()
         || ui.get_alp_open()
+        || ui.global::<FillText>().get_shadow_open()
         || ui.get_adj_open()
+        || super::slides_picture::look_open(ui)
         || ui.get_spc_open()
         || ui.get_colour_open()
         || ui.get_export_open()
+        || super::slides_presenter::settings_open(ui)
         || shell.slide_table_for.is_some()
 }
 
@@ -45,8 +48,14 @@ pub(crate) fn close_all(ui: &AppWindow, shell: &mut Shell) {
     if ui.get_alp_open() {
         super::slides_fill::cancel_alpha(ui, shell);
     }
+    if ui.global::<FillText>().get_shadow_open() {
+        super::slides_shadow::cancel(ui, shell);
+    }
     if ui.get_adj_open() {
         super::slides_insert::cancel_adjust(ui, shell);
+    }
+    if super::slides_picture::look_open(ui) {
+        super::slides_picture::cancel_look(ui, shell);
     }
     if ui.get_spc_open() {
         super::slides_text::cancel_spacing(ui, shell);
@@ -56,6 +65,9 @@ pub(crate) fn close_all(ui: &AppWindow, shell: &mut Shell) {
     }
     if ui.get_export_open() {
         super::slides_export::cancel(ui, shell);
+    }
+    if super::slides_presenter::settings_open(ui) {
+        super::slides_presenter::cancel_settings(ui, shell);
     }
     if shell.slide_table_for.is_some() {
         super::slides_table::cancel(ui, shell);

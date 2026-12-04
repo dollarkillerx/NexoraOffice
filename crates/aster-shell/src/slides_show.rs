@@ -29,6 +29,13 @@
 //! show as "→ 12" in a corner. The show never changes the presentation and
 //! never marks it as changed.
 //!
+//! # The presenter view
+//!
+//! With the presenter view (`slides_presenter.rs`) the audience gets a
+//! window of its own and the main window shows the presenter's layer; the
+//! keys, clicks, clock and timer here drive both, and `key`, `click`,
+//! `redraw` and `abort` are what the second window and the layer call.
+//!
 //! # The Slide menu's codes
 //!
 //! 303 plays from the first slide, 304 switches the use of timings, 305 and
@@ -47,7 +54,7 @@ use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 
 use super::slides_deck::close;
 use super::slides_ui::after_change;
-use super::{AppWindow, DeckForm, Shell, deliver, slides_links};
+use super::{AppWindow, DeckForm, Shell, deliver, slides_links, slides_presenter};
 
 /// The longest a transition lasts, and the longest an automatic advance is
 /// asked for, seconds.
@@ -110,9 +117,14 @@ pub(crate) struct ShowDriver {
     /// The time to use instead of the clock (tests).
     pub(crate) fake_now: Option<u64>,
     ask: Option<Ask>,
+    /// What runs is a preview of effects (`slides_anim`), not a show: the
+    /// window is not made full screen for it and not put back after it.
+    pub(crate) previewing: bool,
     /// What the question showed, to keep the exact value when it was not
     /// changed.
     shown: String,
+    /// The presenter view and its second window (see `slides_presenter`).
+    pub(crate) presenter: slides_presenter::Presenter,
 }
 
 impl ShowDriver {
@@ -124,7 +136,7 @@ impl ShowDriver {
 }
 
 /// The time of the show, milliseconds.
-fn now_ms(shell: &mut Shell) -> u64 {
+pub(crate) fn now(shell: &mut Shell) -> u64 {
     let driver = &mut shell.slide_show;
     match driver.fake_now {
         Some(ms) => ms,
@@ -249,6 +261,11 @@ pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, code: i32) {
         return;
     };
     let view = &mut tab.view;
+    if view.is_previewing_effects() && code == 303 {
+        abort(ui, shell);
+        start(ui, shell, true);
+        return;
+    }
     if view.is_composing() || view.is_presenting() {
         return;
     }
@@ -477,6 +494,13 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell, from_first: bool) {
     let Some(tab) = shell.active_slides() else {
         return;
     };
+    // A show begins where a preview of effects was: the preview ends.
+    if tab.view.is_previewing_effects() {
+        abort(ui, shell);
+    }
+    let Some(tab) = shell.active_slides() else {
+        return;
+    };
     if tab.view.count() == 0 || tab.view.is_composing() || tab.view.is_presenting() {
         return;
     }
@@ -488,8 +512,15 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell, from_first: bool) {
         tab.view.start_show();
     }
     shell.slide_show.started = Some(Instant::now());
+    // With the presenter view the audience gets a window of its own and the
+    // main window shows the presenter's layer (`slides_presenter::begin`).
+    let presenter = slides_presenter::wanted(ui, shell);
     ui.set_presenting(true);
-    ui.window().set_fullscreen(true);
+    if presenter {
+        slides_presenter::begin(ui, shell);
+    } else {
+        ui.window().set_fullscreen(true);
+    }
     // The letters of the show (B, W, N) must reach it, not start a
     // composition: the input method is off until the show ends (`present`
     // is what switches it on again, once the editor is drawn).
@@ -498,16 +529,45 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell, from_first: bool) {
     // The view takes the window's size before its first tick, so that the
     // first picture is drawn at it.
     super::slides_ui::present_show(ui, shell);
-    let now = now_ms(shell);
+    let now = now(shell);
     if let Some(tab) = shell.active_slides() {
         tab.view.show_tick(now);
     }
     refresh(ui, shell);
 }
 
+/// Play the effects at `indices` of the current slide as a preview
+/// (`SlideView::preview_effects`): the slide covers the window until the
+/// preview ends by itself, on a key or a click. Refused (false) while a
+/// show or a preview runs, while an input method composes and when none of
+/// the effects plays.
+pub(crate) fn start_preview(ui: &AppWindow, shell: &mut Shell, indices: &[usize]) -> bool {
+    let Some(tab) = shell.active_slides() else {
+        return false;
+    };
+    if tab.view.is_composing() || tab.view.is_presenting() || !tab.view.preview_effects(indices) {
+        return false;
+    }
+    shell.slide_show.previewing = true;
+    shell.slide_show.started = Some(Instant::now());
+    ui.set_presenting(true);
+    // The keys of the preview must reach it, as in a show.
+    shell.ime_off_for_show = true;
+    super::stop_platform_composition(ui);
+    super::slides_ui::present_show(ui, shell);
+    let now = now(shell);
+    if let Some(tab) = shell.active_slides() {
+        tab.view.show_tick(now);
+    }
+    refresh(ui, shell);
+    // The menus' items are off while it runs.
+    super::refresh_viewer(ui, shell);
+    true
+}
+
 /// Draw what the show is now, show its words and apply the timer's rule
 /// again; the show is over when the view says so.
-fn refresh(ui: &AppWindow, shell: &mut Shell) {
+pub(crate) fn refresh(ui: &AppWindow, shell: &mut Shell) {
     let presenting = shell
         .active_slides()
         .is_some_and(|tab| tab.view.is_presenting());
@@ -521,11 +581,15 @@ fn refresh(ui: &AppWindow, shell: &mut Shell) {
 
 /// The show is over: the window is the editor again.
 fn finish(ui: &AppWindow, shell: &mut Shell) {
+    super::slides_context::set_show_hand(ui, shell, false);
     shell.slide_show.timer.stop();
     shell.slide_show.interval = None;
     ui.set_presenting(false);
     shell.ime_off_for_show = false;
-    ui.window().set_fullscreen(false);
+    let preview = std::mem::take(&mut shell.slide_show.previewing);
+    if !slides_presenter::end(ui, shell) && !preview {
+        ui.window().set_fullscreen(false);
+    }
     let form = ui.global::<DeckForm>();
     form.set_show_digits(SharedString::new());
     form.set_show_ended(false);
@@ -548,7 +612,10 @@ pub(crate) fn overlay(ui: &AppWindow, view: &SlideView) {
 
 /// A key in the show (Slint's key text).
 pub(crate) fn key(ui: &AppWindow, shell: &mut Shell, text: &str, shift: bool) {
-    let now = now_ms(shell);
+    if slides_presenter::key(ui, shell, text) {
+        return;
+    }
+    let now = now(shell);
     let Some(tab) = shell.active_slides() else {
         finish(ui, shell);
         return;
@@ -560,8 +627,8 @@ pub(crate) fn key(ui: &AppWindow, shell: &mut Shell, text: &str, shift: bool) {
 
 /// A click at a point of the window (logical pixels).
 pub(crate) fn click(ui: &AppWindow, shell: &mut Shell, x: f32, y: f32) {
-    let now = now_ms(shell);
-    let scale = f64::from(ui.window().scale_factor());
+    let now = now(shell);
+    let scale = slides_presenter::show_scale(ui, shell);
     let Some(tab) = shell.active_slides() else {
         finish(ui, shell);
         return;
@@ -580,7 +647,7 @@ pub(crate) fn click(ui: &AppWindow, shell: &mut Shell, x: f32, y: f32) {
 
 /// The timer fired: tell the view the time.
 pub(crate) fn tick(ui: &AppWindow, shell: &mut Shell) {
-    let now = now_ms(shell);
+    let now = now(shell);
     let Some(tab) = shell.active_slides() else {
         finish(ui, shell);
         return;
@@ -602,6 +669,10 @@ fn wanted(view: &SlideView) -> Option<Duration> {
         None
     } else if view.show_animating() {
         Some(Duration::from_millis(16))
+    } else if view.is_previewing_effects() {
+        // The preview ends a moment after its last effect: it needs ticks
+        // to notice.
+        Some(Duration::from_millis(100))
     } else if view.use_timings() && view.transition().is_some_and(|t| t.after_ms.is_some()) {
         Some(Duration::from_millis(100))
     } else {
@@ -626,5 +697,30 @@ fn reschedule(ui: &AppWindow, shell: &mut Shell) {
                 }
             });
         }
+    }
+}
+
+/// Draw the show again after something changed outside a key or a click (a
+/// button of the presenter view, a window that was resized): the view is
+/// told the time first.
+pub(crate) fn redraw(ui: &AppWindow, shell: &mut Shell) {
+    let now = now(shell);
+    if let Some(tab) = shell.active_slides() {
+        tab.view.show_tick(now);
+    }
+    refresh(ui, shell);
+}
+
+/// End the show now, from outside the show's keys: the presenter's button,
+/// the audience window's close button, the program closing.
+pub(crate) fn abort(ui: &AppWindow, shell: &mut Shell) {
+    let running = shell
+        .active_slides()
+        .is_some_and(|tab| tab.view.is_presenting());
+    if running && let Some(tab) = shell.active_slides() {
+        tab.view.end_show();
+    }
+    if running || shell.slide_show.presenter.on {
+        finish(ui, shell);
     }
 }

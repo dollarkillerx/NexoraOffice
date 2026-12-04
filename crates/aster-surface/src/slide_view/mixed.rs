@@ -66,7 +66,9 @@ impl SlideView {
             match self.shape_at_index(index)?.fill.as_ref()? {
                 Fill::Solid(color) => Some(color[3]),
                 Fill::Gradient(gradient) => gradient.stops.first().map(|(_, color)| color[3]),
-                Fill::Picture(_) => None,
+                Fill::Picture(picture) => {
+                    Some((picture.alpha.clamp(0.0, 1.0) * 255.0).round() as u8)
+                }
             }
         }))
         .map(percent)

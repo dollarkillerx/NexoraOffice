@@ -308,12 +308,16 @@ fn a_changed_shadow_rewrites_only_the_effect_list_of_the_shape() {
     for name in changed(&source, &saved) {
         assert!(name == SLIDE || name == "docProps/app.xml", "{name}");
     }
-    // Taken away again: an empty list, which hides what a style gives.
+    // Taken away again: the list goes with it, because the shape has no
+    // style whose effects an empty list would have to hide.
     let mut presentation = read(&saved);
     presentation.slides[0].shapes[first].shadow = None;
     let again = save(saved.clone(), &presentation).unwrap();
     let xml = text(&again, SLIDE);
-    assert!(xml.contains("<a:effectLst/>") && !xml.contains("outerShdw"));
+    assert!(
+        !xml.contains("effectLst") && !xml.contains("outerShdw"),
+        "{xml}"
+    );
     assert!(read(&again).slides[0].shapes[first].shadow.is_none());
 }
 

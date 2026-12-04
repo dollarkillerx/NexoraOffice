@@ -14,13 +14,15 @@
 //! horizontal, 268 inside vertical, 269 diagonal down, 270 diagonal up, 271 no
 //! border (every line, diagonals too); 272 Border Style…; 273 Cell Margins…;
 //! 274 to 277 the direction of the text (horizontal, rotated 90 degrees,
-//! rotated 270 degrees, stacked); 278 to 283 the table options (header row,
+//! rotated 270 degrees, stacked; the three more, stacked right to left, East
+//! Asian vertical and Mongolian, are codes 610 to 612 of the Slide menu's
+//! channel, `slides_context`); 278 to 283 the table options (header row,
 //! total row, banded rows, first column, last column, banded columns); 290 to
 //! 299 the table styles the file offers (the Table Style submenu is hidden
 //! when there is only one).
 //!
-//! Rotated and stacked text in cells is kept and saved, but the view draws
-//! cell text horizontally whatever the direction.
+//! The view draws the text of a cell in its direction (turned, stacked,
+//! vertical) and the row grows to the longest line.
 //!
 //! Cells on the clipboard are `slides_clip`'s (the value kept next to the
 //! clip of shapes); this module says why a paste was refused.

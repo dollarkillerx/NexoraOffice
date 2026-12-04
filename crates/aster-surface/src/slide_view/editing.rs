@@ -14,7 +14,14 @@ pub(super) mod clipboard;
 pub use boxopts::BoxOptions;
 pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
 pub use charfmt::{CharState, Strike};
+mod cancel;
+mod crop;
+pub(crate) use crop::CropMode;
+pub use crop::{CropHandle, CropHandleKind};
+pub use picture::{PictureBytes, PictureError};
+mod context;
 mod links;
+pub use context::{ContextHit, GroupRefusal};
 pub use deck::{BackgroundState, SlideSelect};
 mod text_clip;
 pub use links::{LinkFollow, LinkHint, LinkState, LinkTarget};
@@ -24,25 +31,54 @@ mod bullets;
 mod charfmt;
 mod connector_hit;
 mod deck;
+mod drag_state;
+mod fresh_box;
+mod guides;
 mod looks;
 mod multi;
+mod pending;
+mod picture;
+mod picture_look;
 mod place;
 mod slide_commands;
 mod targets;
+pub use guides::GuideDrag;
+mod snap;
+mod snapping;
+pub(crate) use fresh_box::FreshBox;
+pub(crate) use pending::PendingFormat;
+pub(crate) use snapping::SnapState;
+pub use snapping::{REACH as SNAP_REACH, SNAP_LINE_COLOR};
 #[cfg(test)]
 mod tests_assist;
 #[cfg(test)]
 mod tests_batch2;
 #[cfg(test)]
+mod tests_context;
+#[cfg(test)]
+mod tests_crop;
+#[cfg(test)]
 mod tests_deck;
 #[cfg(test)]
 mod tests_fields;
+#[cfg(test)]
+mod tests_fills_more;
+#[cfg(test)]
+mod tests_fresh_box;
+#[cfg(test)]
+mod tests_glue;
 #[cfg(test)]
 mod tests_group_resize;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
+mod tests_guides;
+#[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_pending;
+#[cfg(test)]
+mod tests_picture;
 #[cfg(test)]
 mod tests_place;
 #[cfg(test)]
@@ -58,13 +94,31 @@ mod tests_show_links;
 #[cfg(test)]
 mod tests_size_text;
 #[cfg(test)]
+mod tests_snap;
+#[cfg(test)]
 mod tests_text_clip;
 #[cfg(test)]
 mod tests_text_h;
 #[cfg(test)]
+mod tests_vertical;
+#[cfg(test)]
+mod tests_window;
+#[cfg(test)]
 mod tests_word_caret;
 #[cfg(test)]
 mod tests_x2;
+#[cfg(test)]
+mod tests_x_deck;
+#[cfg(test)]
+mod tests_x_group;
+#[cfg(test)]
+mod tests_x_ids;
+#[cfg(test)]
+mod tests_x_look;
+#[cfg(test)]
+mod tests_x_media;
+#[cfg(test)]
+mod tests_x_pointer;
 
 use std::sync::Arc;
 
@@ -90,15 +144,16 @@ use aster_slides::{
 };
 use vello_cpu::kurbo::{Affine, Point, Rect, Shape as _, Stroke, Vec2};
 
-use super::{
-    LaidPara, LaidShape, SlideView, color, lay_out_paragraphs, shape_transform, shapes, simple,
-};
+use super::{LaidPara, LaidShape, SlideView, color, shape_transform, shapes, simple};
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
 
+mod glue;
 mod grouped;
 mod groups;
+pub use glue::SnapTarget;
 mod tables;
+mod text_space;
 
 /// What is selected on the current slide.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -185,6 +240,20 @@ pub enum Cursor {
     ResizeUp,
     /// Over the rotation handle.
     Rotate,
+    /// Over a crop handle (crop mode): along the same directions as the
+    /// resize cursors.
+    CropX,
+    CropY,
+    CropDown,
+    CropUp,
+    /// Over a yellow adjust handle of a shape.
+    Adjust,
+    /// Over an end of a connector (it can be glued to a shape).
+    Connector,
+    /// Over a drawing guide: a vertical line moves left and right, a
+    /// horizontal one up and down.
+    GuideVertical,
+    GuideHorizontal,
 }
 
 /// Shapes the toolbar inserts.
@@ -339,6 +408,24 @@ pub(crate) enum Drag {
     },
     /// Turning a shape by its rotation handle.
     Rotate { shape: usize, before: Box<Slide> },
+    /// A yellow adjust handle (number `handle` of the shape's list) being
+    /// dragged (see `glue.rs`).
+    Adjust {
+        shape: usize,
+        handle: usize,
+        before: Box<Slide>,
+    },
+    /// One end of a connector being dragged: it snaps to the connection
+    /// sites of shapes near it (see `glue.rs`).
+    End {
+        shape: usize,
+        end: usize,
+        before: Box<Slide>,
+        /// The site it would be glued to, and the sites showing (shape,
+        /// their points on the slide).
+        snapped: Option<SnapTarget>,
+        shown: Vec<(usize, Vec<(f64, f64)>)>,
+    },
     /// Selecting text: `clicks` is 1 for characters, 2 for words and 3 for
     /// paragraphs, and `origin` the range the press selected.
     Text {
@@ -414,6 +501,8 @@ enum Change {
     Deck(Vec<Slide>, Vec<Slide>),
     /// The whole presentation: its size, layouts and slides.
     Whole(Box<Presentation>, Box<Presentation>),
+    /// The drawing guides, before and after.
+    Guides(Vec<aster_slides::Guide>, Vec<aster_slides::Guide>),
 }
 
 #[derive(Clone, Debug)]
@@ -437,6 +526,10 @@ pub(crate) struct History {
     /// Counts every change of the presentation: a recovery record notes the
     /// one it holds.
     version: u64,
+    /// For steps that changed the list of slides: where in `undo` the step
+    /// is and which slides the strip had selected when it began, which an
+    /// undo of it brings back.
+    strips: Vec<(usize, std::collections::BTreeSet<usize>)>,
 }
 
 impl Default for History {
@@ -446,6 +539,7 @@ impl Default for History {
             redo: Vec::new(),
             saved: Some(0),
             version: 0,
+            strips: Vec::new(),
         }
     }
 }
@@ -473,8 +567,10 @@ impl SlideView {
 
     /// Select shape `index` of the current slide, as a click would.
     pub fn select_shape(&mut self, index: usize) {
+        self.leave_crop();
         self.leave_text();
         self.selection = self.valid(Selection::Shape(index));
+        self.prune_fresh_box(false);
         self.touch();
     }
 
@@ -524,6 +620,7 @@ impl SlideView {
     /// The presentation is now as saved: undo steps of the file before stay,
     /// but the file is a new starting point.
     pub fn replace_presentation(&mut self, presentation: Arc<Presentation>) {
+        self.cropping = None;
         self.presentation = presentation;
         self.search.forget_positions();
         if !self.presentation.has_slide_ids() {
@@ -536,6 +633,7 @@ impl SlideView {
 
     pub fn undo(&mut self) -> bool {
         self.commit_preedit();
+        self.leave_crop();
         let Some(step) = self.history.undo.pop() else {
             return false;
         };
@@ -545,11 +643,13 @@ impl SlideView {
         self.selection = self.valid(step.before.1.clone());
         self.history.redo.push(step);
         self.after_history();
+        self.restore_strip(self.history.undo.len());
         true
     }
 
     pub fn redo(&mut self) -> bool {
         self.commit_preedit();
+        self.leave_crop();
         let Some(step) = self.history.redo.pop() else {
             return false;
         };
@@ -591,6 +691,9 @@ impl SlideView {
                 } else {
                     (**after).clone()
                 };
+            }
+            Change::Guides(before, after) => {
+                presentation.guides = if undo { before.clone() } else { after.clone() };
             }
         }
     }
@@ -658,6 +761,8 @@ impl SlideView {
             history.saved = None;
         }
         history.redo.clear();
+        let at = history.undo.len();
+        history.strips.retain(|(k, _)| *k < at);
         history.undo.push(step);
         history.version += 1;
     }
@@ -670,6 +775,8 @@ impl SlideView {
         typing: Option<usize>,
         f: impl FnOnce(&mut Slide, &mut Selection, (i64, i64)) -> bool,
     ) -> bool {
+        self.leave_crop();
+        self.drop_pending();
         let index = self.current;
         let Some(before) = self.presentation.slides.get(index).cloned() else {
             return false;
@@ -680,6 +787,9 @@ impl SlideView {
         if !f(&mut slide, &mut selection, size) {
             return false;
         }
+        // Groups follow their members and connectors the shapes they are
+        // glued to.
+        slide.settle_after_edit(&before, None);
         // A slide that is written anyway gets the text its fields show
         // into the text they cache.
         let number = index as u32 + self.presentation.first_slide_number;
@@ -723,6 +833,7 @@ impl SlideView {
         f: impl FnOnce(&mut Vec<Slide>, &mut usize) -> bool,
     ) -> bool {
         self.commit_preedit();
+        self.leave_crop();
         let before = self.presentation.slides.clone();
         let mut slides = before.clone();
         let mut current = self.current;
@@ -757,6 +868,7 @@ impl SlideView {
             }
         }
         let from = (self.current, self.selection.clone());
+        let strip = self.slides_selected.clone();
         Arc::make_mut(&mut self.presentation).slides = slides.clone();
         self.current = current.min(slides.len().saturating_sub(1));
         self.selection = Selection::None;
@@ -766,6 +878,9 @@ impl SlideView {
             after: (self.current, Selection::None),
             typing: None,
         });
+        // An undo of this brings back the slides the strip had selected.
+        let at = self.history.undo.len() - 1;
+        self.history.strips.push((at, strip));
         self.after_history();
         // Keep the current thumbnail in view.
         let current = self.current;
@@ -779,6 +894,7 @@ impl SlideView {
     /// step; `f` returns whether it changed anything.
     fn edit_whole(&mut self, f: impl FnOnce(&mut Presentation) -> bool) -> bool {
         self.commit_preedit();
+        self.leave_crop();
         let before = (*self.presentation).clone();
         let mut after = before.clone();
         if !f(&mut after) {
@@ -807,21 +923,16 @@ impl SlideView {
             self.grow_table(index, shape);
             return;
         }
-        let Some(body) = found.text.as_ref().filter(|b| b.grow) else {
+        if !found.text.as_ref().is_some_and(|b| b.grow) {
             return;
-        };
-        // Laid out as precisely as the shrink fit is.
-        let per_emu = body::FIT_PIXELS_PER_POINT / aster_slides::EMU_PER_POINT;
-        let (_, _, used) = lay_out_paragraphs(
-            &mut self.shaper,
-            body,
-            found.frame.width as f64 * per_emu,
-            per_emu,
-        );
-        let height = (used / per_emu).round() as i64 + body.insets[1] + body.insets[3];
-        if height != found.frame.height {
+        }
+        // Laid out as precisely as the shrink fit is, along the lines'
+        // direction and with the columns the body has.
+        let mut grown = found.clone();
+        body::grow_to_fit(&mut self.shaper, &mut grown);
+        if grown.frame != found.frame {
             let slide = &mut Arc::make_mut(&mut self.presentation).slides[index];
-            slide.shapes[shape].frame.height = height.max(1);
+            slide.shapes[shape].frame = grown.frame;
         }
     }
 
@@ -879,7 +990,7 @@ impl SlideView {
 
     fn handles(&self, shape: &Shape) -> Vec<(Handle, Point)> {
         let (rect, transform) = self.placed(shape);
-        let list: &[Handle] = if shape.geometry == Geometry::Line {
+        let list: &[Handle] = if shape.geometry.is_line() {
             &[Handle::TopLeft, Handle::BottomRight]
         } else {
             &Handle::ALL
@@ -919,7 +1030,14 @@ impl SlideView {
         let (texts, paras) = match cell {
             Some(at) => {
                 let rect = self.cell_rect(shape, at)?;
-                super::lay_out_text(&mut self.shaper, &shown, rect.width(), rect.height(), per)
+                let direction = self.text_direction_of(shape, cell);
+                super::table_layout::lay_out_cell_text(
+                    &mut self.shaper,
+                    &shown,
+                    direction,
+                    (rect.width(), rect.height()),
+                    per,
+                )
             }
             None => shapes::lay_out_shape_text(&mut self.shaper, found, &shown, per),
         };
@@ -984,27 +1102,18 @@ impl SlideView {
         let laid = self.text_layout(shape, cell)?;
         let presentation = self.presentation.clone();
         let found = presentation.slides.get(self.current)?.shapes.get(shape)?;
-        let (rect, _) = self.placed(found);
-        // The text turns with the shape but is not mirrored.
-        let transform = shapes::text_transform(found, rect);
-        let rect = match cell {
-            Some(at) => tables::inside(rect, self.cell_rect(shape, at)?),
-            None => rect,
-        };
+        // The text turns with the shape (or the way the cell says) but is
+        // not mirrored.
+        let (rect, transform) = self.text_space(shape, cell)?;
         let local = transform.inverse() * point;
         let (x, y) = (local.x - rect.x0, local.y - rect.y0);
         let body = tables::text_of(found, cell)?;
-        let index = laid
-            .paras
-            .iter()
-            .position(|p| y < p.y + p.height)
-            .unwrap_or(laid.paras.len().saturating_sub(1));
-        let para = laid.paras.get(index)?;
+        let para = laid.paras.get(text_space::piece_at(&laid.paras, x, y)?)?;
         let offset = match &para.laid {
             Some(paragraph) => paragraph.offset_at((x - para.x) as f32, (y - para.y) as f32),
             None => 0,
         };
-        Some(body.clamp(TextPos::new(index, offset)))
+        Some(body.clamp(TextPos::new(para.index, offset)))
     }
 
     /// Where the caret is drawn: x, top and height in the shape's frame.
@@ -1063,8 +1172,18 @@ impl SlideView {
     /// [`SlideView::press`] with `toggle`: Cmd (or Ctrl) is held, which adds
     /// the shape under the pointer to the selection or takes it out.
     pub fn press_with(&mut self, x: f64, y: f64, shift: bool, toggle: bool, clicks: u32) -> bool {
+        let pressed = self.press_inner(x, y, shift, toggle, clicks);
+        self.prune_fresh_box(false);
+        pressed
+    }
+
+    fn press_inner(&mut self, x: f64, y: f64, shift: bool, toggle: bool, clicks: u32) -> bool {
+        self.drop_pending();
         if self.presenting {
             return self.show_step(true).is_some();
+        }
+        if let Some(done) = self.crop_press(x, y) {
+            return done;
         }
         self.goal_x = None;
         if let Some(index) = self.thumb_at(x, y) {
@@ -1106,6 +1225,9 @@ impl SlideView {
         if let Some(done) = self.rotate_press(point) {
             return done;
         }
+        if let Some(done) = self.glue_press(point) {
+            return done;
+        }
         if let Some((shape, handle)) = self.handle_at(point) {
             let Some(found) = self.presentation.slides[self.current].shapes.get(shape) else {
                 return false;
@@ -1120,6 +1242,10 @@ impl SlideView {
             return true;
         }
         if !toggle && let Some(done) = self.box_press(point) {
+            return done;
+        }
+        self.snap.end();
+        if let Some(done) = self.guide_press(point) {
             return done;
         }
         if let Some(done) = self.group_press(point, shift, toggle, was_strip, clicks) {
@@ -1243,8 +1369,22 @@ impl SlideView {
 
     /// The pointer moved with the button down.
     pub fn drag(&mut self, x: f64, y: f64, shift: bool) -> bool {
+        if let Some(done) = self.glue_drag(Point::new(x, y)) {
+            return done;
+        }
+        let moved = self.drag_step(x, y, shift);
+        self.settle_drag() || moved
+    }
+
+    fn drag_step(&mut self, x: f64, y: f64, shift: bool) -> bool {
         let point = Point::new(x, y);
+        if let Some(done) = self.guide_drag_to(point) {
+            return done;
+        }
         let s = self.s();
+        if let Some(done) = self.crop_drag(x, y, shift) {
+            return done;
+        }
         let Some(drag) = self.drag.clone() else {
             return false;
         };
@@ -1254,6 +1394,8 @@ impl SlideView {
         match drag {
             Drag::Many { .. } | Drag::Band { .. } => self.multi_drag(drag, point, shift),
             Drag::Box { .. } => self.box_drag(drag, point, shift),
+            // Followed by `glue_drag` before this is reached.
+            Drag::Adjust { .. } | Drag::End { .. } => false,
             Drag::BoxRotate { group, .. } => self.box_rotate_drag(group, point, shift),
             Drag::Pending { shape, from, .. } => {
                 if (point - from).hypot() <= CLICK_SLOP * s {
@@ -1282,6 +1424,7 @@ impl SlideView {
                         delta.x = 0.0;
                     }
                 }
+                let delta = self.snap_delta(&[(shape, frame)], &[], delta, shift);
                 let moved = Frame {
                     x: frame.x + delta.x.round() as i64,
                     y: frame.y + delta.y.round() as i64,
@@ -1309,14 +1452,19 @@ impl SlideView {
                 let delta = linear.inverse() * Point::new(point.x - from.x, point.y - from.y);
                 let delta = Vec2::new(delta.x / per, delta.y / per);
                 let line = found.geometry == Geometry::Line;
-                let resized = resize(frame, handle, delta, shift, line);
-                let resized = keep_anchor(
-                    frame,
-                    resized,
-                    handle,
-                    found.rotation,
-                    (found.flip_h, found.flip_v),
-                );
+                let (rotation, flips) = (found.rotation, (found.flip_h, found.flip_v));
+                // A picture whose ratio is locked keeps it unless Shift is
+                // held (which then frees it); at its edges too.
+                let locked = found.picture.as_ref().is_some_and(|p| p.lock_aspect);
+                let keep = shift != locked;
+                let resized = resize(frame, handle, delta, keep, line);
+                let resized = self.snap_resize(shape, frame, handle, delta, keep, line, resized);
+                let resized = if locked && !shift {
+                    picture::proportional_edge(frame, resized, handle)
+                } else {
+                    resized
+                };
+                let resized = keep_anchor(frame, resized, handle, rotation, flips);
                 // A table is scaled from the table the drag began with, not
                 // from the last step, so that going small and back is exact.
                 self.set_frame(shape, resized, Some(&before))
@@ -1422,9 +1570,27 @@ impl SlideView {
 
     /// The button went up.
     pub fn release(&mut self) -> bool {
+        if let Some(done) = self.crop_release() {
+            return done;
+        }
+        if let Some(done) = self.guide_release() {
+            return done;
+        }
+        let snapped = self.snap.end();
         let Some(drag) = self.drag.take() else {
+            if snapped {
+                self.touch();
+            }
             return false;
         };
+        // The connector whose end was dragged keeps its other glue.
+        let keep = match &drag {
+            Drag::End { shape, .. } => Some(*shape),
+            _ => None,
+        };
+        if snapped {
+            self.touch();
+        }
         if let Some(done) = self.table_release(&drag) {
             return done;
         }
@@ -1461,12 +1627,15 @@ impl SlideView {
             Drag::Move { before, .. }
             | Drag::Resize { before, .. }
             | Drag::Rotate { before, .. }
+            | Drag::Adjust { before, .. }
+            | Drag::End { before, .. }
             | Drag::Box { before, .. }
             | Drag::BoxRotate { before, .. } => {
                 let index = self.current;
                 // A body that shrinks its text on overflow is fitted to the
                 // new frame.
                 self.fit_changed(index, &before);
+                self.settle_release(&before, keep);
                 // A table's rows grew to their text (and the frame with
                 // them) while it was resized.
                 if let Some(shape) = self.selection.shape()
@@ -1524,10 +1693,16 @@ impl SlideView {
             return Cursor::Default;
         }
         let point = Point::new(x, y);
+        if let Some(cursor) = self.crop_cursor_at(point) {
+            return cursor;
+        }
         if let Some(cursor) = self.rotation_cursor(point) {
             return cursor;
         }
         if let Some(cursor) = self.box_cursor(point) {
+            return cursor;
+        }
+        if let Some(cursor) = self.glue_cursor(point) {
             return cursor;
         }
         if let Some((shape, handle)) = self.handle_at(point) {
@@ -1537,6 +1712,9 @@ impl SlideView {
                 }
                 None => handle.cursor(),
             };
+        }
+        if let Some(cursor) = self.guide_cursor(point) {
+            return cursor;
         }
         if let Some(cursor) = self.table_cursor(x, y) {
             return cursor;
@@ -1576,6 +1754,7 @@ impl SlideView {
         };
         let ends_a_word = text.ends_with(char::is_whitespace);
         let text = text.to_owned();
+        let pending = self.take_pending();
         self.goal_x = None;
         let changed = self.edit(
             Some(tables::typing_key(shape, cell)),
@@ -1586,8 +1765,11 @@ impl SlideView {
                 let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                     return false;
                 };
-                let at = body.delete(anchor, caret);
-                let at = body.insert(at, &text);
+                let from = body.delete(anchor, caret);
+                let at = body.insert(from, &text);
+                if let Some(run) = &pending {
+                    pending::restyle(body, from, at, run);
+                }
                 *selection = Selection::Text {
                     shape,
                     cell,
@@ -1786,6 +1968,9 @@ impl SlideView {
 
     /// Enter: a new paragraph; with `line_break`, a new line in this one.
     pub fn enter(&mut self, line_break: bool) -> bool {
+        if self.cropping.is_some() {
+            return self.end_crop(true);
+        }
         let Selection::Text {
             shape,
             cell,
@@ -1840,6 +2025,12 @@ impl SlideView {
 
     /// Esc: out of the text, then nothing selected.
     pub fn escape(&mut self) -> bool {
+        if self.cropping.is_some() {
+            return self.end_crop(false);
+        }
+        if self.cancel_glue_drag() || self.cancel_drag() {
+            return true;
+        }
         self.strip_focus = false;
         match self.selection {
             Selection::Text { .. } | Selection::Cells { .. } => {
@@ -1852,6 +2043,7 @@ impl SlideView {
                 if !self.select_parent() {
                     self.selection = Selection::None;
                 }
+                self.prune_fresh_box(false);
                 self.touch();
                 true
             }
@@ -1901,6 +2093,7 @@ impl SlideView {
     /// Move the caret; with `extend` the selection grows. `word` moves by
     /// words left and right.
     pub fn move_caret(&mut self, direction: CaretMove, extend: bool) -> bool {
+        self.drop_pending();
         if let Some(done) = self.table_arrow(direction, extend) {
             return done;
         }
@@ -1916,6 +2109,8 @@ impl SlideView {
         let Some(body) = self.body(shape).cloned() else {
             return false;
         };
+        // Text that runs down the page: the arrow keys follow the screen.
+        let direction = Self::arrow_for_screen(self.text_direction_of(shape, cell), direction);
         let (start, end) = (anchor.min(caret), anchor.max(caret));
         let mut vertical = false;
         let to = match direction {
@@ -2005,24 +2200,28 @@ impl SlideView {
         down: bool,
     ) -> Option<TextPos> {
         let laid = self.text_layout(shape, cell)?;
-        let para = laid.paras.get(caret.para)?;
+        // Lines go on from piece to piece (paragraph to paragraph, column
+        // to column) in the order of the text.
+        let at = text_space::piece_of(&laid.paras, caret.para, caret.offset)?;
+        let para = laid.paras.get(at)?;
         let (x, y, h) = Self::caret_box(para, caret.offset);
-        let goal = *self.goal_x.get_or_insert(x);
+        // The goal is the distance along the line from the column's left.
+        let goal = *self.goal_x.get_or_insert(x - para.col_x);
         let target_y = if down { y + h * 1.5 } else { y - h * 0.5 };
         let (index, target) = if down {
             if target_y < para.y + para.height {
-                (caret.para, para)
+                (at, para)
             } else {
-                let next = caret.para + 1;
+                let next = at + 1;
                 (next, laid.paras.get(next)?)
             }
         } else if target_y >= para.y {
-            (caret.para, para)
+            (at, para)
         } else {
-            let previous = caret.para.checked_sub(1)?;
+            let previous = at.checked_sub(1)?;
             (previous, laid.paras.get(previous)?)
         };
-        let local_y = if index == caret.para {
+        let local_y = if index == at {
             target_y - target.y
         } else if down {
             1.0
@@ -2030,10 +2229,12 @@ impl SlideView {
             target.height - 1.0
         };
         let offset = match &target.laid {
-            Some(paragraph) => paragraph.offset_at((goal - target.x) as f32, local_y as f32),
+            Some(paragraph) => {
+                paragraph.offset_at((goal + target.col_x - target.x) as f32, local_y as f32)
+            }
             None => 0,
         };
-        Some(TextPos::new(index, offset))
+        Some(TextPos::new(target.index, offset))
     }
 
     /// The start or end of the line the caret is on.
@@ -2045,7 +2246,9 @@ impl SlideView {
         end: bool,
     ) -> Option<TextPos> {
         let laid = self.text_layout(shape, cell)?;
-        let para = laid.paras.get(caret.para)?;
+        let para = laid
+            .paras
+            .get(text_space::piece_of(&laid.paras, caret.para, caret.offset)?)?;
         let Some(paragraph) = &para.laid else {
             return Some(TextPos::new(caret.para, 0));
         };
@@ -2087,7 +2290,14 @@ impl SlideView {
         if let Some(done) = self.paste_into_cells(&text) {
             return done;
         }
-        self.type_text(&text)
+        // Text pasted into the text box just made for it is one step with
+        // the box.
+        let joined_at = self.fresh_box_to_fill();
+        let done = self.type_text(&text);
+        if let (true, Some(depth)) = (done, joined_at) {
+            self.join_fresh_box_steps(depth);
+        }
+        done
     }
 
     // --- Formatting ---
@@ -2121,6 +2331,9 @@ impl SlideView {
         if let Selection::Shapes(list) | Selection::Objects { shapes: list, .. } = &self.selection {
             return self.shapes_look(list);
         }
+        if let Some(look) = self.pending_look() {
+            return look;
+        }
         let (shape, start, end) = self.format_range()?;
         let body = self.body(shape)?;
         look_of_range(body, start, end)
@@ -2137,6 +2350,9 @@ impl SlideView {
         if let Some(done) = self.format_cells(&format) {
             return done;
         }
+        if let Some(done) = self.format_pending(&format) {
+            return done;
+        }
         let Some((shape, start, end)) = self.format_range() else {
             return false;
         };
@@ -2151,142 +2367,7 @@ impl SlideView {
             let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                 return false;
             };
-            let before = body.clone();
-            let levels = body.level_looks();
-            match &format {
-                TextFormat::Bold => body.format(start, end, |r| r.bold = !look.bold),
-                TextFormat::Italic => body.format(start, end, |r| r.italic = !look.italic),
-                TextFormat::Underline => body.format(start, end, |r| {
-                    r.underline = !look.underline;
-                    r.underline_kind = aster_slides::UnderlineKind::Single;
-                }),
-                TextFormat::Strike => body.format(start, end, |r| {
-                    r.strike = !look.strike;
-                    r.strike_double = false;
-                }),
-                TextFormat::Size(size) => {
-                    let size = size.clamp(1.0, 4000.0);
-                    body.format(start, end, |r| r.size = size)
-                }
-                TextFormat::SizeStep(up) => {
-                    body.format(start, end, |r| r.size = size_step(r.size, *up))
-                }
-                TextFormat::Color(color) => {
-                    let paragraphs = body.paragraphs.clone();
-                    let mut para = start.para;
-                    body.format(start, end, |r| {
-                        let level = paragraphs
-                            .get(para)
-                            .map_or(0, |p| usize::from(p.level.min(8)));
-                        r.color = color.or(levels[level].color);
-                        let _ = &mut para;
-                    })
-                }
-                TextFormat::Align(align) => {
-                    for i in body.paragraphs_in(start, end) {
-                        body.paragraphs[i].align = *align;
-                    }
-                }
-                TextFormat::Bullets | TextFormat::Numbering => {
-                    let numbers = format == TextFormat::Numbering;
-                    let on = if numbers {
-                        !look.numbered
-                    } else {
-                        !look.bullets
-                    };
-                    for i in body.paragraphs_in(start, end) {
-                        let paragraph = &mut body.paragraphs[i];
-                        let level_list = levels[usize::from(paragraph.level.min(8))].list.clone();
-                        paragraph.list = match (on, numbers) {
-                            (false, _) => None,
-                            (true, true) => Some(List::Number("arabicPeriod".into(), 1)),
-                            (true, false) => match level_list {
-                                Some(list @ List::Char(_)) => Some(list),
-                                _ => Some(List::Char("•".into())),
-                            },
-                        };
-                        // The bullet character is drawn in Arial unless the
-                        // level says another typeface.
-                        if on && !numbers && paragraph.bullet_look.font.is_none() {
-                            paragraph.bullet_look.font = Some("Arial".into());
-                        }
-                        // A bulleted line hangs its bullet in a margin.
-                        if on && paragraph.margin == 0 {
-                            paragraph.margin = 342_900;
-                            paragraph.indent = -342_900;
-                        } else if !on
-                            && paragraph.indent < 0
-                            && levels[usize::from(paragraph.level.min(8))].list.is_none()
-                        {
-                            paragraph.margin = levels[usize::from(paragraph.level.min(8))].margin;
-                            paragraph.indent = levels[usize::from(paragraph.level.min(8))].indent;
-                        }
-                    }
-                    body.renumber();
-                }
-                TextFormat::LineSpacing(spacing) => {
-                    let spacing = match *spacing {
-                        LineSpacing::Percent(p) if p.is_finite() => {
-                            LineSpacing::Percent(p.clamp(0.1, 9.99))
-                        }
-                        LineSpacing::Points(p) if p.is_finite() => {
-                            LineSpacing::Points(p.clamp(0.0, 1584.0))
-                        }
-                        _ => return false,
-                    };
-                    for i in body.paragraphs_in(start, end) {
-                        body.paragraphs[i].line_spacing = spacing;
-                    }
-                }
-                TextFormat::SpaceBefore(points) | TextFormat::SpaceAfter(points) => {
-                    if !points.is_finite() {
-                        return false;
-                    }
-                    let space = ParaSpace::Points(points.clamp(0.0, 1584.0));
-                    for i in body.paragraphs_in(start, end) {
-                        match format {
-                            TextFormat::SpaceBefore(_) => body.paragraphs[i].space_before = space,
-                            _ => body.paragraphs[i].space_after = space,
-                        }
-                    }
-                }
-                TextFormat::Font(name) => {
-                    let name: String = name.chars().filter(|c| !c.is_control()).collect();
-                    let name = name.trim();
-                    if name.is_empty() || name.len() > 200 {
-                        return false;
-                    }
-                    body.format(start, end, |r| {
-                        r.font = Some(name.to_owned());
-                        r.east_asian_font = Some(name.to_owned());
-                    })
-                }
-                TextFormat::Superscript | TextFormat::Subscript => {
-                    let up = format == TextFormat::Superscript;
-                    let on = if up { look.superscript } else { look.subscript };
-                    let value = match (on, up) {
-                        (true, _) => 0.0,
-                        (false, true) => 30.0,
-                        (false, false) => -25.0,
-                    };
-                    body.format(start, end, |r| r.baseline = value)
-                }
-                TextFormat::Indent(deeper) => {
-                    for i in body.paragraphs_in(start, end) {
-                        let paragraph = &mut body.paragraphs[i];
-                        let level = if *deeper {
-                            (paragraph.level + 1).min(8)
-                        } else {
-                            paragraph.level.saturating_sub(1)
-                        };
-                        if level != paragraph.level {
-                            paragraph.move_to_level(level, &levels);
-                        }
-                    }
-                    body.renumber();
-                }
-            }
-            *body != before
+            apply_text_format(body, start, end, &format, &look)
         })
     }
 
@@ -2304,7 +2385,9 @@ impl SlideView {
         {
             return false;
         }
-        self.edit(None, |slide, selection, (w, h)| {
+        // A new shape leaves the box before it.
+        self.prune_fresh_box(true);
+        let made = self.edit(None, |slide, selection, (w, h)| {
             let look = slide.look.clone();
             let (width, height) = match kind {
                 NewShape::TextBox => (4.0 * INCH, 0.5 * INCH),
@@ -2371,7 +2454,11 @@ impl SlideView {
                 _ => Selection::Shape(index),
             };
             true
-        })
+        });
+        if made && kind == NewShape::TextBox {
+            self.note_fresh_box();
+        }
+        made
     }
 
     /// Insert a picture (PNG or JPEG bytes, `pixels` its size) in the middle
@@ -2396,10 +2483,7 @@ impl SlideView {
             let frame = Frame::new((w - width) / 2, (h - height) / 2, width, height);
             let frame = place::free_frame(slide, frame, (w, h));
             let mut shape = Shape::new(frame, Geometry::Rect, Role::Picture);
-            shape.picture = Some(Picture {
-                image,
-                crop: [0.0; 4],
-            });
+            shape.picture = Some(Picture::new(image));
             slide.shapes.push(shape);
             *selection = Selection::Shape(slide.shapes.len() - 1);
             true
@@ -2450,16 +2534,23 @@ impl SlideView {
                 let mut copy = found.clone();
                 copy.frame.x += 228_600;
                 copy.frame.y += 228_600;
+                copy.anim_id = 0;
                 if let Some(source) = &mut copy.source {
                     source.copy = true;
                 }
-                made.push(copy);
+                made.push((shape, copy));
             }
             if made.is_empty() {
                 return false;
             }
             let first = slide.shapes.len();
-            slide.shapes.extend(made);
+            let originals: Vec<usize> = made.iter().map(|m| m.0).collect();
+            slide.shapes.extend(made.into_iter().map(|m| m.1));
+            slide.renumber_copies(first);
+            // The copies play with the originals.
+            for (n, original) in originals.into_iter().enumerate() {
+                slide.copy_effects(original, first + n, aster_ooxml::animate::retarget);
+            }
             *selection = Selection::of((first..slide.shapes.len()).collect());
             true
         })
@@ -2773,6 +2864,12 @@ impl SlideView {
             return;
         };
         let per = page.width() / presentation.size.0.max(1) as f64;
+        if self.cropping.is_some() {
+            self.draw_crop(page);
+            return;
+        }
+        self.draw_guides(page);
+        self.draw_snap(page);
         self.draw_multi(page);
         self.draw_objects(page);
         let Some(shape_index) = self.selection.shape() else {
@@ -2797,19 +2894,18 @@ impl SlideView {
         } = self.selection.clone()
             && let Some(laid) = self.text_layout(shape_index, cell)
         {
-            // Where the text area starts: the frame, or the cell in it.
-            let rect = match cell {
-                Some(at) => self
-                    .cell_rect(shape_index, at)
-                    .map_or(rect, |cell| tables::inside(rect, cell)),
-                None => rect,
-            };
+            // Where the text area starts (the frame, or the cell in it) and
+            // how the text is turned there.
+            let (rect, transform) = self
+                .text_space(shape_index, cell)
+                .unwrap_or((rect, transform));
             let (start, end) = (anchor.min(caret), anchor.max(caret));
             if start != end {
                 let mut highlight = accent;
                 highlight[3] = 0x50;
                 self.ctx.set_paint(color(highlight));
-                for (i, para) in laid.paras.iter().enumerate() {
+                for para in laid.paras.iter() {
+                    let i = para.index;
                     if i < start.para || i > end.para {
                         continue;
                     }
@@ -2834,7 +2930,8 @@ impl SlideView {
                 }
             }
             let shown = self.shown_caret(caret);
-            if let Some(para) = laid.paras.get(shown.para) {
+            let piece = text_space::piece_of(&laid.paras, shown.para, shown.offset);
+            if let Some(para) = piece.and_then(|at| laid.paras.get(at)) {
                 let (x, y, h) = Self::caret_box(para, shown.offset);
                 let bar = Rect::new(
                     rect.x0 + x,
@@ -2847,8 +2944,10 @@ impl SlideView {
                     self.ctx.set_paint(color(self.style.text_caret()));
                     self.ctx.fill_rect(&bar);
                 }
-                let top_left = transform * Point::new(bar.x0, bar.y0);
-                self.ime_area = (top_left.x, top_left.y, bar.width(), bar.height());
+                // The input method's rectangle is the caret's box on the
+                // page: for text that runs down the page it lies across.
+                let on_page = text_space::bounds(transform, bar);
+                self.ime_area = (on_page.x0, on_page.y0, on_page.width(), on_page.height());
             }
             self.ctx.set_transform(Affine::IDENTITY);
         }
@@ -2882,6 +2981,7 @@ impl SlideView {
             }
         }
         self.draw_rotation_handle();
+        self.draw_adjust_handles();
     }
 }
 
@@ -2919,6 +3019,151 @@ fn shape_body(look: &aster_slides::SlideLook, with_paragraph: bool) -> TextBody 
         body.ensure_paragraph();
     }
     body
+}
+
+/// Apply `format` to the text between `start` and `end` of `body`; whether
+/// anything changed. `look` is how the text looks now (for the toggles).
+pub(super) fn apply_text_format(
+    body: &mut TextBody,
+    start: TextPos,
+    end: TextPos,
+    format: &TextFormat,
+    look: &TextLook,
+) -> bool {
+    let before = body.clone();
+    let levels = body.level_looks();
+    match format {
+        TextFormat::Bold => body.format(start, end, |r| r.bold = !look.bold),
+        TextFormat::Italic => body.format(start, end, |r| r.italic = !look.italic),
+        TextFormat::Underline => body.format(start, end, |r| {
+            r.underline = !look.underline;
+            r.underline_kind = aster_slides::UnderlineKind::Single;
+        }),
+        TextFormat::Strike => body.format(start, end, |r| {
+            r.strike = !look.strike;
+            r.strike_double = false;
+        }),
+        TextFormat::Size(size) => {
+            let size = size.clamp(1.0, 4000.0);
+            body.format(start, end, |r| r.size = size)
+        }
+        TextFormat::SizeStep(up) => body.format(start, end, |r| r.size = size_step(r.size, *up)),
+        TextFormat::Color(color) => {
+            let paragraphs = body.paragraphs.clone();
+            let mut para = start.para;
+            body.format(start, end, |r| {
+                let level = paragraphs
+                    .get(para)
+                    .map_or(0, |p| usize::from(p.level.min(8)));
+                r.color = color.or(levels[level].color);
+                let _ = &mut para;
+            })
+        }
+        TextFormat::Align(align) => {
+            for i in body.paragraphs_in(start, end) {
+                body.paragraphs[i].align = *align;
+            }
+        }
+        TextFormat::Bullets | TextFormat::Numbering => {
+            let numbers = *format == TextFormat::Numbering;
+            let on = if numbers {
+                !look.numbered
+            } else {
+                !look.bullets
+            };
+            for i in body.paragraphs_in(start, end) {
+                let paragraph = &mut body.paragraphs[i];
+                let level_list = levels[usize::from(paragraph.level.min(8))].list.clone();
+                paragraph.list = match (on, numbers) {
+                    (false, _) => None,
+                    (true, true) => Some(List::Number("arabicPeriod".into(), 1)),
+                    (true, false) => match level_list {
+                        Some(list @ List::Char(_)) => Some(list),
+                        _ => Some(List::Char("•".into())),
+                    },
+                };
+                // The bullet character is drawn in Arial unless the
+                // level says another typeface.
+                if on && !numbers && paragraph.bullet_look.font.is_none() {
+                    paragraph.bullet_look.font = Some("Arial".into());
+                }
+                // A bulleted line hangs its bullet in a margin.
+                if on && paragraph.margin == 0 {
+                    paragraph.margin = 342_900;
+                    paragraph.indent = -342_900;
+                } else if !on
+                    && paragraph.indent < 0
+                    && levels[usize::from(paragraph.level.min(8))].list.is_none()
+                {
+                    paragraph.margin = levels[usize::from(paragraph.level.min(8))].margin;
+                    paragraph.indent = levels[usize::from(paragraph.level.min(8))].indent;
+                }
+            }
+            body.renumber();
+        }
+        TextFormat::LineSpacing(spacing) => {
+            let spacing = match *spacing {
+                LineSpacing::Percent(p) if p.is_finite() => {
+                    LineSpacing::Percent(p.clamp(0.1, 9.99))
+                }
+                LineSpacing::Points(p) if p.is_finite() => {
+                    LineSpacing::Points(p.clamp(0.0, 1584.0))
+                }
+                _ => return false,
+            };
+            for i in body.paragraphs_in(start, end) {
+                body.paragraphs[i].line_spacing = spacing;
+            }
+        }
+        TextFormat::SpaceBefore(points) | TextFormat::SpaceAfter(points) => {
+            if !points.is_finite() {
+                return false;
+            }
+            let space = ParaSpace::Points(points.clamp(0.0, 1584.0));
+            for i in body.paragraphs_in(start, end) {
+                match format {
+                    TextFormat::SpaceBefore(_) => body.paragraphs[i].space_before = space,
+                    _ => body.paragraphs[i].space_after = space,
+                }
+            }
+        }
+        TextFormat::Font(name) => {
+            let name: String = name.chars().filter(|c| !c.is_control()).collect();
+            let name = name.trim();
+            if name.is_empty() || name.len() > 200 {
+                return false;
+            }
+            body.format(start, end, |r| {
+                r.font = Some(name.to_owned());
+                r.east_asian_font = Some(name.to_owned());
+            })
+        }
+        TextFormat::Superscript | TextFormat::Subscript => {
+            let up = *format == TextFormat::Superscript;
+            let on = if up { look.superscript } else { look.subscript };
+            let value = match (on, up) {
+                (true, _) => 0.0,
+                (false, true) => 30.0,
+                (false, false) => -25.0,
+            };
+            body.format(start, end, |r| r.baseline = value)
+        }
+        TextFormat::Indent(deeper) => {
+            for i in body.paragraphs_in(start, end) {
+                let paragraph = &mut body.paragraphs[i];
+                let level = if *deeper {
+                    (paragraph.level + 1).min(8)
+                } else {
+                    paragraph.level.saturating_sub(1)
+                };
+                if level != paragraph.level {
+                    paragraph.move_to_level(level, &levels);
+                }
+            }
+            body.renumber();
+        }
+    }
+    *body != before
 }
 
 /// How the text from `start` to `end` of a body looks (the first character

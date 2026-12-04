@@ -1,0 +1,214 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { PickList, CheckLine } from "dialog_parts.slint";
+
+// The "Slide Show Settings" dialog (Slide menu): which screen the audience's
+// window uses, whether the presenter view is used and whether the timings of
+// the slides are. Driven from `src/slides_presenter.rs`.
+//
+// The keyboard is the dialog's from the start and the first control, the
+// list of screens, has the focus (the ring on it): Up and Down choose, Tab
+// and Shift+Tab move to the next control, Space switches a check box,
+// Return is OK and Escape is Cancel.
+export global ShowSetForm {
+    in-out property <bool> open;
+    // "Automatic", then one row per screen.
+    in property <[string]> screens;
+    in-out property <int> screen;
+    in-out property <bool> presenter;
+    in-out property <bool> timings;
+    // Said under the list: what happens with one screen.
+    in property <string> hint;
+    callback accept();
+    callback cancel();
+
+    in property <string> t-title;
+    in property <string> t-screen;
+    in property <string> t-presenter;
+    in property <string> t-timings;
+}
+
+component Ring inherits Rectangle {
+    in property <bool> lit;
+    border-radius: Tokens.radius-md + 2px;
+    border-width: 2px;
+    border-color: root.lit ? Tokens.accent : transparent;
+}
+
+export component ShowSettingsDialog inherits Rectangle {
+    // The control that has the focus: 0 the screens, 1 the presenter view,
+    // 2 the timings.
+    property <int> focus-row: 0;
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                ShowSetForm.cancel();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                ShowSetForm.accept();
+                return accept;
+            }
+            if (event.text == Key.Tab) {
+                root.focus-row = Math.mod(root.focus-row + 1, 3);
+                return accept;
+            }
+            if (event.text == Key.Backtab) {
+                root.focus-row = Math.mod(root.focus-row + 2, 3);
+                return accept;
+            }
+            if (root.focus-row == 0 && event.text == Key.UpArrow) {
+                ShowSetForm.screen = max(0, ShowSetForm.screen - 1);
+                return accept;
+            }
+            if (root.focus-row == 0 && event.text == Key.DownArrow) {
+                ShowSetForm.screen = min(ShowSetForm.screens.length - 1, ShowSetForm.screen + 1);
+                return accept;
+            }
+            if (event.text == " " && root.focus-row == 1) {
+                ShowSetForm.presenter = !ShowSetForm.presenter;
+                return accept;
+            }
+            if (event.text == " " && root.focus-row == 2) {
+                ShowSetForm.timings = !ShowSetForm.timings;
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 460px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: ShowSetForm.t-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                Text {
+                    text: ShowSetForm.t-screen;
+                    font-size: Tokens.font-md;
+                    color: Tokens.text-secondary;
+                }
+
+                Rectangle {
+                    height: screens.height + 4px;
+                    Ring {
+                        lit: root.focus-row == 0;
+                    }
+
+                    screens := PickList {
+                        x: 2px;
+                        y: 2px;
+                        width: parent.width - 4px;
+                        items: ShowSetForm.screens;
+                        selected: ShowSetForm.screen;
+                        max-rows: 5;
+                        chosen(i) => {
+                            root.focus-row = 0;
+                            ShowSetForm.screen = i;
+                        }
+                    }
+                }
+
+                if ShowSetForm.hint != "": Text {
+                    text: ShowSetForm.hint;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    height: presenter-check.height + 4px;
+                    Ring {
+                        lit: root.focus-row == 1;
+                    }
+
+                    presenter-check := CheckLine {
+                        x: 4px;
+                        y: 2px;
+                        width: parent.width - 8px;
+                        label: ShowSetForm.t-presenter;
+                        state: ShowSetForm.presenter ? 1 : 0;
+                        edited => {
+                            root.focus-row = 1;
+                            ShowSetForm.presenter = self.state == 1;
+                        }
+                    }
+
+                    TouchArea {
+                        clicked => {
+                            root.focus-row = 1;
+                            ShowSetForm.presenter = !ShowSetForm.presenter;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: timings-check.height + 4px;
+                    Ring {
+                        lit: root.focus-row == 2;
+                    }
+
+                    timings-check := CheckLine {
+                        x: 4px;
+                        y: 2px;
+                        width: parent.width - 8px;
+                        label: ShowSetForm.t-timings;
+                        state: ShowSetForm.timings ? 1 : 0;
+                    }
+
+                    TouchArea {
+                        clicked => {
+                            root.focus-row = 2;
+                            ShowSetForm.timings = !ShowSetForm.timings;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            ShowSetForm.cancel();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            ShowSetForm.accept();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

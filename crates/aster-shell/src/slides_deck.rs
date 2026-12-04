@@ -12,7 +12,8 @@
 //! The Slide menu's codes (`slide-command` in `app.slint`): 300 Background,
 //! 301 Slide Size, 302 Header and Footer; 303 to 310 and 320 to 353 are the
 //! show and the transitions (`slides_show.rs`); 305 and 306 remove
-//! animations; 311 to 313 are the links (`slides_links.rs`).
+//! animations; 311 to 313 are the links (`slides_links.rs`); 400 to 449 are
+//! the presenter view and the show's settings (`slides_presenter.rs`).
 //!
 //! # The dialogs
 //!
@@ -39,13 +40,13 @@ use std::sync::Arc;
 use aster_shell::i18n::{self, Strings};
 use aster_shell::office::SlidesTab;
 use aster_shell::tabs::TabId;
-use aster_slides::Fill;
 use aster_slides::deck::{
     A4, BackgroundFill, MAX_SIDE, MIN_SIDE, SIXTEEN_TEN, STANDARD, SizeScale, WIDESCREEN,
     set_background, set_hide_background_graphics,
 };
 use aster_slides::fields::{Clock, Date, Time, date_text_at, english_date};
 use aster_slides::footers::{DateOption, FooterOptions, FooterScope};
+use aster_slides::{Fill, Gradient};
 use aster_surface::slide_view::{BackgroundState, SlideSelect, SlideView};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -63,6 +64,12 @@ pub(crate) struct DeckState {
     pub(crate) for_tab: Option<TabId>,
     /// The picture chosen for the background: its bytes and its file's name.
     picture: Option<(Arc<[u8]>, String)>,
+    /// The gradient of the background in full (kinds, focus, up to ten
+    /// stops: what the gradient dialog makes), with the texts the two
+    /// colour fields and the angle field had when it was set; it is used
+    /// while those texts are unchanged, else the fields' two colours and
+    /// angle are the gradient.
+    pub(crate) gradient: Option<(Gradient, [String; 3])>,
     /// The ids of the slides the link dialog's list stands for.
     pub(crate) link_ids: Vec<u64>,
 }
@@ -270,6 +277,7 @@ pub(crate) fn close(ui: &AppWindow, shell: &mut Shell) {
     form.set_open(0);
     shell.deck.for_tab = None;
     shell.deck.picture = None;
+    shell.deck.gradient = None;
     ui.invoke_focus_document();
 }
 
@@ -415,6 +423,18 @@ fn open_background(ui: &AppWindow, shell: &mut Shell) {
         _ => {}
     }
     let hide = view.hides_background_graphics();
+    let full = match view.background_state() {
+        BackgroundState::Own(Some(Fill::Gradient(g))) if g.stops.len() >= 2 => Some((
+            g.clone(),
+            [
+                colour_dialog::hex_of(one),
+                colour_dialog::hex_of(two),
+                angle_text(angle),
+            ],
+        )),
+        _ => None,
+    };
+    shell.deck.gradient = full;
     let name = ui.global::<DeckForm>().get_dk_bg_picture().to_string();
     shell.deck.picture = picture.map(|bytes| (bytes, name.clone()));
     shell.deck.for_tab = Some(id);
@@ -483,6 +503,7 @@ fn apply_background(
     view: &mut SlideView,
     targets: Vec<usize>,
     fill: &BackgroundFill,
+    full: Option<&Fill>,
     hide: bool,
 ) -> bool {
     // A composition left open is committed first (the view's commands do it
@@ -492,7 +513,10 @@ fn apply_background(
     let layouts = view.presentation().layouts.clone();
     let change = |slide: &mut aster_slides::Slide| {
         let layout = slide.layout.and_then(|l| layouts.get(l));
-        let mut any = set_background(slide, layout, fill);
+        let mut any = match full {
+            Some(full) => set_full_background(slide, full),
+            None => set_background(slide, layout, fill),
+        };
         any |= set_hide_background_graphics(slide, layout, hide);
         any
     };
@@ -516,6 +540,35 @@ fn apply_background(
     changed
 }
 
+/// The slide with a background of its own of this fill (a gradient the
+/// dialog made in full).
+fn set_full_background(slide: &mut aster_slides::Slide, fill: &Fill) -> bool {
+    if slide.background_own && slide.background.as_ref() == Some(fill) {
+        return false;
+    }
+    slide.background_own = true;
+    slide.background = Some(fill.clone());
+    true
+}
+
+/// The gradient of the gradient dialog, when the dialog asks for a gradient
+/// background and has not touched its colour and angle fields since.
+fn full_background(shell: &Shell, form: &DeckForm<'_>) -> Option<Fill> {
+    if form.get_bg_mode() != 2 {
+        return None;
+    }
+    let (gradient, texts) = shell.deck.gradient.as_ref()?;
+    let now = [
+        form.get_bg_color1().to_string(),
+        form.get_bg_color2().to_string(),
+        form.get_bg_angle().to_string(),
+    ];
+    (now == *texts)
+        .then(|| gradient.sanitised())
+        .flatten()
+        .map(Fill::Gradient)
+}
+
 fn accept_background(ui: &AppWindow, shell: &mut Shell, all: bool) {
     let strings = shell.language.strings();
     let form = ui.global::<DeckForm>();
@@ -527,6 +580,7 @@ fn accept_background(ui: &AppWindow, shell: &mut Shell, all: bool) {
         }
     };
     let hide = form.get_bg_hide() == 1;
+    let full = full_background(shell, &form);
     let id = shell.deck.for_tab;
     close(ui, shell);
     if shell.tabs.active_id() != id {
@@ -540,9 +594,62 @@ fn accept_background(ui: &AppWindow, shell: &mut Shell, all: bool) {
     } else {
         tab.view.selected_slides()
     };
-    if apply_background(&mut tab.view, targets, &fill, hide) {
+    if apply_background(&mut tab.view, targets, &fill, full.as_ref(), hide) {
         after_change(ui, shell);
     }
+}
+
+/// The background dialog's "more gradient options" button: the gradient
+/// dialog opens on the gradient the dialog has (the full one it was given, or
+/// the two colours and the angle of its fields); its OK comes back through
+/// [`gradient_chosen`].
+pub(crate) fn more_gradient(ui: &AppWindow, shell: &mut Shell) {
+    let form = ui.global::<DeckForm>();
+    if form.get_open() != 1 {
+        return;
+    }
+    let texts = [
+        form.get_bg_color1().to_string(),
+        form.get_bg_color2().to_string(),
+        form.get_bg_angle().to_string(),
+    ];
+    let kept = shell
+        .deck
+        .gradient
+        .as_ref()
+        .filter(|(_, was)| *was == texts)
+        .map(|(g, _)| g.clone());
+    let gradient = kept.or_else(|| {
+        let from = colour_dialog::parse_hex(&texts[0])?;
+        let to = colour_dialog::parse_hex(&texts[1])?;
+        let angle = parse_angle(&texts[2])?;
+        Some(Gradient::linear(vec![(0.0, from), (1.0, to)], angle))
+    });
+    super::slides_fill::open_for_background(ui, shell, gradient);
+}
+
+/// The gradient dialog was accepted for the background: the dialog's colour
+/// and angle fields show it (its first and last stop, its angle) and Apply
+/// uses it whole while they stay as they are.
+pub(crate) fn gradient_chosen(ui: &AppWindow, shell: &mut Shell, tab: TabId, gradient: Gradient) {
+    let form = ui.global::<DeckForm>();
+    if form.get_open() != 1 || shell.deck.for_tab != Some(tab) {
+        return;
+    }
+    let first = gradient.stops.first().map_or([0xFF; 4], |s| s.1);
+    let last = gradient.stops.last().map_or([0xFF; 4], |s| s.1);
+    form.set_bg_color1(colour_dialog::hex_of(first).into());
+    form.set_bg_color2(colour_dialog::hex_of(last).into());
+    form.set_bg_swatch1(swatch(Some(first)));
+    form.set_bg_swatch2(swatch(Some(last)));
+    form.set_bg_angle(angle_text(gradient.angle).into());
+    form.set_bg_problem(SharedString::new());
+    let texts = [
+        form.get_bg_color1().to_string(),
+        form.get_bg_color2().to_string(),
+        form.get_bg_angle().to_string(),
+    ];
+    shell.deck.gradient = Some((gradient, texts));
 }
 
 /// Ask for a picture file for the background (PNG or JPEG); the dialog

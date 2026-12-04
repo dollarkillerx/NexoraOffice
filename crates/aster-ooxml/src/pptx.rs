@@ -54,8 +54,11 @@ use crate::error::Result;
 use crate::package::{Kind, Package};
 use crate::xml::{Ev, Tag, XmlReader, each_child};
 
+mod behave;
 mod geometry;
+pub(crate) mod guides;
 mod links;
+mod picture;
 pub(crate) mod show;
 
 /// A line the file shows but does not size: 0.75 points.
@@ -75,6 +78,17 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         .collect();
     let bytes = package.read(&main)?;
     let head = presentation(&bytes, &main)?;
+    // The drawing guides: the newer list, or the older one in the view
+    // properties when the file has no newer. Neither can fail the file.
+    let drawing_guides = {
+        let older = main_rels
+            .iter()
+            .find(|rel| rel.kind == "viewProps")
+            .and_then(|rel| rel.target.clone())
+            .filter(|part| package.has(part))
+            .and_then(|part| package.read(&part).ok());
+        guides::shown(&bytes, older.as_deref())
+    };
     let (mut table_styles, mut table_style_names) = builtin_table_styles();
     if let Some(part) = main_rels
         .iter()
@@ -235,7 +249,35 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         let master = master_part.as_ref().and_then(|p| masters.get(p)?.as_ref());
         let mut resolved = resolve_slide(&slide, layout, &context_for(master));
         resolved.notes = notes.clone();
-        (resolved.transition, resolved.animation) = show;
+        (
+            resolved.transition,
+            resolved.animation,
+            resolved.animation_lock,
+        ) = show;
+        if resolved
+            .animation
+            .iter()
+            .any(|s| s.effects.iter().any(|e| !e.behaviours.is_empty()))
+        {
+            let theme = master_part
+                .as_ref()
+                .and_then(|p| masters.get(p)?.as_ref())
+                .map(|m| m.theme.clone())
+                .unwrap_or_default();
+            behave::resolve_colours(&mut resolved.animation, &|name| {
+                let name = match name {
+                    "tx1" => "dk1",
+                    "bg1" => "lt1",
+                    "tx2" => "dk2",
+                    "bg2" => "lt2",
+                    other => other,
+                };
+                crate::drawingml::SCHEME_NAMES.contains(&name).then(|| {
+                    let [r, g, b, _] = theme.color(name);
+                    [r, g, b]
+                })
+            });
+        }
         resolved.id = slide_ids.get(&part).copied().unwrap_or(0);
         resolved.layout = layout_part
             .as_ref()
@@ -272,6 +314,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         east_asian_language: language,
         first_slide_number: head.first_slide_number.max(1),
         show_special_on_title: head.show_special_on_title,
+        guides: drawing_guides,
         ..Presentation::default()
     })
 }
@@ -401,7 +444,16 @@ impl Images {
             .chain([template.background_picture()])
             .flatten()
             .next()
-            .is_some();
+            .is_some()
+            || template.shapes.iter().any(|shape| {
+                shape.table.as_ref().is_some_and(|table| {
+                    table.rows.iter().any(|(_, cells)| {
+                        cells
+                            .iter()
+                            .any(|cell| matches!(cell.fill, Some(FillSpec::Picture(_))))
+                    })
+                })
+            });
         if !wanted {
             return Ok(());
         }
@@ -433,6 +485,16 @@ impl Images {
             }
             if let Some((id, _)) = &shape.chart_fallback {
                 shape.fallback_image = load(id)?;
+            }
+            // The pictures that fill table cells.
+            if let Some(table) = shape.table.as_mut() {
+                for (_, cells) in &mut table.rows {
+                    for cell in cells {
+                        if let Some(FillSpec::Picture(blip)) = &cell.fill {
+                            cell.fill_image = load(&blip.embed)?;
+                        }
+                    }
+                }
             }
         }
         if let Some(id) = template.background_picture().cloned() {
@@ -656,6 +718,8 @@ struct BodyProps {
     /// `numCol` and `spcCol`.
     columns: Option<u32>,
     column_spacing: Option<i64>,
+    /// `rtlCol`.
+    column_rtl: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -768,6 +832,10 @@ struct RawShape {
     body: Option<RawBody>,
     /// A picture's relationship id and crop (left, top, right, bottom).
     blip: Option<(String, [f64; 4])>,
+    /// What its `a:blip` says about colours.
+    blip_look: Option<picture::RawLook>,
+    /// `a:picLocks noChangeAspect`.
+    lock_aspect: bool,
     image: Option<Arc<[u8]>>,
     /// The picture of a picture fill.
     fill_image: Option<Arc<[u8]>>,
@@ -793,6 +861,11 @@ struct RawShape {
     /// drawn then.
     in_group: Option<u32>,
     child: Option<Pose>,
+    /// What `a:stCxn` and `a:endCxn` of a connector say: the id of the shape
+    /// and the site, for its start and its end.
+    connections: [Option<aster_slides::Connection>; 2],
+    /// The element is a `p:cxnSp`.
+    connector: bool,
 }
 
 impl RawShape {
@@ -816,6 +889,8 @@ impl RawShape {
             font_color: None,
             body: None,
             blip: None,
+            blip_look: None,
+            lock_aspect: false,
             image: None,
             fill_image: None,
             table: None,
@@ -829,6 +904,8 @@ impl RawShape {
             link: None,
             in_group: None,
             child: None,
+            connections: [None, None],
+            connector: false,
         }
     }
 
@@ -1246,6 +1323,12 @@ fn shape_tree(
                             has_xfrm,
                             id: group_id,
                             link: None,
+                            child_space: Frame::new(
+                                ch_off.0,
+                                ch_off.1,
+                                ch_ext.0.max(0),
+                                ch_ext.1.max(0),
+                            ),
                         }),
                     });
                     if let Some(raw) = group_link.take() {
@@ -1282,6 +1365,7 @@ fn shape_tree(
                     _ => Role::Shape,
                 };
                 let mut shape = shape(reader, role)?;
+                shape.connector = local == b"cxnSp";
                 if shape.fill == Some(FillSpec::Group) {
                     // The group's fill (a picture is not carried over).
                     shape.fill = Some(match &group_fill {
@@ -1479,9 +1563,12 @@ fn shape(reader: &mut XmlReader<'_>, role: Role) -> Result<RawShape> {
             b"blipFill" => {
                 let mut crop = [0.0; 4];
                 let mut embed = None;
+                let mut look = None;
                 each_child(reader, |reader, child| {
                     if child.is("blip") {
                         embed = child.attr("embed");
+                        look = Some(picture::read_look(reader)?);
+                        return Ok(());
                     } else if child.is("srcRect") {
                         let share = |name: &str| {
                             (child.attr_f64(name).unwrap_or(0.0) / 100_000.0).clamp(-1.0, 1.0)
@@ -1491,6 +1578,7 @@ fn shape(reader: &mut XmlReader<'_>, role: Role) -> Result<RawShape> {
                     reader.skip()
                 })?;
                 shape.blip = embed.map(|id| (id, crop));
+                shape.blip_look = look;
             }
             b"style" => {
                 each_child(reader, |reader, child| {
@@ -1548,6 +1636,37 @@ fn non_visual(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
                     } else {
                         reader.skip()
                     }
+                })?;
+            }
+            b"cNvPicPr" => {
+                each_child(reader, |reader, child| {
+                    if child.is("picLocks") {
+                        shape.lock_aspect = child.attr_bool("noChangeAspect").unwrap_or(false);
+                    }
+                    reader.skip()
+                })?;
+            }
+            b"cNvCxnSpPr" => {
+                each_child(reader, |reader, child| {
+                    let end = if child.is("stCxn") {
+                        Some(0)
+                    } else if child.is("endCxn") {
+                        Some(1)
+                    } else {
+                        None
+                    };
+                    if let Some(end) = end
+                        && let (Some(id), Some(idx)) = (
+                            child.attr_i64("id").and_then(|i| u32::try_from(i).ok()),
+                            child.attr_i64("idx").and_then(|i| u32::try_from(i).ok()),
+                        )
+                    {
+                        shape.connections[end] = Some(aster_slides::Connection {
+                            shape: id,
+                            site: idx,
+                        });
+                    }
+                    reader.skip()
                 })?;
             }
             b"nvPr" => {
@@ -1636,6 +1755,7 @@ fn text_body(reader: &mut XmlReader<'_>) -> Result<RawBody> {
                 props.wrap = tag.attr("wrap").map(|wrap| wrap != "none");
                 props.columns = tag.attr_i64("numCol").map(|n| n.clamp(1, 16) as u32);
                 props.column_spacing = tag.attr_i64("spcCol").map(|n| n.clamp(0, 51_206_400));
+                props.column_rtl = tag.attr("rtlCol").map(|v| matches!(v.trim(), "1" | "true"));
                 props.direction = tag.attr("vert").map(|v| TextDirection::from_name(&v));
                 each_child(reader, |reader, child| {
                     if child.is("spAutoFit") {
@@ -1983,6 +2103,8 @@ struct RawCell {
     span: (u32, u32),
     merged: bool,
     fill: Option<FillSpec>,
+    /// The picture of a picture fill, once read from its part.
+    fill_image: Option<Arc<[u8]>>,
     /// Left, top, right, bottom.
     borders: [Option<LineSpec>; 4],
     /// Left, top, right, bottom, EMU.
@@ -2631,6 +2753,7 @@ fn resolve_slide(slide: &Template, layout: Option<&Template>, context: &Context<
         ..Slide::default()
     };
     out.tidy_groups();
+    out.forget_dangling_connections();
     out
 }
 
@@ -2717,6 +2840,12 @@ fn resolve_shape(
         (Some((_, crop)), Some(image)) => Some(Picture {
             image: image.clone(),
             crop: *crop,
+            look: raw
+                .blip_look
+                .as_ref()
+                .map(|look| picture::resolve(look, colors))
+                .unwrap_or_default(),
+            lock_aspect: raw.lock_aspect,
         }),
         _ => None,
     };
@@ -2752,6 +2881,14 @@ fn resolve_shape(
             .unwrap_or_default(),
         body: text.as_ref().map(BodyLook::of),
         link: raw.link.clone(),
+        picture: picture.as_ref().map(|p| aster_slides::PictureSource {
+            image: p.image.clone(),
+            crop: p.crop,
+            look: p.look,
+        }),
+        connections: raw.connections,
+        connector: raw.connector,
+        preset: geometry.preset_name().map(str::to_owned),
     });
     Some(Shape {
         frame,
@@ -2777,6 +2914,13 @@ fn resolve_shape(
         source,
         link: raw.link.clone(),
         group: index.and(raw.in_group),
+        anim_id: 0,
+        uid: if index.is_some() { raw.id } else { 0 },
+        connections: if index.is_some() {
+            raw.connections
+        } else {
+            [None, None]
+        },
     })
 }
 
@@ -2960,6 +3104,7 @@ fn resolve_body(
     out.line_reduction = body.props.line_reduction.unwrap_or(0.0);
     out.columns = props.iter().find_map(|p| p.columns).unwrap_or(1);
     out.column_spacing = props.iter().find_map(|p| p.column_spacing).unwrap_or(0);
+    out.column_rtl = props.iter().find_map(|p| p.column_rtl).unwrap_or(false);
     out.link_color = colors.color(&ColorSpec::scheme("hlink"));
     let lists: Vec<&Levels> = std::iter::once(&body.list)
         .chain(inherited.iter().map(|b| &b.list))
@@ -3239,7 +3384,10 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
                 .as_ref()
                 .map(|style| style.resolve(flags, (r, c), (rows, cols), cell.span))
                 .unwrap_or_default();
-            let own_fill = cell.fill.as_ref().map(|spec| colors.fill(spec, None, None));
+            let own_fill = cell
+                .fill
+                .as_ref()
+                .map(|spec| colors.fill(spec, None, cell.fill_image.as_ref()));
             let fill = match &own_fill {
                 Some(own) => own.clone(),
                 None => look.fill.clone(),

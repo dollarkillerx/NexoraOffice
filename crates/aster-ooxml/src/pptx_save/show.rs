@@ -11,7 +11,13 @@
 //!   for a duration that is not one of the three classic speeds); taking it
 //!   away removes the element (and its `mc:AlternateContent`). The element
 //!   goes between `p:clrMapOvr` and `p:timing`;
-//! - the timing is never written from the model. When a shape of the slide
+//! - the timing is written from the model only when the model's effects
+//!   differ from what was read from the file, and only for a slide whose
+//!   timing can be taken apart (`Slide::animation_lock` is `None`): then the
+//!   main sequence is put together again by [`super::anim`] (the effects
+//!   keep their own bytes when untouched, the steps and groups around them
+//!   are written new, everything else in `p:timing` stays). Otherwise the
+//!   timing keeps its bytes. When a shape of the slide
 //!   was deleted, or the user took animations away, the effects that name
 //!   it are cut out of the file's tree (an emptied group, click step or
 //!   sequence goes with them), so that nothing names a shape that is gone;
@@ -22,10 +28,10 @@
 //!   a group that was only moved keeps them. A tree that still names a gone shape after that (an
 //!   interactive sequence, say) is removed as a whole.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use aster_slides::show::speed_word;
-use aster_slides::{Slide, Transition, TransitionKind};
+use aster_slides::{Slide, Step, Transition, TransitionKind};
 
 use crate::pptx::show::{read_timing, read_transition};
 use crate::xml_edit::{
@@ -39,13 +45,18 @@ const NS_P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
 
 /// The slide part with its transition and timing brought in line with the
 /// model, or `None` when nothing needs to change.
-pub(super) fn edit(original: &str, text: &str, slide: &Slide) -> Option<String> {
+pub(super) fn edit(
+    original: &str,
+    text: &str,
+    slide: &Slide,
+    assigned: &HashMap<u32, u32>,
+) -> Option<String> {
     let mut out: Option<String> = None;
     if let Some(new) = with_transition(text, &slide.transition) {
         out = Some(new);
     }
     let current = out.as_deref().unwrap_or(text);
-    if let Some(new) = with_timing(original, current, slide) {
+    if let Some(new) = with_timing(original, current, slide, assigned) {
         out = Some(new);
     }
     out
@@ -296,11 +307,95 @@ fn dead_ids(original: &str, slide: &Slide) -> (HashSet<u32>, HashSet<u32>) {
     (gone, paragraphs)
 }
 
-fn with_timing(original: &str, text: &str, slide: &Slide) -> Option<String> {
+/// Whether the model's effects are those the file has. The model has the
+/// theme colours of the behaviours resolved to RGB when it was read, the
+/// file read alone has their names: such a colour counts as the same.
+fn same_as_file(model: &[Step], file: &[Step]) -> bool {
+    use aster_slides::behave::{BehaviourKind, Colour, SetValue};
+    if model == file {
+        return true;
+    }
+    if model.len() != file.len() {
+        return false;
+    }
+    let mut patched = model.to_vec();
+    for (m, f) in patched.iter_mut().zip(file) {
+        if m.effects.len() != f.effects.len() {
+            return false;
+        }
+        for (m, f) in m.effects.iter_mut().zip(&f.effects) {
+            if m.behaviours.len() != f.behaviours.len() {
+                return false;
+            }
+            for (m, f) in m.behaviours.iter_mut().zip(&f.behaviours) {
+                match (&mut m.kind, &f.kind) {
+                    (
+                        BehaviourKind::Colour { from, to, .. },
+                        BehaviourKind::Colour {
+                            from: file_from,
+                            to: file_to,
+                            ..
+                        },
+                    ) => {
+                        if matches!(file_from, Some(Colour::Scheme(_))) {
+                            *from = file_from.clone();
+                        }
+                        if matches!(file_to, Some(Colour::Scheme(_))) {
+                            *to = file_to.clone();
+                        }
+                    }
+                    (
+                        BehaviourKind::Set {
+                            value: SetValue::Colour(colour),
+                            ..
+                        },
+                        BehaviourKind::Set {
+                            value: SetValue::Colour(file_colour @ Colour::Scheme(_)),
+                            ..
+                        },
+                    ) => *colour = file_colour.clone(),
+                    // A colour the theme could not give reads as no
+                    // behaviour at all.
+                    (kind @ BehaviourKind::Other, BehaviourKind::Set { .. }) => {
+                        *kind = f.kind.clone();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    patched == file
+}
+
+fn with_timing(
+    original: &str,
+    text: &str,
+    slide: &Slide,
+    assigned: &HashMap<u32, u32>,
+) -> Option<String> {
     let file = read_timing(original.as_bytes()).unwrap_or_default();
     let (mut gone, paragraphs) = dead_ids(original, slide);
+    let edited = !same_as_file(&slide.animation, &file);
+    if edited && slide.animation_lock.is_none() {
+        // The effects were edited and the timing can be taken apart: the
+        // main sequence is put together again from them (effects of gone
+        // shapes and stale paragraph effects are left out there).
+        let own: HashSet<std::sync::Arc<str>> = file
+            .iter()
+            .flat_map(|s| s.effects.iter())
+            .filter_map(|e| e.xml.clone())
+            .collect();
+        let input = super::anim::Input {
+            slide,
+            assigned,
+            file: &own,
+        };
+        if let Some(new) = super::anim::rebuild(text, &input) {
+            return Some(prune_timing(&new, &gone, &HashSet::new(), false).unwrap_or(new));
+        }
+    }
     let all = slide.animation.is_empty() && !file.is_empty();
-    if slide.animation != file {
+    if edited {
         // Animations taken away here: those of shapes whose effects are not
         // in the model any more.
         for step in &file {
@@ -585,6 +680,44 @@ fn prune_main(text: &str, seq: &Span, gone: &HashSet<u32>, paragraphs: &HashSet<
 mod tests {
     use super::*;
     use aster_slides::Direction;
+
+    /// A step with one emphasis effect whose colour behaviour has `colour`.
+    fn coloured(colour: aster_slides::behave::Colour) -> Vec<Step> {
+        use aster_slides::behave::{Attr, Behaviour, BehaviourKind, Timing};
+        use aster_slides::{Effect, EffectClass};
+        vec![Step {
+            effects: vec![Effect {
+                shape: 5,
+                class: EffectClass::Emphasis,
+                behaviours: vec![Behaviour {
+                    timing: Timing::default(),
+                    kind: BehaviourKind::Colour {
+                        attr: Attr::TextColour,
+                        from: None,
+                        to: Some(colour),
+                        by: None,
+                    },
+                }],
+                ..Default::default()
+            }],
+            auto: false,
+        }]
+    }
+
+    #[test]
+    fn a_theme_colour_resolved_at_reading_is_not_an_edit() {
+        use aster_slides::behave::Colour;
+        let file = coloured(Colour::Scheme("hlink".into()));
+        let model = coloured(Colour::Rgb([0, 0, 255]));
+        assert!(same_as_file(&model, &file));
+        // An RGB colour of the file is compared as it is.
+        assert!(!same_as_file(
+            &coloured(Colour::Rgb([1, 2, 3])),
+            &coloured(Colour::Rgb([0, 0, 255]))
+        ));
+        // A different number of effects is an edit.
+        assert!(!same_as_file(&[], &file));
+    }
 
     const P: &str = "xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
 

@@ -114,7 +114,8 @@ pub fn has_web_scheme(url: &str) -> bool {
 
 impl LinkKind {
     /// The address typed by the user, made into a link: `www.` gets
-    /// `http://`, a bare e-mail address gets `mailto:`; only web and e-mail
+    /// `http://`, a bare e-mail address gets `mailto:`, a bare host
+    /// (`example.com/a`, `example.com:8080`) gets `https://`; only web and e-mail
     /// addresses are taken, without spaces or control characters.
     pub fn address(text: &str) -> Result<LinkKind, LinkError> {
         let text = text.trim();
@@ -134,6 +135,8 @@ impl LinkKind {
             format!("http://{text}")
         } else if looks_like_email(text) {
             format!("mailto:{text}")
+        } else if looks_like_bare_host(text) {
+            format!("https://{text}")
         } else {
             return Err(LinkError::Scheme);
         };
@@ -192,6 +195,38 @@ impl LinkKind {
             _ => return None,
         })
     }
+}
+
+/// A host typed without a scheme: labels of letters, digits and hyphens
+/// (not starting or ending with a hyphen) with at least one dot and a last
+/// label of two or more letters (so an IP address and `localhost` are not
+/// taken), then optionally `:port` and a path, query or fragment.
+fn looks_like_bare_host(text: &str) -> bool {
+    let end = text.find(['/', '?', '#']).unwrap_or(text.len());
+    let authority = &text[..end];
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    if let Some(port) = port
+        && (port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    let valid = |label: &&str| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let last = labels[labels.len() - 1];
+    labels.iter().all(valid) && last.len() >= 2 && last.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
 fn looks_like_email(text: &str) -> bool {
@@ -541,6 +576,45 @@ mod tests {
     use crate::edit::TextPos;
     use crate::{Run, default_levels};
     use std::sync::Arc;
+
+    #[test]
+    fn a_bare_host_gets_https() {
+        for (typed, full) in [
+            ("example.com/a", "https://example.com/a"),
+            ("Example.com", "https://Example.com"),
+            (
+                "sub.example.co.uk:8080/x?y=1#z",
+                "https://sub.example.co.uk:8080/x?y=1#z",
+            ),
+            ("my-site.org?q=1", "https://my-site.org?q=1"),
+        ] {
+            let link = LinkKind::address(typed).unwrap();
+            assert_eq!(link, LinkKind::Address(full.into()), "{typed}");
+            assert_eq!(link.openable(), Some(full));
+        }
+        // Everything else is still refused; an IP address without a scheme too.
+        for typed in [
+            "ftp://x.com",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "C:\\Users\\x.txt",
+            "localhost",
+            "localhost:3000/a",
+            "127.0.0.1",
+            "127.0.0.1:80/a",
+            "example.c",
+            "example.c0m",
+            "-a.example.com",
+            "a..com",
+            "example.com:",
+            "example.com:80x",
+            "example.com:123456",
+            "exa_mple.com",
+            "a.com@b",
+        ] {
+            assert_eq!(LinkKind::address(typed), Err(LinkError::Scheme), "{typed}");
+        }
+    }
 
     #[test]
     fn typed_addresses_are_checked() {

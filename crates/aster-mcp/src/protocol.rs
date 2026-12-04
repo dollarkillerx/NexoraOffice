@@ -1109,6 +1109,52 @@ mod tests {
         );
     }
 
+    /// The tools for presentations are offered with the same kind of hints:
+    /// the reader read-only, the writers not, and only deleting and replacing
+    /// ones destructive.
+    #[test]
+    fn the_presentation_tools_are_in_the_list_with_their_hints() {
+        let list = tool_list()["tools"].as_array().unwrap();
+        let entry = |name: &str| {
+            list.iter()
+                .find(|entry| entry["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is listed"))
+        };
+        assert_eq!(entry("read_slides")["annotations"]["readOnlyHint"], true);
+        for name in [
+            "add_slide",
+            "set_slide_text",
+            "edit_slides",
+            "add_shape",
+            "delete_shape",
+            "move_shape",
+            "format_slide_text",
+            "set_table_cells",
+        ] {
+            assert_eq!(entry(name)["annotations"]["readOnlyHint"], false, "{name}");
+            assert_eq!(entry(name)["inputSchema"]["additionalProperties"], false);
+        }
+        for name in [
+            "set_slide_text",
+            "edit_slides",
+            "delete_shape",
+            "set_table_cells",
+        ] {
+            assert_eq!(
+                entry(name)["annotations"]["destructiveHint"],
+                true,
+                "{name}"
+            );
+        }
+        for name in ["add_slide", "add_shape", "move_shape", "format_slide_text"] {
+            assert_eq!(
+                entry(name)["annotations"]["destructiveHint"],
+                false,
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn the_tool_list_follows_the_catalogue() {
         let list = tool_list()["tools"].as_array().unwrap();

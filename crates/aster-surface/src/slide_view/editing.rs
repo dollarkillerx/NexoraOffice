@@ -46,6 +46,7 @@ mod tests_deck;
 mod tests_fields;
 #[cfg(test)]
 mod tests_fills_more;
+#[cfg(test)]
 mod tests_glue;
 #[cfg(test)]
 mod tests_group_resize;

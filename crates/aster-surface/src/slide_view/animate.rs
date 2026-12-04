@@ -432,7 +432,7 @@ impl SlideView {
 
     /// The preset an effect can be changed in: one the catalogue has, that
     /// takes no options (they would be lost).
-    fn changeable(&self, index: usize) -> Option<&'static Preset> {
+    fn changeable_effect(&self, index: usize) -> Option<&'static Preset> {
         self.effect_at(index)
             .and_then(aster_slides::animate::preset_of)
             .filter(|p| p.option == aster_slides::animate::OptionKind::None)
@@ -440,7 +440,7 @@ impl SlideView {
 
     pub fn can_set_effect_subtype(&self, index: usize, subtype: u32) -> bool {
         self.animation_open()
-            && self.changeable(index).is_some_and(|p| {
+            && self.changeable_effect(index).is_some_and(|p| {
                 p.subtype(subtype).is_some()
                     && self.effect_at(index).is_some_and(|e| e.subtype != subtype)
             })
@@ -453,7 +453,7 @@ impl SlideView {
         if !self.can_set_effect_subtype(index, subtype) {
             return false;
         }
-        let Some(preset) = self.changeable(index) else {
+        let Some(preset) = self.changeable_effect(index) else {
             return false;
         };
         self.edit(None, |slide, _, _| {

@@ -46,6 +46,7 @@ use aster_text::{
 pub use editing::CellMargins;
 pub use editing::SlideEdit;
 pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
+pub use editing::{BackgroundState, SlideSelect};
 pub use editing::{
     BoxOptions, BulletChoice, BulletState, CharState, IndentState, NUMBER_SCHEMES, Strike,
 };

@@ -82,8 +82,11 @@ mod docx_sample;
 mod agent;
 mod colour_dialog;
 mod slides_clip;
+mod slides_deck;
 mod slides_find;
+mod slides_links;
 mod slides_shapes;
+mod slides_show;
 mod slides_table;
 mod slides_text;
 mod slides_ui;
@@ -297,6 +300,11 @@ struct Shell {
     slide_spacing: Option<slides_text::SpacingState>,
     /// The insert table dialog is open for this presentation.
     slide_table_for: Option<TabId>,
+    /// The dialogs of the deck and the links of a presentation (see
+    /// `slides_deck`), and the slide show's clock and timer (see
+    /// `slides_show`).
+    deck: slides_deck::DeckState,
+    slide_show: slides_show::ShowDriver,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -422,6 +430,8 @@ impl Shell {
             colour_for: None,
             slide_spacing: None,
             slide_table_for: None,
+            deck: Default::default(),
+            slide_show: Default::default(),
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -2115,6 +2125,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_shape_round_rect(strings.shape_round_rect.into());
     s.set_shape_ellipse(strings.shape_ellipse.into());
     s.set_shape_line(strings.shape_line.into());
+    slides_deck::install_text(ui, strings);
     // Japanese text must not be drawn with Simplified Chinese letterforms, nor
     // the other way round.
     host::configure_shell_fonts_for(language.tag());
@@ -2630,7 +2641,16 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                     i18n::fill(strings.notice_replaced, "count", &group_digits(count))
                 }
                 Some(office::SlideNotice::MatchInNotes) => strings.find_in_notes.to_owned(),
-                None => String::new(),
+                Some(office::SlideNotice::LinkRefused) => strings.notice_link_refused.to_owned(),
+                Some(office::SlideNotice::LinkNotFollowed) => {
+                    strings.dk_link_follow_other.to_owned()
+                }
+                Some(office::SlideNotice::LinkGone) => strings.dk_link_missing_slide.to_owned(),
+                // Over a link: where it goes and how to follow it.
+                None => match &tab.link_hover {
+                    Some(hint) => slides_links::hint_text(strings, tab.view.presentation(), hint),
+                    None => String::new(),
+                },
             };
             ui.set_status_notice(notice.into());
         }
@@ -2699,6 +2719,10 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         };
         if hidden {
             position = format!("{position} · {}", strings.slide_hidden);
+        }
+        // How many slides are selected, how many animations this one has.
+        for part in slides_deck::status_parts(strings, tab) {
+            position = format!("{position} · {part}");
         }
         ui.set_status_words(position.into());
         let selected = slides_shapes::selection_name(strings, &tab.view);
@@ -7712,6 +7736,11 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             return;
         }
         if shell.active_slides().is_some() {
+            // Format -> Link is the presentation's own dialog.
+            if code == 8 {
+                slides_links::open_dialog(&ui, shell);
+                return;
+            }
             slides_shapes::format(&ui, shell, code);
             return;
         }
@@ -7756,11 +7785,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         slides_ui::notes_edited(&ui, shell, text.as_str());
     }));
     ui.on_show_key(handler!(|ui, shell, text, shift| {
-        slides_ui::show_key(&ui, shell, text.as_str(), shift);
+        slides_show::key(&ui, shell, text.as_str(), shift);
     }));
-    ui.on_show_click(handler!(|ui, shell| {
-        slides_ui::show_click(&ui, shell);
+    ui.on_show_click(handler!(|ui, shell, x, y| {
+        slides_show::click(&ui, shell, x, y);
     }));
+    slides_deck::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
         if shell.active_doc().is_some() {
             writer_ui::format_menu(&ui, shell, code);
@@ -10574,7 +10604,7 @@ mod ui_tests {
         assert!(ui.get_presenting());
         ui.invoke_show_key(char::from(Key::RightArrow).to_string().into(), false);
         assert_eq!(with_slides(&app, |tab| tab.view.current()), 1);
-        ui.invoke_show_click();
+        ui.invoke_show_click(0.0, 0.0);
         assert_eq!(with_slides(&app, |tab| tab.view.current()), 2);
         ui.invoke_show_key(char::from(Key::Escape).to_string().into(), false);
         assert!(!ui.get_presenting());

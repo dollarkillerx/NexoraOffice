@@ -15,6 +15,7 @@ pub use boxopts::BoxOptions;
 pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
 pub use charfmt::{CharState, Strike};
 mod links;
+pub use deck::{BackgroundState, SlideSelect};
 pub use links::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub use multi::AlignEdge;
 mod boxopts;

@@ -23,7 +23,7 @@ use slint::ComponentHandle;
 use super::{
     AfterSave, AppWindow, Content, Shell, deliver, files, i18n, is_typed, present, refresh_chrome,
     refresh_find, refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar, refresh_viewer,
-    show_dialog, slides_shapes, slides_text, writer_ui,
+    show_dialog, slides_deck, slides_links, slides_shapes, slides_show, slides_text, writer_ui,
 };
 
 /// After anything changed on the slides: tab marks, toolbar, notes,
@@ -50,6 +50,7 @@ pub(crate) fn refresh(ui: &AppWindow, tab: &SlidesTab) {
     slides_shapes::sync(ui, tab);
     slides_text::sync(ui, tab);
     super::slides_table::sync(ui, tab);
+    slides_deck::sync(ui, tab);
     let view = &tab.view;
     let notes = view
         .presentation()
@@ -205,6 +206,11 @@ pub(crate) fn option(ui: &AppWindow, shell: &mut Shell, command: Command, index:
 /// The Slide menu (see `slide-command` in `app.slint`).
 pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
     if slides_shapes::arrange(ui, shell, item) {
+        return;
+    }
+    // The deck, the links and the show (300 to 399).
+    if (300..400).contains(&item) {
+        slides_deck::menu(ui, shell, item);
         return;
     }
     if item == 9 {
@@ -400,6 +406,9 @@ pub(crate) fn key(
         view.enter(false)
     } else if selected && let Some((dx, dy)) = nudge(text, if alt { 12_700 } else { 76_200 }) {
         view.nudge(dx, dy)
+    } else if view.strip_has_focus() && shift && (is(Key::UpArrow) || is(Key::DownArrow)) {
+        // Shift+Up and Shift+Down extend the slides selected in the strip.
+        view.extend_slide_selection(is(Key::DownArrow))
     } else if let Some(key) = super::viewer_key(text) {
         office::slide_key(view, key, shift)
     } else {
@@ -437,11 +446,22 @@ pub(crate) fn pointer_down(
     shift: bool,
     clicks: u8,
 ) {
+    // Cmd (Ctrl elsewhere) adds the shape to the selection or takes it out;
+    // on a link it follows the link instead.
+    let toggle = ui.get_pointer_primary();
+    if toggle && slides_links::follow_click(ui, shell, x, y) {
+        return;
+    }
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    // Cmd (Ctrl elsewhere) adds the shape to the selection or takes it out.
-    let toggle = ui.get_pointer_primary();
+    // The hint of a link the pointer rested on goes with the press.
+    if tab.link_hover.take().is_some() {
+        refresh_status(ui, shell);
+    }
+    let Some(tab) = shell.active_slides() else {
+        return;
+    };
     if tab.view.press_with(x, y, shift, toggle, u32::from(clicks)) {
         after_change(ui, shell);
     }
@@ -469,6 +489,7 @@ pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {
 }
 
 pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
+    slides_links::hover(ui, shell, x, y);
     let Some(tab) = shell.active_slides() else {
         return;
     };
@@ -640,77 +661,10 @@ fn finish_save(
 
 // --- The slide show ---
 
+/// Start the slide show from the current slide (Slide menu, Cmd+Return, the
+/// start page's button); see `slides_show`.
 pub(crate) fn start_show(ui: &AppWindow, shell: &mut Shell) {
-    let Some(tab) = shell.active_slides() else {
-        return;
-    };
-    if tab.view.count() == 0 {
-        return;
-    }
-    tab.view.start_show();
-    ui.set_presenting(true);
-    ui.window().set_fullscreen(true);
-    present_show(ui, shell);
-}
-
-fn end_show(ui: &AppWindow, shell: &mut Shell) {
-    if let Some(tab) = shell.active_slides() {
-        tab.view.end_show();
-    }
-    ui.set_presenting(false);
-    ui.window().set_fullscreen(false);
-    after_change(ui, shell);
-    ui.invoke_focus_document();
-}
-
-/// A key in the slide show.
-pub(crate) fn show_key(ui: &AppWindow, shell: &mut Shell, text: &str, shift: bool) {
-    use slint::platform::Key;
-    let is = |key: Key| text.chars().eq(std::iter::once(char::from(key)));
-    let Some(tab) = shell.active_slides() else {
-        end_show(ui, shell);
-        return;
-    };
-    if is(Key::Escape) {
-        end_show(ui, shell);
-        return;
-    }
-    let back = is(Key::LeftArrow)
-        || is(Key::UpArrow)
-        || is(Key::PageUp)
-        || is(Key::Backspace)
-        || (shift && (text == " " || is(Key::Return)));
-    let forward = is(Key::RightArrow)
-        || is(Key::DownArrow)
-        || is(Key::PageDown)
-        || text == " "
-        || is(Key::Return)
-        || text == "n"
-        || text == "N";
-    if back {
-        tab.view.show_step(false);
-    } else if forward && tab.view.show_step(true).is_none() {
-        end_show(ui, shell);
-        return;
-    } else if is(Key::Home) {
-        tab.view.go_to(0);
-    } else if is(Key::End) {
-        tab.view.last_slide();
-    } else {
-        return;
-    }
-    present_show(ui, shell);
-}
-
-pub(crate) fn show_click(ui: &AppWindow, shell: &mut Shell) {
-    let Some(tab) = shell.active_slides() else {
-        return;
-    };
-    if tab.view.show_step(true).is_none() {
-        end_show(ui, shell);
-        return;
-    }
-    present_show(ui, shell);
+    slides_show::start(ui, shell, false);
 }
 
 /// Draw the slide show if one is running. Returns whether it is.
@@ -728,6 +682,7 @@ pub(crate) fn present_show(ui: &AppWindow, shell: &mut Shell) -> bool {
     if let Some(frame) = aster_surface::host::render_frame(&mut tab.view) {
         ui.set_show_frame(frame);
     }
+    slides_show::overlay(ui, &tab.view);
     true
 }
 

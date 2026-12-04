@@ -379,6 +379,40 @@ pub struct EffectInfo {
     pub in_catalogue: bool,
 }
 
+/// The groups of a step as PowerPoint nests them: an effect that starts
+/// after the one before begins a group; the others join the group they
+/// follow. Each is its first place and end place in `step.effects`, with
+/// when the group begins after the step does (the end of the group before it:
+/// the latest end of its effects, an effect that plays for no time ending
+/// where it begins).
+pub fn step_groups(step: &Step) -> Vec<(u32, std::ops::Range<usize>)> {
+    let mut out: Vec<(u32, std::ops::Range<usize>)> = Vec::new();
+    let mut base = 0u32;
+    let mut group_start = 0usize;
+    let mut group_end = 0u32;
+    for (i, effect) in step.effects.iter().enumerate() {
+        if i > 0 && effect.start == Start::AfterPrevious {
+            out.push((base, group_start..i));
+            base = group_end;
+            group_start = i;
+            group_end = 0;
+        }
+        let length = if effect.duration_ms > 1 {
+            effect.duration_ms
+        } else {
+            0
+        };
+        let end = base
+            .saturating_add(effect.own_delay_ms)
+            .saturating_add(length);
+        group_end = group_end.max(end);
+    }
+    if !step.effects.is_empty() {
+        out.push((base, group_start..step.effects.len()));
+    }
+    out
+}
+
 impl Slide {
     // --- The flat list ---
 
@@ -455,20 +489,10 @@ impl Slide {
     /// plays for no time ends where it begins). Its own delay is added.
     pub fn retime(&mut self) {
         for step in &mut self.animation {
-            let mut base = 0u32;
-            let mut group_end = 0u32;
-            for (i, effect) in step.effects.iter_mut().enumerate() {
-                if i > 0 && effect.start == Start::AfterPrevious {
-                    base = group_end;
-                    group_end = 0;
+            for (base, range) in step_groups(step) {
+                for effect in &mut step.effects[range] {
+                    effect.delay_ms = base.saturating_add(effect.own_delay_ms);
                 }
-                effect.delay_ms = base.saturating_add(effect.own_delay_ms);
-                let length = if effect.duration_ms > 1 {
-                    effect.duration_ms
-                } else {
-                    0
-                };
-                group_end = group_end.max(effect.delay_ms.saturating_add(length));
             }
         }
     }

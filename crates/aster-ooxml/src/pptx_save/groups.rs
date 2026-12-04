@@ -520,6 +520,9 @@ impl Writer<'_> {
                         let source = shape.source.as_ref().expect("from the file");
                         let id = self.next_id;
                         self.next_id += 1;
+                        if shape.anim_id != 0 {
+                            context.assigned.insert(shape.anim_id, id);
+                        }
                         out.push_str(&super::patch_for(
                             element,
                             shape,
@@ -534,6 +537,9 @@ impl Writer<'_> {
                         clean = false;
                         let id = self.next_id;
                         self.next_id += 1;
+                        if shape.anim_id != 0 {
+                            context.assigned.insert(shape.anim_id, id);
+                        }
                         // A new shape in a group says where it is in the
                         // group's child space.
                         let in_group = shape.group.and_then(|g| slide.group_at(g)).map(|g| {

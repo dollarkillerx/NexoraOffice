@@ -22,7 +22,9 @@
 //!
 //! The XML is written with the prefixes `p:` and `a:`; saving adapts them to
 //! the part's. Ids inside it (`p:cTn id`) start at 1 and are numbered again
-//! when the effect is put in a slide's timing.
+//! when the effect is put in a slide's timing. It has no `grpId`: saving
+//! gives one to the effects of autoshapes, with the entry of the build list
+//! that goes with it.
 
 use std::sync::Arc;
 
@@ -74,7 +76,7 @@ pub fn effect_xml(new: &NewEffect) -> Option<String> {
     }
     let delay = new.delay_ms.min(MAX_DELAY_MS);
     Some(format!(
-        "<p:par><p:cTn id=\"{own}\" presetID=\"{}\" presetClass=\"{class}\" presetSubtype=\"{subtype}\"{extra} fill=\"hold\" grpId=\"0\" nodeType=\"{node}\"><p:stCondLst><p:cond delay=\"{delay}\"/></p:stCondLst><p:childTnLst>{body}</p:childTnLst></p:cTn></p:par>",
+        "<p:par><p:cTn id=\"{own}\" presetID=\"{}\" presetClass=\"{class}\" presetSubtype=\"{subtype}\"{extra} fill=\"hold\" nodeType=\"{node}\"><p:stCondLst><p:cond delay=\"{delay}\"/></p:stCondLst><p:childTnLst>{body}</p:childTnLst></p:cTn></p:par>",
         preset.preset
     ))
 }

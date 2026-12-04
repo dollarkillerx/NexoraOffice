@@ -93,4 +93,54 @@ impl SlideView {
             true
         })
     }
+
+    /// Set several adjust values of the one selected preset shape in one
+    /// step of undo (the dialog's OK). Each value is held to its range and
+    /// rounded like [`SlideView::set_adjust`]; a name the shape does not have
+    /// or a value that is not a number makes the whole call change nothing
+    /// (false). False too when no value differs from what the shape has.
+    pub fn set_adjusts(&mut self, values: &[(String, f64)]) -> bool {
+        self.commit_preedit();
+        let Some(index) = self.selection.shapes().first().copied() else {
+            return false;
+        };
+        let Some(current) = self.shape_adjust() else {
+            return false;
+        };
+        // Name, default and the value to keep, for the values that change.
+        let mut changes: Vec<(String, f64, f64)> = Vec::new();
+        for (name, value) in values {
+            let Some((spec, now)) = current.iter().find(|(s, _)| s.name == *name) else {
+                return false;
+            };
+            if !value.is_finite() {
+                return false;
+            }
+            // The default itself stays exact, so that it takes the entry out.
+            let value = if *value == spec.default {
+                *value
+            } else {
+                value.round().clamp(spec.min, spec.max)
+            };
+            if value != *now {
+                changes.retain(|(n, _, _)| n != name);
+                changes.push((name.clone(), spec.default, value));
+            }
+        }
+        if changes.is_empty() {
+            return false;
+        }
+        self.edit(None, move |slide, _, _| {
+            let Some(shape) = slide.shapes.get_mut(index) else {
+                return false;
+            };
+            for (name, default, value) in &changes {
+                shape.adjust.retain(|(n, _)| n != name);
+                if value != default {
+                    shape.adjust.push((name.clone(), *value));
+                }
+            }
+            true
+        })
+    }
 }

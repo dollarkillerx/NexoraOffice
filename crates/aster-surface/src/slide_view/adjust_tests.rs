@@ -136,6 +136,35 @@ fn adjust_values_are_read_and_set_in_one_step() {
 }
 
 #[test]
+fn several_adjust_values_are_set_in_one_step() {
+    let mut view = empty_view();
+    // A callout with a tail: several values.
+    assert!(view.insert_shape(NewShape::Preset("wedgeRoundRectCallout")));
+    let names: Vec<String> = view
+        .shape_adjust()
+        .unwrap()
+        .into_iter()
+        .map(|(spec, _)| spec.name)
+        .collect();
+    assert!(names.len() >= 2, "{names:?}");
+    let set = vec![(names[0].clone(), 10_000.0), (names[1].clone(), 20_000.0)];
+    assert!(view.set_adjusts(&set));
+    let now = last(&view).adjust;
+    assert!(now.contains(&set[0]) && now.contains(&set[1]), "{now:?}");
+    // The same again changes nothing; a bad name or number refuses the lot.
+    assert!(!view.set_adjusts(&set));
+    assert!(!view.set_adjusts(&[(names[0].clone(), 1.0), ("nope".to_owned(), 1.0)]));
+    assert!(!view.set_adjusts(&[(names[0].clone(), f64::NAN)]));
+    assert!(!view.set_adjusts(&[]));
+    assert_eq!(last(&view).adjust, now);
+    // One undo takes both back.
+    assert!(view.undo());
+    assert!(last(&view).adjust.is_empty());
+    assert!(view.redo());
+    assert_eq!(last(&view).adjust, now);
+}
+
+#[test]
 fn shapes_without_adjust_values_refuse() {
     let mut view = empty_view();
     assert!(view.insert_shape(NewShape::Rect));

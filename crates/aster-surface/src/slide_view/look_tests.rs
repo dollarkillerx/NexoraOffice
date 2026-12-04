@@ -126,6 +126,7 @@ fn fill_and_outline_commands_act_on_what_takes_them() {
     picture.picture = Some(aster_slides::Picture {
         image: Arc::from(&b"x"[..]),
         crop: [0.0; 4],
+        ..Default::default()
     });
     let mut table = Shape::new(Frame::new(0, 0, 100, 100), Geometry::Rect, Role::Table);
     table.table = Some(aster_slides::Table::default());

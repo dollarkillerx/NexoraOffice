@@ -871,7 +871,7 @@ impl SlideView {
                 boxed = false;
             }
             if let Some(picture) = &shape.picture {
-                match self.images.get(&picture.image) {
+                match self.images.get_adjusted(&picture.image, &picture.look) {
                     Some(image) => {
                         // A picture in a shape that is not a rectangle (a
                         // rounded rectangle, an ellipse ...) is cut to it.
@@ -1729,6 +1729,7 @@ mod tests {
         photo.picture = Some(Picture {
             image: png([0, 0, 0xff, 0xff], 8, 4),
             crop: [0.25, 0.0, 0.0, 0.0],
+            ..Default::default()
         });
         let mut broken = Shape::new(
             Frame::new(7_000_000, 1_000_000, 2_000_000, 1_000_000),
@@ -1738,6 +1739,7 @@ mod tests {
         broken.picture = Some(Picture {
             image: Arc::from(&b"not a picture"[..]),
             crop: [0.0; 4],
+            ..Default::default()
         });
         let mut table = Shape::new(
             Frame::new(1_000_000, 3_000_000, 4_000_000, 1_000_000),

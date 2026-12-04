@@ -94,6 +94,8 @@ pub(crate) struct PdfLink {
 pub(crate) struct PdfState {
     pub fonts: Fonts,
     images: HashMap<usize, Option<Image>>,
+    /// Pictures with their colours adjusted, as images of their own.
+    adjusted: HashMap<(usize, crate::picture_adjust::LookKey), Option<Image>>,
 }
 
 impl PdfState {
@@ -106,6 +108,34 @@ impl PdfState {
         }
         let made = make_image(bytes);
         self.images.insert(key, made.clone());
+        made
+    }
+}
+
+impl PdfState {
+    /// A picture whose look says its colours are changed: decoded, worked
+    /// on and embedded as plain pixels (a JPEG loses its own compression
+    /// then: the page is larger by what the pixels take, which the PDF's
+    /// own deflate makes smaller again). A plain look is [`Self::image_of`].
+    fn adjusted_image_of(
+        &mut self,
+        bytes: &Arc<[u8]>,
+        look: &aster_slides::PictureLook,
+    ) -> Option<Image> {
+        if look.is_plain() {
+            return self.image_of(bytes);
+        }
+        let key = (bytes.as_ptr() as usize, crate::picture_adjust::key(look));
+        if let Some(found) = self.adjusted.get(&key) {
+            return found.clone();
+        }
+        let made = aster_image::decode(bytes, MAX_PICTURE_SIDE)
+            .ok()
+            .map(|mut decoded| {
+                crate::picture_adjust::apply(&mut decoded.pixels, look);
+                Image::from_rgba8(decoded.pixels, decoded.width, decoded.height)
+            });
+        self.adjusted.insert(key, made.clone());
         made
     }
 }
@@ -635,7 +665,7 @@ impl SlideView {
             boxed = false;
         }
         if let Some(picture) = &shape.picture {
-            match state.image_of(&picture.image) {
+            match state.adjusted_image_of(&picture.image, &picture.look) {
                 Some(found) => {
                     // A picture in a shape that is not a rectangle is cut to
                     // it.

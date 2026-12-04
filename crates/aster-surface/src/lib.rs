@@ -23,6 +23,7 @@ pub mod pdf;
 mod pdf_common;
 pub mod pdf_view;
 mod picture;
+mod picture_adjust;
 pub mod preview;
 pub mod sheet_view;
 pub mod slide_export;

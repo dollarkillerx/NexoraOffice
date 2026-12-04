@@ -952,6 +952,7 @@ fn a_shape_with_a_custom_outline_and_a_cropped_picture_paste_with_them() {
     picture.picture = Some(aster_slides::Picture {
         image: Arc::from(vec![0x89, b'P', b'N', b'G', 1, 2, 3]),
         crop: [0.1, 0.2, 0.0, 0.0],
+        ..Default::default()
     });
     let b = push(&mut view, picture);
     view.select_shapes(&[a, b]);

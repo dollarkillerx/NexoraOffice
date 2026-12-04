@@ -2396,10 +2396,7 @@ impl SlideView {
             let frame = Frame::new((w - width) / 2, (h - height) / 2, width, height);
             let frame = place::free_frame(slide, frame, (w, h));
             let mut shape = Shape::new(frame, Geometry::Rect, Role::Picture);
-            shape.picture = Some(Picture {
-                image,
-                crop: [0.0; 4],
-            });
+            shape.picture = Some(Picture::new(image));
             slide.shapes.push(shape);
             *selection = Selection::Shape(slide.shapes.len() - 1);
             true

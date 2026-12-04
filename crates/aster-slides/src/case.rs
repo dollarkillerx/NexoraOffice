@@ -18,7 +18,7 @@ impl TextBody {
         }
         let (mut start, mut end) = (self.clamp(start.min(end)), self.clamp(start.max(end)));
         if start == end {
-            let word = self.word_at(start);
+            let word = self.word_for_caret(start);
             if word.0 == word.1 {
                 return false;
             }

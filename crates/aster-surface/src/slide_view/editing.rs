@@ -57,6 +57,8 @@ mod tests_text_clip;
 #[cfg(test)]
 mod tests_text_h;
 #[cfg(test)]
+mod tests_word_caret;
+#[cfg(test)]
 mod tests_x2;
 
 use std::sync::Arc;
@@ -2916,6 +2918,7 @@ fn shape_body(look: &aster_slides::SlideLook, with_paragraph: bool) -> TextBody 
 /// of the range gives bold, size and the like; spacing and font are `None`
 /// when the paragraphs or runs of the range differ).
 pub(super) fn look_of_range(body: &TextBody, start: TextPos, end: TextPos) -> Option<TextLook> {
+    let (start, end) = body.command_range(start, end);
     let run = if start == end {
         body.run_at(start)?.clone()
     } else {

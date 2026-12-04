@@ -18,6 +18,7 @@ use crate::slide_view::styling::{takes_fill, takes_line};
 /// The formats of the text of `body` at `start` (the first character of a
 /// range; a caret's own run): the run and the paragraph.
 fn text_look(body: &TextBody, start: TextPos, end: TextPos) -> Option<(CharFormat, ParaFormat)> {
+    let (start, end) = body.command_range(start, end);
     let at = if start == end {
         start
     } else {

@@ -168,15 +168,16 @@ impl TextBody {
     }
 
     /// Apply `f` to the runs between two positions, splitting runs at the
-    /// ends. An empty range formats the word at it, or an empty
-    /// paragraph's end mark.
+    /// ends. An empty range formats the word the caret touches
+    /// ([`TextBody::word_for_caret`]), or an empty paragraph's end mark;
+    /// elsewhere (between spaces) it formats nothing.
     pub fn format(&mut self, start: TextPos, end: TextPos, mut f: impl FnMut(&mut Run)) {
         if self.paragraphs.is_empty() {
             return;
         }
         let (mut start, mut end) = (self.clamp(start.min(end)), self.clamp(start.max(end)));
         if start == end {
-            let word = self.word_at(start);
+            let word = self.word_for_caret(start);
             if word.0 == word.1 {
                 let paragraph = &mut self.paragraphs[start.para];
                 if paragraph.is_empty() {
@@ -373,6 +374,58 @@ impl TextBody {
             end += c.len_utf8();
         }
         (TextPos::new(at.para, start), TextPos::new(at.para, end))
+    }
+
+    /// The word a caret stands for when a command acts on "the word at the
+    /// caret": the word of letters and digits, or the stretch of Han, kana
+    /// or Hangul, that the caret is inside of or touches at either end.
+    /// The word after the caret wins over the one before it. A caret with
+    /// spaces, punctuation or nothing on both sides has no word (an empty
+    /// range at the caret). Double-click and Option+arrow keep
+    /// [`TextBody::word_at`], which also takes a run of spaces.
+    pub fn word_for_caret(&self, at: TextPos) -> (TextPos, TextPos) {
+        let at = self.clamp(at);
+        let Some(paragraph) = self.paragraphs.get(at.para) else {
+            return (at, at);
+        };
+        let text = paragraph.text();
+        let wordy = |c: char| {
+            matches!(
+                word_class(c),
+                WordClass::Word | WordClass::Han | WordClass::Kana | WordClass::Hangul
+            )
+        };
+        let probe = if text[at.offset..].chars().next().is_some_and(wordy) {
+            at
+        } else {
+            match text[..at.offset].char_indices().next_back() {
+                Some((i, c)) if wordy(c) => TextPos::new(at.para, i),
+                _ => return (at, at),
+            }
+        };
+        let (start, end) = self.word_at(probe);
+        // A lone apostrophe is not a word.
+        if text[start.offset..end.offset]
+            .chars()
+            .any(char::is_alphanumeric)
+        {
+            (start, end)
+        } else {
+            (at, at)
+        }
+    }
+
+    /// The range a command acts on for the range `start..end` as the caret
+    /// and selection give it: the range itself (ordered), or for a caret
+    /// the word it stands for ([`TextBody::word_for_caret`]; the caret
+    /// itself when there is none).
+    pub fn command_range(&self, start: TextPos, end: TextPos) -> (TextPos, TextPos) {
+        let (start, end) = (self.clamp(start.min(end)), self.clamp(start.max(end)));
+        if start == end {
+            self.word_for_caret(start)
+        } else {
+            (start, end)
+        }
     }
 
     // --- Internals ---

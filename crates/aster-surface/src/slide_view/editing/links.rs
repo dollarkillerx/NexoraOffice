@@ -351,7 +351,7 @@ impl SlideView {
         if let Some((from, to)) = body.link_range(caret) {
             return Some((shape, cell, from, to));
         }
-        let (from, to) = body.word_at(caret);
+        let (from, to) = body.word_for_caret(caret);
         (from != to).then_some((shape, cell, from, to))
     }
 

@@ -30,15 +30,18 @@
 //! five. OK is one step of undo. Nothing here acts while an input method
 //! composes.
 
+use std::sync::Arc;
+
 use aster_shell::i18n::Strings;
+use aster_shell::i18n_fill::FillStrings;
 use aster_shell::tabs::TabId;
-use aster_slides::{ArrowSize, Gradient, Rgba};
-use aster_surface::slide_view::{ArrowEnd, SlideView};
-use slint::{Color, ModelRc, SharedString, VecModel};
+use aster_slides::{ArrowSize, FocusPlace, Gradient, GradientKind, PictureMode, Rgba};
+use aster_surface::slide_view::{ArrowEnd, FillKind, PictureFillError, Shared, SlideView};
+use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::colour_dialog::{hex_of, parse_hex};
 use super::slides_ui::after_change;
-use super::{AppWindow, GradRow, Shell, i18n};
+use super::{AppWindow, DeckForm, FillText, GradRow, Shell, deliver, i18n};
 
 /// The `slide-command` codes of this module.
 pub(crate) const GRADIENT: i32 = 110;
@@ -48,6 +51,13 @@ pub(crate) const LINE_ALPHA_FIRST: i32 = 118;
 pub(crate) const LINE_ALPHA_MORE: i32 = 124;
 pub(crate) const SIZE_START_FIRST: i32 = 130;
 pub(crate) const SIZE_END_FIRST: i32 = 133;
+/// 500 the picture fill chooser, 501 stretch, 502 tile.
+pub(crate) const PICTURE: i32 = 500;
+pub(crate) const PICTURE_STRETCH: i32 = 501;
+pub(crate) const PICTURE_TILE: i32 = 502;
+/// 520 to 531: start width, start length, end width, end length, each small,
+/// medium, large.
+pub(crate) const ARROW_FIRST: i32 = 520;
 
 /// The transparencies of the menu, percent.
 pub(crate) const ALPHAS: [u8; 6] = [0, 10, 25, 50, 75, 90];
@@ -55,9 +65,10 @@ pub(crate) const ALPHAS: [u8; 6] = [0, 10, 25, 50, 75, 90];
 /// The sizes of the arrowhead menus, in the order of their items.
 pub(crate) const SIZES: [ArrowSize; 3] = [ArrowSize::Small, ArrowSize::Medium, ArrowSize::Large];
 
-/// The fewest and the most stops the dialog has.
+/// The fewest and the most stops the dialog has (the most PowerPoint's own
+/// dialog lets a person make).
 pub(crate) const FEWEST_STOPS: usize = 2;
-pub(crate) const MOST_STOPS: usize = 5;
+pub(crate) const MOST_STOPS: usize = aster_slides::fill_set::MAX_STOPS;
 
 /// The angles of the eight direction presets, degrees clockwise from left
 /// to right: right, down-right, down, down-left, left, up-left, up,
@@ -121,6 +132,47 @@ pub(crate) fn sync(ui: &AppWindow, view: &SlideView) {
     };
     ui.set_slide_ssize(head.map_or(-1, size_index));
     ui.set_slide_esize(tail.map_or(-1, size_index));
+    sync_more(ui, view, idle);
+    super::slides_shadow::sync(ui, view, idle);
+    super::slides_guides::sync(ui, view, idle);
+}
+
+/// The item of a size menu a width or a length is shown as; -1 for none or
+/// for arrowheads that differ.
+fn size_of(size: Shared<ArrowSize>) -> i32 {
+    size.value()
+        .and_then(|size| SIZES.iter().position(|s| *s == size))
+        .map_or(-1, |i| i as i32)
+}
+
+/// The picture fill, the width and length of the arrowheads: what the items
+/// may do and what their marks show (kept in `FillText`).
+fn sync_more(ui: &AppWindow, view: &SlideView, idle: bool) {
+    let more = ui.global::<FillText>();
+    more.set_can_picture(idle && view.can_set_gradient());
+    more.set_can_pic_opts(idle && view.can_edit_fill_picture());
+    more.set_can_awidth(idle && view.can_set_arrow_size());
+    more.set_st_fill(if idle {
+        match view.fill_kind() {
+            Shared::Value(FillKind::None) => 0,
+            Shared::Value(FillKind::Solid) => 1,
+            Shared::Value(FillKind::Gradient) => 2,
+            Shared::Value(FillKind::Picture) => 3,
+            _ => -1,
+        }
+    } else {
+        -1
+    });
+    more.set_st_mode(match (idle, view.fill_picture_mode()) {
+        (true, Shared::Value(PictureMode::Stretch { .. })) => 0,
+        (true, Shared::Value(PictureMode::Tile(_))) => 1,
+        _ => -1,
+    });
+    let size = |shared: Shared<ArrowSize>| if idle { size_of(shared) } else { -1 };
+    more.set_st_aws(size(view.arrow_width(ArrowEnd::Head)));
+    more.set_st_als(size(view.arrow_length(ArrowEnd::Head)));
+    more.set_st_awe(size(view.arrow_width(ArrowEnd::Tail)));
+    more.set_st_ale(size(view.arrow_length(ArrowEnd::Tail)));
 }
 
 /// Write what the check marks of these menus must show (called with the
@@ -150,11 +202,60 @@ pub(crate) fn sync_marks(ui: &AppWindow) {
     ui.set_mark_esize_0(e == 0);
     ui.set_mark_esize_1(e == 1);
     ui.set_mark_esize_2(e == 2);
+    let more = ui.global::<FillText>();
+    let kind = pick(more.get_st_fill());
+    more.set_m_grad(kind == 2);
+    more.set_m_pic(kind == 3);
+    let mode = pick(more.get_st_mode());
+    more.set_m_stretch(mode == 0);
+    more.set_m_tile(mode == 1);
+    let marks = [
+        (
+            more.get_st_aws(),
+            [
+                FillText::set_m_aws_0,
+                FillText::set_m_aws_1,
+                FillText::set_m_aws_2,
+            ],
+        ),
+        (
+            more.get_st_als(),
+            [
+                FillText::set_m_als_0,
+                FillText::set_m_als_1,
+                FillText::set_m_als_2,
+            ],
+        ),
+        (
+            more.get_st_awe(),
+            [
+                FillText::set_m_awe_0,
+                FillText::set_m_awe_1,
+                FillText::set_m_awe_2,
+            ],
+        ),
+        (
+            more.get_st_ale(),
+            [
+                FillText::set_m_ale_0,
+                FillText::set_m_ale_1,
+                FillText::set_m_ale_2,
+            ],
+        ),
+    ];
+    for (state, setters) in marks {
+        let state = pick(state);
+        for (i, set) in setters.iter().enumerate() {
+            set(&more, state == i as i32);
+        }
+    }
+    super::slides_shadow::sync_marks(ui);
+    super::slides_guides::sync_marks(ui);
 }
 
 /// One of the items of this module. Returns whether `item` was one of them.
 pub(crate) fn command(ui: &AppWindow, shell: &mut Shell, item: i32) -> bool {
-    if !matches!(item, 110..=124 | 130..=135) {
+    if !matches!(item, 110..=124 | 130..=135 | 500..=502 | 520..=531) {
         return false;
     }
     let Some(tab) = shell.active_slides() else {
@@ -177,6 +278,27 @@ pub(crate) fn command(ui: &AppWindow, shell: &mut Shell, item: i32) -> bool {
                 open_alpha(ui, shell, outline);
             }
             return true;
+        }
+        PICTURE => {
+            if view.can_set_gradient() {
+                choose_fill_picture(ui, shell);
+            }
+            return true;
+        }
+        PICTURE_STRETCH | PICTURE_TILE => view.set_fill_picture_tiled(item == PICTURE_TILE),
+        520..=531 => {
+            let at = (item - ARROW_FIRST) as usize;
+            let size = SIZES[at % 3];
+            let end = if at < 6 {
+                ArrowEnd::Head
+            } else {
+                ArrowEnd::Tail
+            };
+            if (at / 3).is_multiple_of(2) {
+                view.set_arrow_width(end, size)
+            } else {
+                view.set_arrow_length(end, size)
+            }
         }
         111..=116 => {
             let opaque = opaque_of(f64::from(ALPHAS[(item - FILL_ALPHA_FIRST) as usize]));
@@ -286,15 +408,70 @@ pub(crate) fn cancel_alpha(ui: &AppWindow, shell: &mut Shell) {
 
 // --- The gradient dialog ---
 
+/// What a stop was when the dialog opened: its exact position and opacity and
+/// the texts the dialog showed for them. A field whose text was not touched
+/// keeps the exact value (a stop at a third is shown as "33.3"; reading the
+/// text back would move it), so OK without a change to a stop writes the
+/// stop as it was.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Kept {
+    position: f32,
+    position_text: String,
+    alpha: u8,
+    transparency_text: String,
+}
+
 /// One stop as the dialog shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StopForm {
-    /// Whole percent.
+    /// Percent.
     pub position: String,
     /// `RRGGBB`.
     pub hex: String,
-    /// The stop's own opacity, kept as it was (the dialog has no field for it).
-    pub alpha: u8,
+    /// Whole percent (0 opaque, 100 clear).
+    pub transparency: String,
+    /// What the stop was before anything was typed; `None` for a stop the
+    /// dialog made.
+    pub kept: Option<Kept>,
+}
+
+impl StopForm {
+    /// A stop made in a test: not tied to an old one.
+    #[cfg(test)]
+    pub(crate) fn new(position: &str, hex: &str, transparency: &str) -> Self {
+        Self {
+            position: position.into(),
+            hex: hex.into(),
+            transparency: transparency.into(),
+            kept: None,
+        }
+    }
+
+    fn of(position: f32, color: Rgba) -> Self {
+        let position_text = number_text(f64::from(position) * 100.0);
+        let transparency_text = transparency_text_of(color[3]);
+        Self {
+            position: position_text.clone(),
+            hex: hex_of(color),
+            transparency: transparency_text.clone(),
+            kept: Some(Kept {
+                position,
+                position_text,
+                alpha: color[3],
+                transparency_text,
+            }),
+        }
+    }
+}
+
+/// The whole percent of transparency an alpha byte is.
+fn transparency_text_of(alpha: u8) -> String {
+    format!("{:.0}", (255.0 - f64::from(alpha)) * 100.0 / 255.0)
+}
+
+/// The alpha byte a whole percent of transparency is.
+fn alpha_of(transparency: u8) -> u8 {
+    (f64::from(100 - transparency.min(100)) * 255.0 / 100.0).round() as u8
 }
 
 /// What is wrong with a value of the gradient dialog.
@@ -304,14 +481,34 @@ pub(crate) enum GradientProblem {
     Position(usize),
     /// The colour of this stop.
     Colour(usize),
+    /// The transparency of this stop.
+    Transparency(usize),
     Angle,
 }
+
+/// The kinds in the order of the dialog's chips.
+pub(crate) const KINDS: [GradientKind; 4] = [
+    GradientKind::Linear,
+    GradientKind::Radial,
+    GradientKind::Rectangular,
+    GradientKind::Path,
+];
 
 /// The gradient dialog's fields.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GradientForm {
     pub stops: Vec<StopForm>,
     pub angle: String,
+    /// The angle the gradient had and the text shown for it (as for a stop).
+    kept_angle: Option<(f64, String)>,
+    pub kind: GradientKind,
+    /// The four shares of the focus of the other kinds.
+    pub focus: [f32; 4],
+    pub rotate: bool,
+    pub scaled: bool,
+    /// The selected shapes had different gradients: the form shows the
+    /// first one's and says so.
+    pub differs: bool,
 }
 
 /// A colour mixed with white, the second colour of a gradient made from a
@@ -329,71 +526,89 @@ fn number_text(value: f64) -> String {
     }
 }
 
+/// A number typed with a point or a comma.
+fn parse_number(text: &str) -> Option<f64> {
+    text.trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+}
+
 impl GradientForm {
-    /// The form for a shape: its gradient (the first five stops), or for
-    /// another fill a gradient from that colour to a lighter one, from top
-    /// to bottom; `colour` is that fill's colour (or a plain accent when the
-    /// shape has none).
+    /// The form for a shape: its gradient (the first [`MOST_STOPS`] stops),
+    /// or for another fill a gradient from that colour to a lighter one, from
+    /// top to bottom; `colour` is that fill's colour (or a plain accent when
+    /// the shape has none).
     pub(crate) fn of(gradient: Option<&Gradient>, colour: Option<Rgba>) -> Self {
         if let Some(g) = gradient.filter(|g| g.stops.len() >= FEWEST_STOPS) {
-            let stops = g
-                .stops
-                .iter()
-                .take(MOST_STOPS)
-                .map(|(position, color)| StopForm {
-                    position: format!("{:.0}", (f64::from(*position) * 100.0).round()),
-                    hex: hex_of(*color),
-                    alpha: color[3],
-                })
-                .collect();
+            let angle = number_text(g.angle);
             return Self {
-                stops,
-                angle: number_text(g.angle),
+                stops: g
+                    .stops
+                    .iter()
+                    .take(MOST_STOPS)
+                    .map(|(position, color)| StopForm::of(*position, *color))
+                    .collect(),
+                kept_angle: Some((g.angle, angle.clone())),
+                angle,
+                kind: g.kind(),
+                focus: g.focus,
+                rotate: g.rotate_with_shape,
+                scaled: g.scaled,
+                differs: false,
             };
         }
         let first = colour.unwrap_or([0x44, 0x72, 0xC4, 0xFF]);
-        let second = lighter(first);
-        Self {
-            stops: vec![
-                StopForm {
-                    position: "0".into(),
-                    hex: hex_of(first),
-                    alpha: first[3],
-                },
-                StopForm {
-                    position: "100".into(),
-                    hex: hex_of(second),
-                    alpha: second[3],
-                },
-            ],
-            angle: "90".into(),
+        let base = Gradient::linear(vec![(0.0, first), (1.0, lighter(first))], 90.0);
+        let mut form = Self::of(Some(&base), None);
+        // A new gradient has nothing to keep exact.
+        for stop in &mut form.stops {
+            stop.kept = None;
         }
+        form.kept_angle = None;
+        form
     }
 
-    /// The stops (position 0 to 1 and colour) and the angle, or what is
-    /// wrong: the first problem in the order of the stops, then the angle.
-    pub(crate) fn parse(&self) -> Result<(Vec<(f32, Rgba)>, f64), GradientProblem> {
+    /// The gradient the form says, or what is wrong: the first problem in
+    /// the order of the stops, then the angle.
+    pub(crate) fn parse(&self) -> Result<Gradient, GradientProblem> {
         let mut stops = Vec::new();
         for (i, stop) in self.stops.iter().enumerate() {
-            let position: u8 = stop
-                .position
-                .trim()
-                .parse()
-                .ok()
-                .filter(|p| *p <= 100)
-                .ok_or(GradientProblem::Position(i))?;
+            let position = match &stop.kept {
+                Some(kept) if kept.position_text == stop.position.trim() => kept.position,
+                _ => {
+                    parse_number(&stop.position)
+                        .filter(|p| (0.0..=100.0).contains(p))
+                        .ok_or(GradientProblem::Position(i))? as f32
+                        / 100.0
+                }
+            };
+            let alpha = match &stop.kept {
+                Some(kept) if kept.transparency_text == stop.transparency.trim() => kept.alpha,
+                _ => alpha_of(
+                    stop.transparency
+                        .trim()
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|t| *t <= 100)
+                        .ok_or(GradientProblem::Transparency(i))?,
+                ),
+            };
             let [r, g, b, _] = parse_hex(&stop.hex).ok_or(GradientProblem::Colour(i))?;
-            stops.push((f32::from(position) / 100.0, [r, g, b, stop.alpha]));
+            stops.push((position, [r, g, b, alpha]));
         }
-        let angle: f64 = self
-            .angle
-            .trim()
-            .replace(',', ".")
-            .parse()
-            .ok()
-            .filter(|a: &f64| a.is_finite() && a.abs() <= 100_000.0)
-            .ok_or(GradientProblem::Angle)?;
-        Ok((stops, angle))
+        let angle = match &self.kept_angle {
+            Some((angle, text)) if *text == self.angle.trim() => *angle,
+            _ => parse_number(&self.angle)
+                .filter(|a| a.abs() <= 100_000.0)
+                .ok_or(GradientProblem::Angle)?,
+        };
+        let mut gradient = Gradient::linear(stops, angle).with_kind(self.kind);
+        gradient.scaled = self.scaled;
+        gradient.rotate_with_shape = self.rotate;
+        gradient.focus = self.focus;
+        Ok(gradient)
     }
 
     /// Another stop, in the middle of the last gap, with that colour.
@@ -403,17 +618,18 @@ impl GradientForm {
             return false;
         }
         let last = self.stops.len() - 1;
-        let at = |i: usize| self.stops[i].position.trim().parse::<u8>().unwrap_or(0);
+        let at = |i: usize| parse_number(&self.stops[i].position).unwrap_or(0.0);
         let position = if last == 0 {
-            100
+            100.0
         } else {
-            u8::try_from((u16::from(at(last - 1)) + u16::from(at(last))) / 2).unwrap_or(50)
+            (at(last - 1) + at(last)) / 2.0
         };
         let colour = self.stops[last].clone();
         self.stops.insert(
             last,
             StopForm {
-                position: position.to_string(),
+                position: number_text(position),
+                kept: None,
                 ..colour
             },
         );
@@ -430,6 +646,15 @@ impl GradientForm {
     }
 }
 
+/// Where the gradient dialog's result goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GradientFor {
+    /// The selected shapes, group members and table cells.
+    Selection,
+    /// The background dialog's gradient: kept for its Apply.
+    Background,
+}
+
 /// What the gradient dialog was opened with.
 #[derive(Clone, Debug)]
 pub(crate) struct GradientState {
@@ -437,20 +662,60 @@ pub(crate) struct GradientState {
     form: GradientForm,
     /// The stop a palette pick goes to.
     active: usize,
+    target: GradientFor,
 }
 
 fn swatch(color: Rgba) -> Color {
     Color::from_argb_u8(color[3], color[0], color[1], color[2])
 }
 
-/// The colour a stop's `RRGGBB` shows as, or none (clear) while the text is
-/// no colour.
+/// The colour a stop shows as, or none (clear) while the text is no colour;
+/// the stop's own opacity is in it.
 fn shown_colour(stop: &StopForm) -> Color {
     match parse_hex(&stop.hex) {
-        Some([r, g, b, _]) => Color::from_rgb_u8(r, g, b),
+        Some([r, g, b, _]) => {
+            let alpha = stop
+                .transparency
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|t| *t <= 100)
+                .map_or(255, alpha_of);
+            Color::from_argb_u8(alpha, r, g, b)
+        }
         None => Color::from_argb_u8(0, 0, 0, 0),
     }
 }
+
+/// The five stops of the preview out of a form's stops (any number from two
+/// to ten): in order of position; with more than five, the first, the last
+/// and the three nearest to evenly spread between; with fewer, the last one
+/// repeated.
+pub(crate) fn preview_stops(form: &GradientForm) -> Vec<(f32, Color)> {
+    let mut sorted: Vec<(f32, Color)> = form
+        .stops
+        .iter()
+        .map(|s| {
+            let p = parse_number(&s.position).unwrap_or(0.0).clamp(0.0, 100.0) / 100.0;
+            (p as f32, shown_colour(s))
+        })
+        .collect();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if sorted.len() > MOST_PREVIEW {
+        let last = sorted.len() - 1;
+        sorted = (0..MOST_PREVIEW)
+            .map(|i| sorted[(i * last + (MOST_PREVIEW - 1) / 2) / (MOST_PREVIEW - 1)])
+            .collect();
+    }
+    while sorted.len() < MOST_PREVIEW {
+        let last = *sorted.last().expect("at least two stops");
+        sorted.push((1.0_f32.max(last.0), last.1));
+    }
+    sorted
+}
+
+/// The stops of the preview (a Slint gradient has a fixed number).
+const MOST_PREVIEW: usize = 5;
 
 /// Bring the dialog's rows, swatches and preview in line with the form.
 /// `rows` also rebuilds the rows (their texts), which loses the focus of the
@@ -467,6 +732,7 @@ fn show_gradient(ui: &AppWindow, strings: &Strings, state: &GradientState, rows:
                 label: i18n::fill(strings.gradient_stop, "n", &(i + 1).to_string()).into(),
                 position: stop.position.as_str().into(),
                 hex: stop.hex.as_str().into(),
+                transparency: stop.transparency.as_str().into(),
                 can_remove,
             })
             .collect();
@@ -476,27 +742,7 @@ fn show_gradient(ui: &AppWindow, strings: &Strings, state: &GradientState, rows:
     ui.set_grad_can_add(form.stops.len() < MOST_STOPS);
     let colours: Vec<Color> = form.stops.iter().map(shown_colour).collect();
     ui.set_grad_colors(ModelRc::new(VecModel::from(colours)));
-    // The preview: five stops always (its gradient has five), the last
-    // one repeated, in order of position.
-    let mut sorted: Vec<(f32, Color)> = form
-        .stops
-        .iter()
-        .map(|s| {
-            let p = s
-                .position
-                .trim()
-                .parse::<f32>()
-                .unwrap_or(0.0)
-                .clamp(0.0, 100.0)
-                / 100.0;
-            (p, shown_colour(s))
-        })
-        .collect();
-    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    while sorted.len() < MOST_STOPS {
-        let last = *sorted.last().expect("at least two stops");
-        sorted.push((1.0_f32.max(last.0), last.1));
-    }
+    let sorted = preview_stops(form);
     ui.set_grad_preview_positions(ModelRc::new(VecModel::from(
         sorted.iter().map(|(p, _)| *p).collect::<Vec<f32>>(),
     )));
@@ -504,13 +750,27 @@ fn show_gradient(ui: &AppWindow, strings: &Strings, state: &GradientState, rows:
         sorted.iter().map(|(_, c)| *c).collect::<Vec<Color>>(),
     )));
     // Slint's angles run from the bottom to the top at 0; ours from left to right.
-    let angle = form
-        .angle
-        .trim()
-        .replace(',', ".")
-        .parse::<f32>()
-        .unwrap_or(90.0);
+    let angle = parse_number(&form.angle).map_or(90.0, |a| a as f32);
     ui.set_grad_preview_angle(angle + 90.0);
+    let more = ui.global::<FillText>();
+    more.set_grad_kind(
+        KINDS
+            .iter()
+            .position(|k| *k == form.kind)
+            .map_or(0, |i| i as i32),
+    );
+    more.set_grad_focus(
+        FocusPlace::of(form.focus)
+            .and_then(|place| FocusPlace::ALL.iter().position(|p| *p == place))
+            .map_or(-1, |i| i as i32),
+    );
+    more.set_grad_rotate(i32::from(form.rotate));
+    more.set_grad_scaled(i32::from(form.scaled));
+    more.set_grad_note(if form.differs {
+        ui.global::<FillText>().get_t_grad_differs()
+    } else {
+        SharedString::new()
+    });
 }
 
 /// Open the gradient dialog on the selected shapes, with the gradient they
@@ -519,19 +779,39 @@ fn open_gradient(ui: &AppWindow, shell: &mut Shell) {
     let Some(id) = shell.tabs.active_id() else {
         return;
     };
-    let strings = shell.language.strings();
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    let gradient = tab.view.shape_gradient();
-    let colour = match tab.view.shape_fill() {
+    let view = &tab.view;
+    let colour = match view.shape_fill() {
         Some(aster_surface::slide_view::FillState::Solid(color)) => Some(color),
         _ => None,
     };
+    let (gradient, differs) = match view.fill_gradient() {
+        Shared::Value(gradient) => (Some(gradient), false),
+        // The first shape's own gradient, and a word that they differ.
+        Shared::Differs => (view.shape_gradient(), true),
+        Shared::Nothing => (None, false),
+    };
+    let mut form = GradientForm::of(gradient.as_ref(), colour);
+    form.differs = differs && gradient.is_some();
+    open_form(ui, shell, id, form, GradientFor::Selection);
+}
+
+/// Show the dialog with this form.
+fn open_form(
+    ui: &AppWindow,
+    shell: &mut Shell,
+    id: TabId,
+    form: GradientForm,
+    target: GradientFor,
+) {
+    let strings = shell.language.strings();
     let state = GradientState {
         tab: id,
-        form: GradientForm::of(gradient.as_ref(), colour),
+        form,
         active: 0,
+        target,
     };
     ui.set_grad_problem(SharedString::new());
     ui.set_grad_swatches(ModelRc::new(VecModel::from(
@@ -545,8 +825,8 @@ fn open_gradient(ui: &AppWindow, shell: &mut Shell) {
     ui.set_grad_open(true);
 }
 
-/// A field of a stop was typed into (`field` 0 the position, 1 the colour):
-/// the preview follows and the complaint goes.
+/// A field of a stop was typed into (`field` 0 the position, 1 the colour,
+/// 2 the transparency): the preview follows and the complaint goes.
 pub(crate) fn gradient_edited(ui: &AppWindow, shell: &mut Shell, row: i32, field: i32, text: &str) {
     let strings = shell.language.strings();
     let Some(state) = shell.shape_dialogs.gradient.as_mut() else {
@@ -558,10 +838,10 @@ pub(crate) fn gradient_edited(ui: &AppWindow, shell: &mut Shell, row: i32, field
     else {
         return;
     };
-    if field == 0 {
-        stop.position = text.to_owned();
-    } else {
-        stop.hex = text.to_owned();
+    match field {
+        0 => stop.position = text.to_owned(),
+        1 => stop.hex = text.to_owned(),
+        _ => stop.transparency = text.to_owned(),
     }
     ui.set_grad_problem(SharedString::new());
     let state = state.clone();
@@ -588,6 +868,44 @@ pub(crate) fn gradient_focus(shell: &mut Shell, row: i32) {
     {
         state.active = i;
     }
+}
+
+/// A kind chip (0 to 3), a focus chip (0 to 4) or one of the two check
+/// boxes of the gradient dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GradientChoice {
+    Kind(i32),
+    Focus(i32),
+    /// The check boxes, read from the window (`rotate`, `scaled`).
+    Toggles,
+}
+
+/// A choice of the gradient dialog's kind, focus and check boxes.
+pub(crate) fn gradient_choice(ui: &AppWindow, shell: &mut Shell, choice: GradientChoice) {
+    let strings = shell.language.strings();
+    let Some(state) = shell.shape_dialogs.gradient.as_mut() else {
+        return;
+    };
+    match choice {
+        GradientChoice::Kind(i) => {
+            if let Some(kind) = usize::try_from(i).ok().and_then(|i| KINDS.get(i)) {
+                state.form.kind = *kind;
+            }
+        }
+        GradientChoice::Focus(i) => {
+            if let Some(place) = usize::try_from(i).ok().and_then(|i| FocusPlace::ALL.get(i)) {
+                state.form.focus = place.focus();
+            }
+        }
+        GradientChoice::Toggles => {
+            let more = ui.global::<FillText>();
+            state.form.rotate = more.get_grad_rotate() == 1;
+            state.form.scaled = more.get_grad_scaled() == 1;
+        }
+    }
+    ui.set_grad_problem(SharedString::new());
+    let state = state.clone();
+    show_gradient(ui, strings, &state, false);
 }
 
 /// Add a stop (the button), take stop `row` out, set a direction preset, or
@@ -643,7 +961,11 @@ pub(crate) enum GradientButton {
 }
 
 /// The words for what is wrong with a value of the gradient dialog.
-pub(crate) fn gradient_message(strings: &Strings, problem: GradientProblem) -> String {
+pub(crate) fn gradient_message(
+    strings: &Strings,
+    fill: &FillStrings,
+    problem: GradientProblem,
+) -> String {
     let with_stop = |stop: usize, text: &str| {
         format!(
             "{}: {text}",
@@ -653,31 +975,43 @@ pub(crate) fn gradient_message(strings: &Strings, problem: GradientProblem) -> S
     match problem {
         GradientProblem::Position(i) => with_stop(i, strings.gradient_err_position),
         GradientProblem::Colour(i) => with_stop(i, strings.colour_err_hex),
+        GradientProblem::Transparency(i) => with_stop(i, fill.grad_err_transparency),
         GradientProblem::Angle => strings.gradient_err_angle.to_owned(),
     }
 }
 
 /// OK in the gradient dialog: a wrong value is said and the dialog stays;
-/// else it closes and the shapes take the gradient (one step of undo).
+/// else it closes and the shapes take the gradient (one step of undo), or
+/// the background dialog keeps it for its Apply.
 pub(crate) fn accept_gradient(ui: &AppWindow, shell: &mut Shell) {
     let Some(state) = shell.shape_dialogs.gradient.as_ref() else {
         ui.set_grad_open(false);
         return;
     };
     let tab_id = state.tab;
-    let (stops, angle) = match state.form.parse() {
+    let target = state.target;
+    let gradient = match state.form.parse() {
         Ok(parsed) => parsed,
         Err(problem) => {
-            let said = gradient_message(shell.language.strings(), problem);
+            let said = gradient_message(
+                shell.language.strings(),
+                shell.language.fill_strings(),
+                problem,
+            );
             ui.set_grad_problem(said.into());
             return;
         }
     };
     ui.set_grad_open(false);
     shell.shape_dialogs.gradient = None;
+    if target == GradientFor::Background {
+        super::slides_deck::gradient_chosen(ui, shell, tab_id, gradient);
+        return;
+    }
     if shell.tabs.active_id() == Some(tab_id)
         && let Some(tab) = shell.active_slides()
-        && tab.view.set_gradient(&stops, angle)
+        && !tab.view.is_composing()
+        && tab.view.set_fill_gradient(&gradient)
     {
         after_change(ui, shell);
     }
@@ -688,7 +1022,87 @@ pub(crate) fn accept_gradient(ui: &AppWindow, shell: &mut Shell) {
 pub(crate) fn cancel_gradient(ui: &AppWindow, shell: &mut Shell) {
     ui.set_grad_open(false);
     shell.shape_dialogs.gradient = None;
-    ui.invoke_focus_document();
+    // Back in the background dialog, which keeps the keyboard.
+    if ui.global::<DeckForm>().get_open() == 0 {
+        ui.invoke_focus_document();
+    }
+}
+
+/// Open the gradient dialog for the background dialog: with the gradient it
+/// has (`gradient`) or one from its two colours; the result is handed back
+/// with `slides_deck::gradient_chosen`.
+pub(crate) fn open_for_background(ui: &AppWindow, shell: &mut Shell, gradient: Option<Gradient>) {
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let form = GradientForm::of(gradient.as_ref(), Some([0xDD, 0xEB, 0xF7, 0xFF]));
+    open_form(ui, shell, id, form, GradientFor::Background);
+}
+
+// --- Picture fills ---
+
+/// Ask for a picture file and make it the fill of the selected shapes (a PNG
+/// or a JPEG; the file is read on a worker thread: a photograph can be large).
+fn choose_fill_picture(ui: &AppWindow, shell: &mut Shell) {
+    let strings = shell.language.strings();
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let weak = ui.as_weak();
+    let _ = slint::spawn_local(async move {
+        let types = [aster_platform::dialogs::FileType {
+            name: strings.file_type_picture,
+            extensions: &["png", "jpg", "jpeg"],
+        }];
+        let Some(path) =
+            aster_platform::dialogs::pick_file_to_open(strings.insert_picture_dialog, &types).await
+        else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let read = std::fs::read(&path).ok();
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                deliver(
+                    ui,
+                    Box::new(move |ui, shell| fill_picture_chosen(ui, shell, id, read)),
+                );
+            });
+        });
+    });
+}
+
+/// The bytes of the file the person chose (`None`: it could not be read).
+/// They become the fill of the selected shapes, one step of undo; a file
+/// that cannot be a fill is said in the status bar and nothing changes.
+pub(crate) fn fill_picture_chosen(
+    ui: &AppWindow,
+    shell: &mut Shell,
+    tab: TabId,
+    bytes: Option<Vec<u8>>,
+) {
+    if shell.tabs.active_id() != Some(tab) {
+        return;
+    }
+    let fill = shell.language.fill_strings();
+    let Some(tab) = shell.active_slides() else {
+        return;
+    };
+    if tab.view.is_composing() {
+        return;
+    }
+    let said = match bytes {
+        None => Some(fill.pic_fill_unreadable),
+        Some(bytes) => match tab.view.set_fill_picture(Arc::from(bytes)) {
+            Ok(true) => None,
+            Ok(false) => return,
+            Err(PictureFillError::Unreadable) => Some(fill.pic_fill_unreadable),
+            Err(PictureFillError::TooLarge) => Some(fill.pic_fill_large),
+        },
+    };
+    match said {
+        None => after_change(ui, shell),
+        Some(text) => ui.set_status_note(text.into()),
+    }
 }
 
 /// The dialogs of this module and of `slides_insert` that are open, kept in
@@ -698,6 +1112,52 @@ pub(crate) struct ShapeDialogs {
     pub(crate) gradient: Option<GradientState>,
     pub(crate) alpha: Option<AlphaState>,
     pub(crate) adjust: Option<super::slides_insert::AdjustState>,
+    pub(crate) shadow: Option<super::slides_shadow::ShadowState>,
+}
+
+// --- Wiring ---
+
+/// Connect the callbacks of `FillText`: the gradient dialog's kind, focus and
+/// check boxes, the background dialog's button, and the shadow dialog.
+pub(crate) fn connect(ui: &AppWindow, shell: &std::rc::Rc<std::cell::RefCell<Shell>>) {
+    let more = ui.global::<FillText>();
+    macro_rules! wire {
+        ($on:ident, |$ui:ident, $shell:ident $(, $arg:ident)*| $body:block) => {{
+            let shell = shell.clone();
+            let weak = ui.as_weak();
+            more.$on(move |$($arg),*| {
+                let (Some($ui), Ok(mut $shell)) = (weak.upgrade(), shell.try_borrow_mut()) else {
+                    return;
+                };
+                let $shell = &mut *$shell;
+                $body
+            });
+        }};
+    }
+    wire!(on_grad_kind_chosen, |ui, shell, i| {
+        gradient_choice(&ui, shell, GradientChoice::Kind(i));
+    });
+    wire!(on_grad_focus_chosen, |ui, shell, i| {
+        gradient_choice(&ui, shell, GradientChoice::Focus(i));
+    });
+    wire!(on_grad_toggled, |ui, shell| {
+        gradient_choice(&ui, shell, GradientChoice::Toggles);
+    });
+    wire!(on_background_gradient, |ui, shell| {
+        super::slides_deck::more_gradient(&ui, shell);
+    });
+    wire!(on_shadow_accept, |ui, shell| {
+        super::slides_shadow::accept(&ui, shell);
+    });
+    wire!(on_shadow_cancel, |ui, shell| {
+        super::slides_shadow::cancel(&ui, shell);
+    });
+    wire!(on_shadow_edited, |ui, shell| {
+        super::slides_shadow::edited(&ui, shell);
+    });
+    wire!(on_shadow_pick, |ui, shell, i| {
+        super::slides_shadow::pick(&ui, shell, i);
+    });
 }
 
 #[cfg(test)]
@@ -731,11 +1191,7 @@ mod tests {
     }
 
     fn stop(position: &str, hex: &str) -> StopForm {
-        StopForm {
-            position: position.into(),
-            hex: hex.into(),
-            alpha: 0xFF,
-        }
+        StopForm::new(position, hex, "0")
     }
 
     #[test]
@@ -753,11 +1209,13 @@ mod tests {
         assert_eq!(form.stops.len(), 3);
         assert_eq!(form.stops[1].position, "50");
         assert_eq!(form.stops[1].hex, "00FF00");
-        assert_eq!(form.stops[1].alpha, 128);
-        // More than five stops: the first five.
+        assert_eq!(form.stops[1].transparency, "50");
+        assert_eq!(form.kind, GradientKind::Linear);
+        assert!(form.rotate && !form.scaled && !form.differs);
+        // More than ten stops: the first ten.
         let many = Gradient::linear(
-            (0..9)
-                .map(|i| (i as f32 / 8.0, [i as u8, 0, 0, 255]))
+            (0..13)
+                .map(|i| (i as f32 / 12.0, [i as u8, 0, 0, 255]))
                 .collect(),
             0.0,
         );
@@ -775,27 +1233,67 @@ mod tests {
             ("0", "100")
         );
         assert_eq!(plain.angle, "90");
+        assert_eq!(plain.kind, GradientKind::Linear);
+    }
+
+    #[test]
+    fn the_kind_the_focus_and_the_check_boxes_are_read_from_a_gradient_and_given_back() {
+        let mut g = Gradient::linear(vec![(0.0, [1, 2, 3, 255]), (1.0, [4, 5, 6, 255])], 30.0)
+            .with_kind(GradientKind::Path);
+        g.focus = FocusPlace::BottomRight.focus();
+        g.rotate_with_shape = false;
+        g.scaled = true;
+        let form = GradientForm::of(Some(&g), None);
+        assert_eq!(form.kind, GradientKind::Path);
+        assert_eq!(FocusPlace::of(form.focus), Some(FocusPlace::BottomRight));
+        assert!(!form.rotate && form.scaled);
+        // Nothing touched: the gradient comes back as it was.
+        assert_eq!(form.parse().unwrap(), g);
+    }
+
+    #[test]
+    fn what_was_not_touched_keeps_its_exact_value() {
+        // A third, an angle of 12.34 degrees and an alpha of 77: the texts
+        // are rounded, the values they stand for stay.
+        let g = Gradient::linear(
+            vec![
+                (0.0, [1, 2, 3, 255]),
+                (1.0 / 3.0, [4, 5, 6, 77]),
+                (1.0, [7, 8, 9, 255]),
+            ],
+            12.34,
+        );
+        let mut form = GradientForm::of(Some(&g), None);
+        assert_eq!(form.stops[1].position, "33.3");
+        assert_eq!(form.parse().unwrap(), g);
+        // The angle typed again, to another value: that value; the stops stay.
+        form.angle = "20".into();
+        let changed = form.parse().unwrap();
+        assert_eq!(changed.angle, 20.0);
+        assert_eq!(changed.stops, g.stops);
+        // A position typed to another text is that number.
+        form.stops[1].position = "50".into();
+        assert_eq!(form.parse().unwrap().stops[1].0, 0.5);
+        // The colour field is untouched: the colour of the stop stays.
+        assert_eq!(form.parse().unwrap().stops[1].1, [4, 5, 6, 77]);
     }
 
     #[test]
     fn the_form_is_checked_and_read() {
-        let form = GradientForm {
-            stops: vec![stop("0", "#FF0000"), stop("100", "0000ff")],
-            angle: "45,5".into(),
-        };
-        let (stops, angle) = form.parse().unwrap();
+        let mut form = GradientForm::of(None, Some([0, 0, 0, 255]));
+        form.stops = vec![stop("0", "#FF0000"), stop("100", "0000ff")];
+        form.angle = "45,5".into();
+        let g = form.parse().unwrap();
         assert_eq!(
-            stops,
+            g.stops,
             vec![(0.0, [255, 0, 0, 255]), (1.0, [0, 0, 255, 255])]
         );
-        assert_eq!(angle, 45.5);
+        assert_eq!(g.angle, 45.5);
         let wrong = |stops: Vec<StopForm>, angle: &str| {
-            GradientForm {
-                stops,
-                angle: angle.into(),
-            }
-            .parse()
-            .unwrap_err()
+            let mut bad = form.clone();
+            bad.stops = stops;
+            bad.angle = angle.into();
+            bad.parse().unwrap_err()
         };
         assert_eq!(
             wrong(vec![stop("0", "FF0000"), stop("101", "0000FF")], "0"),
@@ -817,32 +1315,57 @@ mod tests {
             wrong(vec![stop("0", "FF0000"), stop("1", "0000FF")], "NaN"),
             GradientProblem::Angle
         );
-        // The stop's own opacity is kept.
-        let mut kept = form.clone();
-        kept.stops[0].alpha = 100;
-        assert_eq!(kept.parse().unwrap().0[0].1[3], 100);
+        assert_eq!(
+            wrong(
+                vec![stop("0", "FF0000"), StopForm::new("1", "0000FF", "101")],
+                "0"
+            ),
+            GradientProblem::Transparency(1)
+        );
+        // A stop's transparency is its alpha.
+        let mut clear = form.clone();
+        clear.stops[0].transparency = "100".into();
+        clear.stops[1].transparency = "50".into();
+        let stops = clear.parse().unwrap().stops;
+        assert_eq!((stops[0].1[3], stops[1].1[3]), (0, 128));
     }
 
     #[test]
-    fn stops_are_added_to_five_and_removed_to_two() {
-        let mut form = GradientForm {
-            stops: vec![stop("0", "FF0000"), stop("100", "0000FF")],
-            angle: "0".into(),
-        };
+    fn stops_are_added_to_ten_and_removed_to_two() {
+        let mut form = GradientForm::of(None, Some([0, 0, 0, 255]));
+        form.stops = vec![stop("0", "FF0000"), stop("100", "0000FF")];
         assert!(!form.remove_stop(0), "two is the fewest");
-        for _ in 0..3 {
+        for _ in 0..8 {
             assert!(form.add_stop());
         }
         assert_eq!(form.stops.len(), MOST_STOPS);
-        assert!(!form.add_stop(), "five is the most");
-        let positions: Vec<u8> = form
+        assert!(!form.add_stop(), "ten is the most");
+        let positions: Vec<f64> = form
             .stops
             .iter()
             .map(|s| s.position.parse().unwrap())
             .collect();
         assert!(positions.windows(2).all(|w| w[0] <= w[1]), "{positions:?}");
-        assert!(form.remove_stop(1) && form.stops.len() == 4);
-        assert!(!form.remove_stop(9));
+        assert!(form.remove_stop(1) && form.stops.len() == 9);
+        assert!(!form.remove_stop(99));
+    }
+
+    #[test]
+    fn the_preview_has_five_stops_out_of_any_number() {
+        let few = GradientForm::of(None, Some([9, 9, 9, 255]));
+        assert_eq!(preview_stops(&few).len(), MOST_PREVIEW);
+        let g = Gradient::linear(
+            (0..10)
+                .map(|i| (i as f32 / 9.0, [i as u8 * 20, 0, 0, 255]))
+                .collect(),
+            0.0,
+        );
+        let many = GradientForm::of(Some(&g), None);
+        let five = preview_stops(&many);
+        assert_eq!(five.len(), MOST_PREVIEW);
+        assert_eq!(five[0].0, 0.0);
+        assert_eq!(five[4].0, 1.0);
+        assert!(five.windows(2).all(|w| w[0].0 <= w[1].0));
     }
 
     #[test]

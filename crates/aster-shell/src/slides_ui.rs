@@ -23,8 +23,8 @@ use slint::ComponentHandle;
 use super::{
     AfterSave, AppWindow, Content, Shell, deliver, files, i18n, is_typed, present, refresh_chrome,
     refresh_find, refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar, refresh_viewer,
-    show_dialog, slides_deck, slides_links, slides_presenter, slides_shapes, slides_show,
-    slides_text, writer_ui,
+    show_dialog, slides_deck, slides_guides, slides_links, slides_presenter, slides_shapes,
+    slides_show, slides_text, writer_ui,
 };
 
 /// After anything changed on the slides: tab marks, toolbar, notes,
@@ -525,12 +525,15 @@ pub(crate) fn pointer_down(
 
 pub(crate) fn pointer_drag(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
     let shift = ui.get_drag_shift();
+    let alt = ui.get_drag_alt();
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    if tab.view.drag(x, y, shift) {
+    if tab.view.drag_with(x, y, shift, alt) {
         present(ui, shell);
     }
+    // A guide being dragged: where it is, in the status bar.
+    slides_guides::drag_status(ui, shell);
 }
 
 pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {

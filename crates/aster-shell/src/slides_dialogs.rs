@@ -11,7 +11,7 @@
 //! to another tab. This is done in one place (`after_tab_change` and the
 //! menu handlers call it) rather than in each dialog.
 
-use super::{AppWindow, DeckForm, Shell, SlideForm};
+use super::{AppWindow, DeckForm, FillText, Shell, SlideForm};
 use slint::ComponentHandle;
 
 /// Whether a dialog of a presentation is open.
@@ -20,6 +20,7 @@ pub(crate) fn any_open(ui: &AppWindow, shell: &Shell) -> bool {
         || ui.global::<DeckForm>().get_open() != 0
         || ui.get_grad_open()
         || ui.get_alp_open()
+        || ui.global::<FillText>().get_shadow_open()
         || ui.get_adj_open()
         || ui.get_spc_open()
         || ui.get_colour_open()
@@ -45,6 +46,9 @@ pub(crate) fn close_all(ui: &AppWindow, shell: &mut Shell) {
     }
     if ui.get_alp_open() {
         super::slides_fill::cancel_alpha(ui, shell);
+    }
+    if ui.global::<FillText>().get_shadow_open() {
+        super::slides_shadow::cancel(ui, shell);
     }
     if ui.get_adj_open() {
         super::slides_insert::cancel_adjust(ui, shell);

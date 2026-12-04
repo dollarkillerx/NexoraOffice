@@ -90,12 +90,15 @@ mod slides_deck;
 mod slides_dialogs;
 mod slides_export;
 mod slides_fill;
+mod slides_fill_text;
 mod slides_find;
 mod slides_form;
+mod slides_guides;
 mod slides_insert;
 mod slides_links;
 mod slides_para;
 mod slides_presenter;
+mod slides_shadow;
 mod slides_shapes;
 mod slides_show;
 mod slides_table;
@@ -592,6 +595,16 @@ impl Shell {
         }
     }
 
+    /// Give every open presentation the setting of the smart guides.
+    fn give_smart_guides(&mut self) {
+        let on = self.settings.smart_guides.unwrap_or(true);
+        for content in self.contents.values_mut() {
+            if let Content::Slides(tab) = content {
+                tab.view.set_smart_guides(on);
+            }
+        }
+    }
+
     /// Change the reviewer (an application setting) and keep it for the
     /// next start.
     fn set_reviewer(&mut self, reviewer: review::Reviewer) {
@@ -697,6 +710,8 @@ impl Shell {
                     let mut tab =
                         SlidesTab::new(presentation, Arc::new(source), None, &self.tokens, strings);
                     self.clock.give(&mut tab.view);
+                    tab.view
+                        .set_smart_guides(self.settings.smart_guides.unwrap_or(true));
                     self.contents.insert(id, Content::Slides(Box::new(tab)));
                 }
             }
@@ -821,6 +836,8 @@ impl Shell {
                     self.language.strings(),
                 );
                 self.clock.give(&mut tab.view);
+                tab.view
+                    .set_smart_guides(self.settings.smart_guides.unwrap_or(true));
                 tab
             }
         };
@@ -2265,6 +2282,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     slides_insert::set_names(ui, language);
     slides_deck::install_text(ui, strings);
     slides_presenter::install_text(ui, strings);
+    slides_fill_text::install_text(ui, language);
     s.set_menu_export_pictures(strings.menu_export_pictures.into());
     s.set_export_dialog_pdf(strings.export_dialog_pdf.into());
     s.set_export_dialog_pictures(strings.export_dialog_pictures.into());
@@ -8050,6 +8068,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         slides_show::click(&ui, shell, x, y);
     }));
     slides_deck::connect(&ui, &shell);
+    slides_fill::connect(&ui, &shell);
     slides_presenter::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
         if slides_composing(shell) {
@@ -14311,6 +14330,7 @@ mod ui_tests {
     mod slides_deck_tests;
     mod slides_dialog_tests;
     mod slides_export_tests;
+    mod slides_fill4_tests;
     mod slides_links_tests;
     mod slides_marks_tests;
     mod slides_presenter_tests;

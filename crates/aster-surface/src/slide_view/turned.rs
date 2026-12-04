@@ -205,6 +205,7 @@ pub(super) fn glyph_place(
 /// Draw a paragraph whose characters may need turning one by one, at the
 /// transform `base` (text space onto the page, the paragraph's top left at
 /// its origin).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_turned(
     ctx: &mut RenderContext,
     resources: &mut Resources,

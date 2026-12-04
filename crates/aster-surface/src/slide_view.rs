@@ -1191,6 +1191,7 @@ impl SlideView {
     /// paragraph's top left at the origin): turned text draws the
     /// characters that stand upright or lie otherwise than their line one by
     /// one (see `turned`).
+    #[allow(clippy::too_many_arguments)]
     fn draw_body_paragraph(
         &mut self,
         paragraph: &Paragraph,

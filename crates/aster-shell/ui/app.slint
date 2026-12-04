@@ -100,6 +100,7 @@ export component AppWindow inherits Window {
     in property <bool> ai-configured;
     in property <int> ai-access-level: -1;
     in property <string> ai-access-label;
+    in property <bool> ai-quick-limited;
     in property <int> ai-provider;
     in-out property <string> ai-base-url;
     in-out property <string> ai-model;
@@ -8263,6 +8264,7 @@ export component AppWindow inherits Window {
                 configured: root.ai-configured;
                 access-level: root.ai-access-level;
                 access-label: root.ai-access-label;
+                quick-limited: root.ai-quick-limited;
                 provider: root.ai-provider;
                 base-url <=> root.ai-base-url;
                 model <=> root.ai-model;

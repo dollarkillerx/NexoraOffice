@@ -283,6 +283,57 @@ pub(super) fn compose(
     }
 }
 
+/// One frame of a transition played inside the slide's rectangle
+/// (`x, y, w, h` in pixels) of a picture `width` by `height`: the motion
+/// and the masks are measured in that rectangle and clipped to it, and what
+/// is outside (the bars of a screen of another shape) stays black.
+pub(super) fn compose_in(
+    plan: Plan,
+    progress: f32,
+    size: (u32, u32),
+    rect: (u32, u32, u32, u32),
+    from: &[u8],
+    to: &[u8],
+    out: &mut [u8],
+) {
+    let (width, height) = size;
+    let (x0, y0) = (rect.0.min(width), rect.1.min(height));
+    let (rw, rh) = (rect.2.min(width - x0), rect.3.min(height - y0));
+    if rw == 0 || rh == 0 || (rw == width && rh == height) {
+        compose(plan, progress, width, height, from, to, out);
+        return;
+    }
+    let crop = |picture: &[u8]| -> Vec<u8> {
+        let mut part = Vec::with_capacity((rw * rh * 4) as usize);
+        for row in 0..rh {
+            let start = (((y0 + row) * width + x0) * 4) as usize;
+            for column in 0..rw as usize {
+                let at = start + column * 4;
+                match picture.get(at..at + 4) {
+                    Some(pixel) => part.extend_from_slice(pixel),
+                    None => part.extend_from_slice(&[0, 0, 0, 255]),
+                }
+            }
+        }
+        part
+    };
+    let mut frame = vec![0; (rw * rh * 4) as usize];
+    compose(plan, progress, rw, rh, &crop(from), &crop(to), &mut frame);
+    for pixel in out.chunks_mut(4) {
+        let black = [0, 0, 0, 255];
+        let n = pixel.len();
+        pixel.copy_from_slice(&black[..n]);
+    }
+    for row in 0..rh {
+        let target = (((y0 + row) * width + x0) * 4) as usize;
+        let source = (row * rw * 4) as usize;
+        let length = (rw * 4) as usize;
+        if let Some(line) = out.get_mut(target..target + length) {
+            line.copy_from_slice(&frame[source..source + length]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,5 +439,46 @@ mod tests {
             compose(plan(&t), 0.3, 40, 30, &[1, 2, 3], &[], &mut out);
             compose(plan(&t), 0.3, 0, 0, &[], &[], &mut []);
         }
+    }
+
+    #[test]
+    fn a_push_moves_inside_the_slide_and_the_bars_stay_black() {
+        // A 100 x 60 screen with a 100 x 48 slide between two 6 row bars.
+        let (w, h) = (100u32, 60u32);
+        let px = |frame: &[u8], x: usize, y: usize| {
+            let i = (y * 100 + x) * 4;
+            [frame[i], frame[i + 1], frame[i + 2]]
+        };
+        let picture = |rgb: [u8; 3]| {
+            let mut data = flat(w, h, [0, 0, 0]);
+            for y in 6..54usize {
+                for x in 0..w as usize {
+                    let at = (y * w as usize + x) * 4;
+                    data[at..at + 3].copy_from_slice(&rgb);
+                }
+            }
+            data
+        };
+        let (from, to) = (picture([200, 0, 0]), picture([0, 200, 0]));
+        let mut out = vec![9; (w * h * 4) as usize];
+        compose_in(
+            Plan::Push(0, -1),
+            0.5,
+            (w, h),
+            (0, 6, w, 48),
+            &from,
+            &to,
+            &mut out,
+        );
+        for y in (0..6).chain(54..60) {
+            for x in [0usize, 50, 99] {
+                assert_eq!(px(&out, x, y), [0, 0, 0], "bar row {y}");
+            }
+        }
+        // Halfway the outgoing slide has gone up by half its height: its
+        // lower half is on top and the incoming slide's edge meets it.
+        assert_eq!(px(&out, 50, 6 + 23), [200, 0, 0]);
+        assert_eq!(px(&out, 50, 6 + 24), [0, 200, 0]);
+        assert_eq!(px(&out, 50, 53), [0, 200, 0]);
     }
 }

@@ -105,18 +105,22 @@ pub(crate) fn sync(ui: &AppWindow, view: &SlideView) {
     ui.set_slide_can_lalpha(idle && view.can_set_line_alpha());
     ui.set_slide_can_asize(idle && view.can_set_arrow_size());
     ui.set_slide_falpha(if idle {
-        alpha_index(view.fill_alpha())
+        alpha_index(view.fill_alpha_shared())
     } else {
         -1
     });
     ui.set_slide_lalpha(if idle {
-        alpha_index(view.line_alpha())
+        alpha_index(view.line_alpha_shared())
     } else {
         -1
     });
-    let ends = if idle { view.line_ends() } else { None };
-    ui.set_slide_ssize(ends.map_or(-1, |(head, _)| size_index(head)));
-    ui.set_slide_esize(ends.map_or(-1, |(_, tail)| size_index(tail)));
+    let (head, tail) = if idle {
+        view.line_ends_shared()
+    } else {
+        (None, None)
+    };
+    ui.set_slide_ssize(head.map_or(-1, size_index));
+    ui.set_slide_esize(tail.map_or(-1, size_index));
 }
 
 /// Write what the check marks of these menus must show (called with the

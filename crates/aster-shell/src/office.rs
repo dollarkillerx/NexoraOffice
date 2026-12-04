@@ -3225,6 +3225,8 @@ pub enum SlideNotice {
     LinkGone,
     /// The presentation was exported as a PDF of this many pages.
     ExportedPages(usize),
+    /// The PDF has more pages than slides (notes pages are pages too).
+    ExportedPagesOfSlides { slides: usize, pages: usize },
     /// The slides were exported as this many pictures.
     ExportedPictures(usize),
 }

@@ -7,10 +7,12 @@
 //! does ([`Table::paste_cells`]); text with tabs and line breaks goes one
 //! field to a cell the same way ([`Table::paste_text`]).
 //!
-//! What a pasted cell looks like is what the copied one showed: its fill,
-//! lines and text look become the cell's own, except where the target's
-//! table style gives the same look at that place anyway, so that a copy from
-//! one body row to another keeps following the style. A paste is refused
+//! A pasted cell carries only what the copied cell itself says: its own
+//! fill (or none), its own lines, its margins, anchor and direction, its
+//! text with the runs' own formats. What the table style gave the copied
+//! cell by its place (the header's fill, the first column's text, a band)
+//! is not carried: the cell looks as the target's style makes it at its
+//! new place. A paste is refused
 //! (and changes nothing) when it would cut a merged cell of the target
 //! (the pasted area must hold such a cell whole or miss it) or make a table
 //! larger than PowerPoint allows.
@@ -158,7 +160,6 @@ impl Table {
             return Err(CellsPasteError::CutsMergedCells);
         }
         let clip_rects = clip.rects();
-        let mut pasted = Vec::new();
         for tr in 0..tiles.0 {
             for tc in 0..tiles.1 {
                 for (i, row) in clip.rows.iter().enumerate() {
@@ -171,11 +172,10 @@ impl Table {
                         // The cell of the file stays that cell, with what
                         // changed; a new one is new.
                         cell.origin = target.origin;
-                        cell.own_fill = Some(src.fill.clone());
-                        cell.own_borders = [true; 4];
+                        // `src.own_fill` and `src.own_borders` are kept as
+                        // they are: only what the cell set itself.
                         cell.text = src.text.as_ref().map(plain_body);
                         *target = cell;
-                        pasted.push((at, src.own_fill.is_none(), src.own_borders.map(|own| !own)));
                     }
                 }
                 for rect in &clip_rects {
@@ -185,7 +185,6 @@ impl Table {
         }
         t.set_rects(&rects);
         t.restyle();
-        t.follow_style(&pasted);
         *self = t;
         Ok(CellRange::new(origin, (end_r - 1, end_c - 1)))
     }
@@ -253,31 +252,6 @@ impl Table {
             }
         }
         Ok(())
-    }
-
-    /// Cells pasted that took their fill and lines from a cell that followed
-    /// its style give them back to this table's style where it shows the
-    /// same.
-    fn follow_style(&mut self, pasted: &[((usize, usize), bool, [bool; 4])]) {
-        let Some(style) = self.style.clone() else {
-            return;
-        };
-        let (rows, cols) = (self.rows.len(), self.columns.len());
-        let flags = self.flags;
-        for (at, fill, borders) in pasted {
-            let Some(cell) = self.cell_mut(*at) else {
-                continue;
-            };
-            let look = style.resolve(flags, *at, (rows, cols), cell.span);
-            if *fill && cell.fill == look.fill {
-                cell.own_fill = None;
-            }
-            for side in 0..4 {
-                if borders[side] && cell.borders[side] == look.borders[side] {
-                    cell.own_borders[side] = false;
-                }
-            }
-        }
     }
 
     /// A new table made of the cells of a clip. The whole table keeps its
@@ -456,22 +430,30 @@ mod tests {
             Some(Fill::Solid([1, 2, 3, 0xff]))
         );
         assert_eq!(t.columns[2], 1_000_000);
-        // The header's look came as it showed: the accent fill stays on a
-        // cell that is not in the header row here.
+        // The header's style look did not come: the cell follows this
+        // table's style at its new place.
+        assert_eq!(t.cell((2, 1)).unwrap().own_fill, None);
         assert_eq!(
+            t.cell((2, 1)).unwrap().fill,
+            table(4, 3).cell((2, 1)).unwrap().fill
+        );
+        assert_ne!(
             t.cell((2, 1)).unwrap().fill,
             Some(Fill::Solid([0x44, 0x72, 0xC4, 0xff]))
         );
-        // A look that follows the style here too is not made own.
         assert_eq!(t.cell((0, 0)).unwrap().own_fill, None);
         let band = table(3, 2);
         let body = band.extract(CellRange::new((1, 0), (1, 1)));
         let mut t2 = table(4, 2);
         t2.paste_cells((3, 0), &body, None).unwrap();
         assert_eq!(t2.cell((3, 0)).unwrap().own_fill, None);
-        // Onto the other band the fill is the cell's own.
+        // Onto the other band it follows the style there too.
         t2.paste_cells((2, 0), &body, None).unwrap();
-        assert!(t2.cell((2, 0)).unwrap().own_fill.is_some());
+        assert_eq!(t2.cell((2, 0)).unwrap().own_fill, None);
+        assert_eq!(
+            t2.cell((2, 0)).unwrap().fill,
+            table(4, 2).cell((2, 0)).unwrap().fill
+        );
     }
 
     #[test]
@@ -588,6 +570,78 @@ mod tests {
         assert_eq!(text(&t, (0, 1)), "");
         assert_eq!(text(&t, (0, 2)), "r");
         assert_eq!(t.cell((0, 0)).unwrap().span, (2, 1));
+    }
+
+    /// A table with the first column and header row options on.
+    fn headed(rows: usize, cols: usize) -> Table {
+        let mut t = table(rows, cols);
+        assert!(t.set_option(crate::table_options::TableOption::FirstColumn, true));
+        t
+    }
+
+    #[test]
+    fn cells_of_the_first_column_and_the_header_carry_no_style_look() {
+        let mut t = headed(4, 3);
+        // (2,0) is dark by the first column; (2,1) has no fill of its own.
+        let dark = t.cell((2, 0)).unwrap().fill.clone();
+        assert!(dark.is_some());
+        let clip = t.extract(CellRange::new((2, 0), (2, 1)));
+        t.paste_cells((3, 1), &clip, None).unwrap();
+        let pasted = t.cell((3, 1)).unwrap();
+        assert_eq!(pasted.own_fill, None);
+        assert_eq!(pasted.own_borders, [false; 4]);
+        assert_eq!(pasted.fill, headed(4, 3).cell((3, 1)).unwrap().fill);
+        assert_ne!(pasted.fill, dark);
+        // The header into the body and back.
+        let head = t.extract(CellRange::new((0, 0), (0, 2)));
+        t.paste_cells((2, 0), &head, None).unwrap();
+        assert!(t.cell((2, 1)).unwrap().own_fill.is_none());
+        assert_eq!(
+            t.cell((2, 1)).unwrap().fill,
+            headed(4, 3).cell((2, 1)).unwrap().fill
+        );
+        let body = t.extract(CellRange::new((1, 1), (1, 2)));
+        t.paste_cells((0, 1), &body, None).unwrap();
+        assert!(t.cell((0, 1)).unwrap().own_fill.is_none());
+        assert_eq!(
+            t.cell((0, 1)).unwrap().fill,
+            headed(4, 3).cell((0, 1)).unwrap().fill
+        );
+        // Into another table with another style.
+        let mut other = table(3, 3);
+        other.paste_cells((1, 1), &clip, None).unwrap();
+        assert_eq!(other.cell((1, 1)).unwrap().own_fill, None);
+    }
+
+    #[test]
+    fn a_fill_and_lines_the_cell_set_itself_come_along() {
+        use crate::table_borders::Edges;
+        let mut src = headed(3, 3);
+        src.set_fill(
+            CellRange::new((2, 1), (2, 1)),
+            Some(Some(Fill::Solid([1, 2, 3, 0xff]))),
+        );
+        // One explicitly empty fill: no fill whatever the style says.
+        src.set_fill(CellRange::new((2, 2), (2, 2)), Some(None));
+        assert!(src.set_borders(
+            CellRange::new((2, 1), (2, 1)),
+            Edges::TOP,
+            Some(Outline::new([9, 9, 9, 0xff], 12_700)),
+        ));
+        let clip = src.extract(CellRange::new((2, 1), (2, 2)));
+        let mut t = headed(4, 4);
+        t.paste_cells((1, 1), &clip, None).unwrap();
+        let a = t.cell((1, 1)).unwrap();
+        assert_eq!(a.own_fill, Some(Some(Fill::Solid([1, 2, 3, 0xff]))));
+        assert_eq!(a.fill, Some(Fill::Solid([1, 2, 3, 0xff])));
+        let from = src.cell((2, 1)).unwrap();
+        assert!(from.own_borders.iter().any(|own| *own));
+        assert_eq!(a.own_borders, from.own_borders);
+        assert_eq!(a.borders, from.borders);
+        let b = t.cell((1, 2)).unwrap();
+        assert_eq!(b.own_fill, Some(None));
+        assert_eq!(b.fill, None);
+        assert_eq!(b.own_borders, [false; 4]);
     }
 
     #[test]

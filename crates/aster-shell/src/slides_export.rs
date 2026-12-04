@@ -85,7 +85,7 @@ pub(crate) enum Failure {
 impl Job {
     /// Make the export at `target`: a file for a PDF, a folder for
     /// pictures. Returns how many pages or pictures were written.
-    pub(crate) fn run(&self, target: &Path) -> Result<usize, Failure> {
+    pub(crate) fn run(&self, target: &Path) -> Result<(usize, usize), Failure> {
         match self.kind {
             Kind::Pdf { hidden, notes } => {
                 let options = SlidesPdfOptions {
@@ -98,12 +98,13 @@ impl Job {
                     clock: Some(self.now.time),
                     ..SlidesPdfOptions::default()
                 };
-                let pages = exported_slides(&self.presentation, hidden).len();
+                let slides = exported_slides(&self.presentation, hidden).len();
                 let bytes = export_slides_pdf(&self.presentation, &options, &mut |_, _| true)
                     .map_err(failure)?;
                 aster_storage::write_atomically(target, &bytes)
                     .map_err(|err| Failure::Other(err.to_string()))?;
-                Ok(pages)
+                // The pages written, not the slides: notes pages are pages.
+                Ok((pdf_pages(&bytes).unwrap_or(slides), slides))
             }
             Kind::Pictures {
                 scope,
@@ -136,10 +137,27 @@ impl Job {
                         .map_err(|err| Failure::Other(err.to_string()))?;
                     written += 1;
                 }
-                Ok(written)
+                Ok((written, written))
             }
         }
     }
+}
+
+/// How many pages a PDF written by the exporter has, counted by opening it
+/// again (its page tree is packed away where a text search cannot see it).
+fn pdf_pages(bytes: &[u8]) -> Option<usize> {
+    let bytes = bytes.to_vec();
+    std::thread::Builder::new()
+        .stack_size(aster_pdf::STACK_BYTES)
+        .spawn(move || {
+            aster_pdf::Document::open(bytes, "", aster_pdf::Limits::default())
+                .ok()
+                .map(|document| document.info().pages.len())
+        })
+        .ok()?
+        .join()
+        .ok()
+        .flatten()
 }
 
 fn failure(error: SlideExportError) -> Failure {
@@ -347,13 +365,17 @@ fn finish(
     id: TabId,
     target: &Path,
     kind: Kind,
-    result: Result<usize, Failure>,
+    result: Result<(usize, usize), Failure>,
 ) {
     let strings = shell.language.strings();
     match result {
-        Ok(count) => {
+        Ok((count, slides)) => {
             if let Some(Content::Slides(tab)) = shell.contents.get_mut(&id) {
                 tab.notice = Some(match kind {
+                    Kind::Pdf { .. } if count != slides => SlideNotice::ExportedPagesOfSlides {
+                        slides,
+                        pages: count,
+                    },
                     Kind::Pdf { .. } => SlideNotice::ExportedPages(count),
                     Kind::Pictures { .. } => SlideNotice::ExportedPictures(count),
                 });

@@ -295,12 +295,23 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
     };
     let policy = ai.policy.lock().map(|p| p.clone()).unwrap_or_default();
     match active {
-        Some((id, DocKind::Markdown | DocKind::Sheets | DocKind::Writer, title)) => {
+        Some((
+            id,
+            kind @ (DocKind::Markdown | DocKind::Sheets | DocKind::Writer | DocKind::Slides),
+            title,
+        )) => {
             let level = policy.level_of(&id.0.to_string(), path.as_deref());
             ui.set_ai_access_level(level_index(level));
+            // Rewrite, proofread, continue and translate act on selected
+            // text or at a caret with tools of Markdown and Word; a
+            // presentation has the summary only.
+            ui.set_ai_quick_limited(kind == DocKind::Slides);
             ui.set_ai_access_label(i18n::fill(strings.ai_access_label, "name", &title).into());
         }
-        _ => ui.set_ai_access_level(-1),
+        _ => {
+            ui.set_ai_access_level(-1);
+            ui.set_ai_quick_limited(false);
+        }
     }
     match &folder {
         Some(folder) => {
@@ -744,7 +755,7 @@ pub fn set_redact(ui: &AppWindow, shell: &mut Shell, on: bool) {
 
 /// What the user is looking at, for the model: the document in front if the
 /// assistant may see it, and the selection in it.
-fn context(shell: &mut Shell) -> TurnContext {
+pub(crate) fn context(shell: &mut Shell) -> TurnContext {
     let mut context = TurnContext::default();
     let Some((id, title)) = shell
         .tabs
@@ -752,7 +763,7 @@ fn context(shell: &mut Shell) -> TurnContext {
         .filter(|tab| {
             matches!(
                 tab.kind,
-                DocKind::Markdown | DocKind::Sheets | DocKind::Writer
+                DocKind::Markdown | DocKind::Sheets | DocKind::Writer | DocKind::Slides
             )
         })
         .map(|tab| (tab.id, tab.title.clone()))
@@ -774,6 +785,18 @@ fn context(shell: &mut Shell) -> TurnContext {
     context.document_title = Some(title);
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
         let selected = tab.view.selected_text();
+        if !selected.is_empty() {
+            context.selection = Some(selected);
+        }
+        return context;
+    }
+    if let Some(Content::Slides(tab)) = shell.contents.get(&id) {
+        // The slide in front and the selection, as `get_selection` gives
+        // them: the place goes with the title, the text is the selection.
+        let (place, selected) = slide_tools::context_of(tab);
+        if let Some(title) = &mut context.document_title {
+            title.push_str(&format!(" ({place})"));
+        }
         if !selected.is_empty() {
             context.selection = Some(selected);
         }
@@ -1768,7 +1791,12 @@ impl Host for ShellHost {
 /// What an approval card about `tool` on tab `id` was shown against: the
 /// document's text version, and for the tools that act at the selection,
 /// the selection too. An approved call runs only while this is unchanged.
-fn fingerprint_of(shell: &mut Shell, id: TabId, tool: &str, args: &Value) -> Option<String> {
+pub(crate) fn fingerprint_of(
+    shell: &mut Shell,
+    id: TabId,
+    tool: &str,
+    args: &Value,
+) -> Option<String> {
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
         return Some(format!("r{}", tab.view.revision()));
     }
@@ -1829,7 +1857,7 @@ impl ShellHost {
 
 /// The work of a document tool on the interface thread: the check against
 /// what the user was shown, the tool, and what follows a change.
-fn run_on_document(
+pub(crate) fn run_on_document(
     ui: &AppWindow,
     shell: &mut Shell,
     id: TabId,

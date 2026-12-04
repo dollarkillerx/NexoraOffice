@@ -21,9 +21,14 @@ pub(super) struct Target {
 }
 
 impl Target {
-    /// The range in `body`: as set, or all of the text.
+    /// The range in `body`: as set, or all of the text; a caret stands for
+    /// the word it touches (`TextBody::word_for_caret`), so that what a
+    /// command changes and what a state query reads are the same range.
     pub fn bounds(&self, body: &TextBody) -> (TextPos, TextPos) {
-        self.range.unwrap_or((TextPos::default(), body.end()))
+        match self.range {
+            Some((start, end)) => body.command_range(start, end),
+            None => (TextPos::default(), body.end()),
+        }
     }
 }
 

@@ -1021,7 +1021,9 @@ impl SlideView {
             let Some(table) = Table::new_table(rows, columns, (width, height), style, &look) else {
                 return false;
             };
-            slide.shapes.push(new_table_shape(table, (w, h)));
+            let mut shape = new_table_shape(table, (w, h));
+            shape.frame = super::place::free_frame(slide, shape.frame, (w, h));
+            slide.shapes.push(shape);
             *selection = Selection::Text {
                 shape: slide.shapes.len() - 1,
                 cell: Some((0, 0)),
@@ -1392,3 +1394,5 @@ pub use cell_commands::CellMargins;
 mod tests;
 #[cfg(test)]
 mod tests_batch3;
+#[cfg(test)]
+mod tests_cell_looks;

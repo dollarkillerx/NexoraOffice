@@ -440,6 +440,9 @@ export component AssistantPanel inherits Rectangle {
     // The document in front: its access level, -1 when there is none.
     in property <int> access-level: -1;
     in property <string> access-label;
+    // The document in front is a presentation: only the quick actions that
+    // work on one (the summary) are usable.
+    in property <bool> quick-limited;
     // 0 the conversation, 1 settings.
     in-out property <int> page;
     // Settings.
@@ -682,7 +685,7 @@ export component AssistantPanel inherits Rectangle {
                 padding-right: Tokens.space-md;
                 spacing: Tokens.space-xs;
                 for name[index] in [Strings.ai-quick-rewrite, Strings.ai-quick-proofread, Strings.ai-quick-summarize, Strings.ai-quick-continue, Strings.ai-quick-translate]: Rectangle {
-                    property <bool> usable: root.configured && !root.running && root.access-level > 0;
+                    property <bool> usable: root.configured && !root.running && root.access-level > 0 && (!root.quick-limited || index == 2);
                     height: 24px;
                     horizontal-stretch: 1;
                     border-radius: 12px;

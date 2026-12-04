@@ -710,8 +710,20 @@ fn every_shape_of_the_gallery_is_inserted_selected_and_undone() {
             );
         }
     }
-    // The status bar names the last one (a connector is a line).
-    assert_eq!(status(ui), strings.shape_line);
+    // The status bar names the last one.
+    let last = shapes(&app)
+        .last()
+        .unwrap()
+        .geometry
+        .preset_name()
+        .unwrap()
+        .to_owned();
+    let named = if last.starts_with("bentConnector") || last.starts_with("curvedConnector") {
+        strings.shape_connector
+    } else {
+        strings.shape_line
+    };
+    assert_eq!(status(ui), named);
     // Each was one step of undo.
     let all = shapes(&app).len();
     undo(ui);

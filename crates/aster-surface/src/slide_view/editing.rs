@@ -26,6 +26,7 @@ mod connector_hit;
 mod deck;
 mod looks;
 mod multi;
+mod place;
 mod slide_commands;
 mod targets;
 #[cfg(test)]
@@ -37,9 +38,13 @@ mod tests_deck;
 #[cfg(test)]
 mod tests_fields;
 #[cfg(test)]
+mod tests_group_resize;
+#[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_place;
 #[cfg(test)]
 mod tests_seams;
 #[cfg(test)]
@@ -56,6 +61,8 @@ mod tests_size_text;
 mod tests_text_clip;
 #[cfg(test)]
 mod tests_text_h;
+#[cfg(test)]
+mod tests_word_caret;
 #[cfg(test)]
 mod tests_x2;
 
@@ -2307,6 +2314,7 @@ impl SlideView {
             };
             let (width, height) = (width as i64, height as i64);
             let frame = Frame::new((w - width) / 2, (h - height) / 2, width, height);
+            let frame = place::free_frame(slide, frame, (w, h));
             let geometry = match kind {
                 NewShape::TextBox | NewShape::Rect => Geometry::Rect,
                 NewShape::RoundRect => Geometry::RoundRect,
@@ -2386,6 +2394,7 @@ impl SlideView {
             height *= fit;
             let (width, height) = (width.round() as i64, height.round() as i64);
             let frame = Frame::new((w - width) / 2, (h - height) / 2, width, height);
+            let frame = place::free_frame(slide, frame, (w, h));
             let mut shape = Shape::new(frame, Geometry::Rect, Role::Picture);
             shape.picture = Some(Picture {
                 image,
@@ -2916,6 +2925,7 @@ fn shape_body(look: &aster_slides::SlideLook, with_paragraph: bool) -> TextBody 
 /// of the range gives bold, size and the like; spacing and font are `None`
 /// when the paragraphs or runs of the range differ).
 pub(super) fn look_of_range(body: &TextBody, start: TextPos, end: TextPos) -> Option<TextLook> {
+    let (start, end) = body.command_range(start, end);
     let run = if start == end {
         body.run_at(start)?.clone()
     } else {

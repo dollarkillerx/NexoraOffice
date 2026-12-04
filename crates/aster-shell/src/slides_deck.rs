@@ -311,6 +311,9 @@ fn changed(ui: &AppWindow, _shell: &mut Shell, code: i32) {
             form.set_sz_preset(preset);
             form.set_sz_problem(SharedString::new());
         }
+        // The link's kind, jump or slide was chosen, or its address typed:
+        // what the last OK said about the old choice no longer holds.
+        20 => form.set_lk_problem(SharedString::new()),
         _ => {}
     }
 }

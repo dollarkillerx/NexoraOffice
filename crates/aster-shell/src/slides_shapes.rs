@@ -144,7 +144,8 @@ pub(crate) fn sync(ui: &AppWindow, tab: &SlidesTab) {
         Some(FillState::Solid(color)) => palette_index(color),
         _ => -1,
     });
-    let line = if idle { view.shape_line() } else { None };
+    // Only what every selected shape has: shapes that differ show no mark.
+    let line = if idle { view.shape_line_shared() } else { None };
     let (color, width, dash) = match line {
         Some(None) => (0, -1, -1),
         Some(Some(line)) => (
@@ -157,10 +158,14 @@ pub(crate) fn sync(ui: &AppWindow, tab: &SlidesTab) {
     ui.set_doc_lcolor(color);
     ui.set_doc_lwidth(width);
     ui.set_doc_ldash(dash);
-    let ends = if idle { view.line_ends() } else { None };
+    let (head, tail) = if idle {
+        view.line_ends_shared()
+    } else {
+        (None, None)
+    };
     ui.set_slide_can_ends(idle && view.can_set_line_ends());
-    ui.set_slide_head(ends.map_or(-1, |(head, _)| head_index(head)));
-    ui.set_slide_tail(ends.map_or(-1, |(_, tail)| head_index(tail)));
+    ui.set_slide_head(head.map_or(-1, head_index));
+    ui.set_slide_tail(tail.map_or(-1, head_index));
     ui.set_slide_can_rotate(idle && view.can_rotate());
     ui.set_slide_can_align(idle && view.can_align());
     ui.set_slide_can_distribute(idle && view.can_distribute());
@@ -457,6 +462,15 @@ pub(crate) fn selection_name(strings: &Strings, view: &SlideView) -> Option<Stri
                 Role::Table => strings.shape_table,
                 Role::Chart => strings.shape_chart,
                 Role::Graphic => strings.shape_graphic,
+                // An elbow or curved connector is not a "line" to the user.
+                _ if matches!(
+                    shape.geometry.preset_name(),
+                    Some(name) if name.starts_with("bentConnector")
+                        || name.starts_with("curvedConnector")
+                ) =>
+                {
+                    strings.shape_connector
+                }
                 _ if shape.geometry.is_line() => strings.shape_line,
                 _ => strings.menu_shape,
             };

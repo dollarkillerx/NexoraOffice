@@ -450,8 +450,26 @@ impl Slide {
         all
     }
 
+    /// An id no group has and none that anything still names: a shape's
+    /// `source.child_in` or a group's `source.in_group` may name a group
+    /// that was taken apart, and a new group with its id would be taken for
+    /// the space those numbers are in.
     fn new_group_id(&self) -> u32 {
-        self.groups.iter().map(|g| g.id).max().map_or(1, |m| m + 1)
+        let named = self
+            .shapes
+            .iter()
+            .filter_map(|s| s.source.as_ref().and_then(|src| src.child_in))
+            .chain(
+                self.groups
+                    .iter()
+                    .filter_map(|g| g.source.as_ref().and_then(|src| src.in_group)),
+            );
+        self.groups
+            .iter()
+            .map(|g| g.id)
+            .chain(named)
+            .max()
+            .map_or(1, |m| m + 1)
     }
 
     /// Groups with no shape in them are taken out; the shapes' groups that
@@ -553,6 +571,15 @@ impl Slide {
             None => file,
         };
         let name = self.unused_group_name();
+        // Members the user changed since they were read (resized, moved,
+        // turned) are not what their element says: they are not redrawn
+        // from it below.
+        let parent_group = parent.and_then(|p| self.group_at(p)).cloned();
+        let changed: Vec<usize> = leaves
+            .iter()
+            .copied()
+            .filter(|&i| member_changed(&self.shapes[i], parent, parent_group.as_ref()))
+            .collect();
         // The members' transforms are the same numbers inside the new group
         // as inside the parent: what a member read from the file says stays
         // true, now of the new group.
@@ -584,6 +611,8 @@ impl Slide {
             name,
             source: None,
         });
+        // What the members are drawn as, from what they say.
+        self.settle(id, &changed);
         // Together, where the topmost one was.
         let top = *leaves.last()?;
         let mut moved = Vec::with_capacity(leaves.len());
@@ -595,8 +624,6 @@ impl Slide {
         for (k, shape) in moved.into_iter().enumerate() {
             self.shapes.insert(at + k, shape);
         }
-        // What the members are drawn as, from what they say.
-        self.settle(id);
         Some(id)
     }
 
@@ -614,12 +641,12 @@ impl Slide {
     /// Redraw the file-read members of a new group from what their element
     /// says (the group maps its child space onto the slide as the group
     /// around it did, up to rounding).
-    fn settle(&mut self, id: u32) {
+    fn settle(&mut self, id: u32, skip: &[usize]) {
         let Some(group) = self.group_at(id).cloned() else {
             return;
         };
-        for shape in &mut self.shapes {
-            if shape.group != Some(id) {
+        for (i, shape) in self.shapes.iter_mut().enumerate() {
+            if shape.group != Some(id) || skip.contains(&i) {
                 continue;
             }
             if let Some(source) = &shape.source
@@ -952,6 +979,31 @@ impl Slide {
         }
         changed
     }
+}
+
+/// Whether a shape that is about to be grouped (in `parent`, whose group is
+/// `parent_group`) is drawn differently from what its element, as read,
+/// makes of it: the user resized, moved or turned it.
+fn member_changed(shape: &Shape, parent: Option<u32>, parent_group: Option<&Group>) -> bool {
+    let Some(source) = shape.source.as_ref().filter(|s| !s.copy) else {
+        return false;
+    };
+    let child = match source.child {
+        Some(child) if source.child_in == parent => child,
+        Some(_) => return false,
+        None if parent.is_none() && source.group.is_none() => Pose {
+            frame: source.frame,
+            rotation: source.look.rotation,
+            flip_h: source.look.flip_h,
+            flip_v: source.look.flip_v,
+        },
+        None => return false,
+    };
+    let expected = match parent_group {
+        Some(p) => p.forward(&child),
+        None => child,
+    };
+    !Pose::of(shape).same(&expected)
 }
 
 /// The member of a new group keeps its numbers: they were in the child space

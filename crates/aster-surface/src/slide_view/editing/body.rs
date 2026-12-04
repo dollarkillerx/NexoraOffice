@@ -11,7 +11,7 @@ use super::SlideView;
 use crate::slide_view::lay_out_paragraphs;
 
 /// The size the text is laid out at to find its shrink scale.
-const FIT_PIXELS_PER_POINT: f64 = 4.0;
+pub(super) const FIT_PIXELS_PER_POINT: f64 = 4.0;
 
 /// The scales PowerPoint goes through as text grows past its frame: the font
 /// scale and the share taken off the line spacing, from no change to the
@@ -200,7 +200,7 @@ pub(super) fn grow_to_fit(shaper: &mut Shaper, shape: &mut Shape) {
     let Some(body) = shape.text.as_ref().filter(|b| b.grow) else {
         return;
     };
-    let per_emu = 1.0 / EMU_PER_POINT;
+    let per_emu = FIT_PIXELS_PER_POINT / EMU_PER_POINT;
     let (_, _, used) =
         lay_out_paragraphs(shaper, body, shape.frame.width as f64 * per_emu, per_emu);
     let height = (used / per_emu).round() as i64 + body.insets[1] + body.insets[3];

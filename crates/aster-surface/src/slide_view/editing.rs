@@ -11,8 +11,16 @@
 //! join the step before them while the caret stays in the same text.
 
 pub(super) mod clipboard;
+pub use boxopts::BoxOptions;
+pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
+pub use charfmt::{CharState, Strike};
 pub use multi::AlignEdge;
+mod boxopts;
+mod bullets;
+mod charfmt;
+mod looks;
 mod multi;
+mod targets;
 mod slide_commands;
 #[cfg(test)]
 mod tests_batch2;
@@ -434,6 +442,7 @@ impl SlideView {
     /// but the file is a new starting point.
     pub fn replace_presentation(&mut self, presentation: Arc<Presentation>) {
         self.presentation = presentation;
+        self.search.forget_positions();
         self.forget(None);
     }
 
@@ -649,8 +658,8 @@ impl SlideView {
         let Some(body) = found.text.as_ref().filter(|b| b.grow) else {
             return;
         };
-        // Laid out at one pixel a point.
-        let per_emu = 1.0 / aster_slides::EMU_PER_POINT;
+        // Laid out as precisely as the shrink fit is.
+        let per_emu = body::FIT_PIXELS_PER_POINT / aster_slides::EMU_PER_POINT;
         let (_, _, used) = lay_out_paragraphs(
             &mut self.shaper,
             body,
@@ -1907,8 +1916,14 @@ impl SlideView {
             match &format {
                 TextFormat::Bold => body.format(start, end, |r| r.bold = !look.bold),
                 TextFormat::Italic => body.format(start, end, |r| r.italic = !look.italic),
-                TextFormat::Underline => body.format(start, end, |r| r.underline = !look.underline),
-                TextFormat::Strike => body.format(start, end, |r| r.strike = !look.strike),
+                TextFormat::Underline => body.format(start, end, |r| {
+                    r.underline = !look.underline;
+                    r.underline_kind = aster_slides::UnderlineKind::Single;
+                }),
+                TextFormat::Strike => body.format(start, end, |r| {
+                    r.strike = !look.strike;
+                    r.strike_double = false;
+                }),
                 TextFormat::Size(size) => {
                     let size = size.clamp(1.0, 4000.0);
                     body.format(start, end, |r| r.size = size)
@@ -1950,6 +1965,11 @@ impl SlideView {
                                 _ => Some(List::Char("•".into())),
                             },
                         };
+                        // The bullet character is drawn in Arial unless the
+                        // level says another typeface.
+                        if on && !numbers && paragraph.bullet_look.font.is_none() {
+                            paragraph.bullet_look.font = Some("Arial".into());
+                        }
                         // A bulleted line hangs its bullet in a margin.
                         if on && paragraph.margin == 0 {
                             paragraph.margin = 342_900;
@@ -2020,7 +2040,7 @@ impl SlideView {
                             paragraph.level.saturating_sub(1)
                         };
                         if level != paragraph.level {
-                            paragraph.set_level(level, &levels);
+                            paragraph.move_to_level(level, &levels);
                         }
                     }
                     body.renumber();

@@ -42,7 +42,7 @@ pub type LineEnds = (Option<Arrow>, Option<Arrow>);
 
 /// Whether the shape takes a fill: a text box, placeholder or autoshape
 /// that is not a line.
-fn takes_fill(shape: &Shape) -> bool {
+pub(super) fn takes_fill(shape: &Shape) -> bool {
     !shape.inherited
         && matches!(
             shape.role,
@@ -53,7 +53,7 @@ fn takes_fill(shape: &Shape) -> bool {
 
 /// Whether the shape takes an outline: the shapes that take a fill, lines
 /// and pictures.
-fn takes_line(shape: &Shape) -> bool {
+pub(super) fn takes_line(shape: &Shape) -> bool {
     !shape.inherited
         && matches!(
             shape.role,

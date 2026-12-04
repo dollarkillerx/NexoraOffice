@@ -16,6 +16,7 @@ mod editing;
 #[cfg(test)]
 mod look_tests;
 mod rotate;
+mod runs;
 mod shapes;
 mod styling;
 
@@ -28,9 +29,12 @@ use aster_slides::{
 };
 
 use aster_text::{
-    Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle,
+    Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Spec, Style as TextStyle,
 };
 pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
+pub use editing::{
+    BoxOptions, BulletChoice, BulletState, CharState, IndentState, NUMBER_SCHEMES, Strike,
+};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};
 use vello_cpu::kurbo::{Affine, BezPath, Line, Rect, Shape as _, Stroke};
@@ -1079,8 +1083,10 @@ fn run_style(run: &aster_slides::Run, size: f32) -> TextStyle {
         color: run.color.unwrap_or(PAGE_TEXT),
         bold: run.bold,
         italic: run.italic,
-        underline: run.underline,
-        strike: run.strike,
+        // Other kinds of underline and a double strikethrough are drawn
+        // from the layout's decorations (see `runs`).
+        underline: run.underline && run.underline_kind == aster_slides::UnderlineKind::Single,
+        strike: run.strike && !run.strike_double,
         rise,
     }
 }
@@ -1150,7 +1156,8 @@ fn lay_out_paragraphs(
     for (n, paragraph) in body.paragraphs.iter().enumerate() {
         let margin = paragraph.margin as f64 * px_per_emu;
         let indent = paragraph.indent as f64 * px_per_emu;
-        let text: String = paragraph.runs.iter().map(|run| run.text.as_str()).collect();
+        let pieces = runs::pieces(paragraph, points_to_px);
+        let text = pieces.text.clone();
         let size = (f64::from(paragraph.size()) * points_to_px) as f32;
         // Space before the first paragraph is not kept, as in PowerPoint.
         let text_points = paragraph.size() * body.font_scale;
@@ -1182,16 +1189,7 @@ fn lay_out_paragraphs(
             y += height;
             continue;
         }
-        let mut spans = Vec::with_capacity(paragraph.runs.len());
-        let mut start = 0;
-        for run in &paragraph.runs {
-            let end = start + run.text.len();
-            spans.push(Span {
-                range: start..end,
-                style: run_style(run, (f64::from(run.size) * points_to_px) as f32),
-            });
-            start = end;
-        }
+        let spans = pieces.spans;
         let base = spans
             .first()
             .map(|span| span.style.clone())
@@ -1205,12 +1203,15 @@ fn lay_out_paragraphs(
                 .runs
                 .first()
                 .map_or(size, |run| (f64::from(run.size) * points_to_px) as f32);
-            let mut mark_style = style(first_size, false, false, false);
-            if let Some(first) = paragraph.runs.first() {
-                mark_style.color = first.color.unwrap_or(PAGE_TEXT);
-            }
+            let (bullet, mark_style) = runs::bullet_mark(
+                paragraph,
+                bullet,
+                paragraph.runs.first(),
+                first_size,
+                points_to_px,
+            );
             let mark = shaper.lay_out(&Spec {
-                text: bullet,
+                text: &bullet,
                 base: mark_style,
                 spans: &[],
                 language,
@@ -1246,6 +1247,9 @@ fn lay_out_paragraphs(
             },
             &Extra {
                 line: rule,
+                decor: &pieces.decor,
+                spacing: &pieces.spacing,
+                shading: &pieces.shading,
                 ..Extra::default()
             },
         );

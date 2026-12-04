@@ -805,7 +805,7 @@ impl SlideView {
         self.ctx.render(&mut self.pixmap, &mut self.resources);
     }
 
-    fn fill_picture(&mut self, rgb: [u8; 3]) {
+    fn fill_whole_picture(&mut self, rgb: [u8; 3]) {
         for pixel in self.pixmap.data_as_u8_slice_mut().chunks_mut(4) {
             pixel.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
         }
@@ -814,14 +814,14 @@ impl SlideView {
     /// The view's picture while presenting.
     pub(super) fn paint_show(&mut self) {
         if let Some(blank) = self.show.blank {
-            self.fill_picture(match blank {
+            self.fill_whole_picture(match blank {
                 Blank::Black => [0, 0, 0],
                 Blank::White => [255, 255, 255],
             });
             return;
         }
         if self.show.ended {
-            self.fill_picture([0, 0, 0]);
+            self.fill_whole_picture([0, 0, 0]);
             return;
         }
         if let Some(mut playing) = self.show.transition.take() {

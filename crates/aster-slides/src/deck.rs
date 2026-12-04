@@ -28,7 +28,7 @@
 
 use std::sync::Arc;
 
-use crate::{Fill, Frame, Layout, Picture, Presentation, Rgba, Shape, Slide, Table};
+use crate::{Fill, Frame, Layout, PictureFill, Presentation, Rgba, Shape, Slide, Table};
 
 /// 16:9, 13.333 by 7.5 inches.
 pub const WIDESCREEN: (i64, i64) = (12_192_000, 6_858_000);
@@ -226,17 +226,11 @@ impl BackgroundFill {
                     .map(|(at, color)| (at.clamp(0.0, 1.0), *color))
                     .collect();
                 stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-                Some(Fill::Gradient {
-                    stops,
-                    angle: angle.rem_euclid(360.0),
-                })
+                Some(Fill::linear(stops, angle.rem_euclid(360.0)))
             }
-            BackgroundFill::Picture(image) => (!image.is_empty()).then(|| {
-                Fill::Picture(Picture {
-                    image: image.clone(),
-                    crop: [0.0; 4],
-                })
-            }),
+            BackgroundFill::Picture(image) => {
+                (!image.is_empty()).then(|| Fill::Picture(PictureFill::new(image.clone())))
+            }
         }
     }
 }

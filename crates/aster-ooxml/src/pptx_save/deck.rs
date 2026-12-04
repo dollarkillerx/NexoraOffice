@@ -97,22 +97,7 @@ fn color_xml(color: [u8; 4], a: &str) -> String {
 fn fill_xml(fill: &Fill, a: &str, context: &mut Context<'_>) -> Option<String> {
     Some(match fill {
         Fill::Solid(color) => format!("<{a}solidFill>{}</{a}solidFill>", color_xml(*color, a)),
-        Fill::Gradient { stops, angle } => {
-            let stops: String = stops
-                .iter()
-                .map(|(at, color)| {
-                    format!(
-                        "<{a}gs pos=\"{}\">{}</{a}gs>",
-                        (f64::from(at.clamp(0.0, 1.0)) * 100_000.0).round() as i64,
-                        color_xml(*color, a)
-                    )
-                })
-                .collect();
-            format!(
-                "<{a}gradFill rotWithShape=\"1\"><{a}gsLst>{stops}</{a}gsLst><{a}lin ang=\"{}\" scaled=\"0\"/></{a}gradFill>",
-                (angle.rem_euclid(360.0) * 60_000.0).round() as i64
-            )
-        }
+        Fill::Gradient(gradient) => super::look::gradient_xml(gradient, a),
         Fill::Picture(picture) => {
             let media = context
                 .media

@@ -13,10 +13,15 @@
 //! lay text out again; pictures are decoded once.
 
 mod editing;
+mod fill_commands;
+#[cfg(test)]
+mod fill_tests;
+mod fills;
 #[cfg(test)]
 mod look_tests;
 mod rotate;
 mod runs;
+mod shadow;
 mod shapes;
 mod show;
 mod show_commands;
@@ -42,6 +47,7 @@ pub use editing::{
 };
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
+pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};
 pub use show::{Blank, ShowClick, ShowMove, ShowStatus};
 pub use show_commands::AnimationScope;
 pub use show_transition::is_real as transition_is_drawn;
@@ -738,46 +744,6 @@ impl SlideView {
         laid
     }
 
-    /// Paint `fill` over `area` (a path in `frame`, before `transform`).
-    fn fill_area(&mut self, fill: &Fill, area: &BezPath, frame: Rect, transform: Affine) {
-        self.ctx.set_transform(transform);
-        match fill {
-            Fill::Solid(rgba) => {
-                self.ctx.set_paint(color(*rgba));
-                self.ctx.fill_path(area);
-            }
-            Fill::Gradient { stops, angle } => {
-                let stops: Vec<(f32, Color)> =
-                    stops.iter().map(|(at, rgba)| (*at, color(*rgba))).collect();
-                if stops.len() < 2 {
-                    if let Some((_, only)) = stops.first() {
-                        self.ctx.set_paint(*only);
-                        self.ctx.fill_path(area);
-                    }
-                } else {
-                    // Clockwise from left to right, across the whole frame.
-                    let (sin, cos) = angle.to_radians().sin_cos();
-                    let half = (frame.width() * cos.abs() + frame.height() * sin.abs()) / 2.0;
-                    let center = frame.center();
-                    let start = (center.x - cos * half, center.y - sin * half);
-                    let end = (center.x + cos * half, center.y + sin * half);
-                    self.ctx.set_paint(
-                        vello_cpu::peniko::Gradient::new_linear(start, end).with_stops(&stops[..]),
-                    );
-                    self.ctx.fill_path(area);
-                }
-            }
-            Fill::Picture(picture) => {
-                if let Some(image) = self.images.get(&picture.image) {
-                    self.ctx.push_clip_layer(area);
-                    draw_image(&mut self.ctx, &image, frame, Some(picture.crop), transform);
-                    self.ctx.pop_layer();
-                }
-            }
-        }
-        self.ctx.set_transform(Affine::IDENTITY);
-    }
-
     fn draw_slide(&mut self, index: usize, page: Rect, main: bool) {
         let mut laid = self.laid_slide(index, page);
         // The text being typed into, with its composition.
@@ -812,7 +778,13 @@ impl SlideView {
         self.ctx.fill_rect(&page);
         self.ctx.push_clip_layer(&page.to_path(0.1));
         if let Some(background) = &slide.background {
-            self.fill_area(background, &page.to_path(0.1), page, Affine::IDENTITY);
+            self.fill_area(
+                background,
+                &page.to_path(0.1),
+                page,
+                Affine::IDENTITY,
+                fills::FillAt::flat(px_per_emu),
+            );
         }
         // Hairlines stay visible however small the page.
         let min_line = if main { s.max(1.0) * 0.75 } else { 0.5 };
@@ -848,11 +820,16 @@ impl SlideView {
             }
             let transform = moved * shape_transform(shape, frame);
             let parts = shapes::shape_parts(shape, frame);
+            self.draw_shadow(shape, &parts, frame, transform, px_per_emu, main);
             if let Some(fill) = &shape.fill
                 && shape.geometry != Geometry::Line
             {
+                let at = fills::FillAt {
+                    turn: shape.rotation,
+                    px_per_emu,
+                };
                 for part in parts.iter().filter(|part| part.fill) {
-                    self.fill_area(fill, &part.path, frame, transform);
+                    self.fill_area(fill, &part.path, frame, transform, at);
                 }
             }
             let mut boxed = laid_shape.label.is_some() && shape.role != Role::Picture;
@@ -938,7 +915,7 @@ impl SlideView {
                 self.ctx.set_paint(color(line.color));
                 self.ctx.set_stroke(shapes::stroke_of(&line, px));
                 for part in parts.iter().filter(|part| part.stroke) {
-                    self.ctx.stroke_path(&part.path);
+                    self.ctx.stroke_path(&shapes::stroke_path(part, &line, px));
                 }
                 // Arrowheads at the ends of open paths.
                 for part in parts.iter().filter(|part| part.stroke) {
@@ -1017,7 +994,13 @@ impl SlideView {
         for cell in cells {
             if let Some(fill) = &cell.fill {
                 let rect = at(cell);
-                self.fill_area(fill, &rect.to_path(0.1), rect, transform);
+                self.fill_area(
+                    fill,
+                    &rect.to_path(0.1),
+                    rect,
+                    transform,
+                    fills::FillAt::flat(px_per_emu),
+                );
             }
         }
         for cell in cells {
@@ -1796,10 +1779,10 @@ mod tests {
     #[test]
     fn a_gradient_background_runs_from_its_first_colour_to_its_last() {
         let slide = Slide {
-            background: Some(Fill::Gradient {
-                stops: vec![(0.0, [0xff, 0, 0, 0xff]), (1.0, [0, 0, 0xff, 0xff])],
-                angle: 0.0,
-            }),
+            background: Some(Fill::linear(
+                vec![(0.0, [0xff, 0, 0, 0xff]), (1.0, [0, 0, 0xff, 0xff])],
+                0.0,
+            )),
             ..Slide::default()
         };
         let mut view = SlideView::new(Arc::new(Presentation {

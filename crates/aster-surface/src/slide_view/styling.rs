@@ -94,7 +94,7 @@ fn merge_fill(before: Option<FillState>, this: FillState) -> FillState {
 
 impl SlideView {
     /// The selected shapes that `takes` says yes to.
-    fn styled(&self, takes: fn(&Shape) -> bool) -> Vec<usize> {
+    pub(super) fn styled(&self, takes: fn(&Shape) -> bool) -> Vec<usize> {
         let Some(slide) = self.presentation.slides.get(self.current) else {
             return Vec::new();
         };
@@ -105,7 +105,7 @@ impl SlideView {
             .collect()
     }
 
-    fn shape_at_index(&self, index: usize) -> Option<&Shape> {
+    pub(super) fn shape_at_index(&self, index: usize) -> Option<&Shape> {
         self.presentation
             .slides
             .get(self.current)
@@ -219,13 +219,12 @@ impl SlideView {
                     } else {
                         1.0
                     };
-                    let kept = shape.line;
+                    // The arrowheads, caps and joins stay.
                     Outline {
                         color: style.color,
                         width: (width * aster_slides::EMU_PER_POINT).round() as i64,
                         dash: style.dash,
-                        head: kept.and_then(|k| k.head),
-                        tail: kept.and_then(|k| k.tail),
+                        ..shape.line.unwrap_or_default()
                     }
                 });
                 if shape.line != wanted {
@@ -239,7 +238,7 @@ impl SlideView {
 
     // --- Arrowheads ---
 
-    fn line_targets(&self) -> Vec<usize> {
+    pub(super) fn line_targets(&self) -> Vec<usize> {
         self.styled(|shape| {
             !shape.inherited && shape.geometry == Geometry::Line && shape.line.is_some()
         })

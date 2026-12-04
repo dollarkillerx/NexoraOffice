@@ -76,15 +76,65 @@ impl ColorSpec {
 pub enum FillSpec {
     None,
     Solid(ColorSpec),
-    /// Stops (position 0 to 1, colour) and the angle in degrees, clockwise
-    /// from left to right.
-    Gradient(Vec<(f64, ColorSpec)>, f64),
-    /// A picture: the relationship id of the image.
-    Picture(String),
-    /// Pattern: foreground and background.
-    Pattern(Option<ColorSpec>, Option<ColorSpec>),
+    /// Stops (position 0 to 1, colour) and how the gradient runs.
+    Gradient(Vec<(f64, ColorSpec)>, GradientGeom),
+    /// A picture: the relationship id of the image and how it is placed.
+    Picture(BlipSpec),
+    /// Pattern: foreground and background, and the preset's name.
+    Pattern(Option<ColorSpec>, Option<ColorSpec>, String),
     /// Use the group's fill.
     Group,
+}
+
+/// How a gradient runs: `a:lin` or `a:path`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GradientGeom {
+    /// Degrees clockwise from left to right.
+    pub angle: f64,
+    /// `circle`, `rect` or `shape` for a path gradient.
+    pub path: Option<String>,
+    pub scaled: bool,
+    pub rot_with_shape: bool,
+    /// `fillToRect` as shares: left, top, right, bottom.
+    pub focus: [f64; 4],
+}
+
+/// A picture fill as the file states it.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct BlipSpec {
+    /// The relationship id of the image.
+    pub embed: String,
+    /// `srcRect` as shares: left, top, right, bottom.
+    pub crop: [f64; 4],
+    /// `fillRect` as shares: left, top, right, bottom.
+    pub fill_rect: [f64; 4],
+    /// `a:tile`, if the picture is tiled.
+    pub tile: Option<TileSpec>,
+    /// 0 to 1 (`alphaModFix`).
+    pub alpha: Option<f64>,
+}
+
+/// `a:tile`.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TileSpec {
+    pub tx: i64,
+    pub ty: i64,
+    pub sx: f64,
+    pub sy: f64,
+    pub flip: String,
+    pub align: String,
+}
+
+/// An outer shadow as the file states it (`a:outerShdw`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadowSpec {
+    pub color: ColorSpec,
+    /// EMU.
+    pub blur: i64,
+    pub distance: i64,
+    /// Degrees clockwise from the right.
+    pub direction: f64,
+    pub rot_with_shape: bool,
 }
 
 /// An outline as the file states it.
@@ -98,6 +148,8 @@ pub struct LineSpec {
     /// `headEnd` and `tailEnd`: `Some(None)` when the line says "none".
     pub head: Option<Option<aster_shapes::Arrow>>,
     pub tail: Option<Option<aster_shapes::Arrow>>,
+    pub cap: Option<aster_shapes::LineCap>,
+    pub join: Option<aster_shapes::LineJoin>,
 }
 
 /// Fonts of a theme: `+mj-lt` and `+mn-lt` and their East Asian partners.
@@ -138,6 +190,8 @@ pub struct Theme {
     pub fills: Vec<FillSpec>,
     pub lines: Vec<LineSpec>,
     pub background_fills: Vec<FillSpec>,
+    /// `effectStyleLst`: the outer shadow of each style, if it has one.
+    pub effects: Vec<Option<ShadowSpec>>,
 }
 
 impl Default for Theme {
@@ -167,6 +221,7 @@ impl Default for Theme {
                 })
                 .collect(),
             background_fills: vec![FillSpec::Solid(ColorSpec::scheme("phClr")); 3],
+            effects: Vec::new(),
         }
     }
 }
@@ -514,7 +569,13 @@ pub fn read_fill(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<Fil
         )),
         b"gradFill" => {
             let mut stops = Vec::new();
-            let mut angle = 90.0;
+            let mut geom = GradientGeom {
+                angle: 90.0,
+                path: None,
+                scaled: false,
+                rot_with_shape: tag.attr_bool("rotWithShape").unwrap_or(true),
+                focus: [0.5; 4],
+            };
             each_child(reader, |reader, child| {
                 if child.is("gsLst") {
                     each_child(reader, |reader, stop| {
@@ -529,26 +590,81 @@ pub fn read_fill(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<Fil
                         }
                     })
                 } else if child.is("lin") {
-                    angle = child.attr_f64("ang").unwrap_or(0.0) / 60_000.0;
+                    geom.angle = child.attr_f64("ang").unwrap_or(0.0) / 60_000.0;
+                    geom.scaled = child.attr_bool("scaled").unwrap_or(false);
                     reader.skip()
+                } else if child.is("path") {
+                    geom.path = child.attr("path").or_else(|| Some("shape".to_owned()));
+                    each_child(reader, |reader, rect| {
+                        if rect.is("fillToRect") {
+                            let share = |name: &str| rect.attr_f64(name).unwrap_or(0.0) / 100_000.0;
+                            geom.focus = [share("l"), share("t"), share("r"), share("b")];
+                        }
+                        reader.skip()
+                    })
                 } else {
                     reader.skip()
                 }
             })?;
             stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-            (!stops.is_empty()).then_some(FillSpec::Gradient(stops, angle))
+            (!stops.is_empty()).then_some(FillSpec::Gradient(stops, geom))
         }
         b"blipFill" => {
-            let mut embed = None;
+            let mut blip = BlipSpec::default();
+            let mut found = false;
+            let mut tile = None;
+            let mut fill_rect = [0.0; 4];
             each_child(reader, |reader, child| {
                 if child.is("blip") {
-                    embed = child.attr("embed");
+                    if let Some(embed) = child.attr("embed") {
+                        blip.embed = embed;
+                        found = true;
+                    }
+                    each_child(reader, |reader, effect| {
+                        if effect.is("alphaModFix") {
+                            blip.alpha = Some(
+                                (effect.attr_f64("amt").unwrap_or(100_000.0) / 100_000.0)
+                                    .clamp(0.0, 1.0),
+                            );
+                        }
+                        reader.skip()
+                    })
+                } else if child.is("srcRect") {
+                    let share = |name: &str| {
+                        (child.attr_f64(name).unwrap_or(0.0) / 100_000.0).clamp(-1.0, 1.0)
+                    };
+                    blip.crop = [share("l"), share("t"), share("r"), share("b")];
+                    reader.skip()
+                } else if child.is("tile") {
+                    tile = Some(TileSpec {
+                        tx: child.attr_i64("tx").unwrap_or(0),
+                        ty: child.attr_i64("ty").unwrap_or(0),
+                        sx: child.attr_f64("sx").unwrap_or(100_000.0) / 100_000.0,
+                        sy: child.attr_f64("sy").unwrap_or(100_000.0) / 100_000.0,
+                        flip: child.attr("flip").unwrap_or_default(),
+                        align: child.attr("algn").unwrap_or_else(|| "tl".to_owned()),
+                    });
+                    reader.skip()
+                } else if child.is("stretch") {
+                    each_child(reader, |reader, rect| {
+                        if rect.is("fillRect") {
+                            let share = |name: &str| {
+                                (rect.attr_f64(name).unwrap_or(0.0) / 100_000.0).clamp(-10.0, 10.0)
+                            };
+                            fill_rect = [share("l"), share("t"), share("r"), share("b")];
+                        }
+                        reader.skip()
+                    })
+                } else {
+                    reader.skip()
                 }
-                reader.skip()
             })?;
-            embed.map(FillSpec::Picture)
+            blip.tile = tile;
+            blip.fill_rect = fill_rect;
+            found.then_some(FillSpec::Picture(blip))
         }
         b"pattFill" => {
+            let preset = tag.attr("prst").unwrap_or_default();
             let (mut fg, mut bg) = (None, None);
             each_child(reader, |reader, child| {
                 if child.is("fgClr") {
@@ -561,7 +677,7 @@ pub fn read_fill(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<Fil
                     reader.skip()
                 }
             })?;
-            Some(FillSpec::Pattern(fg, bg))
+            Some(FillSpec::Pattern(fg, bg, preset))
         }
         _ => {
             reader.skip()?;
@@ -574,6 +690,9 @@ pub fn read_fill(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<Fil
 pub fn read_line(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<LineSpec> {
     let mut line = LineSpec {
         width: tag.attr_i64("w"),
+        cap: tag
+            .attr("cap")
+            .map(|cap| aster_shapes::LineCap::from_name(&cap)),
         ..LineSpec::default()
     };
     each_child(reader, |reader, child| {
@@ -600,6 +719,11 @@ pub fn read_line(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<LineSpec> 
             })?;
             line.dash = Some(nearest_dash(first).to_owned());
             Ok(())
+        } else if let Some(join) =
+            aster_shapes::LineJoin::from_element(&String::from_utf8_lossy(child.local()))
+        {
+            line.join = Some(join);
+            reader.skip()
         } else if child.is("headEnd") || child.is("tailEnd") {
             let end = line_end(&child);
             if child.is("headEnd") {
@@ -613,6 +737,37 @@ pub fn read_line(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<LineSpec> 
         }
     })?;
     Ok(line)
+}
+
+/// After the `Open` of `a:effectLst`: its outer shadow, if it has one.
+pub fn read_effect_list(reader: &mut XmlReader<'_>) -> Result<Option<ShadowSpec>> {
+    let mut found = None;
+    each_child(reader, |reader, child| {
+        if child.is("outerShdw") && found.is_none() {
+            let blur = child
+                .attr_i64("blurRad")
+                .unwrap_or(0)
+                .clamp(0, 2_000_000_000);
+            let distance = child
+                .attr_i64("dist")
+                .unwrap_or(0)
+                .clamp(-2_000_000_000, 2_000_000_000);
+            let direction = child.attr_f64("dir").unwrap_or(0.0) / 60_000.0;
+            let rot_with_shape = child.attr_bool("rotWithShape").unwrap_or(true);
+            let color = read_color_in(reader)?.unwrap_or_else(|| ColorSpec::rgb([0, 0, 0, 0xff]));
+            found = Some(ShadowSpec {
+                color,
+                blur,
+                distance,
+                direction,
+                rot_with_shape,
+            });
+            Ok(())
+        } else {
+            reader.skip()
+        }
+    })?;
+    Ok(found)
 }
 
 /// An arrowhead from `a:headEnd` or `a:tailEnd`; `None` for "none".
@@ -713,6 +868,27 @@ pub fn read_theme(bytes: &[u8], part: &str) -> Result<Theme> {
                     theme.background_fills = fills;
                 }
             }
+            crate::xml::Ev::Open(tag) if tag.is("effectStyleLst") => {
+                let mut effects = Vec::new();
+                each_child(&mut reader, |reader, child| {
+                    if child.is("effectStyle") {
+                        let mut shadow = None;
+                        each_child(reader, |reader, list| {
+                            if list.is("effectLst") {
+                                shadow = read_effect_list(reader)?;
+                                Ok(())
+                            } else {
+                                reader.skip()
+                            }
+                        })?;
+                        effects.push(shadow);
+                        Ok(())
+                    } else {
+                        reader.skip()
+                    }
+                })?;
+                theme.effects = effects;
+            }
             crate::xml::Ev::Open(tag) if tag.is("lnStyleLst") => {
                 let mut lines = Vec::new();
                 each_child(&mut reader, |reader, child| {
@@ -803,11 +979,11 @@ mod tests {
         assert_eq!(theme.fills.len(), 3);
         assert_eq!(theme.lines[0].width, Some(12_700));
         assert_eq!(theme.background_fills.len(), 1);
-        let FillSpec::Gradient(stops, angle) = &theme.fills[1] else {
+        let FillSpec::Gradient(stops, geom) = &theme.fills[1] else {
             panic!("{:?}", theme.fills[1]);
         };
         assert_eq!(stops[0].0, 0.0);
-        assert_eq!(*angle, 90.0);
+        assert_eq!(geom.angle, 90.0);
     }
 
     #[test]

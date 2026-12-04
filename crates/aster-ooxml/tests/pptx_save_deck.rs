@@ -185,9 +185,9 @@ fn a_gradient_and_a_picture_background_are_written_and_read_back() {
     assert!(parts(&saved).contains_key("ppt/media/image1.png"));
     let again = read(&saved);
     match &again.slides[0].background {
-        Some(Fill::Gradient { stops, angle }) => {
-            assert_eq!(stops.len(), 2);
-            assert!((angle - 90.0).abs() < 1e-6);
+        Some(Fill::Gradient(gradient)) => {
+            assert_eq!(gradient.stops.len(), 2);
+            assert!((gradient.angle - 90.0).abs() < 1e-6);
         }
         other => panic!("{other:?}"),
     }

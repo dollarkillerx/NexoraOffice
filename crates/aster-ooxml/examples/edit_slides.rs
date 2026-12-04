@@ -119,7 +119,12 @@
 //! - `order S N front|back|forward|backward`: move an object in the drawing
 //!   order among the objects in its place;
 //! - `scale S FACTOR N M ...`: scale the objects about the top left of the
-//!   box around them (a group by its own box), FACTOR times as large.
+//!   box around them (a group by its own box), FACTOR times as large;
+//! - `gradient S N RRGGBB RRGGBB ANGLE`: fill shape N with a linear gradient
+//!   from the first colour to the second, ANGLE degrees clockwise from left
+//!   to right;
+//! - `arrowsize S N HEAD_W HEAD_LEN TAIL_W TAIL_LEN`: the sizes (`sm`, `med`,
+//!   `lg`) of the arrowheads of line N, where it has them.
 //!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
@@ -424,7 +429,7 @@ fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ...] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL] ..."
     );
     std::process::exit(2);
 }
@@ -1448,6 +1453,49 @@ fn main() {
                         to.frame.height = (from.frame.height as f64 * factor).round() as i64;
                         slide.remap_objects(&objects, &from, &to, true);
                     }
+                }
+            }
+            "gradient" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let first = rest
+                    .next()
+                    .and_then(|c| color(c))
+                    .unwrap_or_else(|| usage());
+                let last = rest
+                    .next()
+                    .and_then(|c| color(c))
+                    .unwrap_or_else(|| usage());
+                let angle: f64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                presentation.slides[s].shapes[i].fill =
+                    Some(Fill::linear(vec![(0.0, first), (1.0, last)], angle));
+            }
+            "arrowsize" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let mut sizes = [ArrowSize::Medium; 4];
+                for size in &mut sizes {
+                    *size = match rest.next().map(String::as_str) {
+                        Some("sm") => ArrowSize::Small,
+                        Some("med") => ArrowSize::Medium,
+                        Some("lg") => ArrowSize::Large,
+                        _ => usage(),
+                    };
+                }
+                let i = own(&mut presentation, s, n);
+                let line = presentation.slides[s].shapes[i]
+                    .line
+                    .as_mut()
+                    .expect("the shape has an outline");
+                if let Some(head) = line.head.as_mut() {
+                    head.width = sizes[0];
+                    head.length = sizes[1];
+                }
+                if let Some(tail) = line.tail.as_mut() {
+                    tail.width = sizes[2];
+                    tail.length = sizes[3];
                 }
             }
             _ => usage(),

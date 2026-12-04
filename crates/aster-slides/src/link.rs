@@ -358,15 +358,24 @@ pub fn drop_slide_links(slide: &mut Slide) -> bool {
 
 /// Take every link to a slide out of a shape (see [`drop_slide_links`]).
 pub fn drop_slide_links_in_shape(shape: &mut Shape) -> bool {
+    drop_links_in_shape(shape, |_| true)
+}
+
+/// Take the links out of a shape that point at a slide that is not among
+/// `ids`.
+pub fn drop_dead_slide_links_in_shape(shape: &mut Shape, ids: &HashSet<u64>) -> bool {
+    drop_links_in_shape(shape, |id| !ids.contains(&id))
+}
+
+fn drop_links_in_shape(shape: &mut Shape, dead: impl Fn(u64) -> bool) -> bool {
     let mut changed = false;
     let mut visit = |link: &mut Option<Link>| {
-        if matches!(
-            link,
-            Some(Link {
-                kind: LinkKind::Slide(_),
-                ..
-            })
-        ) {
+        if let Some(Link {
+            kind: LinkKind::Slide(id),
+            ..
+        }) = link
+            && dead(*id)
+        {
             *link = None;
             changed = true;
         }

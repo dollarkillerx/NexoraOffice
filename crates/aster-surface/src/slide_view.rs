@@ -32,6 +32,7 @@ use aster_text::{
 };
 pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};
 use vello_cpu::kurbo::{Affine, BezPath, Line, Rect, Shape as _, Stroke};
 use vello_cpu::peniko::{Color, Fill as FillRule};
@@ -208,7 +209,11 @@ pub struct SlideView {
 }
 
 impl SlideView {
-    pub fn new(presentation: Arc<Presentation>) -> Self {
+    pub fn new(mut presentation: Arc<Presentation>) -> Self {
+        // Every slide has an id of its own, for the links that point at it.
+        if !presentation.has_slide_ids() {
+            Arc::make_mut(&mut presentation).assign_slide_ids();
+        }
         let mut shaper = Shaper::new();
         shaper.set_han_fallbacks(&HAN_FALLBACK_FAMILIES);
         Self {
@@ -1186,9 +1191,18 @@ fn lay_out_paragraphs(
         let mut start = 0;
         for run in &paragraph.runs {
             let end = start + run.text.len();
+            let mut style = run_style(run, (f64::from(run.size) * points_to_px) as f32);
+            if let Some(link) = &run.link {
+                // Linked text is underlined and in the theme's hyperlink
+                // colour, unless the link keeps the text's own colour.
+                style.underline = true;
+                if !link.own_color {
+                    style.color = body.link_color;
+                }
+            }
             spans.push(Span {
                 range: start..end,
-                style: run_style(run, (f64::from(run.size) * points_to_px) as f32),
+                style,
             });
             start = end;
         }

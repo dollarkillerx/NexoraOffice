@@ -536,6 +536,14 @@ impl Writer<'_> {
                         clean = false;
                         let id = self.next_id;
                         self.next_id += 1;
+                        // A new shape in a group says where it is in the
+                        // group's child space.
+                        let in_group = shape.group.and_then(|g| slide.group_at(g)).map(|g| {
+                            let mut moved = (*shape).clone();
+                            g.inverse(&Pose::of(shape)).put(&mut moved);
+                            moved
+                        });
+                        let shape = in_group.as_ref().unwrap_or(shape);
                         out.push_str(&super::new_shape(shape, id, self.a, context)?);
                     }
                 },

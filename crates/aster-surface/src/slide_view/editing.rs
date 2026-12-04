@@ -1214,6 +1214,11 @@ impl SlideView {
         if let Some(table) = found.table.as_mut() {
             tables::scale(table, from, frame);
         }
+        // A body that shrinks its text on overflow follows the frame while
+        // it is dragged (the release works it out again, with no change).
+        if found.text.as_ref().is_some_and(|body| body.shrink) {
+            body::shrink_to_fit(&mut self.shaper, found);
+        }
         self.forget(Some(index));
         true
     }

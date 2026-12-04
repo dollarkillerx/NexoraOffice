@@ -1087,3 +1087,79 @@ fn shift_held_before_the_press_on_a_corner_handle_resizes_in_proportion() {
     );
     assert_eq!(view.selection(), &Selection::Shape(a));
 }
+
+/// How far down the laid-out text of a shape reaches and how tall the
+/// frame is, physical pixels, as drawn.
+fn text_reach(view: &mut SlideView, shape: usize) -> (f64, f64) {
+    let (page, per) = view.page();
+    let index = view.current();
+    let laid = view.laid_slide(index, page);
+    let found = laid.shapes.iter().find(|s| s.index == shape).unwrap();
+    let reach = found
+        .texts
+        .iter()
+        .map(|(_, y, p)| y + f64::from(p.height()))
+        .fold(0.0, f64::max);
+    (reach, slide_shapes(view)[shape].frame.height as f64 * per)
+}
+
+#[test]
+fn dragging_a_handle_refits_shrinking_text_while_dragging_and_at_release() {
+    let mut view = blank_slide();
+    let mut shape = text_box(500_000, 500_000, &"word ".repeat(8));
+    shape.frame = Frame::new(500_000, 500_000, 2_000_000, 1_200_000);
+    shape.text.as_mut().unwrap().shrink = true;
+    let a = push(&mut view, shape);
+    view.select_shape(a);
+    let scale_of = |view: &SlideView| {
+        let body = slide_shapes(view)[a].text.as_ref().unwrap();
+        (body.font_scale, body.line_reduction)
+    };
+    assert_eq!(scale_of(&view), (1.0, 0.0));
+    let (_, handle) = view
+        .handles(&slide_shapes(&view)[a])
+        .into_iter()
+        .find(|(h, _)| *h == Handle::Bottom)
+        .unwrap();
+    let (_, per) = view.page();
+    let depth = view.depth();
+    assert!(view.press(handle.x, handle.y, false, 1));
+    // Up to half the height.
+    assert!(view.drag(handle.x, handle.y - 600_000.0 * per, false));
+    view.render();
+    assert_eq!(slide_shapes(&view)[a].frame.height, 600_000);
+    let during = scale_of(&view);
+    assert!(during.0 < 1.0, "refitted while dragging: {during:?}");
+    let (reach, height) = text_reach(&mut view, a);
+    assert!(reach <= height + 1.0, "{reach} {height}");
+    assert!(view.release());
+    assert_eq!(scale_of(&view), during);
+    let (reach, height) = text_reach(&mut view, a);
+    assert!(reach <= height + 1.0, "{reach} {height}");
+    // One step restores frame and scale together.
+    assert_eq!(view.depth(), depth + 1);
+    assert!(view.undo());
+    assert_eq!(slide_shapes(&view)[a].frame.height, 1_200_000);
+    assert_eq!(scale_of(&view), (1.0, 0.0));
+    assert!(view.redo());
+    assert_eq!(slide_shapes(&view)[a].frame.height, 600_000);
+    assert_eq!(scale_of(&view), during);
+}
+
+#[test]
+fn aligning_and_nudging_leave_the_text_scale_alone() {
+    let mut view = blank_slide();
+    let mut shape = text_box(500_000, 500_000, &"word ".repeat(40));
+    shape.text.as_mut().unwrap().shrink = true;
+    let a = push(&mut view, shape);
+    let b = push(&mut view, text_box(3_000_000, 2_000_000, "b"));
+    view.select_shape(a);
+    assert!(view.nudge(100_000, 0));
+    let nudged = slide_shapes(&view)[a].text.as_ref().unwrap().font_scale;
+    view.select_shapes(&[a, b]);
+    assert!(view.align(AlignEdge::Right));
+    assert_eq!(
+        slide_shapes(&view)[a].text.as_ref().unwrap().font_scale,
+        nudged
+    );
+}

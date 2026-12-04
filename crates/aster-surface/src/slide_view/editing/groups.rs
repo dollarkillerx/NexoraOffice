@@ -540,7 +540,7 @@ impl SlideView {
     /// [`SlideView::distribute`] with groups.
     pub(super) fn distribute_objects(&mut self, horizontal: bool) -> bool {
         let objects = self.selected_objects();
-        if objects.is_empty() {
+        if objects.len() < 3 {
             return false;
         }
         self.edit(None, |slide, _, (width, height)| {

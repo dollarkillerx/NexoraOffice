@@ -24,11 +24,17 @@ mod bullets;
 mod charfmt;
 mod connector_hit;
 mod deck;
+mod guides;
 mod looks;
 mod multi;
 mod place;
 mod slide_commands;
 mod targets;
+pub use guides::GuideDrag;
+mod snap;
+mod snapping;
+pub(crate) use snapping::SnapState;
+pub use snapping::{REACH as SNAP_REACH, SNAP_LINE_COLOR};
 #[cfg(test)]
 mod tests_assist;
 #[cfg(test)]
@@ -41,6 +47,8 @@ mod tests_fields;
 mod tests_group_resize;
 #[cfg(test)]
 mod tests_groups;
+#[cfg(test)]
+mod tests_guides;
 #[cfg(test)]
 mod tests_links;
 #[cfg(test)]
@@ -57,6 +65,8 @@ mod tests_seams_tables;
 mod tests_show_links;
 #[cfg(test)]
 mod tests_size_text;
+#[cfg(test)]
+mod tests_snap;
 #[cfg(test)]
 mod tests_text_clip;
 #[cfg(test)]
@@ -185,6 +195,10 @@ pub enum Cursor {
     ResizeUp,
     /// Over the rotation handle.
     Rotate,
+    /// Over a drawing guide: a vertical line moves left and right, a
+    /// horizontal one up and down.
+    GuideVertical,
+    GuideHorizontal,
 }
 
 /// Shapes the toolbar inserts.
@@ -414,6 +428,8 @@ enum Change {
     Deck(Vec<Slide>, Vec<Slide>),
     /// The whole presentation: its size, layouts and slides.
     Whole(Box<Presentation>, Box<Presentation>),
+    /// The drawing guides, before and after.
+    Guides(Vec<aster_slides::Guide>, Vec<aster_slides::Guide>),
 }
 
 #[derive(Clone, Debug)]
@@ -437,6 +453,10 @@ pub(crate) struct History {
     /// Counts every change of the presentation: a recovery record notes the
     /// one it holds.
     version: u64,
+    /// For steps that changed the list of slides: where in `undo` the step
+    /// is and which slides the strip had selected when it began, which an
+    /// undo of it brings back.
+    strips: Vec<(usize, std::collections::BTreeSet<usize>)>,
 }
 
 impl Default for History {
@@ -446,6 +466,7 @@ impl Default for History {
             redo: Vec::new(),
             saved: Some(0),
             version: 0,
+            strips: Vec::new(),
         }
     }
 }
@@ -545,6 +566,7 @@ impl SlideView {
         self.selection = self.valid(step.before.1.clone());
         self.history.redo.push(step);
         self.after_history();
+        self.restore_strip(self.history.undo.len());
         true
     }
 
@@ -591,6 +613,9 @@ impl SlideView {
                 } else {
                     (**after).clone()
                 };
+            }
+            Change::Guides(before, after) => {
+                presentation.guides = if undo { before.clone() } else { after.clone() };
             }
         }
     }
@@ -658,6 +683,8 @@ impl SlideView {
             history.saved = None;
         }
         history.redo.clear();
+        let at = history.undo.len();
+        history.strips.retain(|(k, _)| *k < at);
         history.undo.push(step);
         history.version += 1;
     }
@@ -757,6 +784,7 @@ impl SlideView {
             }
         }
         let from = (self.current, self.selection.clone());
+        let strip = self.slides_selected.clone();
         Arc::make_mut(&mut self.presentation).slides = slides.clone();
         self.current = current.min(slides.len().saturating_sub(1));
         self.selection = Selection::None;
@@ -766,6 +794,9 @@ impl SlideView {
             after: (self.current, Selection::None),
             typing: None,
         });
+        // An undo of this brings back the slides the strip had selected.
+        let at = self.history.undo.len() - 1;
+        self.history.strips.push((at, strip));
         self.after_history();
         // Keep the current thumbnail in view.
         let current = self.current;
@@ -1122,6 +1153,10 @@ impl SlideView {
         if !toggle && let Some(done) = self.box_press(point) {
             return done;
         }
+        self.snap.end();
+        if let Some(done) = self.guide_press(point) {
+            return done;
+        }
         if let Some(done) = self.group_press(point, shift, toggle, was_strip, clicks) {
             return done;
         }
@@ -1244,6 +1279,9 @@ impl SlideView {
     /// The pointer moved with the button down.
     pub fn drag(&mut self, x: f64, y: f64, shift: bool) -> bool {
         let point = Point::new(x, y);
+        if let Some(done) = self.guide_drag_to(point) {
+            return done;
+        }
         let s = self.s();
         let Some(drag) = self.drag.clone() else {
             return false;
@@ -1282,6 +1320,7 @@ impl SlideView {
                         delta.x = 0.0;
                     }
                 }
+                let delta = self.snap_delta(&[(shape, frame)], &[], delta, shift);
                 let moved = Frame {
                     x: frame.x + delta.x.round() as i64,
                     y: frame.y + delta.y.round() as i64,
@@ -1309,14 +1348,10 @@ impl SlideView {
                 let delta = linear.inverse() * Point::new(point.x - from.x, point.y - from.y);
                 let delta = Vec2::new(delta.x / per, delta.y / per);
                 let line = found.geometry == Geometry::Line;
+                let (rotation, flips) = (found.rotation, (found.flip_h, found.flip_v));
                 let resized = resize(frame, handle, delta, shift, line);
-                let resized = keep_anchor(
-                    frame,
-                    resized,
-                    handle,
-                    found.rotation,
-                    (found.flip_h, found.flip_v),
-                );
+                let resized = self.snap_resize(shape, frame, handle, delta, shift, line, resized);
+                let resized = keep_anchor(frame, resized, handle, rotation, flips);
                 // A table is scaled from the table the drag began with, not
                 // from the last step, so that going small and back is exact.
                 self.set_frame(shape, resized, Some(&before))
@@ -1422,9 +1457,19 @@ impl SlideView {
 
     /// The button went up.
     pub fn release(&mut self) -> bool {
+        if let Some(done) = self.guide_release() {
+            return done;
+        }
+        let snapped = self.snap.end();
         let Some(drag) = self.drag.take() else {
+            if snapped {
+                self.touch();
+            }
             return false;
         };
+        if snapped {
+            self.touch();
+        }
         if let Some(done) = self.table_release(&drag) {
             return done;
         }
@@ -1537,6 +1582,9 @@ impl SlideView {
                 }
                 None => handle.cursor(),
             };
+        }
+        if let Some(cursor) = self.guide_cursor(point) {
+            return cursor;
         }
         if let Some(cursor) = self.table_cursor(x, y) {
             return cursor;
@@ -2773,6 +2821,8 @@ impl SlideView {
             return;
         };
         let per = page.width() / presentation.size.0.max(1) as f64;
+        self.draw_guides(page);
+        self.draw_snap(page);
         self.draw_multi(page);
         self.draw_objects(page);
         let Some(shape_index) = self.selection.shape() else {

@@ -300,7 +300,7 @@ fn a_turned_shape_aligns_by_the_box_it_is_drawn_in() {
 }
 
 #[test]
-fn distribute_spaces_three_evenly_and_fewer_against_the_slide() {
+fn distribute_spaces_three_evenly_and_refuses_fewer() {
     let (mut view, first) = with_boxes();
     view.select_shapes(&[first, first + 1, first + 2]);
     assert!(view.can_distribute());
@@ -319,16 +319,13 @@ fn distribute_spaces_three_evenly_and_fewer_against_the_slide() {
     let gap2 = f[first + 2].y - (f[first + 1].y + f[first + 1].height);
     assert!((gap1 - gap2).abs() <= 1);
 
-    // Two: equal gaps to the slide's edges and between them.
+    // Fewer than three: refused, for both axes.
     view.select_shapes(&[first, first + 1]);
-    assert!(view.distribute(true));
-    let f = frames(&view);
-    let w = view.presentation().size.0;
-    let (a, b) = (f[first], f[first + 1]);
-    let left = a.x;
-    let between = b.x - (a.x + a.width);
-    let right = w - (b.x + b.width);
-    assert!((left - between).abs() <= 1 && (between - right).abs() <= 1);
+    assert!(!view.can_distribute());
+    assert!(!view.distribute(true));
+    assert!(!view.distribute(false));
+    view.select_shapes(&[first]);
+    assert!(!view.can_distribute());
 }
 
 fn picture() -> Shape {

@@ -13,6 +13,7 @@
 //! lay text out again; pictures are decoded once.
 
 mod adjust;
+mod cell_links;
 #[cfg(test)]
 mod adjust_tests;
 mod editing;
@@ -54,6 +55,7 @@ pub use editing::{
     BoxOptions, BulletChoice, BulletState, CharState, IndentState, NUMBER_SCHEMES, Strike,
 };
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use editing::{GuideDrag, SNAP_LINE_COLOR, SNAP_REACH};
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
 pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};
@@ -254,6 +256,9 @@ pub struct SlideView {
     field_seed: u64,
     /// Drawing for export (see `export`): no prompts, no editing.
     exporting: bool,
+    /// Smart guides and drawing guides (see `editing/snapping.rs` and
+    /// `editing/guides.rs`).
+    snap: editing::SnapState,
 }
 
 impl SlideView {
@@ -305,6 +310,7 @@ impl SlideView {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64),
             exporting: false,
+            snap: Default::default(),
         }
     }
 

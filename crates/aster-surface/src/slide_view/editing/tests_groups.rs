@@ -242,7 +242,8 @@ fn dragging_a_group_moves_everything_in_it_and_undoes_in_one_step() {
     let (_, per) = view.page();
     // Half an inch to the right, a quarter down.
     let (dx, dy) = (457_200.0, 228_600.0);
-    assert!(view.drag(px + dx * per, py + dy * per, false));
+    // Alt keeps the smart guides out of the exact distance.
+    assert!(view.drag_with(px + dx * per, py + dy * per, false, true));
     assert!(view.release());
     assert_eq!(view.depth(), depth + 1);
     let after = slide(&view);

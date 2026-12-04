@@ -138,7 +138,7 @@ fn kt(transform: Affine) -> Transform {
 }
 
 /// An affine map of a rectangle's corners as the rectangle that holds them.
-fn bounds_of(transform: Affine, rect: Rect) -> Rect {
+pub(super) fn bounds_of(transform: Affine, rect: Rect) -> Rect {
     (transform * rect.to_path(0.1)).bounding_box()
 }
 
@@ -693,6 +693,7 @@ impl SlideView {
                 px_per_emu,
                 zoom,
             );
+            self.pdf_cell_links(shape, &laid_shape.cells, frame, transform, px_per_emu, page, links);
         }
         if let Some(line) = shape.line {
             let px = (line.width as f64 * px_per_emu).max(HAIRLINE);
@@ -1142,7 +1143,7 @@ fn pdf_gradient(gradient: &Gradient, frame: Rect, turn: f64) -> Option<Paint> {
 }
 
 /// Where a link goes, if a PDF can follow it.
-fn target_of(link: &Link) -> Option<PdfTarget> {
+pub(super) fn target_of(link: &Link) -> Option<PdfTarget> {
     match &link.kind {
         LinkKind::Address(url) if aster_platform::links::is_openable(url) => {
             Some(PdfTarget::Url(url.clone()))
@@ -1157,7 +1158,7 @@ fn target_of(link: &Link) -> Option<PdfTarget> {
     }
 }
 
-fn push_link(links: &mut Vec<PdfLink>, area: Rect, target: &PdfTarget, page: Rect) {
+pub(super) fn push_link(links: &mut Vec<PdfLink>, area: Rect, target: &PdfTarget, page: Rect) {
     let area = area.intersect(page);
     if area.width() > 0.01 && area.height() > 0.01 && links.len() < 10_000 {
         links.push(PdfLink {

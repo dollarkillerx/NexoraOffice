@@ -125,7 +125,12 @@ pub(super) fn head_path(point: Point, direction: Point, px: f64, arrow: Arrow) -
 /// smaller than the frame (ellipse, rounded rectangle, diamond, arrows ...).
 pub(super) fn text_insets(shape: &Shape) -> [f64; 4] {
     let Some(name) = shape.geometry.preset_name() else {
-        return [0.0; 4];
+        // Custom geometry: its text rectangle, if it gave one.
+        let (w, h) = (shape.frame.width as f64, shape.frame.height as f64);
+        return match shape.text_rect {
+            Some([l, t, r, b]) => [l * w, t * h, (1.0 - r) * w, (1.0 - b) * h],
+            None => [0.0; 4],
+        };
     };
     aster_shapes::text_insets(
         name,

@@ -12,7 +12,7 @@ use vello_cpu::kurbo::{Affine, Circle, Line, Point, Shape as _, Stroke};
 use super::editing::{Cursor, Drag};
 use super::styling::normalise;
 use super::{SlideView, color};
-use aster_slides::{Geometry, Role, Shape};
+use aster_slides::{Role, Shape};
 
 /// How far above the frame's top edge the handle is, and its radius,
 /// logical pixels.
@@ -37,7 +37,7 @@ impl SlideView {
             .get(*index)?;
         let turns = !shape.inherited
             && !matches!(shape.role, Role::Table | Role::Chart | Role::Graphic)
-            && shape.geometry != Geometry::Line;
+            && !shape.geometry.is_line();
         turns.then_some(*index)
     }
 

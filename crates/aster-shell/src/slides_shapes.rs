@@ -27,7 +27,7 @@
 use aster_shell::i18n::Strings;
 use aster_shell::office::SlidesTab;
 use aster_shell::toolbar::PALETTE;
-use aster_slides::{Arrow, ArrowKind, ArrowSize, Dash, Geometry, Role};
+use aster_slides::{Arrow, ArrowKind, ArrowSize, Dash, Role};
 use aster_surface::slide_view::{AlignEdge, FillState, LineStyle, NewShape, Selection, SlideView};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -446,7 +446,7 @@ pub(crate) fn selection_name(strings: &Strings, view: &SlideView) -> Option<Stri
                 Role::Table => strings.shape_table,
                 Role::Chart => strings.shape_chart,
                 Role::Graphic => strings.shape_graphic,
-                _ if shape.geometry == Geometry::Line => strings.shape_line,
+                _ if shape.geometry.is_line() => strings.shape_line,
                 _ => strings.menu_shape,
             };
             Some(name.to_owned())

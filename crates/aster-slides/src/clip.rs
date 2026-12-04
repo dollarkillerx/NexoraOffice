@@ -65,8 +65,9 @@ impl ShapeClip {
 pub struct CellClip {
     pub id: u64,
     /// The cells of the range, with the widths of their columns and the
-    /// heights of their rows, merges inside the range kept. Fills and
-    /// lines in it are the final looks, whatever gave them.
+    /// heights of their rows, merges inside the range kept. A cell has only
+    /// what it sets itself (`own_fill`, `own_borders`); what the table style
+    /// gave it by its place is not carried.
     pub table: Table,
     /// The range was the whole table: a paste that makes a new table keeps
     /// its style and options.

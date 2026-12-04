@@ -1394,3 +1394,5 @@ pub use cell_commands::CellMargins;
 mod tests;
 #[cfg(test)]
 mod tests_batch3;
+#[cfg(test)]
+mod tests_cell_looks;

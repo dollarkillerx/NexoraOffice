@@ -419,6 +419,7 @@ dependencies = [
  "aster-shapes",
  "aster-sheets",
  "aster-slides",
+ "aster-text",
  "aster-writer",
  "quick-xml 0.42.0",
  "zip",

@@ -45,7 +45,19 @@
 //! - `merge S N R1 C1 R2 C2`: merge the cells of a range;
 //! - `cellfill S N ROW COL RRGGBB|none`: fill a cell (`none`: no fill);
 //! - `table S ROWS COLS`: add a table in PowerPoint's default style in the
-//!   middle of slide S.
+//!   middle of slide S;
+//! - `bullet S N none|char:X|num:SCHEME[:START]`: bullets or numbering for
+//!   all paragraphs of shape N;
+//! - `indent S N LEFT FIRST`: left margin and first-line indent, EMU;
+//! - `strike S N`: strike all of shape N's text through;
+//! - `spacing-ch S N POINTS`: character spacing;
+//! - `highlight S N RRGGBB|none`: highlight colour;
+//! - `case S N upper|lower|title|sentence|toggle`: change case;
+//! - `clearfmt S N`: clear the formatting of all of shape N's text;
+//! - `autofit S N none|shrink|grow`: how the box fits its text;
+//! - `insets S N L T R B`: the text insets, EMU;
+//! - `copylook S N M`: give shape M the text look of shape N;
+//! - `fonts`: count the installed font families and time it.
 //!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
@@ -139,7 +151,7 @@ fn locate(
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts] ..."
     );
     std::process::exit(2);
 }
@@ -533,6 +545,158 @@ fn main() {
                 slide
                     .shapes
                     .push(aster_slides::table::new_table_shape(table, size));
+            }
+            "bullet" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let spec = rest.next().unwrap_or_else(|| usage()).clone();
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    for paragraph in &mut body.paragraphs {
+                        paragraph.list = match spec.split_once(':') {
+                            None if spec == "none" => None,
+                            Some(("char", c)) => Some(aster_slides::List::Char(c.to_owned())),
+                            Some(("num", tail)) => {
+                                let (scheme, start) = tail.split_once(':').unwrap_or((tail, "1"));
+                                Some(aster_slides::List::Number(
+                                    scheme.to_owned(),
+                                    start.parse().unwrap_or_else(|_| usage()),
+                                ))
+                            }
+                            _ => usage(),
+                        };
+                    }
+                    body.renumber();
+                }
+            }
+            "indent" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let left: i64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let first: i64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    for paragraph in &mut body.paragraphs {
+                        paragraph.margin = left;
+                        paragraph.indent = first;
+                    }
+                }
+            }
+            "strike" | "spacing-ch" | "highlight" | "case" | "clearfmt" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let arg = if command == "clearfmt" || command == "strike" {
+                    String::new()
+                } else {
+                    rest.next().unwrap_or_else(|| usage()).clone()
+                };
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    let end = body.end();
+                    match command.as_str() {
+                        "strike" => body.format(TextPos::default(), end, |r| r.strike = true),
+                        "spacing-ch" => {
+                            let v: f32 = arg.parse().unwrap_or_else(|_| usage());
+                            body.format(TextPos::default(), end, |r| r.spacing = v);
+                        }
+                        "highlight" => {
+                            let c = if arg == "none" {
+                                None
+                            } else {
+                                Some(color(&arg).unwrap_or_else(|| usage()))
+                            };
+                            body.format(TextPos::default(), end, |r| r.highlight = c);
+                        }
+                        "case" => {
+                            let change = match arg.as_str() {
+                                "upper" => aster_slides::CaseChange::Upper,
+                                "lower" => aster_slides::CaseChange::Lower,
+                                "title" => aster_slides::CaseChange::Title,
+                                "sentence" => aster_slides::CaseChange::Sentence,
+                                "toggle" => aster_slides::CaseChange::Toggle,
+                                _ => usage(),
+                            };
+                            body.change_case(TextPos::default(), end, change);
+                        }
+                        _ => {
+                            let levels = body.level_looks();
+                            for p in 0..body.paragraphs.len() {
+                                let level = body.paragraphs[p].level;
+                                let len = body.paragraphs[p].len();
+                                body.format(TextPos::new(p, 0), TextPos::new(p, len), |r| {
+                                    r.clear_format(level, &levels)
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            "autofit" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let fit = match rest.next().map(String::as_str) {
+                    Some("none") => aster_slides::AutoFit::None,
+                    Some("shrink") => aster_slides::AutoFit::Shrink,
+                    Some("grow") => aster_slides::AutoFit::Grow,
+                    _ => usage(),
+                };
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    body.set_fit(fit);
+                }
+            }
+            "insets" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let mut v = [0i64; 4];
+                for slot in &mut v {
+                    *slot = rest
+                        .next()
+                        .and_then(|t| t.parse().ok())
+                        .unwrap_or_else(|| usage());
+                }
+                let i = own(&mut presentation, s, n);
+                if let Some(body) = presentation.slides[s].shapes[i].text.as_mut() {
+                    body.insets = v;
+                }
+            }
+            "copylook" => {
+                use aster_slides::format::{BodyFormat, CharFormat, ParaFormat};
+                let (s, n, m) = (
+                    number(rest.next()),
+                    number(rest.next()),
+                    number(rest.next()),
+                );
+                let (a, b) = (own(&mut presentation, s, n), own(&mut presentation, s, m));
+                let from = presentation.slides[s].shapes[a].text.clone();
+                if let (Some(from), Some(to)) =
+                    (from, presentation.slides[s].shapes[b].text.as_mut())
+                {
+                    if let Some(p) = from.paragraphs.first() {
+                        let run = p.runs.first().unwrap_or(&p.end);
+                        let (c, pf) = (CharFormat::of(run), ParaFormat::of(p));
+                        let end = to.end();
+                        to.format(TextPos::default(), end, |r| c.apply(r));
+                        for p in &mut to.paragraphs {
+                            pf.apply(p);
+                        }
+                        to.renumber();
+                    }
+                    BodyFormat::of(&from).apply(to);
+                }
+            }
+            "fonts" => {
+                let start = std::time::Instant::now();
+                let families = aster_text::installed_families();
+                println!(
+                    "{} families in {:?} ({} han, {} kana, {} hangul)",
+                    families.len(),
+                    start.elapsed(),
+                    families.iter().filter(|f| f.han).count(),
+                    families.iter().filter(|f| f.kana).count(),
+                    families.iter().filter(|f| f.hangul).count()
+                );
             }
             _ => usage(),
         }

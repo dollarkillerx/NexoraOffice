@@ -47,6 +47,13 @@
 //! - `table S ROWS COLS`: add a table in PowerPoint's default style in the
 //!   middle of slide S.
 //!
+//! - `adjust S N NAME VALUE`: set the adjust value NAME (`adj`, `adj1` ...;
+//!   100000 is a whole) of preset shape N;
+//! - `presets S [GROUP]`: put every preset shape the shapes crate draws (or
+//!   those of one group: `basic`, `arrows`, `stars`, `callouts`,
+//!   `flowchart`, `brackets`, `math`, `connectors`) in a grid on slide S.
+//!   `shape S KIND` takes any of these names too.
+//!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
 
@@ -310,8 +317,12 @@ fn main() {
                     "line" | "arrow" => Geometry::Line,
                     name => Geometry::Other(name.to_owned()),
                 };
-                let flat = matches!(geometry, Geometry::Line);
-                let height = if flat { 0 } else { 1_000_000 };
+                let flat = geometry.is_line();
+                let height = if matches!(geometry, Geometry::Line) {
+                    0
+                } else {
+                    1_000_000
+                };
                 let mut shape = Shape::new(
                     Frame::new(w / 2 - 1_000_000, h / 2 - height / 2, 2_000_000, height),
                     geometry,
@@ -533,6 +544,65 @@ fn main() {
                 slide
                     .shapes
                     .push(aster_slides::table::new_table_shape(table, size));
+            }
+            "adjust" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let name = rest.next().unwrap_or_else(|| usage()).clone();
+                let value: f64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                shape.adjust.retain(|(k, _)| *k != name);
+                shape.adjust.push((name, value));
+            }
+            "presets" => {
+                // Every preset the shapes crate draws (or those of one
+                // group), in a grid on slide S: to look at them.
+                let s = number(rest.next());
+                let group = rest
+                    .clone()
+                    .next()
+                    .filter(|g| aster_shapes::FAMILY_NAMES.iter().any(|(n, _)| n == g))
+                    .cloned();
+                if group.is_some() {
+                    rest.next();
+                }
+                let names: Vec<&str> = match &group {
+                    Some(g) => aster_shapes::FAMILY_NAMES
+                        .iter()
+                        .filter(|(n, _)| n == g)
+                        .flat_map(|(_, names)| names.iter().copied())
+                        .collect(),
+                    None => aster_shapes::preset_names(),
+                };
+                let (w, h) = presentation.size;
+                let columns = 12_i64;
+                let rows = (names.len() as i64 + columns - 1) / columns;
+                let (cw, ch) = (w / columns, h / rows.max(1));
+                let slide = &mut presentation.slides[s];
+                for (i, name) in names.iter().enumerate() {
+                    let (col, row) = (i as i64 % columns, i as i64 / columns);
+                    let geometry = match *name {
+                        "straightConnector1" | "line" => Geometry::Line,
+                        other => Geometry::Other(other.to_owned()),
+                    };
+                    let frame = Frame::new(
+                        col * cw + cw / 10,
+                        row * ch + ch / 10,
+                        cw * 4 / 5,
+                        ch * 4 / 5,
+                    );
+                    let mut shape = Shape::new(frame, geometry.clone(), Role::Shape);
+                    if geometry.is_line() {
+                        shape.line = Some(Outline::new(slide.look.accent, 19_050));
+                    } else {
+                        shape.fill = Some(Fill::Solid(slide.look.accent));
+                        shape.line = Some(Outline::new(slide.look.accent_line, 12_700));
+                    }
+                    slide.shapes.push(shape);
+                }
             }
             _ => usage(),
         }

@@ -86,6 +86,7 @@ mod slides_cells;
 mod slides_chars;
 mod slides_clip;
 mod slides_deck;
+mod slides_export;
 mod slides_fill;
 mod slides_find;
 mod slides_form;
@@ -318,6 +319,11 @@ struct Shell {
     /// `slides_show`).
     deck: slides_deck::DeckState,
     slide_show: slides_show::ShowDriver,
+    /// The export dialog is open for this presentation (true: pictures).
+    slides_export: Option<(TabId, bool)>,
+    /// A test's answer to where the export goes, so no file dialog opens.
+    #[cfg(test)]
+    slides_export_target: Option<PathBuf>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -447,6 +453,9 @@ impl Shell {
             slide_form: None,
             deck: Default::default(),
             slide_show: Default::default(),
+            slides_export: None,
+            #[cfg(test)]
+            slides_export_target: None,
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -2233,6 +2242,14 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_adjust_hint(strings.adjust_hint.into());
     slides_insert::set_names(ui, language);
     slides_deck::install_text(ui, strings);
+    s.set_menu_export_pictures(strings.menu_export_pictures.into());
+    s.set_export_dialog_pdf(strings.export_dialog_pdf.into());
+    s.set_export_dialog_pictures(strings.export_dialog_pictures.into());
+    s.set_export_hidden(strings.export_hidden.into());
+    s.set_export_notes(strings.export_notes.into());
+    s.set_export_scope_current(strings.export_scope_current.into());
+    s.set_export_scope_all(strings.export_scope_all.into());
+    s.set_export_width(strings.export_width.into());
     // Japanese text must not be drawn with Simplified Chinese letterforms, nor
     // the other way round.
     host::configure_shell_fonts_for(language.tag());
@@ -2750,6 +2767,12 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                     i18n::fill(strings.notice_replaced, "count", &group_digits(count))
                 }
                 Some(office::SlideNotice::MatchInNotes) => strings.find_in_notes.to_owned(),
+                Some(office::SlideNotice::ExportedPages(count)) => {
+                    i18n::fill(strings.export_done_pdf, "count", &group_digits(count))
+                }
+                Some(office::SlideNotice::ExportedPictures(count)) => {
+                    i18n::fill(strings.export_done_pictures, "count", &group_digits(count))
+                }
                 Some(office::SlideNotice::LinkRefused) => strings.notice_link_refused.to_owned(),
                 Some(office::SlideNotice::LinkNotFollowed) => {
                     strings.dk_link_follow_other.to_owned()
@@ -7271,6 +7294,15 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         }
         writer_ui::accept_table(&ui, shell);
     }));
+    ui.on_file_export_pictures(handler!(|ui, shell| {
+        slides_export::open(&ui, shell, true);
+    }));
+    ui.on_export_accept(handler!(|ui, shell| {
+        slides_export::accept(&ui, shell);
+    }));
+    ui.on_export_cancel(handler!(|ui, shell| {
+        slides_export::cancel(&ui, shell);
+    }));
     ui.on_table_cancel(handler!(|ui, shell| {
         slides_table::cancel(&ui, shell);
     }));
@@ -8103,6 +8135,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             };
             if borrowed.active_doc().is_some() {
                 writer_ui::export_pdf(&ui, &mut borrowed);
+                return;
+            }
+            if borrowed.active_slides().is_some() {
+                slides_export::open(&ui, &mut borrowed, false);
                 return;
             }
             let strings = borrowed.language.strings();
@@ -14169,6 +14205,7 @@ mod ui_tests {
     mod slides_cells_tests;
     mod slides_chars_tests;
     mod slides_deck_tests;
+    mod slides_export_tests;
     mod slides_links_tests;
     mod slides_shape3_tests;
     mod slides_shape_tests;

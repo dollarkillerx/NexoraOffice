@@ -3223,6 +3223,10 @@ pub enum SlideNotice {
     LinkNotFollowed,
     /// A Cmd+click on a link to a slide that is gone.
     LinkGone,
+    /// The presentation was exported as a PDF of this many pages.
+    ExportedPages(usize),
+    /// The slides were exported as this many pictures.
+    ExportedPictures(usize),
 }
 
 /// The find bar of a presentation: what is typed, the options and how many

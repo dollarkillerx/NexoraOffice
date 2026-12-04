@@ -25,6 +25,7 @@ pub mod pdf_view;
 mod picture;
 pub mod preview;
 pub mod sheet_view;
+pub mod slide_export;
 pub mod slide_view;
 pub mod text_surface;
 pub mod text_view;

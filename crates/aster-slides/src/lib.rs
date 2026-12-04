@@ -32,6 +32,7 @@
 //! Nothing here reads files; `aster-ooxml` turns PPTX packages into this
 //! model. Nothing here knows about the GUI toolkit either.
 
+pub mod behave;
 mod case;
 pub mod clip;
 pub mod deck;

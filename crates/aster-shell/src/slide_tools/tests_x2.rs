@@ -58,6 +58,7 @@ fn read_slides_marks_groups_links_transitions_and_animations() {
                 start: Start::OnClick,
                 delay_ms: 0,
                 duration_ms: 500,
+                ..Default::default()
             }],
             auto: false,
         }];

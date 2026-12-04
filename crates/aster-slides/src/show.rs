@@ -9,6 +9,7 @@
 //! Shapes are named in effects by the id the file gives them
 //! ([`crate::ShapeSource::id`]), which is what `p:spTgt` uses.
 
+use crate::behave::Behaviour;
 use crate::{Presentation, Shape, Slide};
 
 /// The look of the change from the slide before to this one.
@@ -350,7 +351,41 @@ pub struct Effect {
     pub start: Start,
     /// When it starts, in milliseconds after its step does.
     pub delay_ms: u32,
+    /// How long it plays (one run of its longest behaviour, with that
+    /// behaviour's delay).
     pub duration_ms: u32,
+    /// What it contains, as the file says it (see [`crate::behave`]). The
+    /// show plays these when it can; an effect with none it can play is
+    /// drawn from its preset.
+    pub behaviours: Vec<Behaviour>,
+}
+
+impl Default for Effect {
+    fn default() -> Self {
+        Self {
+            shape: 0,
+            paragraphs: None,
+            class: EffectClass::Entrance,
+            preset: 0,
+            subtype: 0,
+            start: Start::OnClick,
+            delay_ms: 0,
+            duration_ms: 0,
+            behaviours: Vec::new(),
+        }
+    }
+}
+
+impl Effect {
+    /// Whether the show can play the effect from its behaviours.
+    pub fn is_playable(&self) -> bool {
+        self.behaviours.iter().any(Behaviour::is_playable)
+    }
+
+    /// Whether a behaviour of the effect repeats until the slide ends.
+    pub fn is_endless(&self) -> bool {
+        self.behaviours.iter().any(|b| b.timing.is_endless())
+    }
 }
 
 /// What one click plays: its effects, in the file's order.
@@ -630,6 +665,7 @@ mod tests {
             start: Start::OnClick,
             delay_ms: 0,
             duration_ms: 500,
+            ..Default::default()
         }
     }
 

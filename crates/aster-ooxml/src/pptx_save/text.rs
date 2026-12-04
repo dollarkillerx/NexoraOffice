@@ -10,8 +10,8 @@
 //! level gives is taken out instead of written.
 
 use aster_slides::{
-    Anchor, BodyLook, LevelLook, LineSpacing, ParaSpace, Paragraph, Run, Shape, ShapeSource,
-    TextBody,
+    Anchor, AutoFit, BodyLook, BulletSize, LevelLook, LineSpacing, ParaSpace, Paragraph, Run,
+    Shape, ShapeSource, TextBody,
 };
 
 use crate::xml_edit::{
@@ -206,6 +206,56 @@ pub(super) fn with_body_props(
     };
     let mut body_pr = text_body[pr.start..pr.end].to_owned();
     let then = source.body;
+    // Insets, wrapping and columns: the attributes that changed.
+    for (i, name) in ["lIns", "tIns", "rIns", "bIns"].into_iter().enumerate() {
+        if then.is_none_or(|t| t.insets[i] != body.insets[i]) {
+            body_pr = set_attribute(&body_pr, name, &body.insets[i].to_string());
+        }
+    }
+    if then.is_none_or(|t| t.wrap != body.wrap) {
+        body_pr = set_attribute(&body_pr, "wrap", if body.wrap { "square" } else { "none" });
+    }
+    if then.is_none_or(|t| t.columns != body.columns) {
+        body_pr = if body.columns <= 1 {
+            remove_attribute(&body_pr, "numCol")
+        } else {
+            set_attribute(&body_pr, "numCol", &body.columns.to_string())
+        };
+    }
+    if then.is_none_or(|t| t.column_spacing != body.column_spacing) {
+        body_pr = if body.column_spacing <= 0 {
+            remove_attribute(&body_pr, "spcCol")
+        } else {
+            set_attribute(&body_pr, "spcCol", &body.column_spacing.to_string())
+        };
+    }
+    // How the box fits its text: the one child replaced.
+    if then.is_some_and(|t| t.fit != body.fit()) {
+        let fit = match body.fit() {
+            AutoFit::None => format!("<{a}noAutofit/>"),
+            AutoFit::Grow => format!("<{a}spAutoFit/>"),
+            AutoFit::Shrink => {
+                let mut fit = format!("<{a}normAutofit");
+                if body.font_scale < 1.0 {
+                    fit.push_str(&format!(" fontScale=\"{}\"", thousandths(body.font_scale)));
+                }
+                if body.line_reduction > 0.0 {
+                    fit.push_str(&format!(
+                        " lnSpcReduction=\"{}\"",
+                        thousandths(body.line_reduction)
+                    ));
+                }
+                fit.push_str("/>");
+                fit
+            }
+        };
+        body_pr = edit_children(
+            &body_pr,
+            &["noAutofit", "normAutofit", "spAutoFit"],
+            &fit,
+            &["scene3d", "sp3d", "flatTx", "extLst"],
+        );
+    }
     if then.is_none_or(|t| t.anchor != body.anchor) {
         let value = match body.anchor {
             Anchor::Top => "t",
@@ -218,7 +268,9 @@ pub(super) fn with_body_props(
     }
     let scale_changed = then
         .is_none_or(|t| t.font_scale != body.font_scale || t.line_reduction != body.line_reduction);
-    if scale_changed && body.shrink {
+    // A change of the fit wrote the scale along with the element.
+    let fit_replaced = then.is_some_and(|t| t.fit != body.fit());
+    if scale_changed && body.shrink && !fit_replaced {
         let existing = children(&body_pr)
             .into_iter()
             .find(|s| s.name == "normAutofit");
@@ -283,6 +335,12 @@ pub(super) fn new_body_pr(body: &TextBody, anchor_always: bool, square: bool, a:
             attributes.push_str(&format!(" {name}=\"{value}\""));
         }
     }
+    if body.columns > 1 {
+        attributes.push_str(&format!(" numCol=\"{}\"", body.columns));
+        if body.column_spacing > 0 {
+            attributes.push_str(&format!(" spcCol=\"{}\"", body.column_spacing));
+        }
+    }
     attributes.push_str(" rtlCol=\"0\"");
     match body.anchor {
         Anchor::Top if anchor_always => attributes.push_str(" anchor=\"t\""),
@@ -313,4 +371,173 @@ pub(super) fn new_body_pr(body: &TextBody, anchor_always: bool, square: bool, a:
     } else {
         format!("<{a}bodyPr{attributes}>{fit}</{a}bodyPr>")
     }
+}
+
+/// `a:rPr` (or `a:endParaRPr`) with the kind of underline, double
+/// strikethrough, character spacing, capitals and highlight of `run`
+/// written where they differ from `original` (what was read).
+pub(super) fn with_char_formats(
+    props: &str,
+    run: &Run,
+    original: Option<&Run>,
+    a: &str,
+) -> String {
+    let mut props = props.to_owned();
+    if run.underline
+        && original.is_none_or(|o| !o.underline || o.underline_kind != run.underline_kind)
+    {
+        props = set_attribute(&props, "u", run.underline_kind.file_name());
+    }
+    if run.strike && original.is_none_or(|o| !o.strike || o.strike_double != run.strike_double) {
+        props = set_attribute(
+            &props,
+            "strike",
+            if run.strike_double {
+                "dblStrike"
+            } else {
+                "sngStrike"
+            },
+        );
+    }
+    if original.map_or(0.0, |o| o.spacing) != run.spacing {
+        props = if run.spacing == 0.0 {
+            remove_attribute(&props, "spc")
+        } else {
+            set_attribute(&props, "spc", &hundredths(run.spacing).to_string())
+        };
+    }
+    if original.map_or(aster_slides::Caps::None, |o| o.caps) != run.caps {
+        props = if run.caps == aster_slides::Caps::None {
+            if attribute(&props, "cap").is_some() {
+                set_attribute(&props, "cap", "none")
+            } else {
+                props
+            }
+        } else {
+            set_attribute(&props, "cap", run.caps.file_name())
+        };
+    }
+    if original.and_then(|o| o.highlight) != run.highlight {
+        let new = match run.highlight {
+            Some(color) => format!(
+                "<{a}highlight><{a}srgbClr val=\"{:02X}{:02X}{:02X}\"/></{a}highlight>",
+                color[0], color[1], color[2]
+            ),
+            None => String::new(),
+        };
+        props = edit_children(
+            &props,
+            &["highlight"],
+            &new,
+            &[
+                "uLnTx",
+                "uLn",
+                "uFillTx",
+                "uFill",
+                "latin",
+                "ea",
+                "cs",
+                "sym",
+                "hlinkClick",
+                "hlinkMouseOver",
+                "rtl",
+                "extLst",
+            ],
+        );
+    }
+    props
+}
+
+/// `a:pPr` with the colour, size and typeface of the bullet of
+/// `paragraph` written where they differ from `original`; ones the level
+/// gives are taken out instead.
+pub(super) fn with_bullet_look(
+    props: &str,
+    paragraph: &Paragraph,
+    original: Option<&Paragraph>,
+    look: &LevelLook,
+    a: &str,
+) -> String {
+    let mut props = props.to_owned();
+    let now = &paragraph.bullet_look;
+    let then = original.map(|o| &o.bullet_look);
+    let level = &look.bullet;
+    if then.is_none_or(|t| t.color != now.color) {
+        let new = match (now.color, level.color) {
+            (Some(color), inherited) if Some(color) != inherited || then.is_some() => format!(
+                "<{a}buClr><{a}srgbClr val=\"{:02X}{:02X}{:02X}\"/></{a}buClr>",
+                color[0], color[1], color[2]
+            ),
+            (None, Some(_)) => format!("<{a}buClrTx/>"),
+            _ => String::new(),
+        };
+        props = edit_children(
+            &props,
+            &["buClrTx", "buClr"],
+            &new,
+            &BULLET_AFTER_COLOR,
+        );
+    }
+    if then.is_none_or(|t| t.size != now.size) {
+        let new = if now.size == level.size && then.is_none() {
+            String::new()
+        } else {
+            match now.size {
+                BulletSize::Text if level.size == BulletSize::Text => String::new(),
+                BulletSize::Text => format!("<{a}buSzTx/>"),
+                BulletSize::Percent(share) => {
+                    format!("<{a}buSzPct val=\"{}\"/>", thousandths(share))
+                }
+                BulletSize::Points(points) => {
+                    format!("<{a}buSzPts val=\"{}\"/>", hundredths(points))
+                }
+            }
+        };
+        props = edit_children(
+            &props,
+            &["buSzTx", "buSzPct", "buSzPts"],
+            &new,
+            &BULLET_AFTER_COLOR,
+        );
+    }
+    if then.is_none_or(|t| t.font != now.font) {
+        let new = match (&now.font, &level.font) {
+            (Some(font), inherited) if Some(font) != inherited.as_ref() || then.is_some() => {
+                format!("<{a}buFont typeface=\"{}\"/>", escape_attribute(font))
+            }
+            (None, Some(_)) => format!("<{a}buFontTx/>"),
+            _ => String::new(),
+        };
+        props = edit_children(&props, &["buFontTx", "buFont"], &new, &BULLET_AFTER_COLOR[3..]);
+    }
+    props
+}
+
+/// Children of `a:pPr` that follow the bullet colour, in schema order.
+const BULLET_AFTER_COLOR: [&str; 12] = [
+    "buSzTx",
+    "buSzPct",
+    "buSzPts",
+    "buFontTx",
+    "buFont",
+    "buNone",
+    "buAutoNum",
+    "buChar",
+    "buBlip",
+    "tabLst",
+    "defRPr",
+    "extLst",
+];
+
+/// `a:pPr` without its own bullet colour, size and typeface: the level's
+/// apply.
+pub(super) fn without_bullet_look(props: &str) -> String {
+    edit_children(
+        props,
+        &[
+            "buClrTx", "buClr", "buSzTx", "buSzPct", "buSzPts", "buFontTx", "buFont",
+        ],
+        "",
+        &[],
+    )
 }

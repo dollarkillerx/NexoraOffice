@@ -32,7 +32,7 @@ pub use fonts::{FamilyInfo, installed_families};
 pub use paragraph::{
     Above, Align, Band, Decor, Decoration, DrawRun, Extra, Face, Family, Flow, FormatMark,
     FormatMarkKind, Glyph, InlineObject, LineBox, LineKind, LineRule, MORE_STRETCHES, Mark,
-    Natural, Paragraph, Rgba, Rules, Scaling, Shaper, Slot, Spacing, Span, Spec, Stroke, Style,
+    Natural, Paragraph, Rgba, Rules, Scaling, Shade, Shaper, Slot, Spacing, Span, Spec, Stroke, Style,
     TabGap, TabStop,
 };
 pub use selection::{Selection, TextPoint};

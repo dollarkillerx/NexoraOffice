@@ -959,6 +959,7 @@ pub(crate) fn shape(
         objects: &builder.objects,
         spacing: &builder.spacing,
         decor: &builder.decor,
+        shading: &[],
         line,
         natural: &builder.natural,
         above: &builder.above,

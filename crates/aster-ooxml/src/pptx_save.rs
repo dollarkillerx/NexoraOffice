@@ -1518,6 +1518,11 @@ fn paragraph_xml(paragraph: &Paragraph, baseline: &Levels, a: &str, ea: Option<&
     );
     let list_same = original.is_some_and(|o| o.list == paragraph.list) && level_same;
     props = text::with_spacing(&props, paragraph, original, look, a);
+    if original.is_none_or(|o| o.bullet_look != paragraph.bullet_look) {
+        props = text::with_bullet_look(&props, paragraph, original, look, a);
+    } else if !level_same && paragraph.bullet_look == look.bullet {
+        props = text::without_bullet_look(&props);
+    }
     if !list_same {
         let bullets = ["buNone", "buAutoNum", "buChar", "buBlip"];
         let order = ["tabLst", "defRPr", "extLst"];
@@ -1662,7 +1667,8 @@ fn run_props(base: &str, run: &Run, original: Option<&Run>, look: &LevelLook, a:
         };
         props = edit_children(&props, &fills, &fill, &after);
     }
-    text::with_baseline_and_fonts(&props, run, original, look, a)
+    let props = text::with_baseline_and_fonts(&props, run, original, look, a);
+    text::with_char_formats(&props, run, original, a)
 }
 
 fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {

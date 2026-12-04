@@ -233,6 +233,13 @@ pub struct Decor {
     pub color: Option<Rgba>,
 }
 
+/// A colour behind a range of text (a highlight).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shade {
+    pub range: Range<usize>,
+    pub color: Rgba,
+}
+
 /// The natural line height of a range, as a multiple of its font size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Natural {
@@ -267,6 +274,8 @@ pub struct Extra<'a> {
     pub spacing: &'a [Spacing],
     /// Sorted, not overlapping.
     pub decor: &'a [Decor],
+    /// Colours behind ranges, in the order they are painted.
+    pub shading: &'a [Shade],
     pub line: LineRule,
     /// For ranges whose font the machine does not have: how many times the
     /// font size a line of it is high (the font the document names has these
@@ -368,6 +377,7 @@ impl Default for Extra<'_> {
             objects: &[],
             spacing: &[],
             decor: &[],
+            shading: &[],
             line: LineRule::Legacy,
             natural: &[],
             above: &[],
@@ -561,6 +571,7 @@ pub struct Paragraph {
     glyphs: Vec<ShapedGlyph>,
     styles: Vec<Style>,
     decor: Vec<Decor>,
+    shading: Vec<Shade>,
     lines: Vec<LineBox>,
     height: f32,
     /// The width of the widest line.
@@ -974,6 +985,7 @@ impl Shaper {
             glyphs,
             styles,
             decor: extra.decor.to_vec(),
+            shading: extra.shading.to_vec(),
             lines: Vec::new(),
             height: 0.0,
             width: 0.0,
@@ -1614,6 +1626,29 @@ impl Paragraph {
             }
         }
         runs
+    }
+
+    /// The rectangles ([left, top, right, bottom], in paragraph coordinates)
+    /// to paint behind the text on the lines that overlap `top..bottom`,
+    /// with their colours, in painting order.
+    pub fn shades(&self, top: f32, bottom: f32) -> Vec<([f32; 4], Rgba)> {
+        let mut out = Vec::new();
+        if self.shading.is_empty() {
+            return out;
+        }
+        let first = self
+            .lines
+            .partition_point(|line| line.top + line.height < top);
+        let last = self.lines.partition_point(|line| line.top <= bottom);
+        for shade in &self.shading {
+            if shade.range.end > self.text.len() {
+                continue;
+            }
+            for rect in self.text_rects_in(shade.range.clone(), first..last.max(first)) {
+                out.push((rect, shade.color));
+            }
+        }
+        out
     }
 
     /// Underlines and strikethroughs on the lines that overlap `top..bottom`.

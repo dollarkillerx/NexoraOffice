@@ -31,6 +31,10 @@ use super::{
 pub(crate) fn after_change(ui: &AppWindow, shell: &mut Shell) {
     if let Some(tab) = shell.active_slides() {
         tab.notice = None;
+        // What the pointer rested on may be gone or on another slide (a
+        // link followed to a jump): the hint is asked for again when the
+        // pointer moves.
+        tab.link_hover = None;
     }
     if shell.sync_modified() {
         refresh_tabs(ui, shell);
@@ -307,6 +311,25 @@ pub(crate) fn notes_edited(ui: &AppWindow, shell: &mut Shell, text: &str) {
     }
 }
 
+/// An input method's event for the presentation in front. During a show the
+/// input method is off and an event that still arrives is ignored.
+pub(crate) fn ime(ui: &AppWindow, shell: &mut Shell, event: aster_surface::ImeEvent) {
+    let committed = matches!(event, aster_surface::ImeEvent::Commit(_));
+    let Some(tab) = shell.active_slides() else {
+        return;
+    };
+    if tab.view.is_presenting() {
+        return;
+    }
+    if tab.view.ime(event) {
+        if committed {
+            after_change(ui, shell);
+        } else {
+            present(ui, shell);
+        }
+    }
+}
+
 /// A key on the slide. Returns whether it was taken.
 pub(crate) fn key(
     ui: &AppWindow,
@@ -320,6 +343,11 @@ pub(crate) fn key(
     let Some(tab) = shell.active_slides() else {
         return false;
     };
+    // A shortcut with the command key is a command: not while composing
+    // (the keys the input method itself needs go on as they did).
+    if tab.view.is_composing() && (primary || alt) {
+        return true;
+    }
     let is = |key: Key| text.chars().eq(std::iter::once(char::from(key)));
     let view = &mut tab.view;
     let editing = view.is_editing_text();

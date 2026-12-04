@@ -120,7 +120,34 @@ impl Row {
             selected: self.selected,
             state: self.state,
             enabled: true,
+            columns: if self.kind == Kind::Chips {
+                chip_columns(&self.options)
+            } else {
+                0
+            },
         }
+    }
+}
+
+/// How many to a row a set of choices is shown in so that they fit the
+/// dialog: 0 for one row of chips when they do (about 400 logical pixels
+/// at 14 px text, a wide character counting two), else a grid of two or
+/// three columns.
+fn chip_columns(options: &[String]) -> i32 {
+    let width: f32 = options
+        .iter()
+        .map(|name| {
+            let units: f32 = name
+                .chars()
+                .map(|c| if c as u32 >= 0x2E80 { 2.0 } else { 1.0 })
+                .sum();
+            units * 7.5 + 28.0
+        })
+        .sum();
+    match options.len() {
+        _ if width <= 400.0 => 0,
+        0..=4 => 2,
+        _ => 3,
     }
 }
 
@@ -163,6 +190,14 @@ pub(crate) fn show(ui: &AppWindow, shell: &mut Shell, title: &str, open: Open) {
     form.set_title(title.into());
     form.set_rows(ModelRc::new(VecModel::from(rows)));
     form.set_problem(SharedString::new());
+    // The first text field takes the keyboard, so that Return and Escape
+    // work from the start and no key reaches the slide behind.
+    let first = open
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Field)
+        .map_or(-1, |i| i as i32);
+    form.set_focus_row(first);
     form.set_open(true);
     shell.slide_form = Some(open);
 }

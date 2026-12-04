@@ -39,6 +39,107 @@ export component Chips inherits HorizontalLayout {
     }
 }
 
+// Choices in a grid of equal cells, `columns` to a row, for a set of choices
+// whose names do not fit side by side in a dialog (long translations): a
+// name too long for its cell is cut with an ellipsis. The height is that of
+// the rows.
+export component ChipGrid inherits Rectangle {
+    in property <[string]> items;
+    in property <int> selected;
+    in property <int> columns: 3;
+    callback chosen(int);
+    property <int> cols: max(1, root.columns);
+    property <length> gap: Tokens.space-xs;
+    property <length> cell-width: (root.width - (root.cols - 1) * root.gap) / root.cols;
+    height: max(0px, ceil(root.items.length / root.cols) * (Tokens.control-height + root.gap) - root.gap);
+    for item[index] in root.items: Rectangle {
+        x: mod(index, root.cols) * (root.cell-width + root.gap);
+        y: floor(index / root.cols) * (Tokens.control-height + root.gap);
+        width: root.cell-width;
+        height: Tokens.control-height;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: index == root.selected ? Tokens.accent : Tokens.hairline;
+        background: index == root.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
+        accessible-role: button;
+        accessible-label: item;
+        accessible-checkable: true;
+        accessible-checked: index == root.selected;
+        accessible-action-default => {
+            root.chosen(index);
+        }
+        Text {
+            x: Tokens.space-sm;
+            width: parent.width - 2 * Tokens.space-sm;
+            text: item;
+            font-size: Tokens.font-md;
+            color: index == root.selected ? Tokens.accent : Tokens.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        touch := TouchArea {
+            clicked => {
+                root.chosen(index);
+            }
+        }
+    }
+}
+
+// A list to pick one from, one name to a row, `max-rows` rows high and
+// scrolled when there are more. The chosen one is in view when the list is
+// made.
+export component PickList inherits Rectangle {
+    in property <[string]> items;
+    in property <int> selected;
+    in property <int> max-rows: 6;
+    callback chosen(int);
+    height: min(root.items.length, root.max-rows) * Tokens.control-height + 2px;
+    border-radius: Tokens.radius-md;
+    border-width: 1px;
+    border-color: Tokens.hairline;
+    clip: true;
+    Flickable {
+        content-height: root.items.length * Tokens.control-height;
+        init => {
+            // Put the chosen row in the middle of the view, as far as the
+            // list allows.
+            if (root.selected >= 0) {
+                self.content-y = -max(0px, min(root.selected * Tokens.control-height - (min(root.items.length, root.max-rows) - 1) * Tokens.control-height / 2, root.items.length * Tokens.control-height - min(root.items.length, root.max-rows) * Tokens.control-height));
+            }
+        }
+        for option[i] in root.items: Rectangle {
+            y: i * Tokens.control-height;
+            height: Tokens.control-height;
+            width: parent.width;
+            background: i == root.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
+            accessible-role: button;
+            accessible-label: option;
+            accessible-checkable: true;
+            accessible-checked: i == root.selected;
+            accessible-action-default => {
+                root.chosen(i);
+            }
+            Text {
+                x: Tokens.space-sm;
+                width: parent.width - 2 * Tokens.space-sm;
+                text: option;
+                font-size: Tokens.font-md;
+                color: i == root.selected ? Tokens.accent : Tokens.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            touch := TouchArea {
+                clicked => {
+                    root.chosen(i);
+                }
+            }
+        }
+    }
+}
+
 // A check box with its label. `state` is 0 off, 1 on, 2 for "the selection
 // differs": a click makes a mixed box on, then it switches.
 export component CheckLine inherits Rectangle {

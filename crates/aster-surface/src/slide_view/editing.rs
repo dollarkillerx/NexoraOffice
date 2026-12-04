@@ -27,6 +27,7 @@ mod targets;
 mod tests_assist;
 #[cfg(test)]
 mod tests_batch2;
+#[cfg(test)]
 mod tests_deck;
 #[cfg(test)]
 mod tests_text_h;

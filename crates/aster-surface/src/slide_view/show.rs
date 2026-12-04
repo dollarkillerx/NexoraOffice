@@ -1083,4 +1083,5 @@ pub(super) fn look_of(
 
 #[cfg(test)]
 #[path = "show_tests.rs"]
+#[cfg(test)]
 mod tests;

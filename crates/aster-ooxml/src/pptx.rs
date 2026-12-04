@@ -793,6 +793,11 @@ struct RawShape {
     /// drawn then.
     in_group: Option<u32>,
     child: Option<Pose>,
+    /// What `a:stCxn` and `a:endCxn` of a connector say: the id of the shape
+    /// and the site, for its start and its end.
+    connections: [Option<aster_slides::Connection>; 2],
+    /// The element is a `p:cxnSp`.
+    connector: bool,
 }
 
 impl RawShape {
@@ -829,6 +834,8 @@ impl RawShape {
             link: None,
             in_group: None,
             child: None,
+            connections: [None, None],
+            connector: false,
         }
     }
 
@@ -1246,6 +1253,12 @@ fn shape_tree(
                             has_xfrm,
                             id: group_id,
                             link: None,
+                            child_space: Frame::new(
+                                ch_off.0,
+                                ch_off.1,
+                                ch_ext.0.max(0),
+                                ch_ext.1.max(0),
+                            ),
                         }),
                     });
                     if let Some(raw) = group_link.take() {
@@ -1282,6 +1295,7 @@ fn shape_tree(
                     _ => Role::Shape,
                 };
                 let mut shape = shape(reader, role)?;
+                shape.connector = local == b"cxnSp";
                 if shape.fill == Some(FillSpec::Group) {
                     // The group's fill (a picture is not carried over).
                     shape.fill = Some(match &group_fill {
@@ -1548,6 +1562,29 @@ fn non_visual(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
                     } else {
                         reader.skip()
                     }
+                })?;
+            }
+            b"cNvCxnSpPr" => {
+                each_child(reader, |reader, child| {
+                    let end = if child.is("stCxn") {
+                        Some(0)
+                    } else if child.is("endCxn") {
+                        Some(1)
+                    } else {
+                        None
+                    };
+                    if let Some(end) = end
+                        && let (Some(id), Some(idx)) = (
+                            child.attr_i64("id").and_then(|i| u32::try_from(i).ok()),
+                            child.attr_i64("idx").and_then(|i| u32::try_from(i).ok()),
+                        )
+                    {
+                        shape.connections[end] = Some(aster_slides::Connection {
+                            shape: id,
+                            site: idx,
+                        });
+                    }
+                    reader.skip()
                 })?;
             }
             b"nvPr" => {
@@ -2631,6 +2668,7 @@ fn resolve_slide(slide: &Template, layout: Option<&Template>, context: &Context<
         ..Slide::default()
     };
     out.tidy_groups();
+    out.forget_dangling_connections();
     out
 }
 
@@ -2752,6 +2790,9 @@ fn resolve_shape(
             .unwrap_or_default(),
         body: text.as_ref().map(BodyLook::of),
         link: raw.link.clone(),
+        connections: raw.connections,
+        connector: raw.connector,
+        preset: geometry.preset_name().map(str::to_owned),
     });
     Some(Shape {
         frame,
@@ -2777,6 +2818,12 @@ fn resolve_shape(
         source,
         link: raw.link.clone(),
         group: index.and(raw.in_group),
+        uid: if index.is_some() { raw.id } else { 0 },
+        connections: if index.is_some() {
+            raw.connections
+        } else {
+            [None, None]
+        },
     })
 }
 

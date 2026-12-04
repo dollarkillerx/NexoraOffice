@@ -240,6 +240,12 @@ pub struct SlideView {
     slide_anchor: usize,
     /// Today for date fields; the system's date (UTC) when not set.
     today: Option<aster_slides::fields::Date>,
+    /// The time of day for time fields (`set_clock`) and the names of
+    /// months and weekdays for the date formats that spell them
+    /// (`set_date_words`); without them such fields show what the file
+    /// cached.
+    clock_time: Option<aster_slides::fields::Time>,
+    date_words: Option<Arc<aster_slides::fields::DateWords>>,
     /// Makes the ids of new fields.
     field_seed: u64,
 }
@@ -287,6 +293,8 @@ impl SlideView {
             slides_selected: Default::default(),
             slide_anchor: 0,
             today: None,
+            clock_time: None,
+            date_words: None,
             field_seed: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64),
@@ -686,10 +694,14 @@ impl SlideView {
         for (i, shape) in slide.shapes.iter().enumerate() {
             // Slide number and date fields show what they stand for.
             let live = shape.text.as_ref().and_then(|body| {
-                aster_slides::fields::live_body(
+                aster_slides::fields::live_body_at(
                     body,
                     index as u32 + presentation.first_slide_number,
-                    today,
+                    &aster_slides::fields::Clock {
+                        date: today,
+                        time: self.clock_time,
+                        words: self.date_words.as_deref(),
+                    },
                 )
             });
             let (texts, paras) = match live.as_ref().or(shape.text.as_ref()) {

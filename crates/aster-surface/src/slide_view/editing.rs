@@ -37,6 +37,8 @@ mod tests_groups;
 #[cfg(test)]
 mod tests_links;
 #[cfg(test)]
+mod tests_fields;
+#[cfg(test)]
 mod tests_show_links;
 #[cfg(test)]
 mod tests_text_clip;
@@ -658,6 +660,10 @@ impl SlideView {
         if !f(&mut slide, &mut selection, size) {
             return false;
         }
+        // A slide that is written anyway gets the text its fields show
+        // into the text they cache.
+        let number = index as u32 + self.presentation.first_slide_number;
+        aster_slides::fields::refresh_cached(&mut slide, number, &self.field_clock());
         Arc::make_mut(&mut self.presentation).slides[index] = slide;
         let selection_before = std::mem::replace(&mut self.selection, selection);
         if let Some(shape) = self.selection.shape() {
@@ -713,6 +719,23 @@ impl SlideView {
             .filter(|id| *id != 0 && !kept.contains(id))
             .collect();
         aster_slides::link::drop_links_to(&mut slides, &gone);
+        // Slides the edit changed (or made) are written anyway: what their
+        // fields show goes into the text they cache; the others stay as
+        // they are.
+        {
+            let old: std::collections::HashMap<u64, &Slide> = before
+                .iter()
+                .filter(|s| s.id != 0)
+                .map(|s| (s.id, s))
+                .collect();
+            let first = self.presentation.first_slide_number;
+            let clock = self.field_clock();
+            for (i, slide) in slides.iter_mut().enumerate() {
+                if old.get(&slide.id).is_none_or(|was| **was != *slide) {
+                    aster_slides::fields::refresh_cached(slide, i as u32 + first, &clock);
+                }
+            }
+        }
         let from = (self.current, self.selection.clone());
         Arc::make_mut(&mut self.presentation).slides = slides.clone();
         self.current = current.min(slides.len().saturating_sub(1));

@@ -5,11 +5,23 @@
 //! from that. The text of the run is what the file cached. What a field
 //! *shows* is worked out when the slide is drawn ([`live_body`]): a slide
 //! number field shows the slide's real number (plus the first slide's number
-//! minus one), whatever the file cached, and a date field in the common
-//! numeric format shows today's date. The model's text and its sources are
-//! not touched, so that saving an unedited slide writes the bytes it read.
-//! Formats with names of months or days (`datetime2` to `datetime7`) and
-//! times show what the file cached: the view cannot translate names.
+//! minus one), whatever the file cached, and a date field shows the date
+//! (and time) in its format. The model's text and its sources are not
+//! touched by drawing, so that saving an unedited slide writes the bytes it
+//! read.
+//!
+//! The formats are PowerPoint's thirteen: 1 `M/d/yyyy`; 2 to 7 with names of
+//! the weekday and month (`dddd, MMMM dd, yyyy`, `dd MMMM yyyy`,
+//! `MMMM dd, yyyy`, `dd-MMM-yy`, `MMMM yy`, `MMM-yy`); 8 and 9 the date with
+//! the time (`h:mm` and `h:mm:ss` with AM or PM); 10 and 11 `H:mm` and
+//! `H:mm:ss`; 12 and 13 `h:mm AM/PM` and `h:mm:ss AM/PM`. What is shown
+//! live: format 1 for English, Japanese, Chinese and Korean fields; 10 and
+//! 11 for every language; 8, 9, 12 and 13 for English fields; 2 to 7 for
+//! English fields (and for a language whose words the window gave in
+//! [`DateWords`], in English word order). Times need the time of day
+//! ([`Clock::time`]); without it they show what the file cached, like every
+//! format that is not live. The live text goes into the cached text of a
+//! field only in slides that are written anyway ([`refresh_cached`]).
 
 use crate::{Run, TextBody};
 
@@ -75,6 +87,66 @@ impl Date {
     }
 }
 
+/// A time of day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Time {
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
+impl Time {
+    /// The time of day of a time given in seconds since 1970-01-01 (UTC).
+    pub fn from_unix(seconds: i64) -> Self {
+        let day = seconds.rem_euclid(86_400) as u32;
+        Self {
+            hour: day / 3_600,
+            minute: day % 3_600 / 60,
+            second: day % 60,
+        }
+    }
+}
+
+/// The names of months and weekdays of one language, for the date formats
+/// that spell them. Set by the window; English is built in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DateWords {
+    /// The language the words are for (`de`, `fr-FR`): a field is shown
+    /// with them when its `lang` starts with the same two letters.
+    pub language: String,
+    /// January to December, in full.
+    pub months: Vec<String>,
+    /// January to December, short.
+    pub months_short: Vec<String>,
+    /// Sunday to Saturday, in full.
+    pub weekdays: Vec<String>,
+}
+
+impl DateWords {
+    fn complete(&self) -> bool {
+        self.months.len() == 12 && self.months_short.len() == 12 && self.weekdays.len() == 7
+    }
+}
+
+/// What the date and time fields show: the date, the time of day if it is
+/// known, and the words of a language if the window gave them.
+#[derive(Clone, Copy, Debug)]
+pub struct Clock<'a> {
+    pub date: Date,
+    pub time: Option<Time>,
+    pub words: Option<&'a DateWords>,
+}
+
+impl Clock<'_> {
+    pub fn on(date: Date) -> Self {
+        Self {
+            date,
+            time: None,
+            words: None,
+        }
+    }
+}
+
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -134,21 +206,72 @@ fn attribute(open: &str, name: &str) -> Option<String> {
 }
 
 /// The date in the field's format `kind` (1 to 13) for text in `language`
-/// (`en-US`, `ja-JP` ...), as far as it can be shown without names of
-/// months and days: `datetime1` (the short date). `None` for the others:
-/// they show what the file cached.
+/// (`en-US`, `ja-JP` ...), as far as it can be shown without the time or
+/// names: `datetime1` (the short date). `None` for the others (see
+/// [`date_text_at`]).
 pub fn date_text(kind: u8, date: Date, language: &str) -> Option<String> {
     if kind != 1 {
         return None;
     }
+    date_text_at(kind, &Clock::on(date), language)
+}
+
+/// The text of a date or time field of format `kind` (1 to 13) in
+/// `language`, or `None` when it cannot be shown live (it keeps what the
+/// file cached): see the module doc for which are.
+pub fn date_text_at(kind: u8, clock: &Clock, language: &str) -> Option<String> {
     let lang = language.to_ascii_lowercase();
-    let (y, m, d) = (date.year, date.month, date.day);
-    if lang.starts_with("ja") || lang.starts_with("zh") || lang.starts_with("ko") {
-        Some(format!("{y}/{m}/{d}"))
-    } else if lang.is_empty() || lang.starts_with("en-us") || lang == "en" {
-        Some(format!("{m}/{d}/{y}"))
-    } else {
-        None
+    let english = lang.is_empty() || lang.starts_with("en");
+    let us = lang.is_empty() || lang == "en" || lang.starts_with("en-us");
+    let east_asian = lang.starts_with("ja") || lang.starts_with("zh") || lang.starts_with("ko");
+    let date = clock.date;
+    let numeric = || {
+        let (y, m, d) = (date.year, date.month, date.day);
+        if east_asian {
+            Some(format!("{y}/{m}/{d}"))
+        } else if us {
+            Some(format!("{m}/{d}/{y}"))
+        } else {
+            None
+        }
+    };
+    let time = |seconds: bool, twelve: bool| {
+        let t = clock.time?;
+        let (h, m, s) = (t.hour.min(23), t.minute.min(59), t.second.min(59));
+        let seconds = if seconds {
+            format!(":{s:02}")
+        } else {
+            String::new()
+        };
+        Some(if twelve {
+            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+            format!("{h12}:{m:02}{seconds} {}", if h < 12 { "AM" } else { "PM" })
+        } else {
+            format!("{h}:{m:02}{seconds}")
+        })
+    };
+    match kind {
+        1 => numeric(),
+        2..=7 => {
+            let words = clock.words.filter(|w| {
+                w.complete() && lang.get(..2) == w.language.to_ascii_lowercase().get(..2)
+            });
+            match words {
+                Some(words) => Some(words_date(
+                    kind,
+                    date,
+                    |m| words.months[m].as_str(),
+                    |m| words.months_short[m].as_str(),
+                    |d| words.weekdays[d].as_str(),
+                )),
+                None if english => Some(english_date(kind, date)),
+                None => None,
+            }
+        }
+        8 | 9 if us => Some(format!("{} {}", numeric()?, time(kind == 9, true)?)),
+        12 | 13 if us => time(kind == 13, true),
+        10 | 11 => time(kind == 11, false),
+        _ => None,
     }
 }
 
@@ -156,10 +279,21 @@ pub fn date_text(kind: u8, date: Date, language: &str) -> Option<String> {
 /// text the field caches (PowerPoint shows its own again on opening). Times
 /// are not known here, and show as the date.
 pub fn english_date(kind: u8, date: Date) -> String {
+    words_date(kind, date, |m| MONTHS[m], |m| &MONTHS[m][..3], |d| DAYS[d])
+}
+
+/// A date of format 2 to 7 (any other as `M/d/yyyy`) spelled with the given
+/// names (month 0 to 11, weekday 0 is Sunday).
+fn words_date<'n>(
+    kind: u8,
+    date: Date,
+    month: impl Fn(usize) -> &'n str,
+    short: impl Fn(usize) -> &'n str,
+    weekday: impl Fn(usize) -> &'n str,
+) -> String {
     let (y, m, d) = (date.year, date.month as usize, date.day);
-    let month = MONTHS[(m.clamp(1, 12)) - 1];
-    let short = &month[..3];
-    let weekday = DAYS[date.weekday()];
+    let index = m.clamp(1, 12) - 1;
+    let (month, short, weekday) = (month(index), short(index), weekday(date.weekday()));
     match kind {
         2 => format!("{weekday}, {month} {d:02}, {y}"),
         3 => format!("{d:02} {month} {y}"),
@@ -171,28 +305,68 @@ pub fn english_date(kind: u8, date: Date) -> String {
     }
 }
 
+/// What a field run shows on slide number `number`; `None` for a run that is
+/// not a field or whose field cannot be shown live.
+fn live_text(run: &Run, number: u32, clock: &Clock) -> Option<String> {
+    match field_of(run)? {
+        FieldKind::SlideNumber => Some(number.to_string()),
+        FieldKind::DateTime(n) => date_text_at(n, clock, &language_of(run)),
+        FieldKind::Other => None,
+    }
+}
+
 /// The body as it is shown on slide number `number` on `today`: with the
 /// slide number fields showing the number and the short date fields the
 /// date. `None` when nothing in it changes.
 pub fn live_body(body: &TextBody, number: u32, today: Date) -> Option<TextBody> {
+    live_body_at(body, number, &Clock::on(today))
+}
+
+/// [`live_body`] with the time of day and the words of a language.
+pub fn live_body_at(body: &TextBody, number: u32, clock: &Clock) -> Option<TextBody> {
     let mut out: Option<TextBody> = None;
     for (p, paragraph) in body.paragraphs.iter().enumerate() {
         for (r, run) in paragraph.runs.iter().enumerate() {
-            let Some(kind) = field_of(run) else { continue };
-            let text = match kind {
-                FieldKind::SlideNumber => Some(number.to_string()),
-                FieldKind::DateTime(n) => {
-                    let language = language_of(run);
-                    date_text(n, today, &language)
-                }
-                FieldKind::Other => None,
-            };
-            if let Some(text) = text.filter(|t| *t != run.text) {
+            if let Some(text) = live_text(run, number, clock).filter(|t| *t != run.text) {
                 out.get_or_insert_with(|| body.clone()).paragraphs[p].runs[r].text = text;
             }
         }
     }
     out
+}
+
+/// Put what the fields of a slide show now into the text they cache, for a
+/// slide that is being written anyway (an edit of it was made): the text
+/// bodies of its own shapes and the cells of its tables. Returns whether
+/// anything changed. Slides nobody edited are not given to this, so that
+/// their bytes stay as they were.
+pub fn refresh_cached(slide: &mut crate::Slide, number: u32, clock: &Clock) -> bool {
+    let mut changed = false;
+    let mut refresh = |body: &mut TextBody| {
+        for paragraph in &mut body.paragraphs {
+            for run in &mut paragraph.runs {
+                if let Some(text) = live_text(run, number, clock).filter(|t| *t != run.text) {
+                    run.text = text;
+                    changed = true;
+                }
+            }
+        }
+    };
+    for shape in slide.shapes.iter_mut().filter(|s| !s.inherited) {
+        if let Some(body) = shape.text.as_mut() {
+            refresh(body);
+        }
+        if let Some(table) = shape.table.as_mut() {
+            for row in &mut table.rows {
+                for cell in &mut row.cells {
+                    if let Some(body) = cell.text.as_mut() {
+                        refresh(body);
+                    }
+                }
+            }
+        }
+    }
+    changed
 }
 
 /// The `lang` of a field run's properties, `en-US` when it has none.

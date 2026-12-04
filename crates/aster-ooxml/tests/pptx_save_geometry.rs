@@ -236,11 +236,13 @@ fn new_shapes_of_other_presets_and_connectors_are_written_and_read() {
     );
     assert!(xml.contains("Elbow Connector"), "{xml}");
     let back = read(&saved);
+    // The two new shapes come after the slide's title and subtitle.
     let shapes: Vec<&Shape> = back.slides[0]
         .shapes
         .iter()
-        .filter(|s| !s.inherited)
+        .filter(|s| !s.inherited && s.role == Role::Shape)
         .collect();
+    assert_eq!(shapes.len(), 2);
     assert_eq!(shapes[0].geometry, Geometry::Other("star8".to_owned()));
     assert_eq!(shapes[0].adjust, vec![("adj".to_owned(), 20_000.0)]);
     assert_eq!(

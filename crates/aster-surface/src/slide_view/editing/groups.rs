@@ -1240,6 +1240,7 @@ impl SlideView {
                 shape.group = shape.group.and_then(rename);
                 slide.shapes.push(shape);
             }
+            slide.renumber_copies(first);
             slide.tidy_groups();
             let mut objects: Vec<Object> = Vec::new();
             for i in first..slide.shapes.len() {

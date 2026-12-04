@@ -174,6 +174,7 @@ impl SlideView {
         let changed = self.edit(None, |slide, selection, _| {
             let first = slide.shapes.len();
             slide.shapes.extend(shapes);
+            slide.renumber_copies(first);
             *selection = Selection::of((first..slide.shapes.len()).collect());
             true
         });

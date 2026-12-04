@@ -92,6 +92,9 @@ pub(crate) fn cursor_code(cursor: Cursor) -> i32 {
         Cursor::ResizeDown => 5,
         Cursor::ResizeUp => 6,
         Cursor::Rotate => 7,
+        // The yellow adjust handle and an end of a connector have no cursor
+        // of their own in the window yet: the move cursor stands for them.
+        Cursor::Adjust | Cursor::Connector => 2,
     }
 }
 

@@ -572,6 +572,41 @@ impl Slide {
         out
     }
 
+    /// Move one end of a connector to a point of the slide (EMU) while it is
+    /// dragged: glued to the site `snap` (shape index and site number) when
+    /// there is one, else free there and cut loose. The other end stays where
+    /// it is (and stays glued). `false` when nothing changed or the shape is
+    /// not a connector.
+    pub fn drag_end(
+        &mut self,
+        connector: usize,
+        end: usize,
+        point: (f64, f64),
+        snap: Option<(usize, u32)>,
+    ) -> bool {
+        if end > 1 || !self.shapes.get(connector).is_some_and(Shape::can_connect) {
+            return false;
+        }
+        let was = self.shapes[connector].clone();
+        match snap {
+            Some(to) => {
+                if !self.connect(connector, end, Some(to)) {
+                    return false;
+                }
+                self.reroute(connector);
+            }
+            None => {
+                let mut ends = was.line_ends();
+                ends[end] = point;
+                self.shapes[connector].connections[end] = None;
+                if point.0.is_finite() && point.1.is_finite() {
+                    place_ends(&mut self.shapes[connector], ends[START], ends[END]);
+                }
+            }
+        }
+        self.shapes[connector] != was
+    }
+
     /// Cut every connection to the shape of the id `uid`.
     pub fn disconnect_from(&mut self, uid: u32) {
         for shape in &mut self.shapes {
@@ -694,8 +729,14 @@ impl Slide {
                 };
                 if target_changed {
                     needs = true;
-                } else if own_change && keep != Some(i) && old.is_some() {
-                    // Moved by itself: cut loose.
+                } else if own_change
+                    && keep != Some(i)
+                    && old.is_some()
+                    && !self.end_on_site(i, end)
+                {
+                    // Moved by itself, and the end is not on its site any
+                    // more (a connector that follows its shapes while they are
+                    // dragged is on its sites): cut loose.
                     self.shapes[i].connections[end] = None;
                     changed = true;
                 }
@@ -708,6 +749,16 @@ impl Slide {
             changed |= self.reroute(i);
         }
         changed || self.clone_connections() != start
+    }
+
+    /// Whether an end of a connector sits on the site it is glued to.
+    fn end_on_site(&self, connector: usize, end: usize) -> bool {
+        let Some((_, site)) = self.glued(connector)[end] else {
+            return false;
+        };
+        let at = self.shapes[connector].line_ends()[end];
+        (at.0 - site.x).abs() <= MIN_EXTENT / 2.0 + 1.0
+            && (at.1 - site.y).abs() <= MIN_EXTENT / 2.0 + 1.0
     }
 
     fn clone_connections(&self) -> Vec<(u32, [Option<Connection>; 2])> {

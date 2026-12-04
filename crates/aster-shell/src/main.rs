@@ -14215,6 +14215,7 @@ mod ui_tests {
     mod format_mark_tests;
     mod slides_cells_tests;
     mod slides_chars_tests;
+    mod slides_clip_text_tests;
     mod slides_clock_tests;
     mod slides_deck_tests;
     mod slides_export_tests;

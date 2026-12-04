@@ -790,6 +790,8 @@ pub struct BodyLook {
     pub fit: AutoFit,
     pub columns: u32,
     pub column_spacing: i64,
+    pub column_rtl: bool,
+    pub direction: TextDirection,
 }
 
 impl BodyLook {
@@ -803,6 +805,8 @@ impl BodyLook {
             fit: body.fit(),
             columns: body.columns,
             column_spacing: body.column_spacing,
+            column_rtl: body.column_rtl,
+            direction: body.direction,
         }
     }
 }
@@ -1007,6 +1011,8 @@ pub struct TextBody {
     /// the space between them, EMU (`spcCol`).
     pub columns: u32,
     pub column_spacing: i64,
+    /// The columns run from the right to the left (`rtlCol`).
+    pub column_rtl: bool,
     /// The colour of linked text: the theme's hyperlink colour.
     pub link_color: Rgba,
     /// Which way the lines run (`vert` of `a:bodyPr`).
@@ -1024,12 +1030,20 @@ pub enum TextDirection {
     Down,
     /// `vert270`: turned a quarter anticlockwise, lines run up.
     Up,
-    /// `eaVert`: East Asian vertical text. Drawn as `Down` (the characters
-    /// are not stacked one under the other).
+    /// `eaVert`: East Asian vertical text. Lines run down and stack from the
+    /// right to the left like `Down`, but Han characters, kana, hangul and
+    /// full-width forms stand upright; Latin letters and digits lie on
+    /// their side.
     EastAsian,
-    /// `wordArtVert` and the other values this program does not lay out:
-    /// drawn as `Down`.
+    /// `wordArtVert`: every character upright, one under the other; lines
+    /// stack from the left to the right.
     Stacked,
+    /// `mongolianVert`: lines run down like `Down` (letters on their side)
+    /// but stack from the left to the right.
+    Mongolian,
+    /// `wordArtVertRtl`: like `Stacked`, but lines stack from the right to
+    /// the left.
+    StackedRtl,
 }
 
 impl TextDirection {
@@ -1039,8 +1053,23 @@ impl TextDirection {
             "vert" => TextDirection::Down,
             "vert270" => TextDirection::Up,
             "eaVert" => TextDirection::EastAsian,
-            "wordArtVert" | "wordArtVertRtl" | "mongolianVert" => TextDirection::Stacked,
+            "wordArtVert" => TextDirection::Stacked,
+            "wordArtVertRtl" => TextDirection::StackedRtl,
+            "mongolianVert" => TextDirection::Mongolian,
             _ => TextDirection::Horizontal,
+        }
+    }
+
+    /// The value of the `vert` attribute.
+    pub fn name(self) -> &'static str {
+        match self {
+            TextDirection::Horizontal => "horz",
+            TextDirection::Down => "vert",
+            TextDirection::Up => "vert270",
+            TextDirection::EastAsian => "eaVert",
+            TextDirection::Stacked => "wordArtVert",
+            TextDirection::StackedRtl => "wordArtVertRtl",
+            TextDirection::Mongolian => "mongolianVert",
         }
     }
 
@@ -1050,7 +1079,16 @@ impl TextDirection {
         self != TextDirection::Horizontal
     }
 
-    /// The turn of the body, degrees clockwise.
+    /// Every character stands upright, one under the other (`wordArtVert`
+    /// and its right to left form).
+    pub fn is_stacked(self) -> bool {
+        matches!(self, TextDirection::Stacked | TextDirection::StackedRtl)
+    }
+
+    /// The turn of the body, degrees clockwise, for the directions that are
+    /// a plain quarter turn of a horizontal body (`Down`, `Up`; the others
+    /// that run down stack their lines the other way round or turn single
+    /// characters back, which the view does).
     pub fn degrees(self) -> f64 {
         match self {
             TextDirection::Horizontal => 0.0,
@@ -1079,6 +1117,7 @@ impl Default for TextBody {
             levels: None,
             columns: 1,
             column_spacing: 0,
+            column_rtl: false,
             link_color: DEFAULT_LINK_COLOR,
             direction: TextDirection::Horizontal,
         }

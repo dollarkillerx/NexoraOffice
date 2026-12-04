@@ -5,57 +5,31 @@
 //! and to the right by half a centimetre while a shape of the slide has its
 //! top-left corner at the spot. When the next step would leave the slide
 //! the stepping starts again once, near the top-left quarter, and then
-//! stops: it never loops and the frame never leaves the slide. (Paste
-//! keeps its own rule: see `clipboard.rs`; it steps only on the slide the
-//! copy came from, and puts a copy on another slide at the same place.)
+//! stops: it never loops and the frame never leaves the slide. (Paste has
+//! its own rule: see `clipboard.rs`; on the slide the copy came from it
+//! shifts by a quarter inch each time, on another slide it steps aside the
+//! same way as here.)
 
 use aster_slides::{Frame, Slide};
 
-/// One step: half a centimetre.
-pub(super) const STEP: i64 = 180_000;
-
-/// Two corners closer than this (in both directions) are at the same spot.
-const SAME: i64 = STEP / 2;
-
 /// `frame` moved by whole steps until no shape of the slide (inherited
 /// ones, the layout's, do not count) has its top-left corner at its
-/// top-left corner, as far as the slide of `size` allows.
+/// top-left corner, as far as the slide of `size` allows (the rule is
+/// [`aster_slides::place::step_aside`], which paste uses for several frames
+/// at once).
 pub(super) fn free_frame(slide: &Slide, frame: Frame, size: (i64, i64)) -> Frame {
-    let taken = |f: &Frame| {
-        slide.shapes.iter().any(|s| {
-            !s.inherited && (s.frame.x - f.x).abs() < SAME && (s.frame.y - f.y).abs() < SAME
-        })
-    };
-    let (w, h) = size;
-    let mut frame = frame;
-    let mut wrapped = false;
-    // Each step moves to a new spot, so more steps than shapes always find
-    // a free one; the bound also keeps a strange slide from looping.
-    for _ in 0..slide.shapes.len() + 2 {
-        if !taken(&frame) {
-            break;
-        }
-        let mut next = Frame {
-            x: frame.x + STEP,
-            y: frame.y + STEP,
-            ..frame
-        };
-        if next.x + next.width > w || next.y + next.height > h {
-            if wrapped {
-                break;
-            }
-            wrapped = true;
-            next.x = (w / 8).min(w - frame.width).max(0);
-            next.y = (h / 8).min(h - frame.height).max(0);
-        }
-        frame = next;
+    let (dx, dy) = aster_slides::place::step_aside(slide, &[frame], size);
+    Frame {
+        x: frame.x + dx,
+        y: frame.y + dy,
+        ..frame
     }
-    frame
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_slides::place::STEP;
     use aster_slides::{Geometry, Role, Shape};
 
     fn slide_with(frames: &[Frame]) -> Slide {

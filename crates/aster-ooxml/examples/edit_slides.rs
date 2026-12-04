@@ -133,6 +133,18 @@
 //!   `flowchart`, `brackets`, `math`, `connectors`) in a grid on slide S.
 //!   `shape S KIND` takes any of these names too.
 //!
+//! - `guides`: print the drawing guides of the saved file (orientation,
+//!   position in EMU, where the file keeps it, never a colour or a name);
+//! - `guide add h|v POS`: add a guide (`h` a horizontal line, `v` a vertical
+//!   one) at POS EMU from the top or left (`c` for the centre of the slide);
+//! - `guide move N POS`: move guide N (from 1) to POS EMU;
+//! - `guide del N`: delete guide N (from 1);
+//! - `pasteshapes S T`: paste the shapes of slide S onto slide T as the
+//!   window pastes a clip onto another slide: where they were, stepping down
+//!   and right by half a centimetre while a shape of T has its top-left
+//!   corner at one of theirs (everything the saver can write as new is
+//!   pasted; it prints how many shapes).
+//!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
 
@@ -436,7 +448,7 @@ fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP]] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | guides | guide add h|v POS|c | guide move N POS | guide del N | pasteshapes S T] ..."
     );
     std::process::exit(2);
 }
@@ -460,6 +472,7 @@ fn main() {
     let mut presentation = aster_ooxml::pptx::read(source.clone()).expect("decode");
     let mut rest = args[2..].iter();
     let mut timing = false;
+    let mut print_guides = false;
     while let Some(command) = rest.next() {
         let own = |presentation: &mut aster_slides::Presentation, s: usize, n: usize| -> usize {
             presentation.slides[s]
@@ -1568,6 +1581,68 @@ fn main() {
                     slide.shapes.push(shape);
                 }
             }
+            "guides" => print_guides = true,
+            "guide" => {
+                let what = rest.next().unwrap_or_else(|| usage()).clone();
+                let (w, h) = presentation.size;
+                match what.as_str() {
+                    "add" => {
+                        let orientation = match rest.next().map(String::as_str) {
+                            Some("h") => aster_slides::GuideOrientation::Horizontal,
+                            Some("v") => aster_slides::GuideOrientation::Vertical,
+                            _ => usage(),
+                        };
+                        let at = match rest.next().map(String::as_str) {
+                            Some("c") => match orientation {
+                                aster_slides::GuideOrientation::Horizontal => h / 2,
+                                aster_slides::GuideOrientation::Vertical => w / 2,
+                            },
+                            Some(v) => v.parse().unwrap_or_else(|_| usage()),
+                            None => usage(),
+                        };
+                        presentation.add_guide(orientation, at);
+                    }
+                    "move" => {
+                        let n = number(rest.next());
+                        let at: i64 = rest
+                            .next()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or_else(|| usage());
+                        presentation
+                            .guides
+                            .get_mut(n)
+                            .expect("no such guide")
+                            .position = at;
+                    }
+                    "del" => {
+                        let n = number(rest.next());
+                        assert!(presentation.remove_guide(n), "no such guide");
+                    }
+                    _ => usage(),
+                }
+            }
+            "pasteshapes" => {
+                let (s, t) = (number(rest.next()), number(rest.next()));
+                exists(&presentation, s);
+                exists(&presentation, t);
+                let size = presentation.size;
+                let from: Vec<Shape> = presentation.slides[s]
+                    .shapes
+                    .iter()
+                    .filter(|shape| !shape.inherited && shape.group.is_none())
+                    .filter(|shape| aster_slides::clip::can_write_as_new(shape))
+                    .map(aster_slides::clip::as_new_shape)
+                    .collect();
+                let frames: Vec<Frame> = from.iter().map(|shape| shape.frame).collect();
+                let (dx, dy) =
+                    aster_slides::place::step_aside(&presentation.slides[t], &frames, size);
+                println!("pasted {} shapes, stepped by {dx} {dy}", from.len());
+                for mut shape in from {
+                    shape.frame.x += dx;
+                    shape.frame.y += dy;
+                    presentation.slides[t].shapes.push(shape);
+                }
+            }
             _ => usage(),
         }
     }
@@ -1592,6 +1667,24 @@ fn main() {
     let dangling = dangling_ids(&bytes);
     if dangling > 0 {
         println!("{dangling} shape ids in timings name no shape");
+    }
+    if print_guides {
+        for (i, g) in again.guides().iter().enumerate() {
+            println!(
+                "guide {}: {} at {} ({})",
+                i + 1,
+                match g.orientation {
+                    aster_slides::GuideOrientation::Horizontal => "horizontal",
+                    aster_slides::GuideOrientation::Vertical => "vertical",
+                },
+                g.position,
+                match g.origin {
+                    aster_slides::GuideOrigin::Presentation => "presentation",
+                    aster_slides::GuideOrigin::ViewProps => "view properties",
+                }
+            );
+        }
+        println!("{} guides", again.guides().len());
     }
     if timing {
         for (i, slide) in again.slides.iter().enumerate() {

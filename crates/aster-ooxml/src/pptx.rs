@@ -55,6 +55,7 @@ use crate::package::{Kind, Package};
 use crate::xml::{Ev, Tag, XmlReader, each_child};
 
 mod geometry;
+pub(crate) mod guides;
 mod links;
 pub(crate) mod show;
 
@@ -75,6 +76,17 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         .collect();
     let bytes = package.read(&main)?;
     let head = presentation(&bytes, &main)?;
+    // The drawing guides: the newer list, or the older one in the view
+    // properties when the file has no newer. Neither can fail the file.
+    let drawing_guides = {
+        let older = main_rels
+            .iter()
+            .find(|rel| rel.kind == "viewProps")
+            .and_then(|rel| rel.target.clone())
+            .filter(|part| package.has(part))
+            .and_then(|part| package.read(&part).ok());
+        guides::shown(&bytes, older.as_deref())
+    };
     let (mut table_styles, mut table_style_names) = builtin_table_styles();
     if let Some(part) = main_rels
         .iter()
@@ -272,6 +284,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         east_asian_language: language,
         first_slide_number: head.first_slide_number.max(1),
         show_special_on_title: head.show_special_on_title,
+        guides: drawing_guides,
         ..Presentation::default()
     })
 }

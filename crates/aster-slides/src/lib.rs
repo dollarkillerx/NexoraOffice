@@ -30,8 +30,13 @@ pub mod clip;
 pub mod edit;
 pub mod layout;
 pub mod table;
+pub mod table_borders;
+pub mod table_cells;
+pub mod table_options;
 
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
+pub use table_borders::{EdgeKind, EdgeState, Edges};
+pub use table_options::{CellDirection, TableOption, TableStyleChoice};
 
 use std::sync::Arc;
 
@@ -674,6 +679,10 @@ pub struct Table {
     pub column_origin: Vec<Option<u32>>,
     /// The table as read; `None` for a table made here.
     pub source: Option<Arc<TableSource>>,
+    /// The styles the table can be given besides the one it has (those of
+    /// the file's `tableStyles.xml`), with final colours; empty when the
+    /// file has no other.
+    pub styles: Arc<Vec<TableStyleChoice>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -702,6 +711,12 @@ pub struct TableCell {
     pub own_borders: [bool; 4],
     /// The row and column of the file it is; `None` for a cell added.
     pub origin: Option<(u32, u32)>,
+    /// The diagonal lines across the cell: top left to bottom right, then
+    /// bottom left to top right (`a:lnTlToBr`, `a:lnBlToTr`). A table style
+    /// gives none.
+    pub diagonals: [Option<Outline>; 2],
+    /// Which way the cell's text runs (`vert` of `a:tcPr`).
+    pub direction: CellDirection,
 }
 
 impl Default for TableCell {
@@ -715,6 +730,8 @@ impl Default for TableCell {
             own_fill: None,
             own_borders: [false; 4],
             origin: None,
+            diagonals: [None; 2],
+            direction: CellDirection::Horizontal,
         }
     }
 }

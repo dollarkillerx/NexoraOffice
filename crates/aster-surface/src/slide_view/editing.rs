@@ -29,6 +29,7 @@ mod text_tests;
 
 pub(crate) use find::SearchState;
 pub use find::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use tables::CellMargins;
 pub(in crate::slide_view) use tables::origins as tables_origins;
 
 use aster_slides::edit::{LINE_BREAK, TextPos};
@@ -1101,14 +1102,14 @@ impl SlideView {
                     y: frame.y + delta.y.round() as i64,
                     ..frame
                 };
-                self.set_frame(shape, moved)
+                self.set_frame(shape, moved, None)
             }
             Drag::Resize {
                 shape,
                 handle,
                 from,
                 frame,
-                ..
+                before,
             } => {
                 let (_, per) = self.page();
                 let Some(found) = self.presentation.slides[self.current].shapes.get(shape) else {
@@ -1131,7 +1132,9 @@ impl SlideView {
                     found.rotation,
                     (found.flip_h, found.flip_v),
                 );
-                self.set_frame(shape, resized)
+                // A table is scaled from the table the drag began with, not
+                // from the last step, so that going small and back is exact.
+                self.set_frame(shape, resized, Some(&before))
             }
             Drag::Rotate { shape, .. } => self.rotate_drag(shape, point, shift),
             Drag::Text {
@@ -1200,7 +1203,7 @@ impl SlideView {
     }
 
     /// Set a shape's frame while dragging, outside the history.
-    fn set_frame(&mut self, shape: usize, frame: Frame) -> bool {
+    fn set_frame(&mut self, shape: usize, frame: Frame, original: Option<&Slide>) -> bool {
         let index = self.current;
         let slide = &mut Arc::make_mut(&mut self.presentation).slides[index];
         let Some(found) = slide.shapes.get_mut(shape) else {
@@ -1212,7 +1215,16 @@ impl SlideView {
         let from = found.frame;
         found.frame = frame;
         if let Some(table) = found.table.as_mut() {
-            tables::scale(table, from, frame);
+            match original
+                .and_then(|slide| slide.shapes.get(shape))
+                .filter(|first| first.table.is_some())
+            {
+                Some(first) => {
+                    *table = first.table.clone().unwrap_or_default();
+                    tables::scale(table, first.frame, frame);
+                }
+                None => tables::scale(table, from, frame),
+            }
         }
         // A body that shrinks its text on overflow follows the frame while
         // it is dragged (the release works it out again, with no change).
@@ -1268,6 +1280,13 @@ impl SlideView {
                 // A body that shrinks its text on overflow is fitted to the
                 // new frame.
                 self.fit_changed(index, &before);
+                // A table's rows grew to their text (and the frame with
+                // them) while it was resized.
+                if let Some(shape) = self.selection.shape()
+                    && self.is_table(shape)
+                {
+                    self.grow_table(index, shape);
+                }
                 let after = self.presentation.slides[index].clone();
                 if after == *before {
                     return false;
@@ -1843,6 +1862,10 @@ impl SlideView {
 
     pub fn paste(&mut self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        // Text with tabs (or lines, over cells) goes one field to a cell.
+        if let Some(done) = self.paste_into_cells(&text) {
+            return done;
+        }
         self.type_text(&text)
     }
 

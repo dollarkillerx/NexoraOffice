@@ -30,6 +30,7 @@ use aster_slides::{
 use aster_text::{
     Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle,
 };
+pub use editing::CellMargins;
 pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};
@@ -159,7 +160,10 @@ struct LaidCell {
     /// Physical pixels from the frame's top-left.
     rect: Rect,
     fill: Option<Fill>,
-    borders: [Option<Outline>; 4],
+    /// The cell's diagonal lines: top left to bottom right, bottom left to
+    /// top right. Its sides are drawn from the table's edge grid, where the
+    /// cells that meet agree on one line.
+    diagonals: [Option<Outline>; 2],
     /// Relative to the cell's top-left.
     texts: Vec<(f64, f64, Paragraph)>,
 }
@@ -837,7 +841,18 @@ impl SlideView {
                 }
             }
             if !laid_shape.cells.is_empty() {
-                self.draw_table(&laid_shape.cells, frame, transform, px_per_emu, min_line);
+                let lines = match (&shape.table, &laid_shape.grid) {
+                    (Some(table), Some(grid)) => Some((table, grid)),
+                    _ => None,
+                };
+                self.draw_table(
+                    &laid_shape.cells,
+                    lines,
+                    frame,
+                    transform,
+                    px_per_emu,
+                    min_line,
+                );
             }
             if let Some(line) = shape.line {
                 let px = (line.width as f64 * px_per_emu).max(min_line);
@@ -889,10 +904,15 @@ impl SlideView {
         self.ctx.pop_layer();
     }
 
-    /// A table's cells: fills, then texts, then borders over both.
+    /// A table's cells: fills, then texts, then the lines between cells over
+    /// both (each edge once, as the table's edge grid works it out: a side a
+    /// cell sets itself beats the style's, runs of one line are drawn in one
+    /// piece so that a dash goes on across cells), then the diagonals.
+    #[allow(clippy::type_complexity)]
     fn draw_table(
         &mut self,
         cells: &[LaidCell],
+        lines: Option<(&Table, &(Vec<f64>, Vec<f64>))>,
         frame: Rect,
         transform: Affine,
         px_per_emu: f64,
@@ -925,23 +945,71 @@ impl SlideView {
             self.ctx.pop_layer();
         }
         self.ctx.set_transform(transform);
+        let origin = frame.origin();
+        let stroke = |ctx: &mut RenderContext, outline: &Outline, a: (f64, f64), b: (f64, f64)| {
+            ctx.set_paint(color(outline.color));
+            ctx.set_stroke(shapes::stroke_of(
+                outline,
+                (outline.width as f64 * px_per_emu).max(min_line),
+            ));
+            ctx.stroke_path(&Line::new(a, b).to_path(0.1));
+        };
+        if let Some((table, (xs, ys))) = lines {
+            for run in table.edge_grid().segments() {
+                let (Some(from), Some(to)) = (
+                    if run.horizontal {
+                        xs.get(run.from)
+                    } else {
+                        ys.get(run.from)
+                    },
+                    if run.horizontal {
+                        xs.get(run.to)
+                    } else {
+                        ys.get(run.to)
+                    },
+                ) else {
+                    continue;
+                };
+                let fixed = if run.horizontal {
+                    ys.get(run.line)
+                } else {
+                    xs.get(run.line)
+                };
+                let Some(fixed) = fixed else {
+                    continue;
+                };
+                let (a, b) = if run.horizontal {
+                    (
+                        (origin.x + from, origin.y + fixed),
+                        (origin.x + to, origin.y + fixed),
+                    )
+                } else {
+                    (
+                        (origin.x + fixed, origin.y + from),
+                        (origin.x + fixed, origin.y + to),
+                    )
+                };
+                stroke(&mut self.ctx, &run.outline, a, b);
+            }
+        }
         for cell in cells {
             let rect = at(cell);
-            let edges = [
-                ((rect.x0, rect.y0), (rect.x0, rect.y1)),
-                ((rect.x0, rect.y0), (rect.x1, rect.y0)),
-                ((rect.x1, rect.y0), (rect.x1, rect.y1)),
-                ((rect.x0, rect.y1), (rect.x1, rect.y1)),
-            ];
-            for (border, (a, b)) in cell.borders.iter().zip(edges) {
-                if let Some(border) = border {
-                    self.ctx.set_paint(color(border.color));
-                    self.ctx.set_stroke(shapes::stroke_of(
-                        border,
-                        (border.width as f64 * px_per_emu).max(min_line),
-                    ));
-                    self.ctx.stroke_path(&Line::new(a, b).to_path(0.1));
-                }
+            let [down, up] = &cell.diagonals;
+            if let Some(outline) = down {
+                stroke(
+                    &mut self.ctx,
+                    outline,
+                    (rect.x0, rect.y0),
+                    (rect.x1, rect.y1),
+                );
+            }
+            if let Some(outline) = up {
+                stroke(
+                    &mut self.ctx,
+                    outline,
+                    (rect.x0, rect.y1),
+                    (rect.x1, rect.y0),
+                );
             }
         }
         self.ctx.set_transform(Affine::IDENTITY);
@@ -1335,7 +1403,7 @@ fn lay_out_table(
                 at: (r, c),
                 rect,
                 fill: cell.fill.clone(),
-                borders: cell.borders,
+                diagonals: cell.diagonals,
                 texts,
             });
         }

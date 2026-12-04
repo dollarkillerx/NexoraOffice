@@ -51,6 +51,37 @@ impl ShapeClip {
     }
 }
 
+/// A range of table cells copied: the cells themselves, with their text and
+/// looks, as a small table; the window keeps it like a [`ShapeClip`] and
+/// gives it back to paste (see `table_cells`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellClip {
+    pub id: u64,
+    /// The cells of the range, with the widths of their columns and the
+    /// heights of their rows, merges inside the range kept. Fills and
+    /// lines in it are the final looks, whatever gave them.
+    pub table: Table,
+    /// The range was the whole table: a paste that makes a new table keeps
+    /// its style and options.
+    pub whole_table: bool,
+    /// The cells' text, tab between cells and a line break between rows:
+    /// what goes on the system clipboard.
+    pub text: String,
+    pub from_view: u64,
+}
+
+impl CellClip {
+    pub fn new(table: Table, whole_table: bool, text: String, from_view: u64) -> Self {
+        Self {
+            id: next_id(),
+            table,
+            whole_table,
+            text,
+            from_view,
+        }
+    }
+}
+
 /// A slide copied in the strip.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlideClip {
@@ -171,7 +202,7 @@ pub fn table_as_new(table: &Table) -> Table {
     out
 }
 
-fn plain_body(body: &TextBody) -> TextBody {
+pub(crate) fn plain_body(body: &TextBody) -> TextBody {
     let paragraph = |p: &Paragraph| Paragraph {
         runs: p.runs.iter().map(plain_run).collect(),
         end: plain_run(&p.end),

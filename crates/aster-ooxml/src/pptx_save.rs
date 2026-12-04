@@ -131,6 +131,22 @@ impl Parts {
         }
     }
 
+    /// A media part of the package (not taken away) that holds exactly these
+    /// bytes. Only the first few hundred are looked at.
+    fn media_with(&mut self, image: &[u8]) -> Option<String> {
+        let names: Vec<String> = self
+            .package
+            .part_names()
+            .into_iter()
+            .chain(self.added.iter().map(|(n, _)| n.clone()))
+            .filter(|n| n.to_ascii_lowercase().starts_with("ppt/media/") && self.has(n))
+            .take(512)
+            .collect();
+        names
+            .into_iter()
+            .find(|name| self.get(name).is_ok_and(|bytes| bytes == image))
+    }
+
     /// A free part name `{stem}{n}.{extension}`.
     fn free(&self, stem: &str, extension: &str) -> String {
         (1..)
@@ -327,6 +343,12 @@ impl Media {
             .find(|(bytes, _)| Arc::ptr_eq(bytes, image) || **bytes == **image)
         {
             return name.clone();
+        }
+        // An image the package already holds is used again (a picture and a
+        // fill, or a picture put back, share one part).
+        if let Some(name) = parts.media_with(image) {
+            self.written.push((image.clone(), name.clone()));
+            return name;
         }
         let (extension, content_type) = image_type(image);
         let name = parts.free("ppt/media/image", extension);

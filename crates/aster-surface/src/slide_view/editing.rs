@@ -14,6 +14,7 @@ pub(super) mod clipboard;
 pub use boxopts::BoxOptions;
 pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
 pub use charfmt::{CharState, Strike};
+mod cancel;
 mod crop;
 pub(crate) use crop::CropMode;
 pub use crop::{CropHandle, CropHandleKind};
@@ -2007,7 +2008,7 @@ impl SlideView {
         if self.cropping.is_some() {
             return self.end_crop(false);
         }
-        if self.cancel_glue_drag() {
+        if self.cancel_glue_drag() || self.cancel_drag() {
             return true;
         }
         self.strip_focus = false;

@@ -31,6 +31,7 @@ use aster_text::{
     Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle,
 };
 pub use editing::CellMargins;
+pub use editing::SlideEdit;
 pub use editing::{AlignEdge, CaretMove, Cursor, NewShape, Selection, TextFormat, TextLook};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};

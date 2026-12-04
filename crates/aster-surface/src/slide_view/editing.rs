@@ -36,6 +36,8 @@ mod tests_groups;
 #[cfg(test)]
 mod tests_links;
 #[cfg(test)]
+mod tests_show_links;
+#[cfg(test)]
 mod tests_text_h;
 
 use std::sync::Arc;

@@ -28,6 +28,7 @@ mod shadow;
 mod shapes;
 mod show;
 mod show_commands;
+mod show_links;
 mod show_transition;
 mod styling;
 

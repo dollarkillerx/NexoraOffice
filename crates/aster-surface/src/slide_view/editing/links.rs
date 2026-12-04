@@ -197,8 +197,9 @@ impl SlideView {
         let point = Point::new(x, y);
         let presentation = self.presentation.clone();
         let slide = presentation.slides.get(self.current)?;
+        let out_of_sight = self.show_hides_shape();
         for (index, shape) in slide.shapes.iter().enumerate().rev() {
-            if shape.inherited {
+            if shape.inherited || out_of_sight(index) {
                 continue;
             }
             let in_shape = hits(self, shape, point);

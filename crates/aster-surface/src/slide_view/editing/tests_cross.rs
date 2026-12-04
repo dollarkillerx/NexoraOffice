@@ -1028,3 +1028,62 @@ fn a_body_that_shrinks_on_overflow_is_fitted_again_when_the_frame_is_resized() {
         small
     );
 }
+
+// --- Shift held before the press on a handle ---
+
+#[test]
+fn shift_held_before_the_press_on_the_rotation_handle_still_turns_with_snap() {
+    let mut view = blank_slide();
+    let a = push(&mut view, text_box(2_000_000, 2_500_000, "one"));
+    let b = push(&mut view, text_box(5_000_000, 3_500_000, "two"));
+    view.select_shape(a);
+    view.render();
+    let handle = find_handle(&view, a).expect("a handle");
+    let depth = view.depth();
+    // Shift is down from the press to the release.
+    assert!(view.press(handle.0, handle.1, true, 1));
+    assert_eq!(view.selection(), &Selection::Shape(a));
+    let frame = slide_shapes(&view)[a].frame;
+    view.drag(handle.0 + 90.0, handle.1 + 25.0, true);
+    view.release();
+    let turned = slide_shapes(&view)[a].rotation;
+    assert!(turned != 0.0, "turned");
+    assert!(
+        (turned / 15.0 - (turned / 15.0).round()).abs() < 1e-9,
+        "snapped to 15 degrees: {turned}"
+    );
+    assert_eq!(slide_shapes(&view)[a].frame, frame, "not moved");
+    assert_eq!(view.depth(), depth + 1);
+    assert_eq!(view.selection(), &Selection::Shape(a));
+    // Shift and a press on another shape still adds it.
+    let (x, y) = center(&view, b);
+    assert!(view.press(x, y, true, 1));
+    view.release();
+    assert_eq!(view.selection(), &Selection::Shapes(vec![a, b]));
+}
+
+#[test]
+fn shift_held_before_the_press_on_a_corner_handle_resizes_in_proportion() {
+    let mut view = blank_slide();
+    let a = push(&mut view, text_box(2_000_000, 2_500_000, "one"));
+    view.select_shape(a);
+    view.render();
+    let before = slide_shapes(&view)[a].frame;
+    let (_, handle) = view
+        .handles(&slide_shapes(&view)[a])
+        .into_iter()
+        .find(|(h, _)| *h == Handle::BottomRight)
+        .unwrap();
+    assert!(view.press(handle.x, handle.y, true, 1));
+    view.drag(handle.x + 120.0, handle.y + 10.0, true);
+    view.release();
+    let after = slide_shapes(&view)[a].frame;
+    assert!(after.width > before.width, "resized");
+    assert_eq!((after.x, after.y), (before.x, before.y), "not moved");
+    let ratio = |f: Frame| f.width as f64 / f.height as f64;
+    assert!(
+        (ratio(after) - ratio(before)).abs() < 0.01,
+        "{before:?} {after:?}"
+    );
+    assert_eq!(view.selection(), &Selection::Shape(a));
+}

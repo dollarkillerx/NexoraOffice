@@ -530,8 +530,69 @@ fn a_key_is_given_the_time_so_a_waiting_advance_is_not_missed() {
     key(ui, Key::Escape);
 }
 
+// --- Links in the show ---
+
+/// How a link is made in the dialog: an address, a slide (by position) or
+/// a jump (position in the dialog's list: next, previous, first, last, end).
+enum Aim {
+    Address(&'static str),
+    Slide(i32),
+    Jump(i32),
+}
+
+/// A deck of `count` slides with a rectangle on slide `at` that carries the
+/// link, and the show running from that slide.
+fn linked_show(count: usize, at: usize, aim: Aim) -> App {
+    let app = deck(count);
+    let ui = &app.ui;
+    with_slides(&app, |tab| tab.view.go_to(at));
+    ui.invoke_format(145);
+    ui.invoke_format(8);
+    match aim {
+        Aim::Address(address) => {
+            form(ui).set_lk_kind(0);
+            form(ui).set_lk_address(address.into());
+        }
+        Aim::Slide(index) => {
+            form(ui).set_lk_kind(1);
+            form(ui).set_lk_slide(index);
+        }
+        Aim::Jump(index) => {
+            form(ui).set_lk_kind(2);
+            form(ui).set_lk_jump(index);
+        }
+    }
+    form(ui).invoke_accept(0);
+    assert_eq!(form(ui).get_open(), 0);
+    slide_item(ui, 9);
+    assert!(ui.get_presenting());
+    assert_eq!(current(&app), at);
+    app
+}
+
+/// Click the middle of the linked rectangle (last shape of the current
+/// slide) in the show, as the window gets it: logical pixels.
+fn click_link(app: &App) {
+    let (x, y) = with_slides(app, |tab| {
+        let slide = &tab.view.presentation().slides[tab.view.current()];
+        let frame = slide.shapes.last().unwrap().frame;
+        tab.view
+            .screen_point(frame.x + frame.width / 2, frame.y + frame.height / 2)
+    });
+    let scale = f64::from(app.ui.window().scale_factor());
+    app.ui
+        .invoke_show_click((x / scale) as f32, (y / scale) as f32);
+}
+
+fn opened_addresses() -> Vec<String> {
+    crate::slides_links::OPENED.with(|list| list.borrow().clone())
+}
+
+fn clear_opened() {
+    crate::slides_links::OPENED.with(|list| list.borrow_mut().clear());
+}
+
 #[test]
-#[ignore = "show_link_at of the view is a stub until the agent X2 wires it; turn this on then"]
 fn a_click_on_a_link_in_the_show_follows_it() {
     let app = deck(3);
     let ui = &app.ui;
@@ -540,17 +601,107 @@ fn a_click_on_a_link_in_the_show_follows_it() {
     form(ui).set_lk_kind(1);
     form(ui).set_lk_slide(2);
     form(ui).invoke_accept(0);
-    let (x, y) = with_slides(&app, |tab| {
-        let frame = tab.view.presentation().slides[0]
-            .shapes
-            .last()
-            .unwrap()
-            .frame;
-        tab.view
-            .screen_point(frame.x + frame.width / 2, frame.y + frame.height / 2)
-    });
     slide_item(ui, 303);
-    let scale = f64::from(ui.window().scale_factor());
-    ui.invoke_show_click((x / scale) as f32, (y / scale) as f32);
+    click_link(&app);
     assert_eq!(current(&app), 2);
+    assert!(ui.get_presenting());
+    key(ui, Key::Escape);
+    assert!(!ui.get_presenting());
+}
+
+/// A click on a link that jumps: the slide the show is on after it (`None`
+/// where the show is over), starting from slide `at` of `count`.
+fn jump_from(count: usize, at: usize, jump: i32) -> Option<usize> {
+    let app = linked_show(count, at, Aim::Jump(jump));
+    click_link(&app);
+    let over = !app.ui.get_presenting();
+    assert_eq!(
+        over,
+        !with_slides(&app, |tab| tab.view.is_presenting()),
+        "window and view agree"
+    );
+    if over {
+        assert!(!form(&app.ui).get_show_ended());
+        None
+    } else {
+        let now = current(&app);
+        key(&app.ui, Key::Escape);
+        Some(now)
+    }
+}
+
+#[test]
+fn a_link_to_the_next_slide_goes_there() {
+    assert_eq!(jump_from(4, 1, 0), Some(2));
+}
+
+#[test]
+fn a_link_to_the_previous_slide_goes_back() {
+    assert_eq!(jump_from(4, 2, 1), Some(1));
+}
+
+#[test]
+fn a_link_to_the_first_and_the_last_slide_goes_there() {
+    assert_eq!(jump_from(4, 2, 2), Some(0));
+}
+
+#[test]
+fn a_link_to_the_last_slide_goes_to_the_last() {
+    assert_eq!(jump_from(4, 1, 3), Some(3));
+}
+
+#[test]
+fn a_link_that_ends_the_show_leaves_it() {
+    assert_eq!(jump_from(4, 1, 4), None);
+}
+
+#[test]
+fn next_from_a_link_on_the_last_slide_shows_the_end_screen() {
+    let app = linked_show(2, 1, Aim::Jump(0));
+    click_link(&app);
+    assert!(app.ui.get_presenting());
+    assert!(form(&app.ui).get_show_ended());
+    key(&app.ui, Key::RightArrow);
+    assert!(!app.ui.get_presenting());
+}
+
+#[test]
+fn an_address_link_in_the_show_goes_to_the_opener_and_stays_on_the_slide() {
+    clear_opened();
+    let app = linked_show(3, 1, Aim::Address("https://example.com/talk"));
+    click_link(&app);
+    assert_eq!(
+        opened_addresses(),
+        vec!["https://example.com/talk".to_owned()]
+    );
+    assert_eq!(current(&app), 1);
+    assert!(app.ui.get_presenting());
+    key(&app.ui, Key::Escape);
+}
+
+#[test]
+fn a_click_that_is_not_on_a_link_is_the_next_step_and_nothing_is_opened() {
+    clear_opened();
+    let app = linked_show(3, 0, Aim::Address("https://example.com/talk"));
+    // The corner of the window is not on the rectangle.
+    app.ui.invoke_show_click(2.0, 2.0);
+    assert_eq!(current(&app), 1);
+    assert!(opened_addresses().is_empty());
+    key(&app.ui, Key::Escape);
+}
+
+#[test]
+fn a_click_during_a_blank_screen_brings_the_slide_back_and_follows_nothing() {
+    clear_opened();
+    let app = linked_show(3, 0, Aim::Slide(2));
+    app.ui.invoke_show_key("b".into(), false);
+    assert!(with_slides(&app, |tab| tab.view.show_blank().is_some()));
+    click_link(&app);
+    assert!(with_slides(&app, |tab| tab.view.show_blank().is_none()));
+    assert_eq!(current(&app), 0);
+    // The next click is on the link again.
+    click_link(&app);
+    assert_eq!(current(&app), 2);
+    assert!(opened_addresses().is_empty());
+    key(&app.ui, Key::Escape);
 }

@@ -5367,6 +5367,7 @@ export component AppWindow inherits Window {
 
             Menu {
                 title: Strings.menu-arrange;
+                enabled: root.viewer == 2;
 
                 MenuItem {
                     title: Strings.arrange-rotate-right;
@@ -5475,6 +5476,7 @@ export component AppWindow inherits Window {
 
             Menu {
                 title: Strings.menu-layout;
+                enabled: root.viewer == 2;
 
                 if root.slide-layouts.length > 0: MenuItem {
                     title: root.slide-layouts[0];

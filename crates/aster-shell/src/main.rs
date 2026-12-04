@@ -14005,7 +14005,10 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_deck_tests;
+    mod slides_links_tests;
     mod slides_shape_tests;
+    mod slides_show_tests;
     mod slides_table_tests;
     mod slides_text_tests;
     mod toolbar_tests;

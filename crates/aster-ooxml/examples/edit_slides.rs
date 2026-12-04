@@ -154,11 +154,20 @@ fn locate(
     (slide, shape)
 }
 
+/// The slide an edit names must be there, else the usage line.
+fn exists(presentation: &aster_slides::Presentation, s: usize) {
+    if s >= presentation.slides.len() {
+        eprintln!("no slide {}", s + 1);
+        usage();
+    }
+}
+
 fn set_bg(
     presentation: &mut aster_slides::Presentation,
     s: usize,
     fill: &aster_slides::deck::BackgroundFill,
 ) {
+    exists(presentation, s);
     let layout = presentation.slides[s]
         .layout
         .and_then(|l| presentation.layouts.get(l))
@@ -668,6 +677,7 @@ fn main() {
             "hidegfx" => {
                 let s = number(rest.next());
                 let hide = rest.next().map(String::as_str) == Some("1");
+                exists(&presentation, s);
                 let layout = presentation.slides[s]
                     .layout
                     .and_then(|l| presentation.layouts.get(l))
@@ -680,6 +690,7 @@ fn main() {
             }
             "hide" => {
                 let s = number(rest.next());
+                exists(&presentation, s);
                 presentation.slides[s].hidden = true;
             }
             "delmany" => {
@@ -695,6 +706,7 @@ fn main() {
                 gone.sort_unstable();
                 gone.dedup();
                 for &i in gone.iter().rev() {
+                    exists(&presentation, i);
                     presentation.slides.remove(i);
                 }
             }
@@ -726,6 +738,7 @@ fn main() {
                 let s = number(rest.next());
                 let bytes = std::fs::read(other).expect("read the other file");
                 let mut target = aster_ooxml::pptx::read(bytes.clone()).expect("decode the other");
+                exists(&presentation, s);
                 let slide = presentation.slides[s].clone();
                 let layout = slide
                     .layout

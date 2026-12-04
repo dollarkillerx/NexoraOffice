@@ -99,6 +99,14 @@ mod tests_vertical;
 mod tests_word_caret;
 #[cfg(test)]
 mod tests_x2;
+#[cfg(test)]
+mod tests_x_deck;
+#[cfg(test)]
+mod tests_x_ids;
+#[cfg(test)]
+mod tests_x_media;
+#[cfg(test)]
+mod tests_x_pointer;
 
 use std::sync::Arc;
 

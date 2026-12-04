@@ -1187,3 +1187,7 @@ mod play_tests;
 #[cfg(test)]
 #[path = "show_text_seam_tests.rs"]
 mod text_seam_tests;
+
+#[cfg(test)]
+#[path = "show_paint_seam_tests.rs"]
+mod paint_seam_tests;

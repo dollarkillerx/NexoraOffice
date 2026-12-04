@@ -16,6 +16,7 @@ mod adjust;
 #[cfg(test)]
 mod adjust_tests;
 mod editing;
+mod export;
 mod fill_commands;
 #[cfg(test)]
 mod fill_tests;
@@ -51,6 +52,7 @@ pub use editing::{
 };
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
+pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
 pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};
 pub use show::{Blank, ShowClick, ShowMove, ShowStatus};
 pub use show_commands::AnimationScope;
@@ -241,6 +243,8 @@ pub struct SlideView {
     today: Option<aster_slides::fields::Date>,
     /// Makes the ids of new fields.
     field_seed: u64,
+    /// Drawing for export (see `export`): no prompts, no editing.
+    exporting: bool,
 }
 
 impl SlideView {
@@ -289,6 +293,7 @@ impl SlideView {
             field_seed: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64),
+            exporting: false,
         }
     }
 
@@ -758,6 +763,7 @@ impl SlideView {
         };
         if main
             && !self.presenting
+            && !self.exporting
             && index == self.current
             && let Some(edited) = self.edited_layout(page)
         {
@@ -792,7 +798,7 @@ impl SlideView {
         }
         // Hairlines stay visible however small the page.
         let min_line = if main { s.max(1.0) * 0.75 } else { 0.5 };
-        let prompts = main && !self.presenting && index == self.current;
+        let prompts = main && !self.presenting && !self.exporting && index == self.current;
         for laid_shape in laid.shapes.iter() {
             if !laid_shape.visible {
                 // Nothing to draw but, in an empty placeholder, its prompt.

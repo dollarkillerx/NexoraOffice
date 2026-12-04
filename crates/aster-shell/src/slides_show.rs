@@ -29,6 +29,13 @@
 //! show as "→ 12" in a corner. The show never changes the presentation and
 //! never marks it as changed.
 //!
+//! # The presenter view
+//!
+//! With the presenter view (`slides_presenter.rs`) the audience gets a
+//! window of its own and the main window shows the presenter's layer; the
+//! keys, clicks, clock and timer here drive both, and `key`, `click`,
+//! `redraw` and `abort` are what the second window and the layer call.
+//!
 //! # The Slide menu's codes
 //!
 //! 303 plays from the first slide, 304 switches the use of timings, 305 and

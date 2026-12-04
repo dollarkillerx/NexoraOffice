@@ -263,6 +263,17 @@ pub(crate) struct SpacingForm {
     pub after: String,
 }
 
+/// The line under the dialog's fields when it opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpacingHint {
+    None,
+    /// An empty entry: the selected paragraphs differ.
+    Differ,
+    /// An empty entry: the space is a percentage of the text size, which
+    /// stays as it is unless a number is typed.
+    Percent,
+}
+
 /// What the dialog was opened with, and the tab it belongs to.
 pub(crate) struct SpacingState {
     tab: TabId,
@@ -291,9 +302,24 @@ impl SpacingForm {
         }
     }
 
-    /// Whether any field starts blank (the selection differs).
-    fn has_blank(&self) -> bool {
-        self.kind < 0 || self.line.is_empty() || self.before.is_empty() || self.after.is_empty()
+    /// What to say about the blank fields: the paragraphs differ (a line
+    /// spacing, space before or after they do not share), or a space is a
+    /// share of the text size, which a number of points cannot show. The
+    /// first wins when both are true.
+    fn hint(&self, before: Option<ParaSpace>, after: Option<ParaSpace>) -> SpacingHint {
+        if self.kind < 0
+            || self.line.is_empty()
+            || before.is_none()
+            || after.is_none()
+        {
+            SpacingHint::Differ
+        } else if matches!(before, Some(ParaSpace::Percent(_)))
+            || matches!(after, Some(ParaSpace::Percent(_)))
+        {
+            SpacingHint::Percent
+        } else {
+            SpacingHint::None
+        }
     }
 
     /// The formats that carry what was changed from `shown` into the text:
@@ -385,10 +411,10 @@ fn open_spacing(ui: &AppWindow, shell: &mut Shell) {
     ui.set_spc_line(shown.line.as_str().into());
     ui.set_spc_before(shown.before.as_str().into());
     ui.set_spc_after(shown.after.as_str().into());
-    ui.set_spc_problem(if shown.has_blank() {
-        strings.spacing_mixed_hint.into()
-    } else {
-        SharedString::new()
+    ui.set_spc_problem(match shown.hint(look.space_before, look.space_after) {
+        SpacingHint::Differ => strings.spacing_mixed_hint.into(),
+        SpacingHint::Percent => strings.spacing_percent_hint.into(),
+        SpacingHint::None => SharedString::new(),
     });
     shell.slide_spacing = Some(SpacingState { tab: id, shown });
     ui.set_spc_open(true);
@@ -534,7 +560,15 @@ mod tests {
             form(1, "", "", "").changes(&shown),
             Err(Problem::Number(Label::LineValue))
         );
-        assert!(shown.has_blank());
+        let points = Some(ParaSpace::Points(6.0));
+        let percent = Some(ParaSpace::Percent(0.2));
+        assert_eq!(shown.hint(points, points), SpacingHint::Differ);
+        let one = form(0, "1", "", "");
+        assert_eq!(one.hint(percent, points), SpacingHint::Percent);
+        assert_eq!(one.hint(points, percent), SpacingHint::Percent);
+        // One that differs wins over one that is a percentage.
+        assert_eq!(one.hint(percent, None), SpacingHint::Differ);
+        assert_eq!(one.hint(points, points), SpacingHint::None);
     }
 
     #[test]

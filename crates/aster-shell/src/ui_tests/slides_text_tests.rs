@@ -178,6 +178,28 @@ fn the_line_spacing_dialog_opens_with_the_values_and_applies_what_changed() {
 }
 
 #[test]
+fn a_space_given_as_a_percentage_is_said_so_and_stays_when_the_dialog_is_confirmed() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let s = strings(&app);
+    with_text(&app, "one");
+    let before = look(&app);
+    assert!(matches!(before.space_before, Some(ParaSpace::Percent(_))));
+    choose(ui, 336);
+    // One paragraph: the field is empty, and the line says why, not that
+    // the paragraphs differ.
+    assert_eq!(ui.get_spc_before().as_str(), "");
+    assert_eq!(ui.get_spc_problem().as_str(), s.spacing_percent_hint);
+    assert_ne!(s.spacing_percent_hint, s.spacing_mixed_hint);
+    // OK with the field left alone keeps the percentage and does nothing.
+    let depth = with_slides(&app, |tab| tab.view.depth());
+    ui.invoke_spc_accept();
+    assert!(!ui.get_spc_open());
+    assert_eq!(with_slides(&app, |tab| tab.view.depth()), depth);
+    assert_eq!(look(&app).space_before, before.space_before);
+}
+
+#[test]
 fn a_bad_value_in_the_spacing_dialog_is_said_and_the_dialog_stays() {
     let app = slides_app();
     let ui = &app.ui;

@@ -18,6 +18,7 @@ mod adjust_tests;
 mod editing;
 mod export;
 mod fill_commands;
+mod fill_more;
 #[cfg(test)]
 mod fill_tests;
 mod fills;
@@ -27,6 +28,7 @@ mod mixed;
 mod rotate;
 mod runs;
 mod shadow;
+mod shadow_commands;
 mod shapes;
 mod show;
 mod show_commands;
@@ -57,6 +59,7 @@ pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
 pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};
+pub use fill_more::{FillKind, MAX_FILL_PICTURE_BYTES, PictureFillError, Shared};
 pub use show::{Blank, ShowClick, ShowMove, ShowStatus};
 pub use show_commands::AnimationScope;
 pub use show_transition::is_real as transition_is_drawn;

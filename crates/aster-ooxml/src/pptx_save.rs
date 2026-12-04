@@ -61,6 +61,7 @@ mod app;
 pub mod blank;
 mod deck;
 mod edits;
+mod fills;
 mod groups;
 mod links;
 mod look;
@@ -462,7 +463,9 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                     links: &link_ids,
+                    pictures: Vec::new(),
                 };
+                fills::prepare(&mut context);
                 let mut written = write_slide(base_text, slide, false, &mut context)?;
                 if written.is_none() && scaled.is_some() {
                     written = scaled.clone();
@@ -586,7 +589,9 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                     links: &link_ids,
+                    pictures: Vec::new(),
                 };
+                fills::prepare(&mut context);
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
                 let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
@@ -1021,6 +1026,9 @@ struct Context<'a> {
     ea: Option<&'a str>,
     /// The relationship ids of the links this slide's writers need.
     links: &'a links::LinkIds,
+    /// The pictures this slide's fills use, with the relationship id of each
+    /// (see [`fills::prepare`]).
+    pictures: Vec<(Arc<[u8]>, String)>,
 }
 
 /// The shape tree of a slide part.
@@ -1318,7 +1326,7 @@ fn patch_shape(
         out = text::with_body_props(&out, body, source, a);
     }
     if look::look_changed(shape, source) {
-        out = look::patch_look(&out, shape, source, group, a);
+        out = look::patch_look(&out, shape, source, group, a, context);
     }
     if adjust::changed(shape, source) {
         out = adjust::patch(&out, shape, source);
@@ -1942,7 +1950,7 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         }
         if let Some(layout_shape) = layout_shape {
             if shape.fill != layout_shape.fill {
-                own.push_str(&look::fill_element(shape.fill.as_ref(), a));
+                own.push_str(&look::fill_element(shape.fill.as_ref(), a, context));
             }
             if shape.line != layout_shape.line {
                 own.push_str(&look::line_xml(shape.line.as_ref(), a));
@@ -1985,14 +1993,14 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         let baseline = look.text.clone();
         let paragraphs = paragraphs_xml(body, &baseline, a, context)?;
         let body_pr = text::new_body_pr(body, false, true, a);
-        let plain = look::new_look(shape, look.accent, look.accent_line, true, a);
+        let plain = look::new_look(shape, look.accent, look.accent_line, true, a, context);
         return Ok(format!(
             "<{p}sp><{p}nvSpPr><{p}cNvPr id=\"{id}\" name=\"TextBox {name_number}\"/><{p}cNvSpPr txBox=\"1\"/><{p}nvPr/></{p}nvSpPr><{p}spPr>{}<{a}prstGeom prst=\"rect\"><{a}avLst/></{a}prstGeom>{plain}</{p}spPr><{p}txBody>{body_pr}<{a}lstStyle/>{paragraphs}</{p}txBody></{p}sp>",
             frame_xml(shape, a)
         ));
     }
     let (geometry, name) = geometry_xml(shape, a);
-    let own_look = look::new_look(shape, look.accent, look.accent_line, false, a);
+    let own_look = look::new_look(shape, look.accent, look.accent_line, false, a, context);
     let body_pr = text::new_body_pr(body, true, false, a);
     // What a shape's text inherits: the text styles in the shape style's
     // colour, left aligned.

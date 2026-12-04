@@ -479,7 +479,8 @@ impl Rows<'_, '_, '_> {
                 props = table_lines::patch_props(&props, cell, was_cell, a);
             }
             if cell.own_fill != was_cell.own_fill {
-                let fill = own_fill_xml(&cell.own_fill, a);
+                let fill =
+                    own_fill_xml(Some(&props), &was_cell.own_fill, &cell.own_fill, a, context);
                 props = edit_children(&props, &FILLS, &fill, &["headers", "extLst"]);
             }
             out = match kids.iter().find(|s| s.name == "tcPr") {
@@ -499,17 +500,23 @@ fn anchor_value(anchor: Anchor) -> Option<&'static str> {
     }
 }
 
-fn own_fill_xml(fill: &Option<Option<Fill>>, a: &str) -> String {
-    match fill {
+/// A cell's own fill element: nothing for the table style's, `a:noFill`, or
+/// the fill (a colour, a gradient, a picture) written over what the cell's
+/// `tcPr` (`old`) had for `then`.
+fn own_fill_xml(
+    old: Option<&str>,
+    then: &Option<Option<Fill>>,
+    now: &Option<Option<Fill>>,
+    a: &str,
+    context: &Context<'_>,
+) -> String {
+    match now {
         None => String::new(),
         Some(None) => format!("<{a}noFill/>"),
-        Some(Some(fill)) => match fill.main_color() {
-            Some(c) => format!(
-                "<{a}solidFill><{a}srgbClr val=\"{:02X}{:02X}{:02X}\"/></{a}solidFill>",
-                c[0], c[1], c[2]
-            ),
-            None => String::new(),
-        },
+        Some(Some(fill)) => {
+            let then = then.as_ref().and_then(|fill| fill.as_ref());
+            super::fills::fill_for(old, then, Some(fill), a, context)
+        }
     }
 }
 
@@ -551,7 +558,7 @@ fn new_cell(
         props.push_str(&format!(" anchor=\"{anchor}\""));
     }
     let lines = table_lines::new_lines(cell, a);
-    let fill = own_fill_xml(&cell.own_fill, a);
+    let fill = own_fill_xml(None, &None, &cell.own_fill, a, context);
     let tc_pr = if props.is_empty() && lines.is_empty() && fill.is_empty() {
         format!("<{a}tcPr/>")
     } else {

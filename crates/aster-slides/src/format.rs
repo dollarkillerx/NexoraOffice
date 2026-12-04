@@ -155,8 +155,8 @@ pub struct ShapeFormat {
     pub fill: Option<Option<Fill>>,
     pub line: Option<Option<Outline>>,
     /// The outer shadow, for a shape that takes a fill or an outline; the
-    /// inner `None`: no shadow. A picture fill is not part of a look (it
-    /// belongs to the picture), a gradient and a shadow are.
+    /// inner `None`: no shadow. A gradient of any kind, a picture fill (with
+    /// its bytes) and a shadow are all part of a look.
     pub shadow: Option<Option<Shadow>>,
 }
 

@@ -38,6 +38,8 @@ mod tests_deck;
 #[cfg(test)]
 mod tests_fields;
 #[cfg(test)]
+mod tests_fills_more;
+#[cfg(test)]
 mod tests_group_resize;
 #[cfg(test)]
 mod tests_groups;

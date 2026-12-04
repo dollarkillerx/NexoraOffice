@@ -11,10 +11,10 @@ export component NotesPanel inherits Rectangle {
     in property <bool> expanded: true;
     // A range of the text to select (UTF-8 offsets; the find bar asks for a
     // match in the notes). The field applies it once and sets `select-start`
-    // back to -1; with `select-focus` it also takes the keyboard.
+    // back to -1. It does not take the keyboard (the find bar keeps it); a
+    // text field draws its selection while it has no focus.
     in-out property <int> select-start: -1;
     in-out property <int> select-end: -1;
-    in property <bool> select-focus;
     callback toggled();
     callback edited(string);
     property <length> header-height: Tokens.control-height + 2 * Tokens.space-xs;
@@ -115,9 +115,6 @@ export component NotesPanel inherits Rectangle {
                     function apply() {
                         if (root.select-start >= 0 && root.select-end >= root.select-start) {
                             field.set-selection-offsets(root.select-start, root.select-end);
-                            if (root.select-focus) {
-                                field.focus();
-                            }
                             root.select-start = -1;
                         }
                     }

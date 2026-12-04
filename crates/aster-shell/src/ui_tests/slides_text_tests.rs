@@ -178,6 +178,28 @@ fn the_line_spacing_dialog_opens_with_the_values_and_applies_what_changed() {
 }
 
 #[test]
+fn a_space_given_as_a_percentage_is_said_so_and_stays_when_the_dialog_is_confirmed() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let s = strings(&app);
+    with_text(&app, "one");
+    let before = look(&app);
+    assert!(matches!(before.space_before, Some(ParaSpace::Percent(_))));
+    choose(ui, 336);
+    // One paragraph: the field is empty, and the line says why, not that
+    // the paragraphs differ.
+    assert_eq!(ui.get_spc_before().as_str(), "");
+    assert_eq!(ui.get_spc_problem().as_str(), s.spacing_percent_hint);
+    assert_ne!(s.spacing_percent_hint, s.spacing_mixed_hint);
+    // OK with the field left alone keeps the percentage and does nothing.
+    let depth = with_slides(&app, |tab| tab.view.depth());
+    ui.invoke_spc_accept();
+    assert!(!ui.get_spc_open());
+    assert_eq!(with_slides(&app, |tab| tab.view.depth()), depth);
+    assert_eq!(look(&app).space_before, before.space_before);
+}
+
+#[test]
 fn a_bad_value_in_the_spacing_dialog_is_said_and_the_dialog_stays() {
     let app = slides_app();
     let ui = &app.ui;
@@ -193,6 +215,13 @@ fn a_bad_value_in_the_spacing_dialog_is_said_and_the_dialog_stays() {
     ui.invoke_spc_accept();
     assert!(ui.get_spc_open());
     assert!(ui.get_spc_problem().contains("1584"));
+    // The unit is the language's word for the point, not "pt".
+    let unit = strings(&app).unit_word;
+    assert!(
+        ui.get_spc_problem().contains(&format!("1584 {unit}")),
+        "{}",
+        ui.get_spc_problem()
+    );
     assert_eq!(look(&app), before);
     ui.set_spc_before("0".into());
     ui.set_spc_after("-2".into());
@@ -278,6 +307,35 @@ fn the_text_anchor_is_checked_for_one_shape_and_set_for_several() {
         with_slides(&app, |tab| tab.view.anchor()),
         Some(Anchor::Top)
     );
+}
+
+#[test]
+fn the_font_lists_hold_real_family_names_and_the_menu_has_them_all() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let menu: Vec<String> = (0..ui.get_slide_fonts().row_count())
+        .filter_map(|i| ui.get_slide_fonts().row_data(i))
+        .map(|s| s.to_string())
+        .collect();
+    let item = toolbar_item(ui, Command::FontFamily);
+    let toolbar: Vec<String> = (0..item.options.row_count())
+        .filter_map(|i| item.options.row_data(i))
+        .map(|s| s.to_string())
+        .collect();
+    for list in [&menu, &toolbar] {
+        assert!(!list.iter().any(|name| name == "Noto Sans CJK"), "{list:?}");
+        assert!(
+            list.iter().any(|name| name == "Noto Sans CJK SC"),
+            "{list:?}"
+        );
+    }
+    // Whatever a presentation uses, the fixed families fit in the submenu.
+    assert!(aster_shell::toolbar::FONT_FAMILIES.len() <= crate::slides_text::MOST_FONTS);
+    for family in aster_shell::toolbar::FONT_FAMILIES {
+        assert!(menu.iter().any(|name| name == family), "{family}");
+    }
+    // The field of the toolbar shows a real name too.
+    assert_ne!(item.text.as_str(), "Noto Sans CJK");
 }
 
 #[test]
@@ -460,6 +518,95 @@ fn find_counts_matches_steps_through_slides_and_notes_and_obeys_the_options() {
     assert_eq!(ui.get_find_position().as_str(), found("1"));
     ui.invoke_find_close();
     assert!(!ui.get_find_open());
+}
+
+/// A key press and release as the window gets them from the keyboard.
+fn press(ui: &AppWindow, key: char, shift: bool) {
+    let window = ui.window();
+    let shift_key = slint::SharedString::from(slint::platform::Key::Shift);
+    let key = slint::SharedString::from(key);
+    if shift {
+        window.dispatch_event(slint::platform::WindowEvent::KeyPressed {
+            text: shift_key.clone(),
+        });
+    }
+    window.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: key.clone() });
+    window.dispatch_event(slint::platform::WindowEvent::KeyReleased { text: key });
+    if shift {
+        window.dispatch_event(slint::platform::WindowEvent::KeyReleased { text: shift_key });
+    }
+}
+
+#[test]
+fn return_in_the_find_bar_after_a_match_in_the_notes_goes_on_and_leaves_the_notes_alone() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let s = strings(&app);
+    with_two_slides(&app);
+    ui.invoke_menu_find();
+    ui.invoke_find_query_edited("beta".into());
+    ui.invoke_find_next();
+    ui.invoke_find_next();
+    assert_eq!(ui.get_status_notice().as_str(), s.find_in_notes);
+    assert!(ui.get_notes_expanded());
+    let notes = || with_slides(&app, |tab| tab.view.presentation().slides[1].notes.clone());
+    let before = notes();
+    assert_eq!(before.as_deref(), Some("notes with beta inside"));
+    // The bar has the keyboard, as it has when the user types the query.
+    ui.invoke_focus_find_query();
+    // Return: wraps to the first slide; Return: on to the second slide's
+    // title; the notes were not typed into either time.
+    press(ui, slint::platform::Key::Return.into(), false);
+    assert_eq!(with_slides(&app, |tab| tab.view.current()), 0);
+    assert_eq!(notes(), before);
+    press(ui, slint::platform::Key::Return.into(), false);
+    assert_eq!(with_slides(&app, |tab| tab.view.current()), 1);
+    assert_eq!(notes(), before);
+    assert_eq!(ui.get_slide_notes().as_str(), "notes with beta inside");
+    // Back with Shift+Return: the notes match again, still not typed into.
+    press(ui, slint::platform::Key::Return.into(), true);
+    press(ui, slint::platform::Key::Return.into(), true);
+    assert_eq!(ui.get_status_notice().as_str(), s.find_in_notes);
+    press(ui, slint::platform::Key::Return.into(), false);
+    assert_eq!(notes(), before);
+    assert_eq!(
+        with_slides(&app, |tab| tab.view.presentation().slides.len()),
+        2
+    );
+}
+
+#[test]
+fn the_find_bar_follows_undo_redo_and_edits_and_a_replaced_notice_does_not_outlive_them() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let s = strings(&app);
+    with_two_slides(&app);
+    let found = |n: &str| aster_shell::i18n::fill(s.find_found, "count", n);
+    let replaced = |n: usize| aster_shell::i18n::fill(s.notice_replaced, "count", &n.to_string());
+    ui.invoke_menu_replace();
+    ui.invoke_find_query_edited("beta".into());
+    ui.invoke_find_replacement_edited("X".into());
+    assert_eq!(ui.get_find_position().as_str(), found("3"));
+    ui.invoke_replace_all();
+    assert_eq!(ui.get_find_position().as_str(), s.find_none);
+    assert_eq!(ui.get_status_notice().as_str(), replaced(3));
+    // One undo brings the three back, and the notice goes.
+    ui.invoke_edit_undo();
+    assert_eq!(ui.get_find_position().as_str(), found("3"));
+    assert_eq!(ui.get_status_notice().as_str(), "");
+    // Redo: none again; another undo: three again.
+    ui.invoke_edit_redo();
+    assert_eq!(ui.get_find_position().as_str(), s.find_none);
+    assert_eq!(ui.get_status_notice().as_str(), "");
+    ui.invoke_edit_undo();
+    assert_eq!(ui.get_find_position().as_str(), found("3"));
+    // An edit of the text counts again too.
+    with_slides(&app, |tab| {
+        tab.view.go_to(0);
+        tab.view.set_notes("beta beta");
+    });
+    after_change_in(&app);
+    assert_eq!(ui.get_find_position().as_str(), found("5"));
 }
 
 #[test]

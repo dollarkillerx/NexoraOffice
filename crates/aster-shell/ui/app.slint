@@ -131,6 +131,8 @@ export component AppWindow inherits Window {
     in-out property <string> table-rows;
     in-out property <string> table-columns;
     in property <string> table-hint;
+    // Why OK did not close the dialog (the numbers are not usable).
+    in-out property <string> table-problem;
     callback table-accept();
     callback table-cancel();
     // The split cell dialog of a Word document: how many columns and rows
@@ -1020,10 +1022,9 @@ export component AppWindow inherits Window {
     callback spc-accept();
     callback spc-cancel();
     // A range of the notes the find bar wants selected (UTF-8 offsets; -1
-    // for none) and whether the notes take the keyboard with it.
+    // for none); the notes do not take the keyboard with it.
     in-out property <int> notes-select-start: -1;
     in-out property <int> notes-select-end: -1;
-    in property <bool> notes-select-focus;
     property <bool> fill-on: root.viewer == 2 ? root.slide-can-fill : root.doc-editing && root.doc-shape-style;
     property <bool> line-on: root.viewer == 2 ? root.slide-can-line : root.doc-editing && root.doc-shape-style;
     // The colour dialog (More Colours...): what it is for is the Rust side's
@@ -5366,6 +5367,7 @@ export component AppWindow inherits Window {
 
             Menu {
                 title: Strings.menu-arrange;
+                enabled: root.viewer == 2;
 
                 MenuItem {
                     title: Strings.arrange-rotate-right;
@@ -5474,6 +5476,7 @@ export component AppWindow inherits Window {
 
             Menu {
                 title: Strings.menu-layout;
+                enabled: root.viewer == 2;
 
                 if root.slide-layouts.length > 0: MenuItem {
                     title: root.slide-layouts[0];
@@ -5958,7 +5961,6 @@ export component AppWindow inherits Window {
                         expanded: root.notes-expanded;
                         select-start <=> root.notes-select-start;
                         select-end <=> root.notes-select-end;
-                        select-focus: root.notes-select-focus;
                         toggled => {
                             root.notes-expanded = !root.notes-expanded;
                         }
@@ -6604,6 +6606,7 @@ export component AppWindow inherits Window {
         rows <=> root.table-rows;
         columns <=> root.table-columns;
         hint: root.table-hint;
+        problem: root.table-problem;
         confirmed => {
             root.table-accept();
         }

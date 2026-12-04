@@ -26,6 +26,7 @@
 //! Nothing here acts while an input method composes: the items are disabled
 //! and the commands return.
 
+use aster_shell::dialog_forms;
 use aster_shell::i18n::{self, Strings};
 use aster_shell::office::SlidesTab;
 use aster_slides::table::{CellRange, MAX_TABLE_SIDE};
@@ -100,6 +101,7 @@ pub(crate) fn open_dialog(ui: &AppWindow, shell: &mut Shell) {
     shell.slide_table_for = Some(id);
     ui.set_table_rows("3".into());
     ui.set_table_columns("3".into());
+    ui.set_table_problem(slint::SharedString::new());
     ui.set_table_hint(
         i18n::fill(strings.table_limit_hint, "max", &MAX_TABLE_SIDE.to_string()).into(),
     );
@@ -107,23 +109,28 @@ pub(crate) fn open_dialog(ui: &AppWindow, shell: &mut Shell) {
 }
 
 /// OK in the dialog, when it was opened for a presentation (returns whether
-/// it was). Numbers that are not whole numbers, or are 0, keep it open;
-/// larger ones than the limit are cut to it.
+/// it was). Numbers that are not whole numbers, or are 0, keep it open and
+/// the dialog says so; larger ones than the limit are cut to it.
 pub(crate) fn accept(ui: &AppWindow, shell: &mut Shell) -> bool {
     let Some(id) = shell.slide_table_for else {
         return false;
     };
-    let number = |text: slint::SharedString| text.trim().parse::<usize>().ok().filter(|n| *n > 0);
-    let (Some(rows), Some(columns)) = (number(ui.get_table_rows()), number(ui.get_table_columns()))
-    else {
-        return true;
+    let (rows, columns) = match dialog_forms::table_sides(
+        shell.language.strings(),
+        ui.get_table_rows().as_str(),
+        ui.get_table_columns().as_str(),
+        (MAX_TABLE_SIDE, MAX_TABLE_SIDE),
+    ) {
+        Ok(sides) => sides,
+        Err(said) => {
+            ui.set_table_problem(said.into());
+            return true;
+        }
     };
     close(ui, shell);
     if shell.tabs.active_id() == Some(id)
         && let Some(tab) = shell.active_slides()
-        && tab
-            .view
-            .insert_table(rows.min(MAX_TABLE_SIDE), columns.min(MAX_TABLE_SIDE))
+        && tab.view.insert_table(rows, columns)
     {
         after_change(ui, shell);
     }
@@ -142,6 +149,7 @@ fn close(ui: &AppWindow, shell: &mut Shell) {
     shell.slide_table_for = None;
     ui.set_table_open(false);
     ui.set_table_hint(slint::SharedString::new());
+    ui.set_table_problem(slint::SharedString::new());
 }
 
 // --- The status bar ---

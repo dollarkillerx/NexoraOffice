@@ -181,13 +181,13 @@ impl Run {
         self.color = look.color;
         self.font = look.font.clone();
         self.east_asian_font = look.east_asian_font.clone();
-        self.underline = false;
-        self.underline_kind = UnderlineKind::default();
-        self.strike = false;
-        self.strike_double = false;
-        self.spacing = 0.0;
-        self.highlight = None;
-        self.caps = Caps::None;
+        self.underline = look.underline;
+        self.underline_kind = look.underline_kind;
+        self.strike = look.strike;
+        self.strike_double = look.strike_double;
+        self.spacing = look.spacing;
+        self.highlight = look.highlight;
+        self.caps = look.caps;
         self.baseline = 0.0;
     }
 }

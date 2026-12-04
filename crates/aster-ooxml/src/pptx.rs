@@ -606,6 +606,13 @@ struct Level {
     bullet_size: Option<BulletSize>,
     /// `Some(None)` follows the text (`buFontTx`).
     bullet_font: Option<Option<String>>,
+    /// Character properties a level gives its runs (`defRPr`).
+    spacing: Option<f32>,
+    caps: Option<Caps>,
+    underline: Option<(bool, UnderlineKind)>,
+    /// Strikethrough and whether it is double.
+    strike: Option<(bool, bool)>,
+    highlight: Option<ColorSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -661,6 +668,12 @@ struct RawRun {
     caps: Caps,
     /// `baseline`, in percent.
     baseline: f32,
+    /// Which of spacing, capitals, underline and strikethrough the element
+    /// sets itself (the others come from the level).
+    own_spacing: bool,
+    own_caps: bool,
+    own_underline: bool,
+    own_strike: bool,
     color: Option<ColorSpec>,
     latin: Option<String>,
     east_asian: Option<String>,
@@ -1639,6 +1652,13 @@ fn level_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Level> {
                 level.color = run.color;
                 level.latin = run.latin;
                 level.east_asian = run.east_asian;
+                level.spacing = run.own_spacing.then_some(run.spacing);
+                level.caps = run.own_caps.then_some(run.caps);
+                level.underline = run
+                    .own_underline
+                    .then_some((run.underline, run.underline_kind));
+                level.strike = run.own_strike.then_some((run.strike, run.strike_double));
+                level.highlight = run.highlight;
                 return Ok(());
             }
             b"lnSpc" => {
@@ -1760,6 +1780,10 @@ fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
         baseline: tag
             .attr_f64("baseline")
             .map_or(0.0, |b| (b / 1_000.0).clamp(-100.0, 100.0) as f32),
+        own_spacing: tag.attr("spc").is_some(),
+        own_caps: tag.attr("cap").is_some(),
+        own_underline: tag.attr("u").is_some(),
+        own_strike: tag.attr("strike").is_some(),
         language: tag.attr("lang"),
         alt_language: tag.attr("altLang"),
         ..RawRun::default()
@@ -2759,6 +2783,29 @@ fn text_levels(
                 .iter()
                 .find_map(|l| l.space_after)
                 .unwrap_or_default(),
+            spacing: levels.iter().find_map(|l| l.spacing).unwrap_or(0.0),
+            caps: levels.iter().find_map(|l| l.caps).unwrap_or_default(),
+            underline: levels
+                .iter()
+                .find_map(|l| l.underline)
+                .is_some_and(|(on, _)| on),
+            underline_kind: levels
+                .iter()
+                .find_map(|l| l.underline)
+                .map(|(_, kind)| kind)
+                .unwrap_or_default(),
+            strike: levels
+                .iter()
+                .find_map(|l| l.strike)
+                .is_some_and(|(on, _)| on),
+            strike_double: levels
+                .iter()
+                .find_map(|l| l.strike)
+                .is_some_and(|(_, double)| double),
+            highlight: levels
+                .iter()
+                .find_map(|l| l.highlight.as_ref())
+                .map(|c| colors.color(c)),
             bullet: BulletLook {
                 color: levels
                     .iter()
@@ -2855,13 +2902,37 @@ fn resolve_body(
                 size: run.size.unwrap_or(size),
                 bold: run.bold.unwrap_or(bold),
                 italic: run.italic.unwrap_or(italic),
-                underline: run.underline,
-                underline_kind: run.underline_kind,
-                strike: run.strike,
-                strike_double: run.strike_double,
-                spacing: run.spacing,
-                highlight: run.highlight.as_ref().map(|c| colors.color(c)),
-                caps: run.caps,
+                underline: if run.own_underline {
+                    run.underline
+                } else {
+                    look.underline
+                },
+                underline_kind: if run.own_underline {
+                    run.underline_kind
+                } else {
+                    look.underline_kind
+                },
+                strike: if run.own_strike {
+                    run.strike
+                } else {
+                    look.strike
+                },
+                strike_double: if run.own_strike {
+                    run.strike_double
+                } else {
+                    look.strike_double
+                },
+                spacing: if run.own_spacing {
+                    run.spacing
+                } else {
+                    look.spacing
+                },
+                highlight: run
+                    .highlight
+                    .as_ref()
+                    .map(|c| colors.color(c))
+                    .or(look.highlight),
+                caps: if run.own_caps { run.caps } else { look.caps },
                 baseline: run.baseline,
                 color: run.color.as_ref().map(|c| colors.color(c)).or(color),
                 font: face(run.latin.as_ref().or(latin.as_ref()))

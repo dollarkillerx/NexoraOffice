@@ -316,3 +316,42 @@ fn a_changed_shadow_rewrites_only_the_effect_list_of_the_shape() {
     assert!(xml.contains("<a:effectLst/>") && !xml.contains("outerShdw"));
     assert!(read(&again).slides[0].shapes[first].shadow.is_none());
 }
+
+fn camera_box(id: u32, rev: i64, lat: i64) -> String {
+    format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"T{id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"500000\" y=\"{}\"/><a:ext cx=\"900000\" cy=\"400000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr><a:scene3d><a:camera prst=\"orthographicFront\"><a:rot lat=\"{lat}\" lon=\"0\" rev=\"{rev}\"/></a:camera><a:lightRig rig=\"threePt\" dir=\"t\"/></a:scene3d></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>",
+        500_000 + i64::from(id) * 600_000
+    )
+}
+
+#[test]
+fn a_text_turned_by_the_camera_of_its_body_is_read_as_a_quarter_turn() {
+    use aster_slides::TextDirection;
+    let tree = format!(
+        "{}{}{}{}",
+        camera_box(2, 5_400_000, 0),
+        camera_box(3, 16_200_000, 0),
+        camera_box(4, 0, 0),
+        camera_box(5, 5_400_000, 600_000)
+    );
+    let source = slide(&tree, "");
+    let presentation = read(&source);
+    let directions: Vec<TextDirection> = presentation.slides[0]
+        .shapes
+        .iter()
+        .filter(|s| !s.inherited)
+        .map(|s| s.text.as_ref().unwrap().direction)
+        .collect();
+    assert_eq!(
+        directions,
+        vec![
+            TextDirection::Down,
+            TextDirection::Up,
+            TextDirection::Horizontal,
+            // A tilted camera is a 3-D effect, not a turn of the text.
+            TextDirection::Horizontal
+        ]
+    );
+    let saved = save(source.clone(), &presentation).unwrap();
+    assert_eq!(changed(&source, &saved), Vec::<String>::new());
+}

@@ -1640,6 +1640,33 @@ fn text_body(reader: &mut XmlReader<'_>) -> Result<RawBody> {
                                 .clamp(0.01, 1.0),
                         );
                     }
+                    if child.is("scene3d") {
+                        // A camera turned by `rev` (no tilt) turns the text:
+                        // a quarter turn is what `vert` and `vert270` do.
+                        let mut rev = None;
+                        each_child(reader, |reader, camera| {
+                            if !camera.is("camera") {
+                                return reader.skip();
+                            }
+                            each_child(reader, |reader, rot| {
+                                if rot.is("rot")
+                                    && rot.attr_i64("lat").unwrap_or(0) == 0
+                                    && rot.attr_i64("lon").unwrap_or(0) == 0
+                                {
+                                    rev = rot.attr_i64("rev");
+                                }
+                                reader.skip()
+                            })
+                        })?;
+                        if matches!(props.direction, None | Some(TextDirection::Horizontal)) {
+                            match rev.map(|r| r.rem_euclid(21_600_000)) {
+                                Some(5_400_000) => props.direction = Some(TextDirection::Down),
+                                Some(16_200_000) => props.direction = Some(TextDirection::Up),
+                                _ => {}
+                            }
+                        }
+                        return Ok(());
+                    }
                     reader.skip()
                 })?;
             }

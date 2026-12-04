@@ -435,7 +435,10 @@ impl Slide {
                     .filter(|e| self.effect_applies(e))
                     .cloned()
                     .collect();
-                (!effects.is_empty()).then(|| Step {
+                if effects.is_empty() {
+                    return None;
+                }
+                Some(Step {
                     effects,
                     auto: step.auto,
                 })

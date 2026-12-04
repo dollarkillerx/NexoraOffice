@@ -6347,6 +6347,31 @@ struct App {
     ui: AppWindow,
     shell: Rc<RefCell<Shell>>,
     _timers: [Timer; 2],
+    /// Lets go of the documents when a test's app goes (see [`Release`]).
+    #[cfg(test)]
+    _release: Release,
+}
+
+/// What a test's app gives back when the test is over.
+///
+/// The window of a test is never closed, so the window and the shell its
+/// handlers hold stay in memory until the test program ends, and with them
+/// every view of every document. A view draws with a pool of threads of its
+/// own; a few hundred tests' worth of them is more threads than a program
+/// may have, and the tests that run last then cannot draw. Dropping the
+/// documents when the test's `App` goes ends their threads.
+#[cfg(test)]
+struct Release(Rc<RefCell<Shell>>);
+
+#[cfg(test)]
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Ok(mut shell) = self.0.try_borrow_mut() {
+            shell.contents.clear();
+            shell.previews = None;
+            shell.preview_builder = None;
+        }
+    }
 }
 
 fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
@@ -6356,7 +6381,9 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|path| aster_platform::open_requests::absolute(path))
         .collect();
-    let App { ui, shell, _timers } = setup(options)?;
+    let App {
+        ui, shell, _timers, ..
+    } = setup(options)?;
     receive_system_open_requests(&ui, &command_line);
     // The installed fonts are listed on a worker thread.
     slides_chars::start_font_scan(&ui);
@@ -9480,6 +9507,8 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
 
     Ok(App {
         ui,
+        #[cfg(test)]
+        _release: Release(shell.clone()),
         shell,
         _timers: [record_tick, ticker],
     })

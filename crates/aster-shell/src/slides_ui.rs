@@ -60,6 +60,8 @@ pub(crate) fn refresh(ui: &AppWindow, tab: &SlidesTab) {
     super::slides_cells::sync(ui, tab);
     slides_deck::sync(ui, tab);
     super::slides_context::sync(ui, tab);
+    super::slides_picture::sync(ui, &tab.view);
+    super::slides_reshape::sync(ui, &tab.view);
     let view = &tab.view;
     let notes = view
         .presentation()
@@ -253,6 +255,10 @@ pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
     // Text directions and Edit Text (600 to 649).
     if (600..650).contains(&item) {
         super::slides_context::menu(ui, shell, item);
+        return;
+    }
+    // Pictures (550 to 599).
+    if super::slides_picture::command(ui, shell, item) {
         return;
     }
     if item == 9 {
@@ -551,6 +557,7 @@ pub(crate) fn pointer_drag(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
     };
     if tab.view.drag_with(x, y, shift, alt) {
         present(ui, shell);
+        super::slides_reshape::drag_status(ui, shell);
     }
     // A guide being dragged: where it is, in the status bar.
     slides_guides::drag_status(ui, shell);
@@ -567,8 +574,9 @@ pub(crate) fn pointer_up(ui: &AppWindow, shell: &mut Shell) {
     after_change(ui, shell);
 }
 
-/// The number of the pointing hand among the window's `slide-cursor` values.
-const POINTING_HAND: i32 = 8;
+/// The number of the pointing hand among the window's `slide-cursor` values
+/// (the numbers below it are those of `slides_arrange::cursor_code`).
+const POINTING_HAND: i32 = 10;
 
 /// The cursor code of the arrow over a shape that a drag would move (see
 /// `slides_arrange::cursor_code`).
@@ -653,7 +661,7 @@ pub(crate) fn insert_picture(ui: &AppWindow, shell: &mut Shell) {
 }
 
 /// A PNG's or JPEG's size in pixels, from its header.
-fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.starts_with(b"\x89PNG") && bytes.len() >= 24 {
         let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
         let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);

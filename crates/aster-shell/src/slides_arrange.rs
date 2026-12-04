@@ -80,7 +80,7 @@ pub(crate) fn objects_name(strings: &Strings, view: &SlideView) -> Option<String
 /// view (`app.slint` maps the numbers to the mouse cursors: 0 the arrow, 1
 /// the text beam, 2 move, 3 and 4 the horizontal and vertical resize, 5 the
 /// resize along the `\` diagonal, 6 along the `/` diagonal, 7 the open hand
-/// for rotating: Slint has no rotation cursor). A `match` with no fallback
+/// for rotating: Slint has no rotation cursor, 8 the crosshair, 9 the arrow). A `match` with no fallback
 /// arm: a cursor the view learns must be given a number here.
 pub(crate) fn cursor_code(cursor: Cursor) -> i32 {
     match cursor {
@@ -98,16 +98,20 @@ pub(crate) fn cursor_code(cursor: Cursor) -> i32 {
         Cursor::CropDown => 5,
         Cursor::CropUp => 6,
         Cursor::Rotate => 7,
-        // The yellow adjust handle and an end of a connector have no cursor
-        // of their own in the window yet: the move cursor stands for them.
-        Cursor::Adjust | Cursor::Connector => 2,
+        // An end of a connector shows the crosshair (8). The yellow adjust
+        // handle shows the plain arrow (9, which the window maps to
+        // `default`): the nearest Slint 1.19 has to PowerPoint's small
+        // arrowhead, and it tells the handle from the move cursor of the
+        // shape under it.
+        Cursor::Connector => 8,
+        Cursor::Adjust => 9,
     }
 }
 
 /// How many different numbers [`cursor_code`] gives (the cursors of
 /// `app.slint`'s mapping).
 #[cfg(test)]
-pub(crate) const CURSORS: i32 = 8;
+pub(crate) const CURSORS: i32 = 10;
 
 #[cfg(test)]
 mod tests {
@@ -124,6 +128,8 @@ mod tests {
             Cursor::ResizeDown,
             Cursor::ResizeUp,
             Cursor::Rotate,
+            Cursor::Connector,
+            Cursor::Adjust,
         ];
         let mut codes: Vec<i32> = all.into_iter().map(cursor_code).collect();
         codes.sort_unstable();

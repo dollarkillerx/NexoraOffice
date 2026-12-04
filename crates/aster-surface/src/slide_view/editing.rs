@@ -31,12 +31,14 @@ mod bullets;
 mod charfmt;
 mod connector_hit;
 mod deck;
+mod drag_state;
 mod fresh_box;
 mod guides;
 mod looks;
 mod multi;
 mod pending;
 mod picture;
+mod picture_look;
 mod place;
 mod slide_commands;
 mod targets;
@@ -99,6 +101,8 @@ mod tests_text_clip;
 mod tests_text_h;
 #[cfg(test)]
 mod tests_vertical;
+#[cfg(test)]
+mod tests_window;
 #[cfg(test)]
 mod tests_word_caret;
 #[cfg(test)]

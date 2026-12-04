@@ -511,6 +511,39 @@ fn the_rows_of_the_menu_do_what_the_menu_bar_does() {
 }
 
 #[test]
+fn a_right_click_on_a_picture_offers_crop_and_change_picture() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let text = strings(&app);
+    // A shape that is not a picture has neither row.
+    let a = rectangle(&app);
+    right_click(ui, middle_of(&app, a));
+    assert!(!has_row(ui, text.pic_crop));
+    assert!(!has_row(ui, text.pic_change));
+    with_slides(&app, |tab| tab.view.nudge(-3_000_000, 0));
+    let bytes = super::slides_deck_tests::png(40, 20, [10, 120, 200]);
+    assert!(with_slides(&app, |tab| tab
+        .view
+        .insert_picture(std::sync::Arc::from(bytes), (40, 20))));
+    refresh(&app);
+    let picture = with_slides(&app, |tab| {
+        tab.view.presentation().slides[tab.view.current()]
+            .shapes
+            .len()
+            - 1
+    });
+    with_slides(&app, |tab| tab.view.escape());
+    refresh(&app);
+    right_click(ui, middle_of(&app, picture));
+    assert!(has_row(ui, text.pic_change));
+    let (crop, enabled) = row_of(ui, text.pic_crop);
+    assert!(enabled);
+    // The row is the menu bar's item: it starts crop mode.
+    ui.invoke_context_run(crop);
+    assert!(with_slides(&app, |tab| tab.view.is_cropping()));
+}
+
+#[test]
 fn a_right_click_inside_the_selection_keeps_it_and_group_is_on() {
     let app = slides_app();
     let ui = &app.ui;
@@ -870,7 +903,7 @@ fn with_cmd_held_the_pointer_is_a_hand_over_a_link_in_the_editor() {
     // Without the key the arrow stays.
     window.dispatch_event(WindowEvent::PointerMoved { position: at(away) });
     window.dispatch_event(WindowEvent::PointerMoved { position: at(spot) });
-    assert_ne!(ui.get_slide_cursor(), 8);
+    assert_ne!(ui.get_slide_cursor(), 10);
     // With it held the hand shows (the key's state is taken from the
     // pointer's move).
     let control = slint::SharedString::from(Key::Control);
@@ -882,7 +915,7 @@ fn with_cmd_held_the_pointer_is_a_hand_over_a_link_in_the_editor() {
     window.dispatch_event(WindowEvent::PointerMoved {
         position: at((spot.0 + 1.0, spot.1)),
     });
-    assert_eq!(ui.get_slide_cursor(), 8);
+    assert_eq!(ui.get_slide_cursor(), 10);
     window.dispatch_event(WindowEvent::KeyReleased { text: control });
 }
 

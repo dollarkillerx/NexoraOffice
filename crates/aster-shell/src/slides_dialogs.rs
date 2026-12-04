@@ -22,6 +22,7 @@ pub(crate) fn any_open(ui: &AppWindow, shell: &Shell) -> bool {
         || ui.get_alp_open()
         || ui.global::<FillText>().get_shadow_open()
         || ui.get_adj_open()
+        || super::slides_picture::look_open(ui)
         || ui.get_spc_open()
         || ui.get_colour_open()
         || ui.get_export_open()
@@ -52,6 +53,9 @@ pub(crate) fn close_all(ui: &AppWindow, shell: &mut Shell) {
     }
     if ui.get_adj_open() {
         super::slides_insert::cancel_adjust(ui, shell);
+    }
+    if super::slides_picture::look_open(ui) {
+        super::slides_picture::cancel_look(ui, shell);
     }
     if ui.get_spc_open() {
         super::slides_text::cancel_spacing(ui, shell);

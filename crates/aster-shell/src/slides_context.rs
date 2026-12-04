@@ -189,6 +189,8 @@ pub(crate) fn requested(ui: &AppWindow, shell: &mut Shell, x: f32, y: f32) {
 const CUT: i32 = 1;
 const COPY: i32 = 2;
 const PASTE: i32 = 3;
+/// The Slide menu's code of "Change Picture…" (see `slides_picture`).
+const CHANGE_PICTURE: i32 = 563;
 /// A row that calls `slide-command(n)`.
 const fn slide(n: i32) -> i32 {
     1000 + n
@@ -280,6 +282,17 @@ fn entries(
                 slide(640),
                 !view.is_composing() && view.can_begin_text(),
             ));
+            // A picture: the two commands of Format → Picture a person
+            // reaches for most (their twins are enabled from the same
+            // property).
+            if ui.get_pic_can_edit() {
+                rows.push(row(
+                    strings.pic_crop,
+                    slide(super::slides_picture::FIRST),
+                    true,
+                ));
+                rows.push(row(strings.pic_change, slide(CHANGE_PICTURE), true));
+            }
             let link = ui.global::<DeckForm>().get_can_link();
             rows.push(row(strings.ctx_link, format(8), link));
             rows.push(row(strings.ctx_fill, format(300), ui.get_slide_can_fill()));

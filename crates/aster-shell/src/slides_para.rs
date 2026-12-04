@@ -382,7 +382,25 @@ fn open_box(ui: &AppWindow, shell: &mut Shell) {
                 .map(|(_, space)| cm_text(space))
                 .unwrap_or_default(),
         ),
-        Row::note(strings.sx_box_columns_note),
+        // What the lines of text run along, and which way the columns go.
+        Row::list(
+            strings.textdir_menu,
+            super::slides_context::direction_names(strings)
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            options
+                .direction
+                .map_or(-1, super::slides_context::direction_index),
+        ),
+        Row::list(
+            strings.textdir_columns,
+            vec![
+                strings.textdir_ltr.to_owned(),
+                strings.textdir_rtl.to_owned(),
+            ],
+            options.column_rtl.map_or(-1, i32::from),
+        ),
     ];
     let mut open = Open::new(id, Form::TextBox, rows);
     open.nums = match options.insets {
@@ -447,6 +465,18 @@ pub(crate) fn apply_box(shell: &mut Shell, open: &Open) -> Result<bool, String> 
         _ => None,
     }
     .filter(|_| open.changed(0));
+    // Rows 8 and 9: the direction of the text and of the columns.
+    let direction = open
+        .changed(8)
+        .then(|| usize::try_from(open.rows[8].selected).ok())
+        .flatten()
+        .and_then(|i| super::slides_context::DIRECTIONS.get(i).copied());
+    let column_rtl = open
+        .changed(9)
+        .then(|| usize::try_from(open.rows[9].selected).ok())
+        .flatten()
+        .filter(|i| *i < 2)
+        .map(|i| i == 1);
     let wrap = (open.changed(5) && open.rows[5].state != 2).then_some(open.rows[5].state == 1);
     let Some(tab) = shell.active_slides() else {
         return Ok(false);
@@ -463,6 +493,12 @@ pub(crate) fn apply_box(shell: &mut Shell, open: &Open) -> Result<bool, String> 
         }
         if let Some((count, space)) = columns {
             view.set_columns(count, space);
+        }
+        if let Some(rtl) = column_rtl {
+            view.set_columns_rtl(rtl);
+        }
+        if let Some(direction) = direction {
+            view.set_text_direction(direction);
         }
     }))
 }

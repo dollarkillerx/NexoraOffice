@@ -165,10 +165,17 @@ fn a_group_and_a_shape_together_are_called_objects() {
         aster_shell::i18n::fill(strings.slide_objects_selected, "count", "2")
     );
     // Several shapes with no group keep the shapes wording.
+    // (b is in the group and c is not: the status bar goes on to say why
+    // they cannot be grouped.)
     select(&app, &[b, c]);
-    assert_eq!(
-        status(ui),
-        aster_shell::i18n::fill(strings.slide_shapes_selected, "count", "2")
+    assert!(
+        status(ui).starts_with(&aster_shell::i18n::fill(
+            strings.slide_shapes_selected,
+            "count",
+            "2"
+        )),
+        "{}",
+        status(ui)
     );
 }
 

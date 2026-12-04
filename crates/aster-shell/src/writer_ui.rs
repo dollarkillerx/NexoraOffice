@@ -128,6 +128,7 @@ pub(crate) fn sync_menu_marks(ui: &AppWindow, rebuild: bool) {
     super::slides_shapes::sync_marks(ui);
     super::slides_text::sync_marks(ui);
     super::slides_deck::sync_marks(ui);
+    super::slides_context::sync_marks(ui);
     let wrap = ui.get_doc_wrap();
     ui.set_mark_wrap_0(wrap == 0);
     ui.set_mark_wrap_1(wrap == 1);

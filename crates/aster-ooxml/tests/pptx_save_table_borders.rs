@@ -322,7 +322,7 @@ fn options_are_the_attributes_of_the_table_properties_only() {
     assert!(table.option(TableOption::BandedRows));
     // Without the header row the first cell does not have the header's look.
     assert_ne!(
-        table.rows[0].cells[1].fill,
+        table.rows[0].cells[0].fill,
         Some(aster_slides::Fill::Solid([0x44, 0x72, 0xC4, 0xFF]))
     );
 }
@@ -413,4 +413,78 @@ fn a_new_table_keeps_the_dash_of_its_lines_and_its_margins() {
         table.direction_of(CellRange::new((1, 1), (1, 1))),
         Some(CellDirection::Rotate90)
     );
+}
+
+/// The table of `table_xml` inside a group that doubles it.
+fn grouped_deck() -> Vec<u8> {
+    let table = table_xml().replace(
+        r#"<p:xfrm><a:off x="1000000" y="2000000"/><a:ext cx="4000000" cy="800000"/></p:xfrm>"#,
+        r#"<p:xfrm><a:off x="0" y="0"/><a:ext cx="4000000" cy="800000"/></p:xfrm>"#,
+    );
+    let group = format!(
+        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="30" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="1000000" y="2000000"/><a:ext cx="8000000" cy="1600000"/><a:chOff x="0" y="0"/><a:chExt cx="4000000" cy="800000"/></a:xfrm></p:grpSpPr>{table}</p:grpSp>"#
+    );
+    let blank = blank::presentation(&NAMES);
+    let mut all = parts(&blank);
+    let slide = String::from_utf8(all["ppt/slides/slide1.xml"].clone()).unwrap();
+    let at = slide.rfind("</p:spTree>").unwrap();
+    let slide = format!("{}{group}{}", &slide[..at], &slide[at..]);
+    all.insert("ppt/slides/slide1.xml".into(), slide.into_bytes());
+    let list: Vec<(&str, &[u8])> = all
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    package(&list)
+}
+
+#[test]
+fn a_table_in_a_group_is_edited_and_written_in_the_groups_own_units() {
+    let source = grouped_deck();
+    let mut presentation = read(&source);
+    let mut frame = presentation.slides[0]
+        .shapes
+        .iter()
+        .find(|s| s.table.is_some())
+        .unwrap()
+        .frame;
+    // The group doubles the table's size on the slide.
+    assert_eq!(
+        (frame.x, frame.y, frame.width, frame.height),
+        (1_000_000, 2_000_000, 8_000_000, 1_600_000)
+    );
+    {
+        let table = table_mut(&mut presentation);
+        assert!(table.set_borders(
+            CellRange::new((1, 0), (1, 1)),
+            Edges::BOTTOM,
+            Some(red(12_700))
+        ));
+        // A row that grew by 100000 of the table's own units, 200000 on
+        // the slide.
+        table.rows[1].height += 100_000;
+    }
+    frame.height += 200_000;
+    presentation.slides[0]
+        .shapes
+        .iter_mut()
+        .find(|s| s.table.is_some())
+        .unwrap()
+        .frame = frame;
+    let saved = save(source.clone(), &presentation).unwrap();
+    let xml = slide(&saved);
+    assert!(
+        xml.contains(r#"<a:ext cx="4000000" cy="900000"/>"#),
+        "{xml}"
+    );
+    assert!(xml.contains(r#"<a:tr h="500000">"#), "{xml}");
+    assert!(xml.contains("<a:lnB "));
+    let again = read(&saved);
+    let table = table_of(&again);
+    assert_eq!(table.rows[1].cells[0].borders[3], Some(red(12_700)));
+    let shape = again.slides[0]
+        .shapes
+        .iter()
+        .find(|s| s.table.is_some())
+        .unwrap();
+    assert_eq!(shape.frame.height, frame.height);
 }

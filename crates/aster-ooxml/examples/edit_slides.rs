@@ -45,7 +45,22 @@
 //! - `merge S N R1 C1 R2 C2`: merge the cells of a range;
 //! - `cellfill S N ROW COL RRGGBB|none`: fill a cell (`none`: no fill);
 //! - `table S ROWS COLS`: add a table in PowerPoint's default style in the
-//!   middle of slide S.
+//!   middle of slide S;
+//! - `border S N R1 C1 R2 C2 EDGES RRGGBB|none [WIDTH_PT] [DASH]`: a line on
+//!   the edges of a range of cells (`none`: no line, which hides the style's).
+//!   EDGES: `top`, `bottom`, `left`, `right`, `insideh`, `insidev`, `diagdown`,
+//!   `diagup` joined with `+`, or `all`, `outside`, `inside`, `every`; DASH as
+//!   for `line`;
+//! - `cellmargin S N ROW COL L R T B`: the margins of a cell in EMU (`-` for
+//!   a side that stays);
+//! - `tableopt S N OPTION on|off`: switch a table option (`header`, `total`,
+//!   `bandrows`, `firstcol`, `lastcol`, `bandcols`);
+//! - `tablestyle S N ID`: give the table a style of the file's
+//!   `tableStyles.xml` (`list` prints them);
+//! - `pastecells S N ROW COL TEXT`: paste text with tabs and line breaks (`\t`
+//!   and `\n` in TEXT) into the cells from ROW COL on, growing the table;
+//! - `copycells S N R1 C1 R2 C2 ROW COL`: copy a range of cells and paste it
+//!   at ROW COL of the same table (rows and columns count from 1).
 //!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
@@ -139,7 +154,7 @@ fn locate(
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C] ..."
     );
     std::process::exit(2);
 }
@@ -533,6 +548,140 @@ fn main() {
                 slide
                     .shapes
                     .push(aster_slides::table::new_table_shape(table, size));
+            }
+            "border" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let first = (number(rest.next()), number(rest.next()));
+                let last = (number(rest.next()), number(rest.next()));
+                let mut edges = aster_slides::Edges::NONE;
+                for name in rest.next().unwrap_or_else(|| usage()).split('+') {
+                    edges = edges
+                        | match name {
+                            "top" => aster_slides::Edges::TOP,
+                            "bottom" => aster_slides::Edges::BOTTOM,
+                            "left" => aster_slides::Edges::LEFT,
+                            "right" => aster_slides::Edges::RIGHT,
+                            "insideh" => aster_slides::Edges::INSIDE_H,
+                            "insidev" => aster_slides::Edges::INSIDE_V,
+                            "diagdown" => aster_slides::Edges::DIAGONAL_DOWN,
+                            "diagup" => aster_slides::Edges::DIAGONAL_UP,
+                            "all" => aster_slides::Edges::ALL,
+                            "outside" => aster_slides::Edges::OUTSIDE,
+                            "inside" => aster_slides::Edges::INSIDE,
+                            "every" => aster_slides::Edges::EVERY,
+                            _ => usage(),
+                        };
+                }
+                let color_text = rest.next().unwrap_or_else(|| usage());
+                let line = if color_text == "none" {
+                    None
+                } else {
+                    Some(color(color_text).unwrap_or_else(|| usage()))
+                };
+                let mut outline = line.map(|c| Outline::new(c, 12_700));
+                let mut look = rest.as_slice().iter().take(2).cloned().collect::<Vec<_>>();
+                if let (Some(outline), Some(width)) = (outline.as_mut(), look.first())
+                    && let Ok(points) = width.parse::<f64>()
+                {
+                    outline.width = (points * 12_700.0).round() as i64;
+                    rest.next();
+                    look.remove(0);
+                }
+                if let (Some(outline), Some(name)) = (outline.as_mut(), look.first())
+                    && [
+                        "solid", "dot", "dash", "lgDash", "dashDot", "sysDot", "sysDash",
+                    ]
+                    .contains(&name.as_str())
+                {
+                    outline.dash = Dash::from_name(name);
+                    rest.next();
+                }
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_borders(aster_slides::CellRange::new(first, last), edges, outline);
+            }
+            "cellmargin" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let at = (number(rest.next()), number(rest.next()));
+                let mut side = || {
+                    let text = rest.next().unwrap_or_else(|| usage());
+                    (text != "-").then(|| text.parse::<i64>().unwrap_or_else(|_| usage()))
+                };
+                let (l, r, t, b) = (side(), side(), side(), side());
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_margins(aster_slides::CellRange::new(at, at), [l, t, r, b]);
+            }
+            "tableopt" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let option = match rest.next().map(String::as_str) {
+                    Some("header") => aster_slides::TableOption::HeaderRow,
+                    Some("total") => aster_slides::TableOption::TotalRow,
+                    Some("bandrows") => aster_slides::TableOption::BandedRows,
+                    Some("firstcol") => aster_slides::TableOption::FirstColumn,
+                    Some("lastcol") => aster_slides::TableOption::LastColumn,
+                    Some("bandcols") => aster_slides::TableOption::BandedColumns,
+                    _ => usage(),
+                };
+                let on = match rest.next().map(String::as_str) {
+                    Some("on") => true,
+                    Some("off") => false,
+                    _ => usage(),
+                };
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_option(option, on);
+            }
+            "tablestyle" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let id = rest.next().unwrap_or_else(|| usage());
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                if id == "list" {
+                    for choice in table.style_choices() {
+                        println!("{} {}", choice.id, choice.name);
+                    }
+                } else {
+                    table.set_style(id);
+                }
+            }
+            "pastecells" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let at = (number(rest.next()), number(rest.next()));
+                let text = rest
+                    .next()
+                    .unwrap_or_else(|| usage())
+                    .replace("\\t", "\t")
+                    .replace("\\n", "\n");
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                if table.paste_text(at, &text).is_ok() {
+                    aster_slides::table::fit_frame(&mut presentation.slides[s].shapes[i]);
+                }
+            }
+            "copycells" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let first = (number(rest.next()), number(rest.next()));
+                let last = (number(rest.next()), number(rest.next()));
+                let at = (number(rest.next()), number(rest.next()));
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                let clip = table.extract(aster_slides::CellRange::new(first, last));
+                if table.paste_cells(at, &clip, None).is_ok() {
+                    aster_slides::table::fit_frame(&mut presentation.slides[s].shapes[i]);
+                }
             }
             _ => usage(),
         }

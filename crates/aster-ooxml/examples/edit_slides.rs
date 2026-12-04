@@ -133,6 +133,9 @@
 //!   `flowchart`, `brackets`, `math`, `connectors`) in a grid on slide S.
 //!   `shape S KIND` takes any of these names too.
 //!
+//! - `shapes S`: print what the reader made of slide S of the saved file:
+//!   for each shape its role, geometry, frame, group, and how many characters
+//!   of text, picture, table or chart it has (never the text itself);
 //! - `guides`: print the drawing guides of the saved file (orientation,
 //!   position in EMU, where the file keeps it, never a colour or a name);
 //! - `guide add h|v POS`: add a guide (`h` a horizontal line, `v` a vertical
@@ -448,7 +451,7 @@ fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | guides | guide add h|v POS|c | guide move N POS | guide del N | pasteshapes S T] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | guides | shapes S | guide add h|v POS|c | guide move N POS | guide del N | pasteshapes S T] ..."
     );
     std::process::exit(2);
 }
@@ -473,6 +476,7 @@ fn main() {
     let mut rest = args[2..].iter();
     let mut timing = false;
     let mut print_guides = false;
+    let mut print_shapes: Vec<usize> = Vec::new();
     while let Some(command) = rest.next() {
         let own = |presentation: &mut aster_slides::Presentation, s: usize, n: usize| -> usize {
             presentation.slides[s]
@@ -1582,6 +1586,7 @@ fn main() {
                 }
             }
             "guides" => print_guides = true,
+            "shapes" => print_shapes.push(number(rest.next())),
             "guide" => {
                 let what = rest.next().unwrap_or_else(|| usage()).clone();
                 let (w, h) = presentation.size;
@@ -1667,6 +1672,35 @@ fn main() {
     let dangling = dangling_ids(&bytes);
     if dangling > 0 {
         println!("{dangling} shape ids in timings name no shape");
+    }
+    for s in &print_shapes {
+        let Some(slide) = again.slides.get(*s) else {
+            println!("no slide {}", s + 1);
+            continue;
+        };
+        for (i, shape) in slide.shapes.iter().enumerate() {
+            let chars: usize = shape.text.as_ref().map_or(0, |t| {
+                t.paragraphs
+                    .iter()
+                    .flat_map(|p| p.runs.iter())
+                    .map(|r| r.text.chars().count())
+                    .sum()
+            });
+            println!(
+                "slide {} shape {}: {:?} {:?} frame {:?} group {:?} inherited {} text {} chars, picture {}, table {}, chart {}",
+                s + 1,
+                i + 1,
+                shape.role,
+                shape.geometry,
+                shape.frame,
+                shape.group,
+                shape.inherited,
+                chars,
+                shape.picture.is_some(),
+                shape.table.is_some(),
+                shape.chart.is_some()
+            );
+        }
     }
     if print_guides {
         for (i, g) in again.guides().iter().enumerate() {

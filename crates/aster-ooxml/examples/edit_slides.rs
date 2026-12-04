@@ -1766,14 +1766,16 @@ fn is_gradient_word(word: &str) -> bool {
 /// A gradient from the words of the `gradient` edit after the shape: the kind,
 /// the stops, and options.
 fn gradient_words(words: &[String]) -> aster_slides::Gradient {
-    let mut gradient = aster_slides::Gradient::default();
-    gradient.path = match words[0].as_str() {
-        "circle" => Some(aster_slides::GradientPath::Circle),
-        "rect" => Some(aster_slides::GradientPath::Rect),
-        "shape" => Some(aster_slides::GradientPath::Shape),
-        _ => None,
+    let mut gradient = aster_slides::Gradient {
+        path: match words[0].as_str() {
+            "circle" => Some(aster_slides::GradientPath::Circle),
+            "rect" => Some(aster_slides::GradientPath::Rect),
+            "shape" => Some(aster_slides::GradientPath::Shape),
+            _ => None,
+        },
+        angle: 90.0,
+        ..Default::default()
     };
-    gradient.angle = 90.0;
     let mut stops: Vec<(Option<f32>, [u8; 4])> = Vec::new();
     for word in &words[1..] {
         if let Some(angle) = word.strip_prefix("angle=") {

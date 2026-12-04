@@ -200,6 +200,46 @@ fn a_transition_plays_between_two_pictures_and_a_click_finishes_it() {
 }
 
 #[test]
+fn a_shape_transition_stays_inside_the_slide_and_the_bars_stay_black() {
+    // 800 x 500 for a 16:9 slide: bars above and below it.
+    for kind in [
+        TransitionKind::Push,
+        TransitionKind::Cover,
+        TransitionKind::Pull,
+        TransitionKind::Wipe,
+        TransitionKind::Split,
+    ] {
+        let mut view = deck();
+        Arc::make_mut(&mut view.presentation).slides[1].transition = Some(Transition {
+            duration_ms: 1000,
+            ..Transition::new(kind.clone())
+        });
+        view.go_to(0);
+        view.start_show();
+        view.show_tick(0);
+        view.show_next();
+        view.show_next();
+        assert_eq!(view.show_next(), ShowMove::Slide(1));
+        view.show_tick(500);
+        let page = view.page_rect();
+        assert!(page.y0 > 4.0, "{kind:?}: the screen has bars");
+        let (top, bottom) = (page.y0.floor() as usize, page.y1.ceil() as usize);
+        let width = usize::from(view.width);
+        let height = usize::from(view.height);
+        let data = view.render().data_as_u8_slice().to_vec();
+        for y in (0..top.saturating_sub(1)).chain(bottom + 1..height) {
+            for x in [0, width / 3, width / 2, width - 1] {
+                let at = (y * width + x) * 4;
+                assert_eq!(data[at..at + 3], [0, 0, 0], "{kind:?}: bar row {y}");
+            }
+        }
+        // The slide itself is drawn.
+        let middle = ((height / 2) * width + width / 2) * 4;
+        assert_ne!(data[middle..middle + 3], [0, 0, 0], "{kind:?}");
+    }
+}
+
+#[test]
 fn a_transition_without_a_clock_is_not_played() {
     let mut view = deck();
     Arc::make_mut(&mut view.presentation).slides[1].transition =

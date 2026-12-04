@@ -23,6 +23,7 @@ mod fill_tests;
 mod fills;
 #[cfg(test)]
 mod look_tests;
+mod mixed;
 mod rotate;
 mod runs;
 mod shadow;

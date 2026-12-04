@@ -5,7 +5,8 @@ use aster_slides::Shape;
 use vello_cpu::kurbo::{Affine, Rect};
 
 use super::export::{PdfLink, bounds_of, push_link, target_of};
-use super::{LaidCell, SlideView, anchor_shift, lay_out_paragraphs};
+use super::table_layout::{cell_turn, lay_out_cell_text};
+use super::{LaidCell, SlideView};
 
 impl SlideView {
     /// Add the links of the text in the cells of table `shape` to `links`.
@@ -46,11 +47,16 @@ impl SlideView {
                 continue;
             }
             let rect = cell.rect + frame.origin().to_vec2();
-            let (_, paras, used) =
-                lay_out_paragraphs(&mut self.shaper, body, rect.width(), px_per_emu);
-            let shift = anchor_shift(body, rect.height(), used, px_per_emu);
-            for (para, source) in paras.iter().zip(&body.paragraphs) {
-                let Some(laid) = &para.laid else {
+            let size = (rect.width(), rect.height());
+            // The text's own space: turned about the middle of the cell
+            // when its lines run down or up the page.
+            let (_, paras) =
+                lay_out_cell_text(&mut self.shaper, body, cell.direction, size, px_per_emu);
+            let turn = cell_turn(cell.direction, size);
+            let inside = Rect::new(0.0, 0.0, size.0, size.1);
+            for para in &paras {
+                let (Some(laid), Some(source)) = (&para.laid, body.paragraphs.get(para.index))
+                else {
                     continue;
                 };
                 let mut start = 0;
@@ -59,14 +65,15 @@ impl SlideView {
                     if let Some(target) = linked(run) {
                         for r in laid.rects(start..end) {
                             let local = Rect::new(
-                                rect.x0 + para.x + f64::from(r[0]),
-                                rect.y0 + para.y + shift + f64::from(r[1]),
-                                rect.x0 + para.x + f64::from(r[2]),
-                                rect.y0 + para.y + shift + f64::from(r[3]),
+                                para.x + f64::from(r[0]),
+                                para.y + f64::from(r[1]),
+                                para.x + f64::from(r[2]),
+                                para.y + f64::from(r[3]),
                             );
                             // Only what shows in the cell is a link.
-                            let local = local.intersect(rect);
+                            let local = turn.transform_rect_bbox(local).intersect(inside);
                             if local.width() > 0.0 && local.height() > 0.0 {
+                                let local = local + rect.origin().to_vec2();
                                 push_link(links, bounds_of(transform, local), &target, page);
                             }
                         }

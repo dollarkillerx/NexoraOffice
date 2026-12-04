@@ -347,7 +347,9 @@ fn cell_fills_and_alignment_go_into_the_cell_properties() {
     let saved = save(source.clone(), &presentation).unwrap();
     let new = cells(&text(&saved, "ppt/slides/slide1.xml"));
     assert!(
-        new[2].contains(r#"<a:tcPr><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:tcPr>"#),
+        new[2].contains(
+            r#"<a:tcPr><a:solidFill><a:srgbClr val="C00000"></a:srgbClr></a:solidFill></a:tcPr>"#
+        ),
         "{}",
         new[2]
     );

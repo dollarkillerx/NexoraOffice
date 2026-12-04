@@ -1036,9 +1036,8 @@ impl SlideView {
                         self.begin_part(&part, frame, page, shape.rotation, &mut text_layers);
                     tint = part.pose.and_then(|pose| pose.text).or(tint);
                 }
-                let at = para_moved
-                    * text_transform
-                    * Affine::translate((frame.x0 + x, frame.y0 + y));
+                let at =
+                    para_moved * text_transform * Affine::translate((frame.x0 + x, frame.y0 + y));
                 match tint {
                     // A colour an effect gives the text. Text whose glyphs
                     // are turned one by one keeps its own colours.

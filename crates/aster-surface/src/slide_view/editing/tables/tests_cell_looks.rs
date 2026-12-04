@@ -106,7 +106,7 @@ fn a_first_column_cell_pasted_into_the_body_follows_the_style_there() {
     assert!(rt.cell((1, 1)).unwrap().own_fill.is_some());
     let xml = slide_xml(saved);
     assert_eq!(
-        xml.matches("<a:solidFill><a:srgbClr val=\"010203\"/>")
+        xml.matches("<a:solidFill><a:srgbClr val=\"010203\"></a:srgbClr>")
             .count(),
         1
     );

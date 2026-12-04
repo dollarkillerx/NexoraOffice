@@ -548,7 +548,10 @@ fn the_gradient_command_sets_sorts_and_undoes() {
     // Too many stops are cut.
     let many: Vec<(f32, [u8; 4])> = (0..40).map(|i| (i as f32 / 40.0, RED)).collect();
     assert!(view.set_gradient(&many, 0.0));
-    assert_eq!(view.shape_gradient().unwrap().stops.len(), 16);
+    assert_eq!(
+        view.shape_gradient().unwrap().stops.len(),
+        super::MAX_GRADIENT_STOPS
+    );
 }
 
 #[test]
@@ -582,10 +585,11 @@ fn transparency_commands_keep_the_colours() {
     assert!(view.set_fill_alpha(25.0));
     let stops = view.shape_gradient().unwrap().stops;
     assert!(stops.iter().all(|(_, c)| c[3] == 64));
-    // A picture has none to set.
+    // A picture fill takes it too (the `alphaModFix` of its picture).
     view.select_shape(1);
-    assert!(!view.can_set_fill_alpha() && view.fill_alpha().is_none());
-    assert!(!view.set_fill_alpha(10.0));
+    assert!(view.can_set_fill_alpha());
+    assert!(view.set_fill_alpha(10.0));
+    assert!((view.fill_alpha().unwrap() - 10.0).abs() < 0.5);
 }
 
 #[test]

@@ -314,7 +314,10 @@ fn a_changed_shadow_rewrites_only_the_effect_list_of_the_shape() {
     presentation.slides[0].shapes[first].shadow = None;
     let again = save(saved.clone(), &presentation).unwrap();
     let xml = text(&again, SLIDE);
-    assert!(!xml.contains("effectLst") && !xml.contains("outerShdw"), "{xml}");
+    assert!(
+        !xml.contains("effectLst") && !xml.contains("outerShdw"),
+        "{xml}"
+    );
     assert!(read(&again).slides[0].shapes[first].shadow.is_none());
 }
 

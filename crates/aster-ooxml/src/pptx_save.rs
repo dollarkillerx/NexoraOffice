@@ -49,6 +49,7 @@ mod edits;
 mod look;
 mod notes;
 mod table;
+mod table_lines;
 mod text;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";

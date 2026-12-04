@@ -26,6 +26,7 @@ pub mod review;
 pub mod settings;
 pub mod sheet_tools;
 pub mod sidebar;
+pub mod slide_tools;
 pub mod stats;
 pub mod style_forms;
 pub mod tabs;

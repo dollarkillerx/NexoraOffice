@@ -15,14 +15,20 @@
 //! Pasting plain text with no caret in text makes a text box with it: the
 //! text box is one step of the history and the text another.
 //!
-//! With a range of table cells selected, Copy puts their text on the
-//! clipboard (tabs between cells, line breaks between rows) and Cut also
-//! clears it; neither takes the table. Pasting text puts it into the first
-//! cell of the range, replacing that cell's text.
+//! With a range of table cells selected, Copy keeps the cells themselves
+//! (`CellClip`: text, looks, merges) and puts their text on the system
+//! clipboard (tabs between cells, line breaks between rows); Cut also clears
+//! the cells; neither takes the table. A paste uses the kept cells while the
+//! clipboard still holds that text: into the table with the caret or the
+//! selection, from its first selected cell on (the table grows), or as a new
+//! table when none is selected. Text with tabs or several lines pasted into a
+//! table goes one field to a cell (`paste_cells_text`). A paste that cuts a
+//! merged cell or makes the table too large is refused and the status bar
+//! says so (`slides_cells::pasted`).
 
 use aster_shell::i18n::Strings;
 use aster_shell::office::SlideNotice;
-use aster_slides::clip::{ShapeClip, SlideClip};
+use aster_slides::clip::{CellClip, ShapeClip, SlideClip};
 use aster_surface::slide_view::{NewShape, Selection};
 use slint::SharedString;
 
@@ -32,14 +38,28 @@ use super::{AppWindow, Shell, refresh_status};
 /// What the last copy from a presentation put on the clipboard.
 #[derive(Clone, Debug)]
 pub(crate) enum SlideClipboard {
-    Shapes { text: String, clip: ShapeClip },
-    Slide { text: String, clip: SlideClip },
+    Shapes {
+        text: String,
+        clip: ShapeClip,
+    },
+    Slide {
+        text: String,
+        clip: SlideClip,
+    },
+    /// A range of table cells, with the text that went on the system
+    /// clipboard (tab between cells, line break between rows).
+    Cells {
+        text: String,
+        clip: CellClip,
+    },
 }
 
 impl SlideClipboard {
     fn text(&self) -> &str {
         match self {
-            SlideClipboard::Shapes { text, .. } | SlideClipboard::Slide { text, .. } => text,
+            SlideClipboard::Shapes { text, .. }
+            | SlideClipboard::Slide { text, .. }
+            | SlideClipboard::Cells { text, .. } => text,
         }
     }
 }
@@ -126,8 +146,14 @@ pub(crate) fn edit(ui: &AppWindow, shell: &mut Shell, what: Edit) -> bool {
             } else if let Some(text) = tab.view.copy(cut) {
                 ui.invoke_copy_to_clipboard(text.into());
                 cut
+            } else if let Some(clip) = tab.view.copy_cells(cut) {
+                // A range of cells: the cells themselves for a paste here,
+                // their text for any other program. Cut cleared them.
+                let text = clip.text.clone();
+                stored = Some(SlideClipboard::Cells { text, clip });
+                cut
             } else if let Some(text) = super::slides_table::cells_text(&tab.view) {
-                // A range of cells: their text (see `slides_table`).
+                // A range of cells that cannot be a clip: their text.
                 ui.invoke_copy_to_clipboard(text.into());
                 cut && tab.view.delete(false)
             } else {
@@ -173,7 +199,34 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
         return false;
     };
     let mut left_out = 0;
+    let mut refused = None;
     let changed = match ours {
+        Some(SlideClipboard::Cells { clip, .. }) => {
+            if tab.view.strip_has_focus() {
+                false
+            } else {
+                match tab.view.paste_cells(&clip) {
+                    Ok(done) => done,
+                    Err(error) => {
+                        refused = Some(error);
+                        false
+                    }
+                }
+            }
+        }
+        // Text with tabs and lines for the cells of a table: a field to a
+        // cell (the view says what stops it).
+        None if !tab.view.strip_has_focus()
+            && super::slides_cells::text_is_for_cells(&tab.view, text) =>
+        {
+            match tab.view.paste_cells_text(text) {
+                Ok(done) => done,
+                Err(error) => {
+                    refused = Some(error);
+                    false
+                }
+            }
+        }
         Some(SlideClipboard::Slide { clip, .. }) => {
             // Slides go where the thumbnails have the focus; from the slide
             // itself nothing is pasted.
@@ -208,6 +261,10 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
         after_change(ui, shell);
     } else {
         super::present(ui, shell);
+    }
+    if let Some(error) = refused {
+        super::slides_cells::pasted(shell, error);
+        refresh_status(ui, shell);
     }
     if left_out > 0
         && let Some(tab) = shell.active_slides()

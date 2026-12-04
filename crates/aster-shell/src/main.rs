@@ -82,10 +82,14 @@ mod docx_sample;
 mod agent;
 mod colour_dialog;
 mod slides_arrange;
+mod slides_cells;
+mod slides_chars;
 mod slides_clip;
 mod slides_fill;
 mod slides_find;
+mod slides_form;
 mod slides_insert;
+mod slides_para;
 mod slides_shapes;
 mod slides_table;
 mod slides_text;
@@ -303,6 +307,9 @@ struct Shell {
     /// The gradient, transparency and adjust dialogs of a presentation that
     /// are open (see `slides_fill` and `slides_insert`).
     shape_dialogs: slides_fill::ShapeDialogs,
+    /// The form dialog of a presentation (bullets, indents, text box, border
+    /// style, cell margins, character spacing, more fonts) that is open.
+    slide_form: Option<slides_form::Open>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -429,6 +436,7 @@ impl Shell {
             slide_spacing: None,
             slide_table_for: None,
             shape_dialogs: slides_fill::ShapeDialogs::default(),
+            slide_form: None,
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -2102,6 +2110,55 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_menu_line_spacing(strings.menu_line_spacing.into());
     s.set_menu_line_spacing_options(strings.menu_line_spacing_options.into());
     s.set_spacing_dialog_title(strings.spacing_dialog_title.into());
+    s.set_sx_underline_style(strings.sx_underline_style.into());
+    s.set_sx_ul_single(strings.sx_ul_single.into());
+    s.set_sx_ul_double(strings.sx_ul_double.into());
+    s.set_sx_ul_thick(strings.sx_ul_thick.into());
+    s.set_sx_ul_dotted(strings.sx_ul_dotted.into());
+    s.set_sx_ul_dashed(strings.sx_ul_dashed.into());
+    s.set_sx_ul_wavy(strings.sx_ul_wavy.into());
+    s.set_sx_spc_very_tight(strings.sx_spc_very_tight.into());
+    s.set_sx_spc_tight(strings.sx_spc_tight.into());
+    s.set_sx_spc_normal(strings.sx_spc_normal.into());
+    s.set_sx_spc_loose(strings.sx_spc_loose.into());
+    s.set_sx_spc_very_loose(strings.sx_spc_very_loose.into());
+    s.set_sx_more(strings.sx_more.into());
+    s.set_sx_highlight(strings.sx_highlight.into());
+    s.set_sx_change_case(strings.sx_change_case.into());
+    s.set_sx_case_upper(strings.sx_case_upper.into());
+    s.set_sx_case_lower(strings.sx_case_lower.into());
+    s.set_sx_case_title(strings.sx_case_title.into());
+    s.set_sx_case_sentence(strings.sx_case_sentence.into());
+    s.set_sx_case_toggle(strings.sx_case_toggle.into());
+    s.set_sx_copy_look(strings.sx_copy_look.into());
+    s.set_sx_paste_look(strings.sx_paste_look.into());
+    s.set_sx_bullets_item(strings.sx_bullets_item.into());
+    s.set_sx_indent_item(strings.sx_indent_item.into());
+    s.set_sx_box_item(strings.sx_box_item.into());
+    s.set_sx_more_fonts(strings.sx_more_fonts.into());
+    s.set_sx_border_top(strings.sx_border_top.into());
+    s.set_sx_border_bottom(strings.sx_border_bottom.into());
+    s.set_sx_border_left(strings.sx_border_left.into());
+    s.set_sx_border_right(strings.sx_border_right.into());
+    s.set_sx_border_inside_h(strings.sx_border_inside_h.into());
+    s.set_sx_border_inside_v(strings.sx_border_inside_v.into());
+    s.set_sx_border_diag_down(strings.sx_border_diag_down.into());
+    s.set_sx_border_diag_up(strings.sx_border_diag_up.into());
+    s.set_sx_border_style(strings.sx_border_style.into());
+    s.set_sx_cell_margins(strings.sx_cell_margins.into());
+    s.set_sx_text_direction(strings.sx_text_direction.into());
+    s.set_sx_dir_horizontal(strings.sx_dir_horizontal.into());
+    s.set_sx_dir_rotate90(strings.sx_dir_rotate90.into());
+    s.set_sx_dir_rotate270(strings.sx_dir_rotate270.into());
+    s.set_sx_dir_stacked(strings.sx_dir_stacked.into());
+    s.set_sx_table_options(strings.sx_table_options.into());
+    s.set_sx_opt_header(strings.sx_opt_header.into());
+    s.set_sx_opt_total(strings.sx_opt_total.into());
+    s.set_sx_opt_banded_rows(strings.sx_opt_banded_rows.into());
+    s.set_sx_opt_first_col(strings.sx_opt_first_col.into());
+    s.set_sx_opt_last_col(strings.sx_opt_last_col.into());
+    s.set_sx_opt_banded_cols(strings.sx_opt_banded_cols.into());
+    s.set_sx_table_style(strings.sx_table_style.into());
     s.set_color_white(strings.color_white.into());
     s.set_color_light_gray(strings.color_light_gray.into());
     s.set_color_gray(strings.color_gray.into());
@@ -2455,13 +2512,15 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
             std::mem::take(&mut doc_look.style),
         );
     }
+    let language_tag = shell.language.tag();
     if let Some(tab) = shell.active_slides() {
         let (cell, text, list, has_slide) = slides_ui::toolbar_state(tab);
         view.cell = cell;
         view.slide_text = text;
         view.slide_list = list;
         view.has_slide = has_slide;
-        doc_look.font = slides_text::toolbar_look(ui, tab);
+        // The field shows the name of the family in the interface language.
+        doc_look.font = slides_chars::shown_name(&slides_text::toolbar_look(ui, tab), language_tag);
     }
     shell.shown_cell = view.cell;
     shell.shown_heading = view.heading;
@@ -2492,7 +2551,7 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
     let mut items = toolbar::toolbar_for(kind, view, &doc_look, shell.language.strings());
     let strings = shell.language.strings();
     if let Some(tab) = shell.active_slides() {
-        slides_ui::fill_lists(&mut items, tab, strings);
+        slides_ui::fill_lists(&mut items, tab, strings, language_tag);
     }
     if let Some(tab) = shell.active_doc() {
         let styles = tab.style_names(strings);
@@ -2680,6 +2739,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                     i18n::fill(strings.notice_replaced, "count", &group_digits(count))
                 }
                 Some(office::SlideNotice::MatchInNotes) => strings.find_in_notes.to_owned(),
+                Some(notice) => slides_cells::notice_text(strings, notice).unwrap_or_default(),
                 None => String::new(),
             };
             ui.set_status_notice(notice.into());
@@ -6158,6 +6218,8 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     let App { ui, shell, _timers } = setup(options)?;
     receive_system_open_requests(&ui, &command_line);
+    // The installed fonts are listed on a worker thread.
+    slides_chars::start_font_scan(&ui);
     ui.run()?;
     if let Ok(mut shell) = shell.try_borrow_mut() {
         agent::shut_down(&mut shell);
@@ -7799,6 +7861,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_spc_cancel(handler!(|ui, shell| {
         slides_text::cancel_spacing(&ui, shell);
     }));
+    slides_form::wire(&ui, &shell);
     ui.on_slide_command(handler!(|ui, shell, item| {
         slides_ui::menu(&ui, shell, item);
     }));
@@ -14073,6 +14136,8 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_cells_tests;
+    mod slides_chars_tests;
     mod slides_shape3_tests;
     mod slides_shape_tests;
     mod slides_table_tests;

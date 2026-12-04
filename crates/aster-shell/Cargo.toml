@@ -22,6 +22,7 @@ aster-slides = { workspace = true }
 aster-storage = { workspace = true }
 aster-tools = { workspace = true }
 aster-surface = { workspace = true }
+aster-text = { workspace = true }
 aster-workspace = { workspace = true }
 aster-writer = { workspace = true }
 chrono = { workspace = true }
@@ -30,7 +31,6 @@ serde_json = { workspace = true }
 slint = { workspace = true }
 
 [dev-dependencies]
-aster-text = { workspace = true }
 tempfile = { workspace = true }
 zip = { workspace = true }
 # Slint's headless backend for the UI tests. It follows no semver: its

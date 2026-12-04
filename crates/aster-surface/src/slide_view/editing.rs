@@ -68,6 +68,7 @@ use super::{
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
 
+mod grouped;
 mod groups;
 mod tables;
 

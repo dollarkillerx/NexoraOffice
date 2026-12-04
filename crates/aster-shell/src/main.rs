@@ -85,6 +85,7 @@ mod slides_arrange;
 mod slides_cells;
 mod slides_chars;
 mod slides_clip;
+mod slides_clock;
 mod slides_deck;
 mod slides_export;
 mod slides_fill;
@@ -319,6 +320,9 @@ struct Shell {
     /// `slides_show`).
     deck: slides_deck::DeckState,
     slide_show: slides_show::ShowDriver,
+    /// The local date and time the presentations are given, and its timer
+    /// (see `slides_clock`).
+    clock: slides_clock::ClockDriver,
     /// The export dialog is open for this presentation (true: pictures).
     slides_export: Option<(TabId, bool)>,
     /// A test's answer to where the export goes, so no file dialog opens.
@@ -453,6 +457,7 @@ impl Shell {
             slide_form: None,
             deck: Default::default(),
             slide_show: Default::default(),
+            clock: Default::default(),
             slides_export: None,
             #[cfg(test)]
             slides_export_target: None,
@@ -677,8 +682,9 @@ impl Shell {
                 let source = office::blank_presentation(strings);
                 // Our own template: it always reads.
                 if let Ok(presentation) = aster_ooxml::pptx::read(source.clone()) {
-                    let tab =
+                    let mut tab =
                         SlidesTab::new(presentation, Arc::new(source), None, &self.tokens, strings);
+                    self.clock.give(&mut tab.view);
                     self.contents.insert(id, Content::Slides(Box::new(tab)));
                 }
             }
@@ -794,13 +800,17 @@ impl Shell {
                 self.contents.insert(id, Content::Doc(Box::new(tab)));
                 return id;
             }
-            office::Loaded::Presentation(presentation, source) => SlidesTab::new(
-                presentation,
-                source,
-                Some(path),
-                &self.tokens,
-                self.language.strings(),
-            ),
+            office::Loaded::Presentation(presentation, source) => {
+                let mut tab = SlidesTab::new(
+                    presentation,
+                    source,
+                    Some(path),
+                    &self.tokens,
+                    self.language.strings(),
+                );
+                self.clock.give(&mut tab.view);
+                tab
+            }
         };
         let id = self.tabs.open(DocKind::Slides, title);
         self.contents.insert(id, Content::Slides(Box::new(content)));
@@ -6337,6 +6347,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     SHELL.with(|cell| *cell.borrow_mut() = Some(shell.clone()));
     {
         let mut shell = shell.borrow_mut();
+        slides_clock::start(&ui, &mut shell);
         for kind in options.open {
             shell.open_untitled(kind);
         }
@@ -14204,6 +14215,8 @@ mod ui_tests {
     mod format_mark_tests;
     mod slides_cells_tests;
     mod slides_chars_tests;
+    mod slides_clip_text_tests;
+    mod slides_clock_tests;
     mod slides_deck_tests;
     mod slides_export_tests;
     mod slides_links_tests;

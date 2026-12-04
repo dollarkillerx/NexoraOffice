@@ -12,6 +12,14 @@
 //! program pastes something harmless and the stored value is still
 //! recognised when pasting.
 //!
+//! Selected text is kept the same way (`TextClip`: the runs' formats, links
+//! and the paragraphs' properties, in a shape or in a table cell). Copy and
+//! cut put its plain text on the system clipboard as they always did; a paste
+//! with a caret or a selection in text uses the clip while the clipboard still
+//! holds that text (from one presentation into another too; the view drops what
+//! only means something in the presentation it came from, a link to a slide),
+//! else the plain text.
+//!
 //! Pasting plain text with no caret in text makes a text box with it: the
 //! text box is one step of the history and the text another.
 //!
@@ -29,7 +37,8 @@
 use aster_shell::i18n::Strings;
 use aster_shell::office::SlideNotice;
 use aster_slides::clip::{CellClip, ShapeClip, SlideClip};
-use aster_surface::slide_view::{NewShape, Selection};
+use aster_slides::text_clip::TextClip;
+use aster_surface::slide_view::{NewShape, Selection, SlideView};
 use slint::SharedString;
 
 use super::slides_ui::after_change;
@@ -52,6 +61,12 @@ pub(crate) enum SlideClipboard {
         text: String,
         clip: CellClip,
     },
+    /// Selected text with its runs' formats, links and paragraphs; `text` is
+    /// what went on the system clipboard with it.
+    Text {
+        text: String,
+        clip: TextClip,
+    },
 }
 
 impl SlideClipboard {
@@ -59,7 +74,8 @@ impl SlideClipboard {
         match self {
             SlideClipboard::Shapes { text, .. }
             | SlideClipboard::Slide { text, .. }
-            | SlideClipboard::Cells { text, .. } => text,
+            | SlideClipboard::Cells { text, .. }
+            | SlideClipboard::Text { text, .. } => text,
         }
     }
 }
@@ -109,6 +125,18 @@ fn slide_text(strings: &Strings, clip: &SlideClip) -> String {
     }
 }
 
+/// Copy (or cut) the selected text: its plain text for the system clipboard
+/// and, next to it, the clip with its formats and links. `None` when no text
+/// is selected. A cut is the same copy followed by the plain cut, which takes
+/// the text out in one step.
+fn copy_text(view: &mut SlideView, cut: bool) -> Option<(String, Option<TextClip>)> {
+    let rich = view.copy_text_rich();
+    let text = view.copy(cut)?;
+    // The clip stands for the text only while it is that text.
+    let rich = rich.filter(|clip| clip.text == text);
+    Some((text, rich))
+}
+
 /// Which of the edit commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Edit {
@@ -143,8 +171,13 @@ pub(crate) fn edit(ui: &AppWindow, shell: &mut Shell, what: Edit) -> bool {
                     }
                     None => false,
                 }
-            } else if let Some(text) = tab.view.copy(cut) {
-                ui.invoke_copy_to_clipboard(text.into());
+            } else if let Some((text, rich)) = copy_text(&mut tab.view, cut) {
+                ui.invoke_copy_to_clipboard(text.clone().into());
+                // The formats and links stay in the window, next to the plain
+                // text, for a paste into a presentation (this one or another).
+                if let Some(clip) = rich {
+                    stored = Some(SlideClipboard::Text { text, clip });
+                }
                 cut
             } else if let Some(clip) = tab.view.copy_cells(cut) {
                 // A range of cells: the cells themselves for a paste here,
@@ -198,6 +231,12 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
     let Some(tab) = shell.active_slides() else {
         return false;
     };
+    // A text clip is used only where it can be pasted (a caret or a text
+    // selection); anywhere else the same text is pasted as plain text.
+    let ours = ours.filter(|clip| match clip {
+        SlideClipboard::Text { clip, .. } => tab.view.can_paste_text_rich(clip),
+        _ => true,
+    });
     let mut left_out = 0;
     let mut refused = None;
     let changed = match ours {
@@ -227,6 +266,7 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
                 }
             }
         }
+        Some(SlideClipboard::Text { clip, .. }) => tab.view.paste_text_rich(&clip),
         Some(SlideClipboard::Slide { clip, .. }) => {
             // Slides go where the thumbnails have the focus; from the slide
             // itself nothing is pasted.

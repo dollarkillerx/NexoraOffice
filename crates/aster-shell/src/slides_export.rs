@@ -71,6 +71,8 @@ pub(crate) struct Job {
     name: String,
     style: SlideStyle,
     words: ChartWords,
+    /// The local date and time the date and time fields show.
+    now: super::slides_clock::Now,
 }
 
 /// Why a job was not done.
@@ -92,6 +94,8 @@ impl Job {
                     title: Some(self.name.clone()).filter(|name| !name.is_empty()),
                     style: self.style.clone(),
                     chart_words: Some(self.words.clone()),
+                    today: Some(self.now.date),
+                    clock: Some(self.now.time),
                     ..SlidesPdfOptions::default()
                 };
                 let pages = exported_slides(&self.presentation, hidden).len();
@@ -120,8 +124,10 @@ impl Job {
                     &self.presentation,
                     &self.style,
                     &Some(self.words.clone()),
-                    None,
+                    Some(self.now.date),
                 );
+                let (hour, minute, second) = self.now.time;
+                renderer.set_clock(hour, minute, second);
                 let mut written = 0;
                 for index in slides {
                     let png = renderer.png(index, width).map_err(failure)?;
@@ -248,6 +254,7 @@ pub(crate) fn accept(ui: &AppWindow, shell: &mut Shell) {
         return;
     }
     let strings = shell.language.strings();
+    let now = shell.clock.now();
     let Some((existing, suggested)) = shell.save_target(id) else {
         return;
     };
@@ -274,7 +281,7 @@ pub(crate) fn accept(ui: &AppWindow, shell: &mut Shell) {
         .and_then(Path::file_stem)
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let job = job_of(tab, kind, name, strings);
+    let job = job_of(tab, kind, name, strings, now);
     // A test sets where the export goes, so that no file dialog is opened.
     #[cfg(test)]
     if let Some(target) = shell.slides_export_target.take() {
@@ -316,13 +323,20 @@ pub(crate) fn accept(ui: &AppWindow, shell: &mut Shell) {
 }
 
 /// The job for a tab: the presentation as it is now.
-fn job_of(tab: &SlidesTab, kind: Kind, name: String, strings: &Strings) -> Job {
+fn job_of(
+    tab: &SlidesTab,
+    kind: Kind,
+    name: String,
+    strings: &Strings,
+    now: super::slides_clock::Now,
+) -> Job {
     Job {
         presentation: tab.view.presentation().clone(),
         kind,
         name,
         style: office::slide_style(&theme::Tokens::of(ThemeMode::Light), strings),
         words: tab.chart_words.clone(),
+        now,
     }
 }
 

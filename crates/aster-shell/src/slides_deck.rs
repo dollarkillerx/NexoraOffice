@@ -44,7 +44,7 @@ use aster_slides::deck::{
     A4, BackgroundFill, MAX_SIDE, MIN_SIDE, SIXTEEN_TEN, STANDARD, SizeScale, WIDESCREEN,
     set_background, set_hide_background_graphics,
 };
-use aster_slides::fields::{Date, english_date};
+use aster_slides::fields::{Clock, Date, Time, date_text_at, english_date};
 use aster_slides::footers::{DateOption, FooterOptions, FooterScope};
 use aster_surface::slide_view::{BackgroundState, SlideSelect, SlideView};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
@@ -713,9 +713,33 @@ fn accept_size(ui: &AppWindow, shell: &mut Shell) {
 
 // --- Header and footer ---
 
-/// How many date formats the dialog offers (the view's drawing of the
-/// others is not worked out for every language).
-const DATE_FORMATS: u8 = 7;
+/// How many date formats the dialog offers: PowerPoint's thirteen. A date
+/// the dialog makes is a field of English (`en-US`) text, and the view shows
+/// all thirteen live for it (`aster_slides::fields::date_text_at`).
+const DATE_FORMATS: u8 = 13;
+
+/// What each date format shows now, as the view will show a new date field
+/// (language `en-US`): the local date and time. Same as the field's own text
+/// where the view can show it live.
+fn date_formats(now: super::slides_clock::Now) -> Vec<String> {
+    let date = Date {
+        year: now.date.0,
+        month: now.date.1,
+        day: now.date.2,
+    };
+    let clock = Clock {
+        date,
+        time: Some(Time {
+            hour: now.time.0,
+            minute: now.time.1,
+            second: now.time.2,
+        }),
+        words: None,
+    };
+    (1..=DATE_FORMATS)
+        .map(|kind| date_text_at(kind, &clock, "en-US").unwrap_or_else(|| english_date(kind, date)))
+        .collect()
+}
 
 fn open_footer(ui: &AppWindow, shell: &mut Shell) {
     let Some(id) = ready(shell) else {
@@ -729,9 +753,9 @@ fn open_footer(ui: &AppWindow, shell: &mut Shell) {
     }
     let options = tab.view.footer_options();
     shell.deck.for_tab = Some(id);
-    let today = Date::today();
-    let formats: Vec<SharedString> = (1..=DATE_FORMATS)
-        .map(|kind| english_date(kind, today).into())
+    let formats: Vec<SharedString> = date_formats(shell.clock.now())
+        .into_iter()
+        .map(Into::into)
         .collect();
     let form = ui.global::<DeckForm>();
     form.set_ft_formats(ModelRc::new(VecModel::from(formats)));

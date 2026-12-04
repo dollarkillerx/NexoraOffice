@@ -805,6 +805,7 @@ impl Shell {
             strings,
         );
         tab.disk = info.disk;
+        self.clock.give(&mut tab.view);
         tab.mark_recovered();
         if let Some(writer) = &self.writer {
             let key = self.next_key;

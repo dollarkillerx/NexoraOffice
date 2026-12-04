@@ -78,6 +78,9 @@ pub struct SlidesPdfOptions {
     /// Today for date fields (year, month, day); the system's date (UTC)
     /// when not set.
     pub today: Option<(i32, u32, u32)>,
+    /// The time of day for time fields (hour, minute, second); fields with a
+    /// time keep the file's text when not set.
+    pub clock: Option<(u32, u32, u32)>,
     /// The words boxes of pictures that are not shown carry.
     pub style: SlideStyle,
     /// The words charts write themselves.
@@ -93,6 +96,7 @@ impl Default for SlidesPdfOptions {
             language: None,
             picture_dpi: 192.0,
             today: None,
+            clock: None,
             style: SlideStyle::default(),
             chart_words: None,
         }
@@ -150,6 +154,9 @@ fn export(
         &options.chart_words,
         options.today,
     );
+    if let Some((hour, minute, second)) = options.clock {
+        view.set_clock(hour, minute, second);
+    }
     let presentation = view.presentation().clone();
     let slides = exported_slides(&presentation, options.include_hidden);
     if slides.is_empty() {
@@ -304,6 +311,12 @@ impl SlideRenderer {
         Self {
             view: view_for(presentation, style, chart_words, today),
         }
+    }
+
+    /// Tell the renderer the time of day (hour, minute, second) for time
+    /// fields; they keep the file's text without it.
+    pub fn set_clock(&mut self, hour: u32, minute: u32, second: u32) {
+        self.view.set_clock(hour, minute, second);
     }
 
     /// How many slides there are.

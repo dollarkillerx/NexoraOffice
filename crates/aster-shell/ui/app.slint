@@ -42,6 +42,7 @@ import { SpacingDialog } from "spacing_dialog.slint";
 import { GradientDialog, GradRow } from "gradient_dialog.slint";
 import { AlphaDialog } from "alpha_dialog.slint";
 import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
+import { PictureDialog, ReshapeItem } from "pic_dialog.slint";
 import { FormRow, SlideForm, SlideFormDialog, SlideMenu } from "slide_form.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
@@ -804,7 +805,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || root.pic-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1077,6 +1078,70 @@ export component AppWindow inherits Window {
     in property <[string]> gallery-brackets;
     in property <[string]> gallery-equation;
     in property <[string]> gallery-lines;
+    // Pictures (`slides_picture.rs`: `slide-command` 550 to 599; `pic-labels`
+    // holds the texts of Format → Picture, see the `PIC_*` numbers there; the
+    // state numbers are the item of each list that is in effect, -1 for none
+    // or for pictures that differ) and Change Shape (`slides_reshape.rs`:
+    // `slide-reshape(family, index)`, the lists say which shapes it may go
+    // to).
+    callback slide-reshape(int, int);
+    in property <string> reshape-title;
+    in property <[ReshapeItem]> reshape-basic;
+    in property <[ReshapeItem]> reshape-arrows;
+    in property <[ReshapeItem]> reshape-stars;
+    in property <[ReshapeItem]> reshape-callouts;
+    in property <[ReshapeItem]> reshape-flowchart;
+    in property <[ReshapeItem]> reshape-brackets;
+    in property <[ReshapeItem]> reshape-equation;
+    in property <[ReshapeItem]> reshape-lines;
+    in property <[string]> pic-labels;
+    in property <bool> pic-can-edit;
+    in property <bool> pic-can-look;
+    in property <bool> pic-can-reset-crop;
+    in property <bool> pic-can-reset;
+    in property <bool> pic-can-reset-size;
+    in property <bool> pic-cropping;
+    in property <int> pic-trans: -1;
+    in property <int> pic-bright: -1;
+    in property <int> pic-contrast: -1;
+    in property <int> pic-recolour: -1;
+    in-out property <bool> mark-pic-crop;
+    in-out property <bool> mark-pic-trans-0;
+    in-out property <bool> mark-pic-trans-1;
+    in-out property <bool> mark-pic-trans-2;
+    in-out property <bool> mark-pic-trans-3;
+    in-out property <bool> mark-pic-trans-4;
+    in-out property <bool> mark-pic-trans-5;
+    in-out property <bool> mark-pic-bright-0;
+    in-out property <bool> mark-pic-bright-1;
+    in-out property <bool> mark-pic-bright-2;
+    in-out property <bool> mark-pic-bright-3;
+    in-out property <bool> mark-pic-bright-4;
+    in-out property <bool> mark-pic-contrast-0;
+    in-out property <bool> mark-pic-contrast-1;
+    in-out property <bool> mark-pic-contrast-2;
+    in-out property <bool> mark-pic-contrast-3;
+    in-out property <bool> mark-pic-contrast-4;
+    in-out property <bool> mark-pic-recolour-0;
+    in-out property <bool> mark-pic-recolour-1;
+    in-out property <bool> mark-pic-recolour-2;
+    in-out property <bool> mark-pic-recolour-3;
+    in-out property <bool> mark-pic-recolour-4;
+    in-out property <bool> mark-pic-recolour-5;
+    in-out property <bool> mark-pic-recolour-6;
+    in-out property <bool> mark-pic-recolour-7;
+    in-out property <bool> mark-pic-recolour-8;
+    // The picture colours dialog (More…).
+    in property <bool> pic-open;
+    in property <string> pic-title;
+    in property <[string]> pic-dialog-labels;
+    in property <int> pic-focus;
+    in-out property <string> pic-trans-text;
+    in-out property <string> pic-bright-text;
+    in-out property <string> pic-contrast-text;
+    in property <string> pic-problem;
+    callback pic-accept();
+    callback pic-cancel();
     in property <bool> slide-can-group;
     in property <bool> slide-can-ungroup;
     in property <bool> slide-can-order;
@@ -3188,6 +3253,567 @@ export component AppWindow inherits Window {
                     enabled: root.viewer == 2 && root.slide-can-adjust;
                     activated => {
                         root.slide-command(140);
+                    }
+                }
+
+                MenuSeparator { }
+
+                Menu {
+                    title: root.reshape-title;
+
+                    Menu {
+                        title: Strings.family-basic;
+
+                        for entry[index] in root.reshape-basic: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(0, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-arrows;
+
+                        for entry[index] in root.reshape-arrows: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(1, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-stars;
+
+                        for entry[index] in root.reshape-stars: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(2, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-callouts;
+
+                        for entry[index] in root.reshape-callouts: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(3, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-flowchart;
+
+                        for entry[index] in root.reshape-flowchart: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(4, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-brackets;
+
+                        for entry[index] in root.reshape-brackets: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(5, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-equation;
+
+                        for entry[index] in root.reshape-equation: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(6, index);
+                            }
+                        }
+                    }
+
+                    Menu {
+                        title: Strings.family-lines;
+
+                        for entry[index] in root.reshape-lines: MenuItem {
+                            title: entry.name;
+                            enabled: entry.enabled;
+                            activated => {
+                                root.slide-reshape(7, index);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Format → Picture of a presentation (`slides_picture.rs`).
+            if root.viewer == 2: Menu {
+                title: root.pic-labels[0];
+
+                MenuItem {
+                    title: root.pic-labels[1];
+                    checkable: true;
+                    checked <=> root.mark-pic-crop;
+                    icon: root.menu-epoch;
+                    enabled: root.pic-can-edit;
+                    activated => {
+                        root.slide-command(550);
+                        root.menu-marks();
+                    }
+                }
+                Menu {
+                    title: root.pic-labels[2];
+
+                    MenuItem {
+                        title: root.pic-labels[3];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(551);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[4];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(552);
+                        }
+                    }
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: root.pic-labels[6];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(554);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[7];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(555);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[8];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(556);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[9];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(557);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[10];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(558);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[11];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(559);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[12];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(560);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[13];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(561);
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[14];
+                        enabled: root.pic-can-edit;
+                        activated => {
+                            root.slide-command(562);
+                        }
+                    }
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: root.pic-labels[5];
+                        enabled: root.pic-can-reset-crop;
+                        activated => {
+                            root.slide-command(553);
+                        }
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: root.pic-labels[15];
+                    enabled: root.pic-can-edit;
+                    activated => {
+                        root.slide-command(563);
+                    }
+                }
+                MenuItem {
+                    title: root.pic-labels[16];
+                    enabled: root.pic-can-reset;
+                    activated => {
+                        root.slide-command(564);
+                    }
+                }
+                MenuItem {
+                    title: root.pic-labels[17];
+                    enabled: root.pic-can-reset-size;
+                    activated => {
+                        root.slide-command(565);
+                    }
+                }
+                MenuItem {
+                    title: root.pic-labels[18];
+                    enabled: root.pic-can-edit;
+                    activated => {
+                        root.slide-command(566);
+                    }
+                }
+                MenuSeparator { }
+
+                Menu {
+                    title: root.pic-labels[19];
+
+                    MenuItem {
+                        title: root.pic-labels[20];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-0;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(567);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[21];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-1;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(568);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[22];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-2;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(569);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[23];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-3;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(570);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[24];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-4;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(571);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[25];
+                        checkable: true;
+                        checked <=> root.mark-pic-trans-5;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(572);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[26];
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(573);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: root.pic-labels[27];
+
+                    MenuItem {
+                        title: root.pic-labels[28];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-0;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(574);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[29];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-1;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(575);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[30];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-2;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(576);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[31];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-3;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(577);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[32];
+                        checkable: true;
+                        checked <=> root.mark-pic-bright-4;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(578);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[26];
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(579);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: root.pic-labels[33];
+
+                    MenuItem {
+                        title: root.pic-labels[34];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-0;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(580);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[35];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-1;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(581);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[36];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-2;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(582);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[37];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-3;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(583);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[38];
+                        checkable: true;
+                        checked <=> root.mark-pic-contrast-4;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(584);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[26];
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(585);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: root.pic-labels[39];
+
+                    MenuItem {
+                        title: root.pic-labels[40];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-0;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(586);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[41];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-1;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(587);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[42];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-2;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(588);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: root.pic-labels[43];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-3;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(589);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[44];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-4;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(590);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[45];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-5;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(591);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[46];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-6;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(592);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[47];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-7;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(593);
+                            root.menu-marks();
+                        }
+                    }
+                    MenuItem {
+                        title: root.pic-labels[48];
+                        checkable: true;
+                        checked <=> root.mark-pic-recolour-8;
+                        icon: root.menu-epoch;
+                        enabled: root.pic-can-look;
+                        activated => {
+                            root.slide-command(594);
+                            root.menu-marks();
+                        }
                     }
                 }
             }
@@ -7869,7 +8495,7 @@ export component AppWindow inherits Window {
 
                                 TouchArea {
                                     enabled: root.surface-active && root.view-mode != 2;
-                                    mouse-cursor: root.viewer == 2 ? (root.slide-cursor == 1 ? MouseCursor.text : root.slide-cursor == 2 ? MouseCursor.move : root.slide-cursor == 3 ? MouseCursor.ew-resize : root.slide-cursor == 4 ? MouseCursor.ns-resize : root.slide-cursor == 5 ? MouseCursor.nwse-resize : root.slide-cursor == 6 ? MouseCursor.nesw-resize : root.slide-cursor == 7 ? MouseCursor.grab : MouseCursor.default) : root.resize-cursor == 1 ? MouseCursor.col-resize : root.resize-cursor == 2 ? MouseCursor.row-resize : root.resize-cursor == 3 ? MouseCursor.crosshair : root.resize-cursor == 4 ? MouseCursor.text : root.resize-cursor == 5 ? MouseCursor.pointer : root.resize-cursor == 6 ? MouseCursor.nwse-resize : root.resize-cursor == 7 ? MouseCursor.nesw-resize : root.resize-cursor == 8 ? MouseCursor.move : root.viewer > 0 ? MouseCursor.default : MouseCursor.text;
+                                    mouse-cursor: root.viewer == 2 ? (root.slide-cursor == 1 ? MouseCursor.text : root.slide-cursor == 2 ? MouseCursor.move : root.slide-cursor == 3 ? MouseCursor.ew-resize : root.slide-cursor == 4 ? MouseCursor.ns-resize : root.slide-cursor == 5 ? MouseCursor.nwse-resize : root.slide-cursor == 6 ? MouseCursor.nesw-resize : root.slide-cursor == 7 ? MouseCursor.grab : root.slide-cursor == 8 ? MouseCursor.crosshair : MouseCursor.default) : root.resize-cursor == 1 ? MouseCursor.col-resize : root.resize-cursor == 2 ? MouseCursor.row-resize : root.resize-cursor == 3 ? MouseCursor.crosshair : root.resize-cursor == 4 ? MouseCursor.text : root.resize-cursor == 5 ? MouseCursor.pointer : root.resize-cursor == 6 ? MouseCursor.nwse-resize : root.resize-cursor == 7 ? MouseCursor.nesw-resize : root.resize-cursor == 8 ? MouseCursor.move : root.viewer > 0 ? MouseCursor.default : MouseCursor.text;
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                                             scope.focus();
@@ -8730,6 +9356,21 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.adj-cancel();
+        }
+    }
+    if root.pic-open: PictureDialog {
+        title: root.pic-title;
+        labels: root.pic-dialog-labels;
+        first: root.pic-focus;
+        transparency <=> root.pic-trans-text;
+        brightness <=> root.pic-bright-text;
+        contrast <=> root.pic-contrast-text;
+        problem: root.pic-problem;
+        confirmed => {
+            root.pic-accept();
+        }
+        dismissed => {
+            root.pic-cancel();
         }
     }
     if SlideForm.open: SlideFormDialog { }

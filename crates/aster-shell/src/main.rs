@@ -95,7 +95,9 @@ mod slides_form;
 mod slides_insert;
 mod slides_links;
 mod slides_para;
+mod slides_picture;
 mod slides_presenter;
+mod slides_reshape;
 mod slides_shapes;
 mod slides_show;
 mod slides_table;
@@ -2263,6 +2265,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_adjust_err(strings.adjust_err.into());
     s.set_adjust_hint(strings.adjust_hint.into());
     slides_insert::set_names(ui, language);
+    slides_picture::set_labels(ui, language);
     slides_deck::install_text(ui, strings);
     slides_presenter::install_text(ui, strings);
     s.set_menu_export_pictures(strings.menu_export_pictures.into());
@@ -2810,6 +2813,15 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 }
                 Some(office::SlideNotice::LinkGone) => strings.dk_link_missing_slide.to_owned(),
                 Some(notice) => slides_cells::notice_text(strings, notice).unwrap_or_default(),
+                // The crop mode, a connector's end or an adjust handle being
+                // dragged: what is going on.
+                None if slides_picture::crop_notice(strings, &tab.view).is_some()
+                    || slides_reshape::notice(strings, &tab.view).is_some() =>
+                {
+                    slides_picture::crop_notice(strings, &tab.view)
+                        .or_else(|| slides_reshape::notice(strings, &tab.view))
+                        .unwrap_or_default()
+                }
                 // Over a link: where it goes and how to follow it.
                 None => match &tab.link_hover {
                     Some(hint) => slides_links::hint_text(strings, tab.view.presentation(), hint),
@@ -8027,6 +8039,19 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_alp_cancel(handler!(|ui, shell| {
         slides_fill::cancel_alpha(&ui, shell);
+    }));
+    ui.on_slide_reshape(handler!(|ui, shell, family, index| {
+        if slides_composing(shell) {
+            return;
+        }
+        slides_dialogs::close_all(&ui, shell);
+        slides_reshape::reshape(&ui, shell, family, index);
+    }));
+    ui.on_pic_accept(handler!(|ui, shell| {
+        slides_picture::accept_look(&ui, shell);
+    }));
+    ui.on_pic_cancel(handler!(|ui, shell| {
+        slides_picture::cancel_look(&ui, shell);
     }));
     ui.on_adj_accept(handler!(|ui, shell| {
         slides_insert::accept_adjust(&ui, shell);
@@ -14313,7 +14338,9 @@ mod ui_tests {
     mod slides_export_tests;
     mod slides_links_tests;
     mod slides_marks_tests;
+    mod slides_picture_tests;
     mod slides_presenter_tests;
+    mod slides_reshape_tests;
     mod slides_shape3_tests;
     mod slides_shape_tests;
     mod slides_show_ime_tests;

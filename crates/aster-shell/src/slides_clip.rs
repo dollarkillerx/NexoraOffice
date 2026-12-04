@@ -228,6 +228,13 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
         .as_ref()
         .filter(|clip| clip.text() == text)
         .cloned();
+    // Nothing of ours and no text: a picture the clipboard holds (a
+    // screenshot) goes in the middle of the slide.
+    if ours.is_none()
+        && let Some(done) = super::slides_picture::paste_picture(ui, shell, text)
+    {
+        return done;
+    }
     let Some(tab) = shell.active_slides() else {
         return false;
     };

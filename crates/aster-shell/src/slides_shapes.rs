@@ -248,6 +248,7 @@ pub(crate) fn sync_marks(ui: &AppWindow) {
     ui.set_mark_layout_14(layout == 14);
     ui.set_mark_layout_15(layout == 15);
     super::slides_fill::sync_marks(ui);
+    super::slides_picture::sync_marks(ui);
 }
 
 /// Set the fill of the selected shapes (`None`: no fill). For the colour

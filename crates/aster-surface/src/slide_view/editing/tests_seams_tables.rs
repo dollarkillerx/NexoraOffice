@@ -129,3 +129,22 @@ fn a_table_in_a_moved_and_scaled_group_takes_clicks_typing_and_column_drags() {
     assert_eq!(shapes(&view)[table].table.as_ref().unwrap().columns, before);
     let _ = Object::Group(group);
 }
+
+#[test]
+fn table_commands_act_on_the_one_table_of_a_selected_group() {
+    use aster_slides::{Edges, Outline, TableOption};
+    let (mut view, table, group) = table_group();
+    view.select_objects(&[Object::Group(group)]);
+    assert!(view.can_set_cell_borders());
+    assert!(view.set_cell_borders(Edges::EVERY, Some(Outline::new([255, 0, 0, 255], 25_400))));
+    let now = view.table_option(TableOption::BandedRows).unwrap();
+    assert!(view.set_table_option(TableOption::BandedRows, !now));
+    assert_eq!(view.table_option(TableOption::BandedRows), Some(!now));
+    assert!(view.can_set_cell_margins());
+    // Two tables in the selection: the commands on one table are refused.
+    assert!(view.insert_table(1, 1));
+    let second = view.selection().shape().unwrap();
+    assert_ne!(second, table);
+    view.select_objects(&[Object::Group(group), Object::Shape(second)]);
+    assert!(!view.can_set_cell_borders());
+}

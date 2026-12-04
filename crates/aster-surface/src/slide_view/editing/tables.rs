@@ -797,8 +797,22 @@ impl SlideView {
         if let Some(found) = self.target() {
             return Some(found);
         }
-        let Selection::Shape(shape) = self.selection else {
-            return None;
+        let shape = match &self.selection {
+            Selection::Shape(shape) => *shape,
+            // A group (or several objects) with exactly one table in it: the
+            // commands on one table act on that table.
+            Selection::Objects { shapes, .. } => {
+                let mut tables = shapes
+                    .iter()
+                    .copied()
+                    .filter(|&s| self.table_of(s).is_some());
+                let only = tables.next()?;
+                if tables.next().is_some() {
+                    return None;
+                }
+                only
+            }
+            _ => return None,
         };
         let table = self.table_of(shape)?;
         let last = (

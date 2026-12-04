@@ -7,6 +7,12 @@
 //! other graphics. A group is read as a `Group` record of the slide (box, rotation, flips,
 //! child space) and its shapes carry where they are drawn; groups inside
 //! `mc:AlternateContent` are still flattened with their transforms applied.
+//! A group also keeps the id of its element (animations name it), its link
+//! (`a:hlinkClick`, kept in the bytes) and its fill: a shape that says
+//! `a:grpFill` takes the fill of the nearest group that has one (a picture
+//! fill is not carried over). A text body whose `a:scene3d` camera is turned
+//! by a quarter turn without a tilt is read as vertical text (`vert`,
+//! `vert270`).
 //!
 //! A slide inherits from its layout and the layout's master: placeholder
 //! positions, text sizes, bullets and body insets come from there when the

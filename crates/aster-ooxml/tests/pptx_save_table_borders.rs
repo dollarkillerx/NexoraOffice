@@ -120,16 +120,23 @@ fn red(width: i64) -> Outline {
     Outline::new([0xFF, 0, 0, 0xFF], width)
 }
 
+/// The red line as the test file has it: its `a:lnL` says `cap="rnd"`.
+fn red_round(width: i64) -> Outline {
+    let mut line = red(width);
+    line.cap = aster_shapes::LineCap::Round;
+    line
+}
+
 #[test]
 fn borders_and_diagonals_are_read() {
     let mut presentation = read(&deck());
     let table = table_mut(&mut presentation);
     let cell = &table.rows[0].cells[0];
     assert!(cell.own_borders[0]);
-    assert_eq!(cell.borders[0], Some(red(12_700)));
+    assert_eq!(cell.borders[0], Some(red_round(12_700)));
     assert_eq!(
         table.edge_state(CellRange::new((0, 0), (0, 0)), EdgeKind::Left),
-        Some(EdgeState::Line(red(12_700)))
+        Some(EdgeState::Line(red_round(12_700)))
     );
 }
 
@@ -166,7 +173,10 @@ fn a_changed_side_is_written_in_its_element_and_keeps_what_else_it_had() {
     assert!(new[0].contains(r#"<a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></a:tcPr>"#));
     let again = read(&saved);
     let table = table_of(&again);
-    assert_eq!(table.rows[0].cells[0].borders[0], Some(dashed));
+    // The line was in the file with round caps and keeps them.
+    let mut kept = dashed;
+    kept.cap = aster_shapes::LineCap::Round;
+    assert_eq!(table.rows[0].cells[0].borders[0], Some(kept));
     assert!(table.rows[0].cells[0].own_borders[0]);
 }
 
@@ -230,7 +240,9 @@ fn lines_on_cells_without_any_are_written_in_the_schemas_order() {
             "{r} {c} {side}"
         );
     }
-    assert_eq!(table.rows[0].cells[0].borders[0], Some(dotted));
+    let mut kept = dotted;
+    kept.cap = aster_shapes::LineCap::Round;
+    assert_eq!(table.rows[0].cells[0].borders[0], Some(kept));
     assert_eq!(table.rows[1].cells[0].borders[3], None);
     assert!(table.rows[1].cells[0].own_borders[3]);
     assert_eq!(table.rows[1].cells[1].diagonals[1], Some(red(12_700)));

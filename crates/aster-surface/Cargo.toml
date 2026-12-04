@@ -12,6 +12,7 @@ aster-image = { workspace = true }
 icu_segmenter = { workspace = true }
 aster-layout = { workspace = true }
 aster-markdown = { workspace = true }
+aster-ooxml = { workspace = true }
 aster-platform = { workspace = true }
 aster-sheets = { workspace = true }
 aster-shapes = { workspace = true }
@@ -29,7 +30,6 @@ krilla = { workspace = true }
 png = { workspace = true }
 tempfile = { workspace = true }
 aster-calc = { workspace = true }
-aster-ooxml = { workspace = true }
 aster-pdf = { workspace = true }
 hayro = { workspace = true }
 zip = { workspace = true }

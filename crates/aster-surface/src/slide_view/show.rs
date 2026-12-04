@@ -151,7 +151,9 @@ pub(super) struct ShowState {
     pub(super) look: Option<Arc<ShowLook>>,
     /// The look a picture of a step to come is drawn with (see
     /// `show_preview.rs`); only set while that picture is made.
-    pub(super) preview: Option<Arc<ShowLook>>,
+    pub(super) next_look: Option<Arc<ShowLook>>,
+    /// A preview of effects: the steps it plays instead of the slide's.
+    pub(super) preview: Option<Arc<Vec<Step>>>,
 }
 
 impl Default for ShowState {
@@ -174,8 +176,20 @@ impl Default for ShowState {
             digits: String::new(),
             moved: false,
             look: None,
+            next_look: None,
             preview: None,
         }
+    }
+}
+
+impl ShowState {
+    /// Every step of the preview has played and the last one has been done
+    /// for `hold_ms`.
+    pub(super) fn preview_done(&self, hold_ms: u64) -> bool {
+        self.clocked
+            && self.settled
+            && self.played >= self.steps.len()
+            && self.now >= self.ready_at + hold_ms
     }
 }
 
@@ -212,6 +226,7 @@ impl SlideView {
         self.show.look = None;
         self.show.blank = None;
         self.show.ended = false;
+        self.show.preview = None;
     }
 
     /// Whether the window has the time-based parts of the show on: a slide's
@@ -297,6 +312,9 @@ impl SlideView {
             self.show_next_at(now);
             return true;
         }
+        if self.preview_over() {
+            return true;
+        }
         if changed {
             self.touch();
         }
@@ -337,13 +355,16 @@ impl SlideView {
 
     /// Make the slide at `current` the one on screen: its steps, at the
     /// start (`forward`) or after the last (going back).
-    fn show_load_slide(&mut self, forward: bool) {
-        let steps = self
-            .presentation
-            .slides
-            .get(self.current)
-            .map(|slide| slide.playable_steps())
-            .unwrap_or_default();
+    pub(super) fn show_load_slide(&mut self, forward: bool) {
+        let steps = match &self.show.preview {
+            Some(steps) => steps.to_vec(),
+            None => self
+                .presentation
+                .slides
+                .get(self.current)
+                .map(|slide| slide.playable_steps())
+                .unwrap_or_default(),
+        };
         self.show.played = if forward { 0 } else { steps.len() };
         self.show.steps = steps;
         self.show.settled = true;
@@ -460,6 +481,11 @@ impl SlideView {
     }
 
     fn show_next_at(&mut self, now: u64) -> ShowMove {
+        if self.show.preview.is_some() {
+            // A preview is not a show to go through.
+            self.end_show();
+            return ShowMove::Ended;
+        }
         self.show.moved = true;
         if self.show_finish_transition() {
             return ShowMove::Stepped;

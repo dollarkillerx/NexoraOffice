@@ -51,6 +51,7 @@ fn effect(shape: u32, class: EffectClass, start: Start, delay: u32, duration: u3
         start,
         delay_ms: delay,
         duration_ms: duration,
+        ..Default::default()
     }
 }
 

@@ -57,6 +57,7 @@ use crate::xml_edit::{
 };
 
 mod adjust;
+mod anim;
 mod app;
 pub mod blank;
 mod deck;
@@ -462,6 +463,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                     links: &link_ids,
+                    assigned: HashMap::new(),
                 };
                 let mut written = write_slide(base_text, slide, false, &mut context)?;
                 if written.is_none() && scaled.is_some() {
@@ -472,9 +474,12 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 {
                     written = Some(shown);
                 }
-                if let Some(shown) =
-                    show::edit(&original.1, written.as_deref().unwrap_or(base_text), slide)
-                {
+                if let Some(shown) = show::edit(
+                    &original.1,
+                    written.as_deref().unwrap_or(base_text),
+                    slide,
+                    &context.assigned,
+                ) {
                     written = Some(shown);
                 }
                 if let Some(deck) = deck::with_slide_deck(
@@ -586,11 +591,13 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                     links: &link_ids,
+                    assigned: HashMap::new(),
                 };
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
                 let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
-                let written = show::edit(&base, &written, slide).unwrap_or(written);
+                let written =
+                    show::edit(&base, &written, slide, &context.assigned).unwrap_or(written);
                 let written = deck::with_slide_deck(
                     &written,
                     slide,
@@ -1021,6 +1028,8 @@ struct Context<'a> {
     ea: Option<&'a str>,
     /// The relationship ids of the links this slide's writers need.
     links: &'a links::LinkIds,
+    /// The ids shapes made here were written with, by `Shape::anim_id`.
+    assigned: HashMap<u32, u32>,
 }
 
 /// The shape tree of a slide part.

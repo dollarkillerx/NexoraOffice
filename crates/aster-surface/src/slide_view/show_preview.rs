@@ -64,9 +64,9 @@ impl SlideView {
             }
         };
         let (w, h) = self.fitted_size(max_w, max_h);
-        self.show.preview = (!look.is_empty()).then(|| Arc::new(look));
+        self.show.next_look = (!look.is_empty()).then(|| Arc::new(look));
         let bytes = self.render_slide_image(index, w, h);
-        self.show.preview = None;
+        self.show.next_look = None;
         bytes.map(|bytes| (w, h, bytes))
     }
 

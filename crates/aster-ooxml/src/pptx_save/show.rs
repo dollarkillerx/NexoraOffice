@@ -11,7 +11,13 @@
 //!   for a duration that is not one of the three classic speeds); taking it
 //!   away removes the element (and its `mc:AlternateContent`). The element
 //!   goes between `p:clrMapOvr` and `p:timing`;
-//! - the timing is never written from the model. When a shape of the slide
+//! - the timing is written from the model only when the model's effects
+//!   differ from what was read from the file, and only for a slide whose
+//!   timing can be taken apart (`Slide::animation_lock` is `None`): then the
+//!   main sequence is put together again by [`super::anim`] (the effects
+//!   keep their own bytes when untouched, the steps and groups around them
+//!   are written new, everything else in `p:timing` stays). Otherwise the
+//!   timing keeps its bytes. When a shape of the slide
 //!   was deleted, or the user took animations away, the effects that name
 //!   it are cut out of the file's tree (an emptied group, click step or
 //!   sequence goes with them), so that nothing names a shape that is gone;
@@ -22,7 +28,7 @@
 //!   a group that was only moved keeps them. A tree that still names a gone shape after that (an
 //!   interactive sequence, say) is removed as a whole.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use aster_slides::show::speed_word;
 use aster_slides::{Slide, Transition, TransitionKind};
@@ -39,13 +45,18 @@ const NS_P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
 
 /// The slide part with its transition and timing brought in line with the
 /// model, or `None` when nothing needs to change.
-pub(super) fn edit(original: &str, text: &str, slide: &Slide) -> Option<String> {
+pub(super) fn edit(
+    original: &str,
+    text: &str,
+    slide: &Slide,
+    assigned: &HashMap<u32, u32>,
+) -> Option<String> {
     let mut out: Option<String> = None;
     if let Some(new) = with_transition(text, &slide.transition) {
         out = Some(new);
     }
     let current = out.as_deref().unwrap_or(text);
-    if let Some(new) = with_timing(original, current, slide) {
+    if let Some(new) = with_timing(original, current, slide, assigned) {
         out = Some(new);
     }
     out
@@ -296,9 +307,32 @@ fn dead_ids(original: &str, slide: &Slide) -> (HashSet<u32>, HashSet<u32>) {
     (gone, paragraphs)
 }
 
-fn with_timing(original: &str, text: &str, slide: &Slide) -> Option<String> {
+fn with_timing(
+    original: &str,
+    text: &str,
+    slide: &Slide,
+    assigned: &HashMap<u32, u32>,
+) -> Option<String> {
     let file = read_timing(original.as_bytes()).unwrap_or_default();
     let (mut gone, paragraphs) = dead_ids(original, slide);
+    if slide.animation != file && slide.animation_lock.is_none() {
+        // The effects were edited and the timing can be taken apart: the
+        // main sequence is put together again from them (effects of gone
+        // shapes and stale paragraph effects are left out there).
+        let own: HashSet<std::sync::Arc<str>> = file
+            .iter()
+            .flat_map(|s| s.effects.iter())
+            .filter_map(|e| e.xml.clone())
+            .collect();
+        let input = super::anim::Input {
+            slide,
+            assigned,
+            file: &own,
+        };
+        if let Some(new) = super::anim::rebuild(text, &input) {
+            return Some(prune_timing(&new, &gone, &HashSet::new(), false).unwrap_or(new));
+        }
+    }
     let all = slide.animation.is_empty() && !file.is_empty();
     if slide.animation != file {
         // Animations taken away here: those of shapes whose effects are not

@@ -2450,16 +2450,22 @@ impl SlideView {
                 let mut copy = found.clone();
                 copy.frame.x += 228_600;
                 copy.frame.y += 228_600;
+                copy.anim_id = 0;
                 if let Some(source) = &mut copy.source {
                     source.copy = true;
                 }
-                made.push(copy);
+                made.push((shape, copy));
             }
             if made.is_empty() {
                 return false;
             }
             let first = slide.shapes.len();
-            slide.shapes.extend(made);
+            let originals: Vec<usize> = made.iter().map(|m| m.0).collect();
+            slide.shapes.extend(made.into_iter().map(|m| m.1));
+            // The copies play with the originals.
+            for (n, original) in originals.into_iter().enumerate() {
+                slide.copy_effects(original, first + n, aster_ooxml::animate::retarget);
+            }
             *selection = Selection::of((first..slide.shapes.len()).collect());
             true
         })

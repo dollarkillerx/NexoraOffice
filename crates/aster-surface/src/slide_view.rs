@@ -15,6 +15,9 @@
 mod adjust;
 #[cfg(test)]
 mod adjust_tests;
+mod animate;
+#[cfg(test)]
+mod animate_tests;
 mod editing;
 mod export;
 mod fill_commands;
@@ -44,6 +47,7 @@ use aster_slides::{
 };
 
 pub use adjust::AdjustSpec;
+pub use animate::AddEffect;
 use aster_text::{
     Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Spec, Style as TextStyle,
 };
@@ -776,7 +780,7 @@ impl SlideView {
         let show_look = if main && self.presenting {
             self.show.look.clone()
         } else {
-            self.show.preview.clone()
+            self.show.next_look.clone()
         };
         if main
             && !self.presenting

@@ -137,8 +137,17 @@ impl SlideView {
             return self.paste_grouped(clip, own_slide, shift, resized);
         }
         let mut shapes = Vec::new();
+        let mut origins: Vec<(u32, u32)> = Vec::new();
         let mut left_out = 0;
         for shape in &clip.shapes {
+            let origin = (
+                shape.anim_id,
+                shape
+                    .source
+                    .as_ref()
+                    .filter(|s| !s.copy)
+                    .map_or(0, |s| s.id),
+            );
             let mut shape = if own_slide && shape.source.is_some() {
                 let mut copy = shape.clone();
                 if let Some(source) = copy.source.as_mut() {
@@ -158,6 +167,8 @@ impl SlideView {
             } else {
                 aster_slides::link::drop_dead_slide_links_in_shape(&mut shape, &ids);
             }
+            shape.anim_id = 0;
+            origins.push(origin);
             shape.frame.x += shift;
             shape.frame.y += shift;
             if resized || shift > 0 {
@@ -174,6 +185,20 @@ impl SlideView {
         let changed = self.edit(None, |slide, selection, _| {
             let first = slide.shapes.len();
             slide.shapes.extend(shapes);
+            if own_slide {
+                // The pasted shapes play with the shapes they were copied
+                // from, when those are still on the slide.
+                for (n, (anim, file)) in origins.into_iter().enumerate() {
+                    let original = slide.shapes[..first].iter().position(|s| {
+                        (anim != 0 && s.anim_id == anim)
+                            || (file != 0
+                                && s.source.as_ref().is_some_and(|x| !x.copy && x.id == file))
+                    });
+                    if let Some(original) = original {
+                        slide.copy_effects(original, first + n, aster_ooxml::animate::retarget);
+                    }
+                }
+            }
             *selection = Selection::of((first..slide.shapes.len()).collect());
             true
         });

@@ -32,6 +32,7 @@
 //! Nothing here reads files; `aster-ooxml` turns PPTX packages into this
 //! model. Nothing here knows about the GUI toolkit either.
 
+pub mod animate;
 mod case;
 pub mod clip;
 pub mod deck;
@@ -54,7 +55,8 @@ pub use fill::{Gradient, GradientPath, PictureFill, PictureMode, Shadow, Tile};
 pub use group::{Group, GroupSource, Object, Order, Pose};
 pub use link::{Link, LinkError, LinkKind};
 pub use show::{
-    AnimationCount, Direction, Effect, EffectClass, Scope, Start, Step, Transition, TransitionKind,
+    AnimationCount, AnimationLock, Direction, Effect, EffectClass, Scope, Start, Step, Transition,
+    TransitionKind,
 };
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 pub use table_borders::{EdgeKind, EdgeState, Edges};
@@ -282,8 +284,13 @@ pub struct Slide {
     /// How the show changes to this slide (`p:transition`).
     pub transition: Option<Transition>,
     /// The click steps of its main animation sequence (`p:timing`), as
-    /// read; edited only by taking animations away. See [`show`].
+    /// read; edited by the commands of [`animate`] (and by taking them
+    /// away). See [`show`].
     pub animation: Vec<Step>,
+    /// Why the animations of this slide cannot be edited (its timing is
+    /// built in a way saving would not keep); `None`: they can. Set when
+    /// the slide is read.
+    pub animation_lock: Option<AnimationLock>,
     /// `background` is the slide's own (`p:bg`), not its layout's or
     /// master's.
     pub background_own: bool,
@@ -849,6 +856,12 @@ pub struct Shape {
     /// The group it is directly in ([`Slide::groups`]); `None` on the slide
     /// itself. Its frame, turn and flips are where it is drawn.
     pub group: Option<u32>,
+    /// What animation effects made here call the shape, when it has no id
+    /// in the file (a shape added or copied since): 0 for none. It is
+    /// unique on the slide and out of the range of the file's ids, and
+    /// saving gives the shape its real id and the effects with it (see
+    /// [`animate`]).
+    pub anim_id: u32,
 }
 
 impl Shape {
@@ -874,6 +887,7 @@ impl Shape {
             source: None,
             link: None,
             group: None,
+            anim_id: 0,
         }
     }
 

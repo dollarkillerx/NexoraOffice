@@ -69,6 +69,14 @@
 //! - `noanim S`: take every animation off slide S (a number or `all`);
 //! - `delanim`: delete the first shape that has an animation, on the first
 //!   slide that has one (it prints if there is none);
+//! - `anim S add N PRESET [SUBTYPE] [click|with|after] [MS]`: add an effect
+//!   of the catalogue (`fade`, `fly-in` ...) for shape N of slide S at the
+//!   end of its effects; SUBTYPE is a direction key of the preset
+//!   (`from-bottom`), MS the duration;
+//! - `anim S del N`, `anim S move N M`: take effect N away, or move it to
+//!   place M (effects count from 1, as `timing` lists them);
+//! - `anim S set N start|dur|delay|dir VALUE`: change effect N (`click`,
+//!   `with`, `after`; milliseconds; a direction key);
 //! - `timing`: print for each slide of the saved file its transition and
 //!   the steps and effects of its animation (and, with `delanim` or
 //!   `noanim`, whether a shape id in its timing names nothing).
@@ -436,7 +444,7 @@ fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP]] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | anim S add N PRESET [SUB] [click|with|after] [MS] | anim S del N | anim S move N M | anim S set N start|dur|delay|dir V | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP]] ..."
     );
     std::process::exit(2);
 }
@@ -1077,6 +1085,102 @@ fn main() {
                     None => println!("no slide has an animation"),
                 }
             }
+            "anim" => {
+                use aster_slides::Start;
+                use aster_slides::animate::{NewEffect, by_key};
+                let s = number(rest.next());
+                let word = rest.next().unwrap_or_else(|| usage()).clone();
+                match word.as_str() {
+                    "add" => {
+                        let n = number(rest.next());
+                        let key = rest.next().unwrap_or_else(|| usage()).clone();
+                        let preset = by_key(&key).expect("no such preset");
+                        let mut new = {
+                            let i = own(&mut presentation, s, n);
+                            let id = presentation.slides[s]
+                                .ensure_effect_id(i)
+                                .expect("shape cannot have effects");
+                            NewEffect::new(preset, id)
+                        };
+                        while let Some(next) = rest.clone().next() {
+                            if let Some(sub) = preset.subtypes.iter().find(|x| x.key == next) {
+                                new.subtype = sub.value;
+                            } else if let Some(start) = match next.as_str() {
+                                "click" => Some(Start::OnClick),
+                                "with" => Some(Start::WithPrevious),
+                                "after" => Some(Start::AfterPrevious),
+                                _ => None,
+                            } {
+                                new.start = start;
+                            } else if let Ok(ms) = next.parse::<u32>() {
+                                new.duration_ms = Some(ms);
+                            } else {
+                                break;
+                            }
+                            rest.next();
+                        }
+                        let effect = aster_ooxml::animate::make_effect(&new).expect("effect");
+                        presentation.slides[s].push_effect(effect);
+                    }
+                    "del" => {
+                        let n = number(rest.next());
+                        assert!(presentation.slides[s].remove_effect(n), "no such effect");
+                    }
+                    "move" => {
+                        let (n, m) = (number(rest.next()), number(rest.next()));
+                        presentation.slides[s].move_effect_to(n, m);
+                    }
+                    "set" => {
+                        let n = number(rest.next());
+                        let what = rest.next().unwrap_or_else(|| usage()).clone();
+                        let value = rest.next().unwrap_or_else(|| usage()).clone();
+                        let slide = &mut presentation.slides[s];
+                        let effect = slide.effect_mut(n).expect("no such effect");
+                        match what.as_str() {
+                            "start" => {
+                                let start = match value.as_str() {
+                                    "click" => Start::OnClick,
+                                    "with" => Start::WithPrevious,
+                                    _ => Start::AfterPrevious,
+                                };
+                                aster_ooxml::animate::set_start(effect, start);
+                                slide.restep();
+                            }
+                            "dur" => {
+                                aster_ooxml::animate::set_duration(
+                                    effect,
+                                    value.parse().unwrap_or_else(|_| usage()),
+                                );
+                            }
+                            "delay" => {
+                                aster_ooxml::animate::set_own_delay(
+                                    effect,
+                                    value.parse().unwrap_or_else(|_| usage()),
+                                );
+                            }
+                            "dir" => {
+                                let old = effect.clone();
+                                let preset = aster_slides::animate::preset_of(&old)
+                                    .expect("not in the catalogue");
+                                let sub = preset
+                                    .subtypes
+                                    .iter()
+                                    .find(|x| x.key == value)
+                                    .expect("no such direction");
+                                *effect = aster_ooxml::animate::change_preset(
+                                    &old,
+                                    preset,
+                                    Some(sub.value),
+                                )
+                                .expect("effect");
+                            }
+                            _ => usage(),
+                        }
+                        slide.retime();
+                    }
+                    _ => usage(),
+                }
+            }
             "timing" => timing = true,
             "bullet" => {
                 let (s, n) = (number(rest.next()), number(rest.next()));
@@ -1594,6 +1698,33 @@ fn main() {
         println!("{dangling} shape ids in timings name no shape");
     }
     if timing {
+        // What was read back is what the model had (an effect's shape is
+        // named by another id when its shape was made here).
+        let shape_of = |e: &aster_slides::Effect| {
+            (
+                e.class,
+                e.preset,
+                e.subtype,
+                e.start,
+                e.paragraphs,
+                e.duration_ms,
+                e.delay_ms,
+            )
+        };
+        for (i, (was, now)) in presentation.slides.iter().zip(&again.slides).enumerate() {
+            let before: Vec<_> = was
+                .effects()
+                .filter(|e| was.effect_applies(e))
+                .map(shape_of)
+                .collect();
+            let after: Vec<_> = now.effects().map(shape_of).collect();
+            if was.animation_lock.is_none() && before != after {
+                println!(
+                    "animation mismatch on slide {}: {before:?} / {after:?}",
+                    i + 1
+                );
+            }
+        }
         for (i, slide) in again.slides.iter().enumerate() {
             let t = slide.transition.as_ref().map_or("none".to_owned(), |t| {
                 format!(
@@ -1615,6 +1746,24 @@ fn main() {
                 c.path,
                 c.other
             );
+            for e in slide.effect_infos() {
+                println!(
+                    "  {}: click {} {} {} {:?} dur {} delay {} shape {} paragraphs {:?}{}",
+                    e.index + 1,
+                    e.click,
+                    e.preset_key.unwrap_or("?"),
+                    e.subtype_key.unwrap_or("-"),
+                    e.start,
+                    e.duration_ms,
+                    e.delay_ms,
+                    e.shape,
+                    e.paragraphs,
+                    if e.plays { "" } else { " (dead)" }
+                );
+            }
+            if let Some(lock) = slide.animation_lock {
+                println!("  locked: {lock:?}");
+            }
         }
     }
     if args[2..]

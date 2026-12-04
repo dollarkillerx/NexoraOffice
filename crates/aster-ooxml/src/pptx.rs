@@ -235,7 +235,11 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         let master = master_part.as_ref().and_then(|p| masters.get(p)?.as_ref());
         let mut resolved = resolve_slide(&slide, layout, &context_for(master));
         resolved.notes = notes.clone();
-        (resolved.transition, resolved.animation) = show;
+        (
+            resolved.transition,
+            resolved.animation,
+            resolved.animation_lock,
+        ) = show;
         resolved.id = slide_ids.get(&part).copied().unwrap_or(0);
         resolved.layout = layout_part
             .as_ref()
@@ -2777,6 +2781,7 @@ fn resolve_shape(
         source,
         link: raw.link.clone(),
         group: index.and(raw.in_group),
+        anim_id: 0,
     })
 }
 

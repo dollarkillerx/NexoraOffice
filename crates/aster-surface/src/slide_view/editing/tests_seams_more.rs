@@ -82,6 +82,7 @@ fn animations_of_a_selected_group_can_be_taken_away() {
                 start: Start::OnClick,
                 delay_ms: 0,
                 duration_ms: 500,
+                ..Default::default()
             }],
             auto: false,
         }];

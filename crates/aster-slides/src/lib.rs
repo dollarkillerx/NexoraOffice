@@ -756,6 +756,8 @@ pub struct LookSource {
     pub flip_v: bool,
     /// The adjust values of its preset as read (see `Shape::adjust`).
     pub adjust: Vec<(String, f64)>,
+    /// The outer shadow as read (its own or its style's).
+    pub shadow: Option<Shadow>,
 }
 
 /// What of a text body, besides its paragraphs, can be changed and written

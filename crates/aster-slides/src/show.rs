@@ -412,12 +412,38 @@ impl Slide {
         })
     }
 
+    /// The group (by [`crate::Group::id`]) of the slide the file calls `id`
+    /// (`p:cNvPr id` of its `p:grpSp`) that is still there.
+    pub fn group_with_file_id(&self, id: u32) -> Option<u32> {
+        if id == 0 {
+            return None;
+        }
+        self.groups
+            .iter()
+            .find(|g| g.source.as_ref().is_some_and(|s| s.id == id))
+            .map(|g| g.id)
+    }
+
+    /// The shapes an effect on `id` (the file's id of a shape or of a
+    /// group) is for: the shape, or all the shapes in the group.
+    pub fn shapes_with_id(&self, id: u32) -> Vec<usize> {
+        if let Some(shape) = self.shape_with_id(id) {
+            return vec![shape];
+        }
+        self.group_with_file_id(id)
+            .map(|group| self.members(group))
+            .unwrap_or_default()
+    }
+
     /// Whether an effect of the main sequence still has what it is for: its
-    /// shape is on the slide and, for paragraphs, the shape has the
-    /// paragraphs it had.
+    /// shape (or group, with a shape in it) is on the slide and, for
+    /// paragraphs, the shape has the paragraphs it had.
     pub fn effect_applies(&self, effect: &Effect) -> bool {
         let Some(index) = self.shape_with_id(effect.shape) else {
-            return false;
+            return effect.paragraphs.is_none()
+                && self
+                    .group_with_file_id(effect.shape)
+                    .is_some_and(|g| !self.members(g).is_empty());
         };
         effect.paragraphs.is_none() || paragraphs_as_read(&self.shapes[index])
     }
@@ -471,6 +497,23 @@ impl Slide {
         count
     }
 
+    /// Whether group `group` (by [`crate::Group::id`]) has an effect of its
+    /// own.
+    pub fn group_has_animation(&self, group: u32) -> bool {
+        self.groups
+            .iter()
+            .find(|g| g.id == group)
+            .and_then(|g| g.source.as_ref())
+            .map(|s| s.id)
+            .is_some_and(|id| {
+                id != 0
+                    && self
+                        .animation
+                        .iter()
+                        .any(|step| step.effects.iter().any(|e| e.shape == id))
+            })
+    }
+
     /// Whether shape `index` has an effect.
     pub fn shape_has_animation(&self, index: usize) -> bool {
         let Some(id) = self
@@ -492,17 +535,38 @@ impl Slide {
     /// Take away the animations of the shapes at `indices`; every
     /// animation when `indices` is `None`. Returns whether anything went.
     pub fn remove_animations(&mut self, indices: Option<&[usize]>) -> bool {
+        self.remove_animations_of(indices, &[])
+    }
+
+    /// As [`Slide::remove_animations`], and also the effects of the groups
+    /// `groups` (by [`crate::Group::id`]) and the groups in them.
+    pub fn remove_animations_of(&mut self, indices: Option<&[usize]>, groups: &[u32]) -> bool {
         let Some(indices) = indices else {
             let had = !self.animation.is_empty();
             self.animation.clear();
             return had;
         };
-        let ids: Vec<u32> = indices
+        let mut ids: Vec<u32> = indices
             .iter()
             .filter_map(|&i| self.shapes.get(i)?.source.as_ref().filter(|s| !s.copy))
             .map(|s| s.id)
             .filter(|&id| id != 0)
             .collect();
+        for &group in groups {
+            let mut all = self.inner_groups(group);
+            all.push(group);
+            for g in all {
+                let id = self
+                    .groups
+                    .iter()
+                    .find(|x| x.id == g)
+                    .and_then(|x| x.source.as_ref())
+                    .map_or(0, |s| s.id);
+                if id != 0 {
+                    ids.push(id);
+                }
+            }
+        }
         let before: usize = self.animation.iter().map(|s| s.effects.len()).sum();
         for step in &mut self.animation {
             step.effects.retain(|e| !ids.contains(&e.shape));

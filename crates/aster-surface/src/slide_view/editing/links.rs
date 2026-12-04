@@ -93,6 +93,8 @@ fn hits(view: &SlideView, shape: &Shape, point: Point) -> bool {
     if shape.geometry == aster_slides::Geometry::Line {
         let (a, b) = (Point::new(rect.x0, rect.y0), Point::new(rect.x1, rect.y1));
         super::distance_to_segment(local, a, b) <= 5.0 * view.s()
+    } else if let Some(near) = super::connector_hit::distance(shape, rect, local) {
+        near <= 5.0 * view.s()
     } else {
         rect.contains(local)
     }
@@ -356,7 +358,7 @@ impl SlideView {
     /// selected.
     fn link_shapes(&self) -> Vec<usize> {
         match &self.selection {
-            Selection::Shape(_) | Selection::Shapes(_) => {
+            Selection::Shape(_) | Selection::Shapes(_) | Selection::Objects { .. } => {
                 let Some(slide) = self.presentation.slides.get(self.current) else {
                     return Vec::new();
                 };

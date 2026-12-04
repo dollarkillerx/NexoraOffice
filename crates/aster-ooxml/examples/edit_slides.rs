@@ -1496,10 +1496,10 @@ fn main() {
                     };
                 }
                 let i = own(&mut presentation, s, n);
-                let line = presentation.slides[s].shapes[i]
-                    .line
-                    .as_mut()
-                    .expect("the shape has an outline");
+                let Some(line) = presentation.slides[s].shapes[i].line.as_mut() else {
+                    eprintln!("arrowsize: shape {n} of slide {s} has no outline, skipped");
+                    continue;
+                };
                 if let Some(head) = line.head.as_mut() {
                     head.width = sizes[0];
                     head.length = sizes[1];

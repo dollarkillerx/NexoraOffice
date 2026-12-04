@@ -21,6 +21,7 @@ pub use multi::AlignEdge;
 mod boxopts;
 mod bullets;
 mod charfmt;
+mod connector_hit;
 mod deck;
 mod looks;
 mod multi;
@@ -36,6 +37,14 @@ mod tests_deck;
 mod tests_groups;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_seams;
+#[cfg(test)]
+mod tests_seams_more;
+#[cfg(test)]
+mod tests_seams_scale;
+#[cfg(test)]
+mod tests_seams_tables;
 #[cfg(test)]
 mod tests_text_h;
 
@@ -820,6 +829,8 @@ impl SlideView {
                 let hit = if shape.geometry == Geometry::Line {
                     let (a, b) = (Point::new(rect.x0, rect.y0), Point::new(rect.x1, rect.y1));
                     distance_to_segment(local, a, b) <= 5.0 * s
+                } else if let Some(near) = connector_hit::distance(shape, rect, local) {
+                    near <= 5.0 * s
                 } else {
                     rect.inflate(2.0 * s, 2.0 * s).contains(local)
                 };
@@ -2068,7 +2079,7 @@ impl SlideView {
         if let Some(look) = self.cells_look() {
             return look;
         }
-        if let Selection::Shapes(list) = &self.selection {
+        if let Selection::Shapes(list) | Selection::Objects { shapes: list, .. } = &self.selection {
             return self.shapes_look(list);
         }
         let (shape, start, end) = self.format_range()?;
@@ -2079,7 +2090,9 @@ impl SlideView {
     /// Apply a format to the text the toolbar acts on.
     pub fn format(&mut self, format: TextFormat) -> bool {
         self.commit_preedit();
-        if let Selection::Shapes(list) = self.selection.clone() {
+        if let Selection::Shapes(list) | Selection::Objects { shapes: list, .. } =
+            self.selection.clone()
+        {
             return self.format_shapes(&list, &format);
         }
         if let Some(done) = self.format_cells(&format) {

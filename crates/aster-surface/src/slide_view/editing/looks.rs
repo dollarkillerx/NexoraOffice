@@ -9,7 +9,7 @@
 
 use aster_slides::edit::TextPos;
 use aster_slides::format::{BodyFormat, CharFormat, Look, ParaFormat, ShapeFormat};
-use aster_slides::{Run, TextBody};
+use aster_slides::{Fill, Run, TextBody};
 
 use super::targets::Target;
 use super::{Selection, SlideView};
@@ -44,15 +44,20 @@ impl SlideView {
     pub fn copy_look(&self) -> Option<Look> {
         let slide = self.presentation.slides.get(self.current)?;
         let mut look = Look::default();
-        if let Selection::Shape(_) | Selection::Shapes(_) = self.selection {
+        if let Selection::Shape(_) | Selection::Shapes(_) | Selection::Objects { .. } =
+            self.selection
+        {
             let shape = slide
                 .shapes
                 .get(*self.selection.shapes().first()?)
                 .filter(|s| !s.inherited)?;
             if takes_fill(shape) || takes_line(shape) {
                 look.shape = Some(ShapeFormat {
-                    fill: takes_fill(shape).then(|| shape.fill.clone()),
+                    // A picture fill is the picture's, not part of a look.
+                    fill: (takes_fill(shape) && !matches!(shape.fill, Some(Fill::Picture(_))))
+                        .then(|| shape.fill.clone()),
                     line: takes_line(shape).then_some(shape.line),
+                    shadow: Some(shape.shadow),
                 });
             }
             if let Some(body) = shape.text.as_ref().filter(|_| shape.takes_text()) {
@@ -84,7 +89,10 @@ impl SlideView {
         let Some(slide) = self.presentation.slides.get(self.current) else {
             return Vec::new();
         };
-        if !matches!(self.selection, Selection::Shape(_) | Selection::Shapes(_)) {
+        if !matches!(
+            self.selection,
+            Selection::Shape(_) | Selection::Shapes(_) | Selection::Objects { .. }
+        ) {
             return Vec::new();
         }
         self.selection
@@ -130,6 +138,13 @@ impl SlideView {
                     && shape.fill != *fill
                 {
                     shape.fill = fill.clone();
+                    changed = true;
+                }
+                if let Some(shadow) = &format.shadow
+                    && (takes_fill(shape) || takes_line(shape))
+                    && shape.shadow != *shadow
+                {
+                    shape.shadow = *shadow;
                     changed = true;
                 }
                 if let Some(line) = format.line

@@ -7,6 +7,12 @@
 //! other graphics. A group is read as a `Group` record of the slide (box, rotation, flips,
 //! child space) and its shapes carry where they are drawn; groups inside
 //! `mc:AlternateContent` are still flattened with their transforms applied.
+//! A group also keeps the id of its element (animations name it), its link
+//! (`a:hlinkClick`, kept in the bytes) and its fill: a shape that says
+//! `a:grpFill` takes the fill of the nearest group that has one (a picture
+//! fill is not carried over). A text body whose `a:scene3d` camera is turned
+//! by a quarter turn without a tilt is read as vertical text (`vert`,
+//! `vert270`).
 //!
 //! A slide inherits from its layout and the layout's master: placeholder
 //! positions, text sizes, bullets and body insets come from there when the
@@ -837,6 +843,9 @@ struct Template {
     shapes: Vec<RawShape>,
     /// The groups of `shapes`.
     groups: Vec<Group>,
+    /// The `a:hlinkClick` of each group's `p:cNvPr`, by group id, as
+    /// written.
+    group_links: Vec<(u32, links::RawLink)>,
     show_master_shapes: bool,
     hidden: bool,
     background: Option<Background>,
@@ -899,6 +908,8 @@ fn template(bytes: &[u8], part: &str) -> Result<Template> {
                 let mut walk = Walk {
                     shapes: &mut out.shapes,
                     groups: &mut out.groups,
+                    group_links: &mut out.group_links,
+                    fill_stack: Vec::new(),
                     next_group: 0,
                 };
                 shape_tree(&mut reader, Scope::root(), Body::Root, &mut walk)?;
@@ -1076,6 +1087,10 @@ fn read_xfrm(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Xfrm> {
 struct Walk<'a> {
     shapes: &'a mut Vec<RawShape>,
     groups: &'a mut Vec<Group>,
+    group_links: &'a mut Vec<(u32, links::RawLink)>,
+    /// The fill of each group around the body being read, inner last
+    /// (`None`: the group has none), for the shapes that say `a:grpFill`.
+    fill_stack: Vec<Option<FillSpec>>,
     /// The number the next `p:grpSp` gets (document order).
     next_group: u32,
 }
@@ -1133,6 +1148,11 @@ fn shape_tree(
     });
     let first_shape = walk.shapes.len();
     let mut name = String::new();
+    let mut group_id = 0u32;
+    let mut group_link = None;
+    // What `a:grpFill` means here: the fill of the nearest group that has
+    // one.
+    let mut group_fill: Option<FillSpec> = walk.fill_stack.last().cloned().flatten();
     // The group this body is, once its transform is read.
     let mut mine: Option<u32> = None;
     let mut has_xfrm = true;
@@ -1143,20 +1163,41 @@ fn shape_tree(
                 each_child(reader, |reader, child| {
                     if child.is("cNvPr") {
                         name = child.attr("name").unwrap_or_default();
+                        group_id = child
+                            .attr_i64("id")
+                            .and_then(|id| u32::try_from(id).ok())
+                            .unwrap_or(0);
+                        return each_child(reader, |reader, click| {
+                            if click.is("hlinkClick") && group_link.is_none() {
+                                group_link = Some(links::read_click(reader, &click)?);
+                                Ok(())
+                            } else {
+                                reader.skip()
+                            }
+                        });
                     }
                     reader.skip()
                 })?;
             }
             b"grpSpPr" => {
                 let mut xfrm = Xfrm::default();
+                let mut own_fill = None;
                 each_child(reader, |reader, child| {
                     if child.is("xfrm") {
                         xfrm = read_xfrm(reader, &child)?;
+                        Ok(())
+                    } else if is_fill(&child) {
+                        own_fill = read_fill(reader, &child)?;
                         Ok(())
                     } else {
                         reader.skip()
                     }
                 })?;
+                if let Some(fill) = own_fill
+                    && fill != FillSpec::Group
+                {
+                    group_fill = Some(fill);
+                }
                 group = xfrm.group();
                 if let Some(index) = index {
                     has_xfrm = xfrm.off.is_some() && xfrm.ext.is_some();
@@ -1190,8 +1231,13 @@ fn shape_tree(
                             pose: file,
                             in_group: parent,
                             has_xfrm,
+                            id: group_id,
+                            link: None,
                         }),
                     });
+                    if let Some(raw) = group_link.take() {
+                        walk.group_links.push((id, raw));
+                    }
                     mine = Some(id);
                 }
             }
@@ -1211,7 +1257,10 @@ fn shape_tree(
                         legacy: Transform::IDENTITY,
                     }
                 };
-                shape_tree(reader, inner, Body::Group, walk)?
+                walk.fill_stack.push(group_fill.clone());
+                let done = shape_tree(reader, inner, Body::Group, walk);
+                walk.fill_stack.pop();
+                done?
             }
             b"sp" | b"cxnSp" | b"pic" | b"graphicFrame" => {
                 let role = match local.as_slice() {
@@ -1220,6 +1269,13 @@ fn shape_tree(
                     _ => Role::Shape,
                 };
                 let mut shape = shape(reader, role)?;
+                if shape.fill == Some(FillSpec::Group) {
+                    // The group's fill (a picture is not carried over).
+                    shape.fill = Some(match &group_fill {
+                        Some(FillSpec::Picture(_)) | None => FillSpec::None,
+                        Some(fill) => fill.clone(),
+                    });
+                }
                 if local == b"cxnSp" && shape.geometry.is_none() {
                     shape.geometry = Some(Geometry::Line);
                 }
@@ -1281,11 +1337,15 @@ fn shape_tree(
                 let first = walk.shapes.len();
                 let mut fallback: Vec<RawShape> = Vec::new();
                 let mut spare: Vec<Group> = Vec::new();
+                let mut spare_links: Vec<(u32, links::RawLink)> = Vec::new();
                 let is_chart = |s: &RawShape| s.role == Role::Chart && s.chart_rel.is_some();
                 each_child(reader, |reader, child| {
                     if child.is("Choice") && !done {
                         done = true;
-                        shape_tree(reader, inner, Body::Choice, walk)
+                        walk.fill_stack.push(group_fill.clone());
+                        let read = shape_tree(reader, inner, Body::Choice, walk);
+                        walk.fill_stack.pop();
+                        read
                     } else if child.is("Fallback")
                         && done
                         && walk.shapes[first..].iter().any(is_chart)
@@ -1295,6 +1355,8 @@ fn shape_tree(
                         let mut other = Walk {
                             shapes: &mut fallback,
                             groups: &mut spare,
+                            group_links: &mut spare_links,
+                            fill_stack: vec![group_fill.clone()],
                             next_group: 0,
                         };
                         shape_tree(reader, inner, Body::Choice, &mut other)
@@ -1583,6 +1645,33 @@ fn text_body(reader: &mut XmlReader<'_>) -> Result<RawBody> {
                                 .map_or(1.0, |scale| (scale / 100_000.0) as f32)
                                 .clamp(0.01, 1.0),
                         );
+                    }
+                    if child.is("scene3d") {
+                        // A camera turned by `rev` (no tilt) turns the text:
+                        // a quarter turn is what `vert` and `vert270` do.
+                        let mut rev = None;
+                        each_child(reader, |reader, camera| {
+                            if !camera.is("camera") {
+                                return reader.skip();
+                            }
+                            each_child(reader, |reader, rot| {
+                                if rot.is("rot")
+                                    && rot.attr_i64("lat").unwrap_or(0) == 0
+                                    && rot.attr_i64("lon").unwrap_or(0) == 0
+                                {
+                                    rev = rot.attr_i64("rev");
+                                }
+                                reader.skip()
+                            })
+                        })?;
+                        if matches!(props.direction, None | Some(TextDirection::Horizontal)) {
+                            match rev.map(|r| r.rem_euclid(21_600_000)) {
+                                Some(5_400_000) => props.direction = Some(TextDirection::Down),
+                                Some(16_200_000) => props.direction = Some(TextDirection::Up),
+                                _ => {}
+                            }
+                        }
+                        return Ok(());
                     }
                     reader.skip()
                 })?;
@@ -2623,6 +2712,7 @@ fn resolve_shape(
             flip_h: raw.flip_h,
             flip_v: raw.flip_v,
             adjust: adjust.clone(),
+            shadow,
         },
         group: raw.group.map(|t| [t.scale_x, t.scale_y, t.dx, t.dy]),
         child: raw.child,

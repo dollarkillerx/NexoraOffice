@@ -23,6 +23,12 @@
 //!   one scales everything in it about the opposite handle (Shift keeps the
 //!   proportions). A group has a rotation handle too. Text keeps its size.
 //!
+//! A selected group counts as its shapes for everything that acts on shapes
+//! (fills, outlines, text formats, links, copying a look, animations, the
+//! commands of the one table in it); commands that need exactly one shape
+//! (adjust values, the handles of a shape) refuse. An elbow or curved
+//! connector is picked along its line (`connector_hit.rs`).
+//!
 //! The handles of one rotated or flipped shape were already hit where they
 //! are drawn; here the cursor over them follows the direction they point
 //! on screen ([`handle_cursor`]).

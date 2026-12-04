@@ -91,11 +91,19 @@ impl SlideView {
         };
         match scope {
             AnimationScope::Slide => slide.has_animations(),
-            AnimationScope::SelectedShapes => self
-                .selection
-                .shapes()
-                .iter()
-                .any(|&shape| slide.shape_has_animation(shape)),
+            AnimationScope::SelectedShapes => {
+                self.selection
+                    .shapes()
+                    .iter()
+                    .any(|&shape| slide.shape_has_animation(shape))
+                    || self.selected_group_ids().into_iter().any(|g| {
+                        slide.group_has_animation(g)
+                            || slide
+                                .inner_groups(g)
+                                .into_iter()
+                                .any(|i| slide.group_has_animation(i))
+                    })
+            }
         }
     }
 
@@ -108,6 +116,14 @@ impl SlideView {
             .is_some_and(|slide| slide.shape_has_animation(shape))
     }
 
+    /// The groups of the selection (empty unless groups are selected).
+    fn selected_group_ids(&self) -> Vec<u32> {
+        match &self.selection {
+            Selection::Objects { groups, .. } => groups.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Take away the animations of the scope. One step of the history.
     /// `false` when there were none. Saving then removes the effects from
     /// the file's `p:timing` (all of it for the whole slide).
@@ -117,11 +133,14 @@ impl SlideView {
             return false;
         }
         let shapes = self.selection.shapes();
+        let groups = self.selected_group_ids();
         self.edit(
             None,
             move |slide, _selection: &mut Selection, _| match scope {
                 AnimationScope::Slide => slide.remove_animations(None),
-                AnimationScope::SelectedShapes => slide.remove_animations(Some(&shapes)),
+                AnimationScope::SelectedShapes => {
+                    slide.remove_animations_of(Some(&shapes), &groups)
+                }
             },
         )
     }

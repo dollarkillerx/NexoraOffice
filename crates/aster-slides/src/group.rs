@@ -267,6 +267,11 @@ pub struct GroupSource {
     /// The element has a transform (a group without one is drawn as if its
     /// child space were the slide).
     pub has_xfrm: bool,
+    /// The `p:cNvPr id` of the element, which animations name the group by;
+    /// 0 when unknown.
+    pub id: u32,
+    /// Its `a:hlinkClick`, as read (kept in the bytes; not set here).
+    pub link: Option<crate::Link>,
 }
 
 impl Group {

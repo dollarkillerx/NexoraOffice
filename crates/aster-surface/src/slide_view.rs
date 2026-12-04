@@ -908,6 +908,7 @@ impl SlideView {
     /// both (each edge once, as the table's edge grid works it out: a side a
     /// cell sets itself beats the style's, runs of one line are drawn in one
     /// piece so that a dash goes on across cells), then the diagonals.
+    #[allow(clippy::type_complexity)]
     fn draw_table(
         &mut self,
         cells: &[LaidCell],

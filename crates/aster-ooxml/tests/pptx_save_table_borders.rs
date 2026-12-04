@@ -268,7 +268,7 @@ fn margins_and_direction_are_attributes_of_the_cells_properties() {
         "{}",
         new[0]
     );
-    assert!(new[0].contains(&format!("{LEFT_LINE}")), "{}", new[0]);
+    assert!(new[0].contains(LEFT_LINE), "{}", new[0]);
     assert!(new[1].contains(r#"marT="10000""#), "{}", new[1]);
     assert!(new[2].contains(r#"vert="vert270""#), "{}", new[2]);
     assert_eq!(new[3], old[3]);

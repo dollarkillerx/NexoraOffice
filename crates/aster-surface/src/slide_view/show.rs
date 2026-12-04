@@ -11,13 +11,22 @@
 //! that have not been shown yet (entrance effects of the main sequence of
 //! `p:timing`) left out, the ones that have gone (exit effects) left out,
 //! and the shapes of the step being played in the middle of their effect.
-//! Real effects: appear and disappear, fade, fly in and out (from a side),
-//! wipe (from a side) and zoom; every other entrance or exit is drawn as a
-//! fade, emphasis and motion paths do nothing visible. An effect on
-//! paragraphs is a fade of those paragraphs, whatever its preset. Effects
-//! on a group (named by the id of its `p:grpSp`) apply to every shape in it:
-//! they hide and show them together; a fly in, wipe or zoom moves each
-//! shape by its own frame, not the group's.
+//! An effect is played from the behaviours the file gives it (`p:set`,
+//! `p:anim`, `p:animEffect`, `p:animScale`, `p:animRot`, `p:animMotion`,
+//! `p:animClr`: see `show_behave.rs`, the filter shapes in
+//! `show_masks.rs`): entrances, exits, emphasis effects and motion paths
+//! move, turn, scale, fade, clip and recolour the shape as they say, and
+//! what an emphasis or a path leaves stays until the slide ends (going back
+//! a step takes it back). An effect with no behaviour the player can do
+//! anything with is drawn from its preset id as the show always did:
+//! appear and disappear, fade, fly in and out (from a side), wipe (from a
+//! side) and zoom, every other entrance or exit a fade. An effect on
+//! paragraphs moves, fades or clips just those lines (a fade by the
+//! preset). Effects on a group (named by the id of its `p:grpSp`) apply to
+//! every shape in it, and scale and turn about the group's centre. Effects
+//! on text inside table cells and on charts are as before (the whole shape).
+//! An effect that repeats until the slide ends keeps the frames going
+//! (`show_animating`), its step ending after one run.
 //!
 //! The show never changes the presentation: it makes no undo step and does
 //! not set the modified flag.

@@ -307,11 +307,7 @@ impl SpacingForm {
     /// share of the text size, which a number of points cannot show. The
     /// first wins when both are true.
     fn hint(&self, before: Option<ParaSpace>, after: Option<ParaSpace>) -> SpacingHint {
-        if self.kind < 0
-            || self.line.is_empty()
-            || before.is_none()
-            || after.is_none()
-        {
+        if self.kind < 0 || self.line.is_empty() || before.is_none() || after.is_none() {
             SpacingHint::Differ
         } else if matches!(before, Some(ParaSpace::Percent(_)))
             || matches!(after, Some(ParaSpace::Percent(_)))

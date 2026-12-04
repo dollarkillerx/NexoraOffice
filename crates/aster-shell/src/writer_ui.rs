@@ -2169,7 +2169,10 @@ pub(crate) fn accept_table(ui: &AppWindow, shell: &mut Shell) {
         shell.language.strings(),
         ui.get_table_rows().as_str(),
         ui.get_table_columns().as_str(),
-        (dialog_forms::WRITER_MAX_ROWS, dialog_forms::WRITER_MAX_COLUMNS),
+        (
+            dialog_forms::WRITER_MAX_ROWS,
+            dialog_forms::WRITER_MAX_COLUMNS,
+        ),
     ) {
         Ok(sides) => sides,
         Err(said) => {

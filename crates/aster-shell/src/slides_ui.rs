@@ -22,8 +22,8 @@ use slint::ComponentHandle;
 
 use super::{
     AfterSave, AppWindow, Content, Shell, deliver, files, i18n, is_typed, present, refresh_chrome,
-    refresh_find, refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar, refresh_viewer, show_dialog,
-    slides_shapes, slides_text, writer_ui,
+    refresh_find, refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar, refresh_viewer,
+    show_dialog, slides_shapes, slides_text, writer_ui,
 };
 
 /// After anything changed on the slides: tab marks, toolbar, notes,

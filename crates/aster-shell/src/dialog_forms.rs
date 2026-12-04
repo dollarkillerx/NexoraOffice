@@ -735,7 +735,10 @@ mod tests {
         for language in Language::ALL {
             let strings = language.strings();
             let points = message(strings, Problem::Range(Label::Before, 0.0, 1584.0, true));
-            assert!(points.contains(&format!("1584 {}", strings.unit_word)), "{points}");
+            assert!(
+                points.contains(&format!("1584 {}", strings.unit_word)),
+                "{points}"
+            );
             if strings.unit_word != "pt" {
                 assert!(!points.contains("pt"), "{language:?} {points}");
             }

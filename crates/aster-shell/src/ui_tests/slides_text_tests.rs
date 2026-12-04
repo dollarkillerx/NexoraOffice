@@ -324,7 +324,10 @@ fn the_font_lists_hold_real_family_names_and_the_menu_has_them_all() {
         .collect();
     for list in [&menu, &toolbar] {
         assert!(!list.iter().any(|name| name == "Noto Sans CJK"), "{list:?}");
-        assert!(list.iter().any(|name| name == "Noto Sans CJK SC"), "{list:?}");
+        assert!(
+            list.iter().any(|name| name == "Noto Sans CJK SC"),
+            "{list:?}"
+        );
     }
     // Whatever a presentation uses, the fixed families fit in the submenu.
     assert!(aster_shell::toolbar::FONT_FAMILIES.len() <= crate::slides_text::MOST_FONTS);

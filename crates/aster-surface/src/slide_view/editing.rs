@@ -70,6 +70,7 @@ use aster_text::Align;
 
 mod groups;
 mod tables;
+mod grouped;
 
 /// What is selected on the current slide.
 #[derive(Clone, Debug, Default, PartialEq)]

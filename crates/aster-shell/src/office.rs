@@ -3196,6 +3196,8 @@ pub struct SlidesTab {
     pub notice: Option<SlideNotice>,
     /// The find bar of this presentation.
     pub find: SlideFind,
+    /// The link under the pointer, for the status bar (`slides_links`).
+    pub link_hover: Option<aster_surface::slide_view::LinkHint>,
 }
 
 /// What the status bar of a presentation says about a command.
@@ -3214,6 +3216,13 @@ pub enum SlideNotice {
     CellsTooLarge,
     /// There were no cells to paste.
     CellsNothing,
+    /// A Cmd+click on an address that is not a web or e-mail address.
+    LinkRefused,
+    /// A Cmd+click on a link this program does not follow (a file, an
+    /// action it does not know).
+    LinkNotFollowed,
+    /// A Cmd+click on a link to a slide that is gone.
+    LinkGone,
 }
 
 /// The find bar of a presentation: what is typed, the options and how many
@@ -3281,6 +3290,7 @@ impl SlidesTab {
             disk,
             notice: None,
             find: SlideFind::default(),
+            link_hover: None,
         }
     }
 

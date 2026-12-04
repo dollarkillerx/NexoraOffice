@@ -33,6 +33,7 @@ import { LevelsDialog } from "levels_dialog.slint";
 import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { ColourDialog } from "colour_dialog.slint";
+import { DeckForm, DeckDialogs, ShowOverlay } from "deck_dialogs.slint";
 import { SpacingDialog } from "spacing_dialog.slint";
 import { GradientDialog, GradRow } from "gradient_dialog.slint";
 import { AlphaDialog } from "alpha_dialog.slint";
@@ -46,7 +47,7 @@ import { FindBar } from "findbar.slint";
 import { FormulaBar, SheetBar } from "sheetbar.slint";
 import { NotesPanel } from "notes.slint";
 
-export { Tokens, Icons, Strings, ChatItem, ApprovalItem }
+export { Tokens, Icons, Strings, ChatItem, ApprovalItem, DeckForm }
 export { FormRow, SlideForm, SlideMenu }
 
 export component AppWindow inherits Window {
@@ -797,7 +798,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1049,7 +1050,9 @@ export component AppWindow inherits Window {
     // rotate right and left, 12 and 13 flip horizontally and vertically,
     // 14 to 19 align (left, centre, right, top, middle, bottom), 20 and 21
     // distribute horizontally and vertically, 22 hide or show the slide, 23
-    // select all shapes, 30 to 45 a layout.
+    // select all shapes, 30 to 45 a layout; 300 to 399 are the deck, the
+    // links and the show (`slides_deck.rs`, `slides_links.rs`,
+    // `slides_show.rs`).
     callback slide-command(int);
     // The shapes of a presentation (windows of `slides_arrange`,
     // `slides_fill`, `slides_insert`): the Slide menu's 100 to 103 group,
@@ -1145,7 +1148,8 @@ export component AppWindow inherits Window {
     out property <length> show-width: root.width;
     out property <length> show-height: root.height;
     callback show-key(string, bool);
-    callback show-click();
+    // A click in the show, where (logical pixels of the window).
+    callback show-click(length, length);
     in-out property <bool> notes-expanded: true;
 
     // Writer and Markdown tabs and the viewers show the custom-drawn surface.
@@ -2968,7 +2972,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.format-link;
                 shortcut: @keys(Control + K);
-                enabled: root.formatting || root.doc-editing;
+                enabled: root.formatting || root.doc-editing || (root.viewer == 2 && DeckForm.can-link);
                 activated => {
                     root.format(8);
                 }
@@ -7004,6 +7008,537 @@ export component AppWindow inherits Window {
                     root.slide-command(9);
                 }
             }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: DeckForm.dk-menu-play-first;
+                shortcut: @keys(Control + Shift + Return);
+                enabled: root.viewer == 2 && DeckForm.can-play;
+                activated => {
+                    root.slide-command(303);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-timings;
+                checkable: true;
+                checked <=> DeckForm.mark-timings;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && root.viewer-note == "";
+                activated => {
+                    root.slide-command(304);
+                    root.menu-marks();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: DeckForm.dk-menu-background;
+                enabled: root.viewer == 2 && DeckForm.can-background;
+                activated => {
+                    root.slide-command(300);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-slide-size;
+                enabled: root.viewer == 2 && DeckForm.can-size;
+                activated => {
+                    root.slide-command(301);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-footer;
+                enabled: root.viewer == 2 && DeckForm.can-footer;
+                activated => {
+                    root.slide-command(302);
+                }
+            }
+
+            MenuSeparator { }
+
+            Menu {
+                title: DeckForm.dk-menu-transition;
+                enabled: root.viewer == 2 && DeckForm.can-transition;
+
+                MenuItem {
+                    title: DeckForm.dk-tr-none;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-0;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(320);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-fade;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-1;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(321);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-fade-black;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-2;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(322);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-push;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-3;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(323);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-wipe;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-4;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(324);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-split;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-5;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(325);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-cover;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-6;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(326);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-pull;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-7;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(327);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-dissolve;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-8;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(328);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-random-bar;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-9;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(329);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-blinds;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-10;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(330);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-checker;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-11;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(331);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-circle;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-12;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(332);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-diamond;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-13;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(333);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-plus;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-14;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(334);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-wedge;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-15;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(335);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-wheel;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-16;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(336);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-strips;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-17;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(337);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-tr-comb;
+                    checkable: true;
+                    checked <=> DeckForm.mark-tr-18;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(338);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuSeparator { }
+
+                Menu {
+                    title: DeckForm.dk-menu-direction;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-left;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-0;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-0;
+                        activated => {
+                            root.slide-command(340);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-right;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-1;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-1;
+                        activated => {
+                            root.slide-command(341);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-up;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-2;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-2;
+                        activated => {
+                            root.slide-command(342);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-down;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-3;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-3;
+                        activated => {
+                            root.slide-command(343);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-left-up;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-4;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-4;
+                        activated => {
+                            root.slide-command(344);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-right-up;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-5;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-5;
+                        activated => {
+                            root.slide-command(345);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-left-down;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-6;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-6;
+                        activated => {
+                            root.slide-command(346);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-right-down;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-7;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-7;
+                        activated => {
+                            root.slide-command(347);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-horizontal;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-8;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-8;
+                        activated => {
+                            root.slide-command(348);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-vertical;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-9;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-9;
+                        activated => {
+                            root.slide-command(349);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-h-out;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-10;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-10;
+                        activated => {
+                            root.slide-command(350);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-h-in;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-11;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-11;
+                        activated => {
+                            root.slide-command(351);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-v-out;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-12;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-12;
+                        activated => {
+                            root.slide-command(352);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: DeckForm.dk-dir-v-in;
+                        checkable: true;
+                        checked <=> DeckForm.mark-dir-13;
+                        icon: root.menu-epoch;
+                        enabled: root.viewer == 2 && DeckForm.dir-on-13;
+                        activated => {
+                            root.slide-command(353);
+                            root.menu-marks();
+                        }
+                    }
+
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-menu-duration;
+                    enabled: root.viewer == 2 && DeckForm.can-duration;
+                    activated => {
+                        root.slide-command(307);
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-menu-advance-after;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(308);
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-menu-advance-click;
+                    checkable: true;
+                    checked <=> DeckForm.mark-adv-click;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(310);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: DeckForm.dk-menu-apply-all;
+                    enabled: root.viewer == 2 && DeckForm.can-transition;
+                    activated => {
+                        root.slide-command(309);
+                    }
+                }
+
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-remove-anim;
+                enabled: root.viewer == 2 && DeckForm.can-remove-anim;
+                activated => {
+                    root.slide-command(305);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-remove-anim-all;
+                enabled: root.viewer == 2 && DeckForm.can-remove-anim-all;
+                activated => {
+                    root.slide-command(306);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: DeckForm.dk-menu-open-link;
+                enabled: root.viewer == 2 && DeckForm.can-open-link;
+                activated => {
+                    root.slide-command(312);
+                }
+            }
+
+            MenuItem {
+                title: DeckForm.dk-menu-remove-link;
+                enabled: root.viewer == 2 && DeckForm.can-remove-link;
+                activated => {
+                    root.slide-command(313);
+                }
+            }
         }
     }
 
@@ -8135,6 +8670,7 @@ export component AppWindow inherits Window {
         }
     }
     if SlideForm.open: SlideFormDialog { }
+    if DeckForm.open != 0: DeckDialogs { }
 
     if root.colour-open: ColourDialog {
         hex <=> root.colour-hex;
@@ -8455,8 +8991,13 @@ export component AppWindow inherits Window {
                 mouse-cursor: MouseCursor.none;
                 clicked => {
                     show-scope.focus();
-                    root.show-click();
+                    root.show-click(self.mouse-x, self.mouse-y);
                 }
+            }
+
+            ShowOverlay {
+                width: 100%;
+                height: 100%;
             }
         }
     }

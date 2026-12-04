@@ -24,6 +24,9 @@ pub(crate) enum ColourFor {
     SlideOutline,
     /// The colour of the selected text of a presentation.
     SlideText,
+    /// One of the two colours (0 or 1) of the Background dialog's solid
+    /// colour or gradient; the field takes it.
+    DeckColour(u8),
 }
 
 /// A colour typed as `RRGGBB`, with or without a `#`: six hexadecimal
@@ -108,7 +111,7 @@ pub(crate) fn accept(ui: &AppWindow, shell: &mut Shell) {
     shell.colour_for = None;
     // The tab in front may be another one by now (it cannot be while the
     // dialog is modal, but nothing here depends on that).
-    if shell.tabs.active_id() == Some(tab) && apply(shell, purpose, color) {
+    if shell.tabs.active_id() == Some(tab) && apply(ui, shell, purpose, color) {
         slides_ui::after_change(ui, shell);
     }
     ui.invoke_focus_document();
@@ -123,11 +126,12 @@ pub(crate) fn cancel(ui: &AppWindow, shell: &mut Shell) {
 
 /// Hand the colour to the command the dialog was opened for. Returns whether
 /// anything changed.
-fn apply(shell: &mut Shell, purpose: ColourFor, color: [u8; 4]) -> bool {
+fn apply(ui: &AppWindow, shell: &mut Shell, purpose: ColourFor, color: [u8; 4]) -> bool {
     match purpose {
         ColourFor::SlideFill => super::slides_shapes::set_fill(shell, Some(color)),
         ColourFor::SlideOutline => super::slides_shapes::set_outline_color(shell, color),
         ColourFor::SlideText => super::slides_text::set_colour(shell, color),
+        ColourFor::DeckColour(which) => super::slides_deck::set_colour(ui, which, color),
     }
 }
 

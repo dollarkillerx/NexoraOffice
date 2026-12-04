@@ -230,7 +230,15 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
         Some(SlideClipboard::Slide { clip, .. }) => {
             // Slides go where the thumbnails have the focus; from the slide
             // itself nothing is pasted.
-            tab.view.strip_has_focus() && tab.view.paste_slide(&clip)
+            if tab.view.strip_has_focus() {
+                // Into another presentation the slides arrive on its own
+                // layouts; what it cannot hold is counted.
+                let outcome = tab.view.paste_slides(&clip);
+                left_out = outcome.left_out;
+                outcome.pasted > 0
+            } else {
+                false
+            }
         }
         Some(SlideClipboard::Shapes { clip, .. }) => {
             if tab.view.strip_has_focus() {

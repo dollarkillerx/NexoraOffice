@@ -16,6 +16,7 @@ import { AssistantPanel } from "assistant.slint";
 import { Dialog } from "dialog.slint";
 import { LinkDialog } from "link_dialog.slint";
 import { TableDialog } from "table_dialog.slint";
+import { ExportDialog } from "export_dialog.slint";
 import { SplitDialog } from "split_dialog.slint";
 import { CommentsPanel } from "comments.slint";
 import { PromptDialog } from "prompt_dialog.slint";
@@ -1097,6 +1098,17 @@ export component AppWindow inherits Window {
     callback file-save-as();
     callback file-export-html();
     callback file-export-pdf();
+    callback file-export-pictures();
+    // The export dialog of a presentation (PDF or pictures) and its choices.
+    in property <bool> export-open;
+    in property <bool> export-pictures;
+    in-out property <int> export-hidden;
+    in-out property <int> export-notes;
+    in-out property <int> export-scope;
+    in-out property <int> export-width;
+    in property <[string]> export-widths;
+    callback export-accept();
+    callback export-cancel();
     callback file-close();
     callback quit-requested();
     callback edit-undo();
@@ -1418,9 +1430,17 @@ export component AppWindow inherits Window {
 
             MenuItem {
                 title: Strings.menu-export-pdf;
-                enabled: root.editing || root.doc-editing;
+                enabled: root.editing || root.doc-editing || root.viewer == 2;
                 activated => {
                     root.file-export-pdf();
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-export-pictures;
+                enabled: root.viewer == 2;
+                activated => {
+                    root.file-export-pictures();
                 }
             }
 
@@ -6599,6 +6619,21 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.prompt-cancel();
+        }
+    }
+
+    if root.export-open: ExportDialog {
+        pictures: root.export-pictures;
+        hidden <=> root.export-hidden;
+        notes <=> root.export-notes;
+        scope <=> root.export-scope;
+        width-choice <=> root.export-width;
+        widths: root.export-widths;
+        confirmed => {
+            root.export-accept();
+        }
+        dismissed => {
+            root.export-cancel();
         }
     }
 

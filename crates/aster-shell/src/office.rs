@@ -3208,6 +3208,10 @@ pub enum SlideNotice {
     Replaced(usize),
     /// The match the search went to is in the notes of the slide.
     MatchInNotes,
+    /// The presentation was exported as a PDF of this many pages.
+    ExportedPages(usize),
+    /// The slides were exported as this many pictures.
+    ExportedPictures(usize),
 }
 
 /// The find bar of a presentation: what is typed, the options and how many

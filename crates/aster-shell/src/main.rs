@@ -82,6 +82,7 @@ mod docx_sample;
 mod agent;
 mod colour_dialog;
 mod slides_clip;
+mod slides_export;
 mod slides_find;
 mod slides_shapes;
 mod slides_table;
@@ -297,6 +298,11 @@ struct Shell {
     slide_spacing: Option<slides_text::SpacingState>,
     /// The insert table dialog is open for this presentation.
     slide_table_for: Option<TabId>,
+    /// The export dialog is open for this presentation (true: pictures).
+    slides_export: Option<(TabId, bool)>,
+    /// A test's answer to where the export goes, so no file dialog opens.
+    #[cfg(test)]
+    slides_export_target: Option<PathBuf>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -422,6 +428,9 @@ impl Shell {
             colour_for: None,
             slide_spacing: None,
             slide_table_for: None,
+            slides_export: None,
+            #[cfg(test)]
+            slides_export_target: None,
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -2115,6 +2124,14 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_shape_round_rect(strings.shape_round_rect.into());
     s.set_shape_ellipse(strings.shape_ellipse.into());
     s.set_shape_line(strings.shape_line.into());
+    s.set_menu_export_pictures(strings.menu_export_pictures.into());
+    s.set_export_dialog_pdf(strings.export_dialog_pdf.into());
+    s.set_export_dialog_pictures(strings.export_dialog_pictures.into());
+    s.set_export_hidden(strings.export_hidden.into());
+    s.set_export_notes(strings.export_notes.into());
+    s.set_export_scope_current(strings.export_scope_current.into());
+    s.set_export_scope_all(strings.export_scope_all.into());
+    s.set_export_width(strings.export_width.into());
     // Japanese text must not be drawn with Simplified Chinese letterforms, nor
     // the other way round.
     host::configure_shell_fonts_for(language.tag());
@@ -2630,6 +2647,12 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                     i18n::fill(strings.notice_replaced, "count", &group_digits(count))
                 }
                 Some(office::SlideNotice::MatchInNotes) => strings.find_in_notes.to_owned(),
+                Some(office::SlideNotice::ExportedPages(count)) => {
+                    i18n::fill(strings.export_done_pdf, "count", &group_digits(count))
+                }
+                Some(office::SlideNotice::ExportedPictures(count)) => {
+                    i18n::fill(strings.export_done_pictures, "count", &group_digits(count))
+                }
                 None => String::new(),
             };
             ui.set_status_notice(notice.into());
@@ -7135,6 +7158,15 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         }
         writer_ui::accept_table(&ui, shell);
     }));
+    ui.on_file_export_pictures(handler!(|ui, shell| {
+        slides_export::open(&ui, shell, true);
+    }));
+    ui.on_export_accept(handler!(|ui, shell| {
+        slides_export::accept(&ui, shell);
+    }));
+    ui.on_export_cancel(handler!(|ui, shell| {
+        slides_export::cancel(&ui, shell);
+    }));
     ui.on_table_cancel(handler!(|ui, shell| {
         slides_table::cancel(&ui, shell);
     }));
@@ -7912,6 +7944,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             };
             if borrowed.active_doc().is_some() {
                 writer_ui::export_pdf(&ui, &mut borrowed);
+                return;
+            }
+            if borrowed.active_slides().is_some() {
+                slides_export::open(&ui, &mut borrowed, false);
                 return;
             }
             let strings = borrowed.language.strings();
@@ -13975,6 +14011,7 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_export_tests;
     mod slides_shape_tests;
     mod slides_table_tests;
     mod slides_text_tests;

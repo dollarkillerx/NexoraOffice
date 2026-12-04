@@ -1338,6 +1338,17 @@ strings! {
     ll_err_no_heading,
     ts_err_not_in_table,
     ts_err_unknown,
+    menu_export_pictures,
+    export_dialog_pdf,
+    export_dialog_pictures,
+    export_hidden,
+    export_notes,
+    export_scope_current,
+    export_scope_all,
+    export_width,
+    export_done_pdf,
+    export_done_pictures,
+    export_nothing,
 }
 
 impl Strings {
@@ -2449,6 +2460,17 @@ pub const ZH_HANS: Strings = Strings {
     ll_err_no_heading: "文档里没有标题样式，无法使用章节编号。",
     ts_err_not_in_table: "光标不在表格里。",
     ts_err_unknown: "文档里没有这个表格样式。",
+    menu_export_pictures: "将幻灯片导出为图片…",
+    export_dialog_pdf: "导出为 PDF",
+    export_dialog_pictures: "将幻灯片导出为图片",
+    export_hidden: "包括隐藏的幻灯片",
+    export_notes: "包括备注",
+    export_scope_current: "当前幻灯片",
+    export_scope_all: "所有幻灯片",
+    export_width: "宽度",
+    export_done_pdf: "已导出 {count} 页",
+    export_done_pictures: "已导出 {count} 张图片",
+    export_nothing: "没有可以导出的幻灯片：演示文稿是空的，或者只剩隐藏的幻灯片。",
 };
 
 pub const JA: Strings = Strings {
@@ -3504,6 +3526,17 @@ pub const JA: Strings = Strings {
     ll_err_no_heading: "文書に見出しスタイルがないため、章番号は使えません。",
     ts_err_not_in_table: "カーソルが表の中にありません。",
     ts_err_unknown: "文書にこの表のスタイルはありません。",
+    menu_export_pictures: "スライドを画像として書き出す…",
+    export_dialog_pdf: "PDF として書き出す",
+    export_dialog_pictures: "スライドを画像として書き出す",
+    export_hidden: "非表示のスライドを含める",
+    export_notes: "ノートを含める",
+    export_scope_current: "現在のスライド",
+    export_scope_all: "すべてのスライド",
+    export_width: "幅",
+    export_done_pdf: "{count} ページを書き出しました",
+    export_done_pictures: "{count} 枚の画像を書き出しました",
+    export_nothing: "書き出せるスライドがありません。プレゼンテーションが空か、非表示のスライドだけです。",
 };
 
 pub const EN: Strings = Strings {
@@ -4559,6 +4592,17 @@ pub const EN: Strings = Strings {
     ll_err_no_heading: "The document has no heading styles, so chapter numbering cannot be used.",
     ts_err_not_in_table: "The cursor is not in a table.",
     ts_err_unknown: "The document has no such table style.",
+    menu_export_pictures: "Export Slides as Pictures…",
+    export_dialog_pdf: "Export as PDF",
+    export_dialog_pictures: "Export Slides as Pictures",
+    export_hidden: "Include hidden slides",
+    export_notes: "Include speaker notes",
+    export_scope_current: "Current slide",
+    export_scope_all: "All slides",
+    export_width: "Width",
+    export_done_pdf: "{count} pages exported",
+    export_done_pictures: "{count} pictures exported",
+    export_nothing: "There is no slide to export: the presentation is empty or has only hidden slides.",
 };
 
 pub const ZH_HANT: Strings = Strings {
@@ -5607,6 +5651,17 @@ pub const ZH_HANT: Strings = Strings {
     ll_err_no_heading: "文件裡沒有標題樣式，無法使用章節編號。",
     ts_err_not_in_table: "游標不在表格裡。",
     ts_err_unknown: "文件裡沒有這個表格樣式。",
+    menu_export_pictures: "將投影片匯出為圖片…",
+    export_dialog_pdf: "匯出為 PDF",
+    export_dialog_pictures: "將投影片匯出為圖片",
+    export_hidden: "包含隱藏的投影片",
+    export_notes: "包含備忘稿",
+    export_scope_current: "目前的投影片",
+    export_scope_all: "所有投影片",
+    export_width: "寬度",
+    export_done_pdf: "已匯出 {count} 頁",
+    export_done_pictures: "已匯出 {count} 張圖片",
+    export_nothing: "沒有可以匯出的投影片：簡報是空的，或只剩隱藏的投影片。",
 };
 
 pub const FR: Strings = Strings {
@@ -6655,6 +6710,17 @@ pub const FR: Strings = Strings {
     ll_err_no_heading: "Le document n’a pas de styles de titre : la numérotation des chapitres est impossible.",
     ts_err_not_in_table: "Le curseur n’est pas dans un tableau.",
     ts_err_unknown: "Le document n’a pas ce style de tableau.",
+    menu_export_pictures: "Exporter les diapositives en images…",
+    export_dialog_pdf: "Exporter en PDF",
+    export_dialog_pictures: "Exporter les diapositives en images",
+    export_hidden: "Inclure les diapositives masquées",
+    export_notes: "Inclure les notes du présentateur",
+    export_scope_current: "Diapositive actuelle",
+    export_scope_all: "Toutes les diapositives",
+    export_width: "Largeur",
+    export_done_pdf: "{count} pages exportées",
+    export_done_pictures: "{count} images exportées",
+    export_nothing: "Aucune diapositive à exporter : la présentation est vide ou ne contient que des diapositives masquées.",
 };
 
 pub const DE: Strings = Strings {
@@ -7703,6 +7769,17 @@ pub const DE: Strings = Strings {
     ll_err_no_heading: "Das Dokument hat keine Überschriftenformatvorlagen; die Kapitelnummerierung ist nicht möglich.",
     ts_err_not_in_table: "Die Einfügemarke steht in keiner Tabelle.",
     ts_err_unknown: "Das Dokument hat diese Tabellenformatvorlage nicht.",
+    menu_export_pictures: "Folien als Bilder exportieren …",
+    export_dialog_pdf: "Als PDF exportieren",
+    export_dialog_pictures: "Folien als Bilder exportieren",
+    export_hidden: "Ausgeblendete Folien einbeziehen",
+    export_notes: "Notizen einbeziehen",
+    export_scope_current: "Aktuelle Folie",
+    export_scope_all: "Alle Folien",
+    export_width: "Breite",
+    export_done_pdf: "{count} Seiten exportiert",
+    export_done_pictures: "{count} Bilder exportiert",
+    export_nothing: "Es gibt keine Folie zum Exportieren: Die Präsentation ist leer oder hat nur ausgeblendete Folien.",
 };
 
 pub const ES: Strings = Strings {
@@ -8751,6 +8828,17 @@ pub const ES: Strings = Strings {
     ll_err_no_heading: "El documento no tiene estilos de título; no se puede usar la numeración de capítulos.",
     ts_err_not_in_table: "El cursor no está en una tabla.",
     ts_err_unknown: "El documento no tiene ese estilo de tabla.",
+    menu_export_pictures: "Exportar diapositivas como imágenes…",
+    export_dialog_pdf: "Exportar como PDF",
+    export_dialog_pictures: "Exportar diapositivas como imágenes",
+    export_hidden: "Incluir diapositivas ocultas",
+    export_notes: "Incluir notas del orador",
+    export_scope_current: "Diapositiva actual",
+    export_scope_all: "Todas las diapositivas",
+    export_width: "Ancho",
+    export_done_pdf: "{count} páginas exportadas",
+    export_done_pictures: "{count} imágenes exportadas",
+    export_nothing: "No hay ninguna diapositiva que exportar: la presentación está vacía o solo tiene diapositivas ocultas.",
 };
 
 pub const KO: Strings = Strings {
@@ -9799,6 +9887,17 @@ pub const KO: Strings = Strings {
     ll_err_no_heading: "문서에 제목 스타일이 없어 장 번호를 사용할 수 없습니다.",
     ts_err_not_in_table: "커서가 표 안에 없습니다.",
     ts_err_unknown: "문서에 이 표 스타일이 없습니다.",
+    menu_export_pictures: "슬라이드를 그림으로 내보내기…",
+    export_dialog_pdf: "PDF로 내보내기",
+    export_dialog_pictures: "슬라이드를 그림으로 내보내기",
+    export_hidden: "숨겨진 슬라이드 포함",
+    export_notes: "발표자 노트 포함",
+    export_scope_current: "현재 슬라이드",
+    export_scope_all: "모든 슬라이드",
+    export_width: "너비",
+    export_done_pdf: "{count}쪽을 내보냈습니다",
+    export_done_pictures: "그림 {count}개를 내보냈습니다",
+    export_nothing: "내보낼 슬라이드가 없습니다. 프레젠테이션이 비어 있거나 숨겨진 슬라이드뿐입니다.",
 };
 
 #[cfg(test)]

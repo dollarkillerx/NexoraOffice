@@ -46,6 +46,7 @@ use crate::xml_edit::{
 mod app;
 pub mod blank;
 mod edits;
+mod links;
 mod look;
 mod notes;
 mod table;
@@ -384,6 +385,30 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
         .find(|rel| rel.kind == "notesMaster")
         .and_then(|rel| rel.target.clone());
 
+    // The part of each slide as written: a new slide's name is chosen up
+    // front, so that links can point at it.
+    let stem = format!("{}slide", slides_folder(&entries));
+    let mut reserved: HashSet<String> = HashSet::new();
+    let planned: Vec<String> = presentation
+        .slides
+        .iter()
+        .map(|slide| match slide.source.as_deref() {
+            Some(source) if !source.copy => source.part.clone(),
+            _ => {
+                let name = (1..)
+                    .map(|n| format!("{stem}{n}.xml"))
+                    .find(|name| {
+                        !parts.has(name)
+                            && !parts.removed.contains(&Parts::key(name))
+                            && !reserved.contains(name)
+                    })
+                    .expect("some number is free");
+                reserved.insert(name.clone());
+                name
+            }
+        })
+        .collect();
+    let link_targets = links::targets(&presentation.slides, &planned);
     // Each slide in order: its entry in the list.
     let mut items: Vec<String> = Vec::new();
     // For each slide of the output: its number in the list, whether it
@@ -392,7 +417,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
     let mut written_parts: Vec<String> = Vec::new();
     // What happened to each slide, for the document properties.
     let mut facts: Vec<app::Fact> = Vec::new();
-    for slide in &presentation.slides {
+    for (slide_number, slide) in presentation.slides.iter().enumerate() {
         match slide.source.as_deref() {
             Some(source) if !source.copy => {
                 let part = source.part.clone();
@@ -402,6 +427,8 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     .map(|e| e.0.clone());
                 let original = text_of(&parts.get(&part)?);
                 let mut rels = Rels::load(&mut parts, &part)?;
+                let link_ids =
+                    links::prepare(slide, &original.1, &part, &mut rels, &kinds, &link_targets);
                 let mut context = Context {
                     presentation,
                     slide,
@@ -412,8 +439,12 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     kinds: &kinds,
                     part: &part,
                     ea: ea.as_deref(),
+                    links: &link_ids,
                 };
                 let mut written = write_slide(&original.1, slide, false, &mut context)?;
+                if let Some(new) = &written {
+                    links::drop_unused(&mut rels, &original.1, new);
+                }
                 if let Some(shown) =
                     edits::with_show(written.as_deref().unwrap_or(&original.1), slide.hidden)
                 {
@@ -468,7 +499,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
             }
             source => {
                 // A new slide, or a copy of one read.
-                let part = parts.free(&format!("{}slide", slides_folder(&entries)), "xml");
+                let part = planned[slide_number].clone();
                 let mut rels = Rels {
                     part: rels_name(&part),
                     text: String::new(),
@@ -503,6 +534,8 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 if rels.text.is_empty() {
                     rels.text = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>".to_owned();
                 }
+                let link_ids =
+                    links::prepare(slide, &base, &part, &mut rels, &kinds, &link_targets);
                 let mut context = Context {
                     presentation,
                     slide,
@@ -513,9 +546,11 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     kinds: &kinds,
                     part: &part,
                     ea: ea.as_deref(),
+                    links: &link_ids,
                 };
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
+                links::drop_unused(&mut rels, &base, &written);
                 let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
                 let mut bytes = XML_DECLARATION.as_bytes().to_vec();
                 bytes.extend_from_slice(strip_declaration(&written).as_bytes());
@@ -927,6 +962,8 @@ struct Context<'a> {
     /// The slide's part (new name for a new one).
     part: &'a str,
     ea: Option<&'a str>,
+    /// The relationship ids of the links this slide's writers need.
+    links: &'a links::LinkIds,
 }
 
 /// A shape element found in a slide part, in the reader's order.
@@ -1022,6 +1059,7 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
         || text_changed(shape, source)
         || text::body_changed(shape, source)
         || look::look_changed(shape, source)
+        || links::shape_changed(shape)
         || shape.table.as_ref().is_some_and(table::changed)
 }
 
@@ -1219,7 +1257,11 @@ fn write_slide(
             Item::New(shape) => {
                 let id = next_id;
                 next_id += 1;
-                out.push_str(&new_shape(shape, id, &a, context)?);
+                let element = new_shape(shape, id, &a, context)?;
+                out.push_str(&match &shape.link {
+                    Some(link) => links::with_shape_link(&element, Some(link), context.links, &a),
+                    None => element,
+                });
             }
         }
     }
@@ -1303,6 +1345,9 @@ fn patch_shape(
         && table::changed(table)
     {
         out = table::patch(&out, table, a, context)?;
+    }
+    if links::shape_changed(shape) {
+        out = links::with_shape_link(&out, shape.link.as_ref(), context.links, a);
     }
     Ok(out)
 }
@@ -1449,12 +1494,24 @@ fn paragraphs_xml(
         ));
     }
     for paragraph in &body.paragraphs {
-        out.push_str(&paragraph_xml(paragraph, baseline, a, context.ea));
+        out.push_str(&paragraph_xml(
+            paragraph,
+            baseline,
+            a,
+            context.ea,
+            context.links,
+        ));
     }
     Ok(out)
 }
 
-fn paragraph_xml(paragraph: &Paragraph, baseline: &Levels, a: &str, ea: Option<&str>) -> String {
+fn paragraph_xml(
+    paragraph: &Paragraph,
+    baseline: &Levels,
+    a: &str,
+    ea: Option<&str>,
+    ids: &links::LinkIds,
+) -> String {
     if let Some(source) = &paragraph.source
         && !source.xml.is_empty()
         && paragraph.same_as(&source.original)
@@ -1554,7 +1611,7 @@ fn paragraph_xml(paragraph: &Paragraph, baseline: &Levels, a: &str, ea: Option<&
         out.push_str(&props);
     }
     for run in &paragraph.runs {
-        out.push_str(&run_xml(run, look, a, ea));
+        out.push_str(&run_xml(run, look, a, ea, ids));
     }
     out.push_str(&end_xml(&paragraph.end, look, a, ea));
     out.push_str(&format!("</{a}p>"));
@@ -1665,7 +1722,7 @@ fn run_props(base: &str, run: &Run, original: Option<&Run>, look: &LevelLook, a:
     text::with_baseline_and_fonts(&props, run, original, look, a)
 }
 
-fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {
+fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>, ids: &links::LinkIds) -> String {
     let source = run.source.as_deref();
     if let Some(source) = source
         && !source.xml.is_empty()
@@ -1696,6 +1753,7 @@ fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {
         ),
     };
     let props = run_props(&base, run, source.map(|s| &s.original), look, a);
+    let props = links::with_run_link(&props, run, source.map(|s| &s.original), ids, a);
     // Text of another presentation keeps its typefaces.
     let props = if source.is_none() {
         edits::with_fonts(

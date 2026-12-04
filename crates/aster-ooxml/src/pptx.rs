@@ -38,6 +38,7 @@ use crate::package::{Kind, Package};
 use crate::xml::{Ev, Tag, XmlReader, each_child};
 
 mod geometry;
+mod links;
 
 /// A line the file shows but does not size: 0.75 points.
 const DEFAULT_LINE: i64 = 9_525;
@@ -79,6 +80,17 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         .iter()
         .filter_map(|id| rels.get(id).cloned().flatten())
         .collect();
+    // Each slide part's id, for the links that point at slides: its place in
+    // the presentation's list (from 1).
+    let slide_ids: HashMap<String, u64> = head
+        .slide_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(n, id)| {
+            let part = rels.get(id)?.clone()?;
+            package.has(&part).then_some((part, n as u64 + 1))
+        })
+        .collect();
     let mut read_slides = Vec::with_capacity(head.slide_ids.len());
     for id in &head.slide_ids {
         let Some(Some(part)) = rels.get(id) else {
@@ -90,6 +102,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         let bytes = package.read(part)?;
         let mut slide = template(&bytes, part)?;
         images.attach(package, part, &mut slide)?;
+        links::attach(package, part, &mut slide, &slide_ids);
         let layout_part = linked(package, part, "slideLayout")?;
         load_layout(package, &mut images, &mut layouts, layout_part.as_deref())?;
         let master_part = match &layout_part {
@@ -185,6 +198,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         let master = master_part.as_ref().and_then(|p| masters.get(p)?.as_ref());
         let mut resolved = resolve_slide(&slide, layout, &context_for(master));
         resolved.notes = notes.clone();
+        resolved.id = slide_ids.get(&part).copied().unwrap_or(0);
         resolved.layout = layout_part
             .as_ref()
             .and_then(|p| out_layouts.iter().position(|l| &l.part == p));
@@ -553,6 +567,10 @@ struct RawRun {
     /// The run element and its properties element as written.
     xml: String,
     props_xml: String,
+    /// `a:hlinkClick` as written, and what it comes to once the slide's
+    /// relationships are looked up.
+    raw_link: Option<links::RawLink>,
+    link: Option<aster_slides::Link>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -636,6 +654,9 @@ struct RawShape {
     fallback_image: Option<Arc<[u8]>>,
     /// For a shape inside a group: child to slide coordinates.
     group: Option<Transform>,
+    /// `a:hlinkClick` of its `p:cNvPr`, as written and resolved.
+    raw_link: Option<links::RawLink>,
+    link: Option<aster_slides::Link>,
 }
 
 impl RawShape {
@@ -664,6 +685,8 @@ impl RawShape {
             chart_fallback: None,
             fallback_image: None,
             group: None,
+            raw_link: None,
+            link: None,
         }
     }
 
@@ -1077,6 +1100,16 @@ fn shape(reader: &mut XmlReader<'_>, role: Role) -> Result<RawShape> {
 fn non_visual(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
     each_child(reader, |reader, tag| {
         match tag.local() {
+            b"cNvPr" => {
+                each_child(reader, |reader, child| {
+                    if child.is("hlinkClick") && shape.raw_link.is_none() {
+                        shape.raw_link = Some(links::read_click(reader, &child)?);
+                        Ok(())
+                    } else {
+                        reader.skip()
+                    }
+                })?;
+            }
             b"nvPr" => {
                 each_child(reader, |reader, child| {
                     if child.is("ph") {
@@ -1340,6 +1373,10 @@ fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
         b"ea" => {
             run.east_asian = child.attr("typeface").filter(|face| !face.is_empty());
             reader.skip()
+        }
+        b"hlinkClick" => {
+            run.raw_link = Some(links::read_click(reader, &child)?);
+            Ok(())
         }
         _ => reader.skip(),
     })?;
@@ -1949,6 +1986,7 @@ fn resolve_slide(slide: &Template, layout: Option<&Template>, context: &Context<
         source: None,
         layout: None,
         look: Arc::new(look),
+        id: 0,
     }
 }
 
@@ -2052,6 +2090,7 @@ fn resolve_shape(
             })
             .unwrap_or_default(),
         body: text.as_ref().map(BodyLook::of),
+        link: raw.link.clone(),
     });
     Some(Shape {
         frame,
@@ -2073,6 +2112,7 @@ fn resolve_shape(
             idx: ph.idx,
         }),
         source,
+        link: raw.link.clone(),
     })
 }
 
@@ -2212,6 +2252,7 @@ fn resolve_body(
     out.font_scale = body.props.font_scale.unwrap_or(1.0);
     out.shrink = props.iter().find_map(|p| p.shrink).unwrap_or(false);
     out.line_reduction = body.props.line_reduction.unwrap_or(0.0);
+    out.link_color = colors.color(&ColorSpec::scheme("hlink"));
     let lists: Vec<&Levels> = std::iter::once(&body.list)
         .chain(inherited.iter().map(|b| &b.list))
         .collect();
@@ -2251,6 +2292,7 @@ fn resolve_body(
                     .or_else(|| colors.theme.typeface("+mn-lt", language)),
                 east_asian_font: face(run.east_asian.as_ref().or(east_asian.as_ref()))
                     .or_else(|| colors.theme.typeface("+mn-ea", language)),
+                link: run.link.clone(),
                 source: None,
             }
         };
@@ -2266,6 +2308,8 @@ fn resolve_body(
         });
         let mut end = make_run(&end_raw);
         end.text.clear();
+        // Text typed into an empty paragraph is not linked.
+        end.link = None;
         let end_size = end_raw.size.unwrap_or(size);
         let mut paragraph = Paragraph {
             runs: runs.iter().map(|(run, _)| run.clone()).collect(),

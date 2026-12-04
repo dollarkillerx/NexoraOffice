@@ -48,6 +48,7 @@ pub mod blank;
 mod edits;
 mod look;
 mod notes;
+mod show;
 mod table;
 mod text;
 
@@ -419,6 +420,13 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 {
                     written = Some(shown);
                 }
+                if let Some(shown) = show::edit(
+                    &original.1,
+                    written.as_deref().unwrap_or(&original.1),
+                    slide,
+                ) {
+                    written = Some(shown);
+                }
                 if let Some(written) = written {
                     let mut bytes = original.0;
                     bytes.extend_from_slice(written.as_bytes());
@@ -517,6 +525,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
                 let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
+                let written = show::edit(&base, &written, slide).unwrap_or(written);
                 let mut bytes = XML_DECLARATION.as_bytes().to_vec();
                 bytes.extend_from_slice(strip_declaration(&written).as_bytes());
                 parts.put(&part, bytes);

@@ -682,7 +682,8 @@ fn line_spacings() -> Vec<String> {
 }
 
 /// The typefaces the font field of a Writer tab lists besides the one the
-/// text has.
+/// text has, and a presentation's Typeface list after the ones it uses.
+/// Every entry is a family name as the systems have it.
 pub const FONT_FAMILIES: [&str; 14] = [
     "Calibri",
     "Arial",
@@ -697,12 +698,13 @@ pub const FONT_FAMILIES: [&str; 14] = [
     "KaiTi",
     "MS Mincho",
     "MS Gothic",
-    "Noto Sans CJK",
+    "Noto Sans CJK SC",
 ];
 
 /// The family name shown in the font field until real font handling exists.
-/// It is the bundled interface and body face the plan names.
-const DEFAULT_FONT: &str = "Noto Sans CJK";
+/// It is the body face the plan names, by the name its Simplified Chinese
+/// build has ("Noto Sans CJK" alone is no family name any system has).
+const DEFAULT_FONT: &str = "Noto Sans CJK SC";
 
 struct Builder {
     kind: DocKind,

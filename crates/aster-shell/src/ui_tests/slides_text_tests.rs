@@ -310,6 +310,32 @@ fn the_text_anchor_is_checked_for_one_shape_and_set_for_several() {
 }
 
 #[test]
+fn the_font_lists_hold_real_family_names_and_the_menu_has_them_all() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let menu: Vec<String> = (0..ui.get_slide_fonts().row_count())
+        .filter_map(|i| ui.get_slide_fonts().row_data(i))
+        .map(|s| s.to_string())
+        .collect();
+    let item = toolbar_item(ui, Command::FontFamily);
+    let toolbar: Vec<String> = (0..item.options.row_count())
+        .filter_map(|i| item.options.row_data(i))
+        .map(|s| s.to_string())
+        .collect();
+    for list in [&menu, &toolbar] {
+        assert!(!list.iter().any(|name| name == "Noto Sans CJK"), "{list:?}");
+        assert!(list.iter().any(|name| name == "Noto Sans CJK SC"), "{list:?}");
+    }
+    // Whatever a presentation uses, the fixed families fit in the submenu.
+    assert!(aster_shell::toolbar::FONT_FAMILIES.len() <= crate::slides_text::MOST_FONTS);
+    for family in aster_shell::toolbar::FONT_FAMILIES {
+        assert!(menu.iter().any(|name| name == family), "{family}");
+    }
+    // The field of the toolbar shows a real name too.
+    assert_ne!(item.text.as_str(), "Noto Sans CJK");
+}
+
+#[test]
 fn the_font_list_has_the_used_fonts_first_and_a_choice_sets_the_font() {
     let app = slides_app();
     let ui = &app.ui;

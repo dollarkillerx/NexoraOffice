@@ -56,8 +56,10 @@ impl Default for Transition {
 /// The duration of a transition that says none: PowerPoint's "medium".
 pub const DEFAULT_DURATION_MS: u32 = 750;
 /// The longest transition or effect time taken from a file (a damaged one
-/// could say weeks).
-pub const MAX_DURATION_MS: u32 = 60_000;
+/// could say weeks). The longest time an effect can be given by an edit
+/// ([`crate::animate::MAX_EFFECT_MS`]) is the same number, so that what is
+/// written is what is read back and what the show plays.
+pub const MAX_DURATION_MS: u32 = 600_000;
 
 /// The classic `spd` values in milliseconds: fast, medium, slow.
 pub fn speed_ms(spd: &str) -> u32 {

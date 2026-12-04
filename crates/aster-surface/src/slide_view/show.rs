@@ -1183,3 +1183,7 @@ mod tests;
 #[cfg(test)]
 #[path = "show_play_tests.rs"]
 mod play_tests;
+
+#[cfg(test)]
+#[path = "show_text_seam_tests.rs"]
+mod text_seam_tests;

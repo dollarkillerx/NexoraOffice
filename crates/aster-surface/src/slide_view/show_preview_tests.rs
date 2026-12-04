@@ -130,3 +130,45 @@ fn pictures_keep_the_slide_shape_and_fit_the_box() {
     assert!(view.slide_is_hidden(1) && !view.slide_is_hidden(0));
     assert!(!view.slide_is_hidden(99));
 }
+
+#[test]
+fn a_preview_of_effects_is_not_a_show_for_the_presenter() {
+    let mut view = deck();
+    assert!(view.preview_effects(&[0]));
+    assert!(view.is_previewing_effects());
+    assert!(view.is_presenting() && !view.is_running_show());
+    assert_eq!(view.show_next_up(), None, "a preview has no next step");
+    assert!(view.render_show_next(200, 120).is_none());
+    assert!(
+        !view.can_preview_effects(&[0]),
+        "not a preview in a preview"
+    );
+    view.end_show();
+    assert!(!view.is_presenting());
+    assert!(view.show.preview.is_none() && view.show.next_look.is_none());
+    // A real show: no preview starts in it, and the next-up queries answer.
+    view.start_show();
+    assert!(view.is_running_show() && !view.is_previewing_effects());
+    assert!(!view.can_preview_effects(&[0]));
+    assert!(!view.preview_effects(&[0]));
+    assert_eq!(view.show_next_up(), Some(ShowNext::Step));
+    assert!(view.render_show_next(200, 120).is_some());
+    assert!(view.show.preview.is_none() && view.show.next_look.is_none());
+    view.end_show();
+    assert!(view.show.preview.is_none() && view.show.next_look.is_none());
+}
+
+#[test]
+fn a_preview_ends_by_itself_and_a_show_started_over_it_is_a_show() {
+    let mut view = deck();
+    assert!(view.preview_effects(&[0]));
+    view.show_tick(0);
+    view.show_tick(30_000);
+    assert!(!view.is_presenting(), "the preview played and ended");
+    assert!(view.show.preview.is_none() && view.show.next_look.is_none());
+    assert!(view.preview_effects(&[0]));
+    view.start_show();
+    assert!(view.is_running_show());
+    assert!(view.show.preview.is_none());
+    assert_eq!(view.show_next_up(), Some(ShowNext::Step));
+}

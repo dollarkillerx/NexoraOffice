@@ -26,6 +26,7 @@ mod connector_hit;
 mod deck;
 mod looks;
 mod multi;
+mod place;
 mod slide_commands;
 mod targets;
 #[cfg(test)]
@@ -40,6 +41,8 @@ mod tests_fields;
 mod tests_groups;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_place;
 #[cfg(test)]
 mod tests_seams;
 #[cfg(test)]
@@ -2309,6 +2312,7 @@ impl SlideView {
             };
             let (width, height) = (width as i64, height as i64);
             let frame = Frame::new((w - width) / 2, (h - height) / 2, width, height);
+            let frame = place::free_frame(slide, frame, (w, h));
             let geometry = match kind {
                 NewShape::TextBox | NewShape::Rect => Geometry::Rect,
                 NewShape::RoundRect => Geometry::RoundRect,
@@ -2388,6 +2392,7 @@ impl SlideView {
             height *= fit;
             let (width, height) = (width.round() as i64, height.round() as i64);
             let frame = Frame::new((w - width) / 2, (h - height) / 2, width, height);
+            let frame = place::free_frame(slide, frame, (w, h));
             let mut shape = Shape::new(frame, Geometry::Rect, Role::Picture);
             shape.picture = Some(Picture {
                 image,

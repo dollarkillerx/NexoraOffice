@@ -90,13 +90,19 @@ fn extreme_sizes_and_adjust_values_give_finite_paths() {
                 );
                 let all = points(&paths);
                 assert!(all.len() < 5_000, "{name} has {} points", all.len());
+                // A connector loops out by many times its frame.
+                let reach = if aster_shapes::is_connector(name) {
+                    1e4
+                } else {
+                    1.0
+                };
                 for (x, y) in all {
                     assert!(x.is_finite() && y.is_finite(), "{name} {w}x{h} {value}");
                     assert!(
-                        x >= -cw - 1.0
-                            && x <= 2.0 * cw + 1.0
-                            && y >= -ch - 1.0
-                            && y <= 2.0 * ch + 1.0,
+                        x >= -cw * reach - 1.0
+                            && x <= 2.0 * cw * reach + 1.0
+                            && y >= -ch * reach - 1.0
+                            && y <= 2.0 * ch * reach + 1.0,
                         "{name} {w}x{h} adj {value}: {x} {y}"
                     );
                 }

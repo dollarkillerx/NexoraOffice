@@ -56,8 +56,13 @@ const MAX_RASTER_SIDE: f64 = 4_096.0;
 const MAX_PICTURE_SIDE: u32 = 3_072;
 /// Pixels to the point a chart is drawn in (216 dpi).
 const CHART_PIXELS_PER_POINT: f64 = 3.0;
-/// The thinnest line, in points.
-const HAIRLINE: f64 = 0.25;
+/// Units of the page's drawing to the point. The slide is laid out and
+/// drawn at this many units to the point (and scaled down by it in the
+/// page), because the text layout snaps glyph positions to whole units: at
+/// one unit to the point lines would come out up to a few percent wider.
+pub(crate) const UNITS: f64 = 8.0;
+/// The thinnest line, in units.
+const HAIRLINE: f64 = 0.25 * UNITS;
 /// The largest page, in points (the PDF limit, 200 inches).
 const MAX_PAGE_POINTS: f64 = 14_400.0;
 /// The widest picture of a slide, in pixels.
@@ -197,7 +202,7 @@ pub(crate) fn pdf_paragraph(
             y,
         );
     }
-    for decoration in paragraph.decorations(f32::MIN, f32::MAX, 0.25) {
+    for decoration in paragraph.decorations(f32::MIN, f32::MAX, (0.25 * UNITS) as f32) {
         pdf_decoration(surface, &decoration, x, y);
     }
 }
@@ -229,7 +234,7 @@ fn pdf_decoration(surface: &mut Surface<'_>, line: &aster_text::Decoration, x: f
     use aster_text::LineKind;
     let (x0, x1) = (x + f64::from(line.x0), x + f64::from(line.x1));
     let top = y + f64::from(line.y);
-    let t = f64::from(line.thickness).max(0.25);
+    let t = f64::from(line.thickness).max(0.25 * UNITS);
     surface.set_stroke(None);
     match line.kind {
         LineKind::Solid => {
@@ -382,11 +387,11 @@ impl SlideView {
         paint: impl FnOnce(&mut SlideView, &Raster),
     ) {
         let (pw, ph) = self.page_points();
-        let area = area.intersect(Rect::new(0.0, 0.0, pw, ph));
+        let area = area.intersect(Rect::new(0.0, 0.0, pw * UNITS, ph * UNITS));
         if !(area.width() > 0.01 && area.height() > 0.01) {
             return;
         }
-        let mut zoom = zoom.max(0.1);
+        let mut zoom = zoom.max(0.01);
         let side = area.width().max(area.height());
         if side * zoom > MAX_RASTER_SIDE {
             zoom = MAX_RASTER_SIDE / side;
@@ -423,9 +428,10 @@ impl SlideView {
     pub(crate) fn notes_pages(&mut self, text: &str) -> NotesPages {
         let (pw, ph) = self.page_points();
         let side = pw.min(ph);
-        let margin = (side * 0.07).clamp(12.0, 60.0);
-        let size = (side / 540.0 * 14.0).clamp(7.0, 30.0);
-        let width = (pw - 2.0 * margin).max(10.0) as f32;
+        let margin = (side * 0.07).clamp(12.0, 60.0) * UNITS;
+        let size = (side / 540.0 * 14.0).clamp(7.0, 30.0) * UNITS;
+        let (pw, ph) = (pw * UNITS, ph * UNITS);
+        let width = (pw - 2.0 * margin).max(10.0 * UNITS) as f32;
         let text: String = text.chars().take(MAX_NOTES_CHARS).collect();
         let mut paragraphs = Vec::new();
         for line in text.lines() {
@@ -480,6 +486,10 @@ impl SlideView {
         let Some(page) = notes.pages.get(n) else {
             return;
         };
+        surface.push_transform(&Transform::from_scale(
+            (1.0 / UNITS) as f32,
+            (1.0 / UNITS) as f32,
+        ));
         for (index, line, y) in page {
             let Some(paragraph) = notes.paragraphs.get(*index) else {
                 continue;
@@ -500,6 +510,7 @@ impl SlideView {
                 y - f64::from(line_box.top),
             );
         }
+        surface.pop();
     }
 
     /// Slide `index` as a PDF page of `page_points()` points; `dpi` is the
@@ -511,14 +522,19 @@ impl SlideView {
         surface: &mut Surface<'_>,
         dpi: f64,
     ) -> Vec<PdfLink> {
-        let zoom = (dpi / 72.0).clamp(1.0, 8.0);
+        // Pixels to a unit of the pieces that are pictures.
+        let zoom = (dpi / 72.0).clamp(1.0, 8.0) / UNITS;
         let (pw, ph) = self.page_points();
-        let page = Rect::new(0.0, 0.0, pw, ph);
-        let px_per_emu = 1.0 / EMU_PER_POINT;
+        let page = Rect::new(0.0, 0.0, pw * UNITS, ph * UNITS);
+        let px_per_emu = UNITS / EMU_PER_POINT;
         let laid = self.laid_slide(index, page);
         let presentation = self.presentation.clone();
         let slide = &presentation.slides[index];
         let mut links: Vec<PdfLink> = Vec::new();
+        surface.push_transform(&Transform::from_scale(
+            (1.0 / UNITS) as f32,
+            (1.0 / UNITS) as f32,
+        ));
         if let Some(shape) = path(&page) {
             surface.set_fill(Some(fill(PAGE)));
             surface.set_stroke(None);
@@ -563,6 +579,7 @@ impl SlideView {
                 surface, state, shape, laid_shape, frame, page, px_per_emu, zoom, &mut links,
             );
         }
+        surface.pop();
         links
     }
 
@@ -603,8 +620,8 @@ impl SlideView {
         if let Some(chart) = &shape.chart {
             let pixels = self.charts.pixmap(
                 chart,
-                frame.width() * CHART_PIXELS_PER_POINT,
-                frame.height() * CHART_PIXELS_PER_POINT,
+                frame.width() / UNITS * CHART_PIXELS_PER_POINT,
+                frame.height() / UNITS * CHART_PIXELS_PER_POINT,
                 CHART_PIXELS_PER_POINT,
             );
             if let Some(size) = Size::from_wh(frame.width() as f32, frame.height() as f32) {
@@ -647,7 +664,7 @@ impl SlideView {
                 surface.set_stroke(None);
                 surface.draw_path(&outline);
                 surface.set_fill(None);
-                surface.set_stroke(Some(stroke(PAGE_LINE, 0.5)));
+                surface.set_stroke(Some(stroke(PAGE_LINE, 0.5 * UNITS)));
                 surface.draw_path(&outline);
                 surface.set_stroke(None);
             }
@@ -1144,7 +1161,12 @@ fn push_link(links: &mut Vec<PdfLink>, area: Rect, target: &PdfTarget, page: Rec
     let area = area.intersect(page);
     if area.width() > 0.01 && area.height() > 0.01 && links.len() < 10_000 {
         links.push(PdfLink {
-            rect: [area.x0, area.y0, area.x1, area.y1],
+            rect: [
+                area.x0 / UNITS,
+                area.y0 / UNITS,
+                area.x1 / UNITS,
+                area.y1 / UNITS,
+            ],
             target: target.clone(),
         });
     }

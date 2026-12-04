@@ -244,6 +244,11 @@ pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
         super::slides_presenter::menu(ui, shell, item);
         return;
     }
+    // The animations: the pane, adding, changing and the preview (450 to 499).
+    if (super::slides_anim::FIRST_CODE..=super::slides_anim::LAST_CODE).contains(&item) {
+        super::slides_anim::menu(ui, shell, item);
+        return;
+    }
     if item == 9 {
         start_show(ui, shell);
         return;
@@ -327,10 +332,19 @@ pub(crate) fn ime(ui: &AppWindow, shell: &mut Shell, event: aster_surface::ImeEv
     if tab.view.is_presenting() {
         return;
     }
+    let was_composing = tab.view.is_composing();
     if tab.view.ime(event) {
         if committed {
             after_change(ui, shell);
         } else {
+            // The items of the menus are off while the input method
+            // composes: they are asked again when that starts or ends.
+            if shell
+                .active_slides()
+                .is_some_and(|tab| tab.view.is_composing() != was_composing)
+            {
+                refresh_viewer(ui, shell);
+            }
             present(ui, shell);
         }
     }

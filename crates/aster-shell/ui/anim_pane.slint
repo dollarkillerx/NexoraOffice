@@ -1,0 +1,620 @@
+import { Tokens, Icons } from "tokens.slint";
+import { TextButton, IconButton, VHairline, Hairline } from "widgets.slint";
+import { Chips, MessageLine } from "dialog_parts.slint";
+
+// The animation pane of a presentation: the effects of the current slide in
+// order, with buttons to add, change, move, remove and preview them, and the
+// fields of the selected effect. Everything the Rust side writes is a
+// property of `AnimForm`; a button or a menu item calls `command` with its
+// code (see `slides_anim::menu`), a row calls `row-clicked`, the keys of the
+// list call `key`, the start chips call `set-start` and the two number
+// fields call `commit`.
+
+// One effect of the slide as the list shows it.
+export struct AnimRow {
+    // The click it plays on ("" for one that starts by itself).
+    click: string,
+    // It starts with or after the effect before it: drawn under it.
+    nested: bool,
+    // 0 entrance, 1 emphasis, 2 exit, 3 motion path, 4 anything else.
+    class: int,
+    name: string,
+    shape: string,
+    timing: string,
+    selected: bool,
+    // The effect's shape is gone: it plays nothing.
+    dim: bool,
+    label: string,
+}
+
+// A line of the lists behind "Add" and "Change": a heading or an effect.
+export struct AnimChoice {
+    name: string,
+    header: bool,
+    code: int,
+    enabled: bool,
+}
+
+export global AnimForm {
+    // The pane is shown.
+    in-out property <bool> open;
+    in property <[AnimRow]> rows;
+    in property <[AnimChoice]> add-list;
+    in property <[AnimChoice]> change-list;
+    // The effects' names in the order of the catalogue, for the menus.
+    in property <[string]> names;
+    in property <[bool]> add-on;
+    in property <[bool]> change-on;
+    // The directions of the selected effect (up to four).
+    in property <[string]> sub-names;
+    in property <[bool]> sub-on;
+    in property <[bool]> sub-mark;
+    // The menu's check marks.
+    in-out property <bool> mark-pane;
+    in-out property <bool> mark-para;
+    // The Slide menu's and the pane's buttons.
+    in property <bool> can-pane: true;
+    in property <bool> can-add;
+    in property <bool> can-change;
+    // The shapes selected on the slide have effects to take away (the menu).
+    in property <bool> can-remove;
+    // The rows selected in the pane can be taken away (the pane's button).
+    in property <bool> can-remove-rows;
+    // A number field of the pane has the keyboard.
+    in-out property <bool> field-focus;
+    in property <bool> can-remove-all;
+    in property <bool> can-up;
+    in property <bool> can-down;
+    in property <bool> can-preview;
+    in property <bool> can-para;
+    // Exactly one effect is selected: its fields can be changed.
+    in property <bool> one-row;
+    in property <bool> can-start;
+    in property <bool> can-duration;
+    in property <bool> can-delay;
+    in property <bool> has-directions;
+    // 0 on click, 1 with previous, 2 after previous, -1 none.
+    in property <int> start-index: -1;
+    in-out property <string> dur-text;
+    in-out property <string> delay-text;
+    in property <string> problem;
+    in property <string> summary;
+    // Why editing is off ("" when it is on).
+    in property <string> lock-text;
+
+    callback command(int);
+    callback row-clicked(int, bool, bool);
+    callback key(string, bool, bool);
+    callback set-start(int);
+    // Which field (0 duration, 1 delay) and what was typed.
+    callback commit(int, string);
+
+    in-out property <bool> mark-sub-0;
+    in-out property <bool> mark-sub-1;
+    in-out property <bool> mark-sub-2;
+    in-out property <bool> mark-sub-3;
+
+    // The Slide menu's texts.
+    in property <string> m-pane;
+    in property <string> m-add;
+    in property <string> m-change;
+    in property <string> m-direction;
+    in property <string> m-by-paragraph;
+    in property <string> m-remove;
+    in property <string> m-earlier;
+    in property <string> m-later;
+    in property <string> m-preview;
+    in property <string> m-entrance;
+    in property <string> m-emphasis;
+    in property <string> m-exit;
+    in property <string> m-paths;
+    in property <string> m-path-up;
+    in property <string> m-path-down;
+    in property <string> m-path-left;
+    in property <string> m-path-right;
+
+    in property <string> t-title;
+    in property <string> t-empty;
+    in property <string> t-add;
+    in property <string> t-change;
+    in property <string> t-remove;
+    in property <string> t-remove-all;
+    in property <string> t-up;
+    in property <string> t-down;
+    in property <string> t-preview;
+    in property <string> t-close;
+    in property <string> t-direction;
+    in property <string> t-start;
+    in property <string> t-duration;
+    in property <string> t-delay;
+    in property <string> t-one-row;
+    in property <string> t-by-paragraph;
+    in property <[string]> t-starts;
+    in property <[string]> t-classes;
+}
+
+// A small coloured sign for the class of an effect.
+component ClassSign inherits Rectangle {
+    in property <int> class;
+    width: 10px;
+    height: 10px;
+    border-radius: self.class == 3 ? 1px : 5px;
+    background: self.class == 0 ? #3f9f5a : self.class == 1 ? #d9a21b : self.class == 2 ? #c8504a : self.class == 3 ? #3b7dd8 : Tokens.text-tertiary;
+}
+
+// A number typed in the pane; it takes effect with Return or when the focus
+// leaves it, and what is wrong with it is said by the pane.
+component AnimField inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text;
+    in property <bool> editable: true;
+    callback committed(string);
+    property <bool> dirty;
+    spacing: 4px;
+
+    Text {
+        text: root.label;
+        font-size: Tokens.font-sm;
+        color: Tokens.text-secondary;
+        overflow: elide;
+    }
+
+    Rectangle {
+        height: Tokens.control-height;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: input.has-focus ? Tokens.accent : Tokens.hairline;
+        background: Tokens.surface;
+        clip: true;
+        opacity: root.editable ? 1.0 : 0.45;
+        input := TextInput {
+            enabled: root.editable;
+            accessible-label: root.label;
+            x: Tokens.space-sm;
+            width: parent.width - 2 * Tokens.space-sm;
+            height: parent.height;
+            vertical-alignment: center;
+            single-line: true;
+            font-size: Tokens.font-md;
+            color: Tokens.text;
+            text <=> root.text;
+            selection-background-color: Tokens.selection;
+            selection-foreground-color: Tokens.text;
+            accepted => {
+                root.dirty = false;
+                root.committed(self.text);
+            }
+            edited => {
+                root.dirty = true;
+            }
+            changed has-focus => {
+                AnimForm.field-focus = self.has-focus;
+                if (!self.has-focus && root.dirty) {
+                    root.dirty = false;
+                    root.committed(self.text);
+                }
+            }
+        }
+    }
+}
+
+// The lists behind "Add" and "Change".
+component ChoicePopup inherits PopupWindow {
+    in property <[AnimChoice]> items;
+    width: 250px;
+    height: min(380px, (root.items.length) * 28px + 8px);
+    Rectangle {
+        background: Tokens.surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.hairline;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000030;
+        clip: true;
+        Flickable {
+            content-height: root.items.length * 28px + 8px;
+            for item[i] in root.items: Rectangle {
+                x: 4px;
+                y: 4px + i * 28px;
+                width: parent.width - 8px;
+                height: 28px;
+                border-radius: Tokens.radius-sm;
+                background: !item.header && item.enabled && touch.has-hover ? Tokens.hover : transparent;
+                accessible-role: button;
+                accessible-label: item.name;
+                accessible-enabled: !item.header && item.enabled;
+                accessible-action-default => {
+                    if (!item.header && item.enabled) {
+                        AnimForm.command(item.code);
+                        root.close();
+                    }
+                }
+                Text {
+                    x: item.header ? Tokens.space-sm : Tokens.space-md + 4px;
+                    width: parent.width - self.x - Tokens.space-sm;
+                    text: item.name;
+                    font-size: item.header ? Tokens.font-xs : Tokens.font-md;
+                    font-weight: item.header ? 600 : 400;
+                    color: item.header ? Tokens.text-tertiary : item.enabled ? Tokens.text : Tokens.text-disabled;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                touch := TouchArea {
+                    enabled: !item.header && item.enabled;
+                    clicked => {
+                        AnimForm.command(item.code);
+                        root.close();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AnimPane inherits Rectangle {
+    in property <length> panel-width: 310px;
+    // Escape: the keyboard goes back to the slide.
+    callback leave();
+    property <length> row-height: 46px;
+    background: Tokens.panel;
+    clip: true;
+
+    VHairline {
+        x: 0;
+        width: 1px;
+    }
+
+    add-popup := ChoicePopup {
+        x: 8px;
+        y: 76px;
+        items: AnimForm.add-list;
+    }
+
+    change-popup := ChoicePopup {
+        x: 8px;
+        y: 76px;
+        items: AnimForm.change-list;
+    }
+
+    pane-scope := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.leave();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding-left: Tokens.space-md;
+            padding-right: Tokens.space-md;
+            padding-top: Tokens.space-sm;
+            padding-bottom: Tokens.space-sm;
+            spacing: Tokens.space-sm;
+
+            HorizontalLayout {
+                height: Tokens.control-height;
+                Text {
+                    text: AnimForm.t-title;
+                    font-size: Tokens.font-md;
+                    font-weight: 600;
+                    color: Tokens.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+
+                IconButton {
+                    icon: Icons.close;
+                    accessible-role: button;
+                    accessible-label: AnimForm.t-close;
+                    clicked => {
+                        AnimForm.command(490);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Tokens.space-xs;
+                alignment: start;
+                TextButton {
+                    text: AnimForm.t-add;
+                    opacity: AnimForm.can-add ? 1.0 : 0.45;
+                    clicked => {
+                        if (AnimForm.can-add) {
+                            add-popup.show();
+                        }
+                    }
+                }
+
+                TextButton {
+                    text: AnimForm.t-change;
+                    opacity: AnimForm.can-change ? 1.0 : 0.45;
+                    clicked => {
+                        if (AnimForm.can-change) {
+                            change-popup.show();
+                        }
+                    }
+                }
+
+                TextButton {
+                    text: AnimForm.t-remove;
+                    opacity: AnimForm.can-remove-rows ? 1.0 : 0.45;
+                    clicked => {
+                        if (AnimForm.can-remove-rows) {
+                            AnimForm.command(497);
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Tokens.space-xs;
+                alignment: start;
+                IconButton {
+                    icon: Icons.chevron-up;
+                    enabled: AnimForm.can-up;
+                    accessible-role: button;
+                    accessible-label: AnimForm.t-up;
+                    clicked => {
+                        AnimForm.command(494);
+                    }
+                }
+
+                IconButton {
+                    icon: Icons.chevron-down;
+                    enabled: AnimForm.can-down;
+                    accessible-role: button;
+                    accessible-label: AnimForm.t-down;
+                    clicked => {
+                        AnimForm.command(495);
+                    }
+                }
+
+                TextButton {
+                    text: AnimForm.t-preview;
+                    opacity: AnimForm.can-preview ? 1.0 : 0.45;
+                    clicked => {
+                        if (AnimForm.can-preview) {
+                            AnimForm.command(493);
+                        }
+                    }
+                }
+
+                TextButton {
+                    text: AnimForm.t-remove-all;
+                    opacity: AnimForm.can-remove-all ? 1.0 : 0.45;
+                    clicked => {
+                        if (AnimForm.can-remove-all) {
+                            AnimForm.command(305);
+                        }
+                    }
+                }
+            }
+
+            if AnimForm.lock-text != "": Text {
+                text: AnimForm.lock-text;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-secondary;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 60px;
+                border-radius: Tokens.radius-md;
+                border-width: 1px;
+                border-color: Tokens.hairline;
+                background: Tokens.surface;
+                clip: true;
+
+                if AnimForm.rows.length == 0: Text {
+                    x: Tokens.space-md;
+                    width: parent.width - 2 * Tokens.space-md;
+                    text: AnimForm.t-empty;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-tertiary;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+
+                list-scope := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.UpArrow || event.text == Key.DownArrow || event.text == Key.Delete || event.text == Key.Backspace || (event.modifiers.control && (event.text == "a" || event.text == "A"))) {
+                            AnimForm.key(event.text, event.modifiers.shift, event.modifiers.control);
+                            return accept;
+                        }
+                        return reject;
+                    }
+
+                    Flickable {
+                        content-height: AnimForm.rows.length * root.row-height;
+                        for row[i] in AnimForm.rows: Rectangle {
+                            y: i * root.row-height;
+                            width: parent.width;
+                            height: root.row-height;
+                            background: row.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
+                            opacity: row.dim ? 0.5 : 1.0;
+                            accessible-role: list-item;
+                            accessible-label: row.label + " " + row.name + " " + row.shape;
+                            accessible-checkable: true;
+                            accessible-checked: row.selected;
+                            accessible-action-default => {
+                                AnimForm.row-clicked(i, false, false);
+                            }
+                            Text {
+                                x: Tokens.space-sm;
+                                width: 22px;
+                                text: row.click;
+                                font-size: Tokens.font-sm;
+                                font-weight: 600;
+                                color: Tokens.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            ClassSign {
+                                x: 34px + (row.nested ? 14px : 0px);
+                                y: 10px;
+                                class: row.class;
+                            }
+
+                            Text {
+                                x: 50px + (row.nested ? 14px : 0px);
+                                y: 4px;
+                                width: parent.width - self.x - Tokens.space-sm;
+                                height: 18px;
+                                text: row.name;
+                                font-size: Tokens.font-md;
+                                font-weight: row.selected ? 600 : 400;
+                                color: Tokens.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                x: 50px + (row.nested ? 14px : 0px);
+                                y: 24px;
+                                width: parent.width - self.x - Tokens.space-sm;
+                                height: 16px;
+                                text: row.shape + "  ·  " + row.timing;
+                                font-size: Tokens.font-xs;
+                                color: Tokens.text-tertiary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            touch := TouchArea {
+                                pointer-event(event) => {
+                                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                        list-scope.focus();
+                                        AnimForm.row-clicked(i, event.modifiers.shift, event.modifiers.control);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if AnimForm.has-directions: VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: AnimForm.t-direction;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-xs;
+                    alignment: start;
+                    for name[k] in AnimForm.sub-names: Rectangle {
+                        height: Tokens.control-height;
+                        width: dir-label.preferred-width + 2 * Tokens.space-md;
+                        border-radius: Tokens.radius-md;
+                        border-width: 1px;
+                        border-color: AnimForm.sub-mark[k] ? Tokens.accent : Tokens.hairline;
+                        background: AnimForm.sub-mark[k] ? Tokens.accent-soft : dir-touch.has-hover ? Tokens.hover : transparent;
+                        opacity: AnimForm.sub-on[k] || AnimForm.sub-mark[k] ? 1.0 : 0.45;
+                        accessible-role: button;
+                        accessible-label: name;
+                        accessible-checkable: true;
+                        accessible-checked: AnimForm.sub-mark[k];
+                        accessible-action-default => {
+                            AnimForm.command(486 + k);
+                        }
+                        dir-label := Text {
+                            text: name;
+                            font-size: Tokens.font-sm;
+                            color: AnimForm.sub-mark[k] ? Tokens.accent : Tokens.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        dir-touch := TouchArea {
+                            clicked => {
+                                AnimForm.command(486 + k);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if AnimForm.one-row: VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: AnimForm.t-start;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-xs;
+                    alignment: start;
+                    Chips {
+                        items: AnimForm.t-starts;
+                        selected: AnimForm.start-index;
+                        opacity: AnimForm.can-start ? 1.0 : 0.45;
+                        chosen(index) => {
+                            if (AnimForm.can-start) {
+                                AnimForm.set-start(index);
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    AnimField {
+                        label: AnimForm.t-duration;
+                        text <=> AnimForm.dur-text;
+                        editable: AnimForm.can-duration;
+                        committed(text) => {
+                            AnimForm.commit(0, text);
+                        }
+                    }
+
+                    AnimField {
+                        label: AnimForm.t-delay;
+                        text <=> AnimForm.delay-text;
+                        editable: AnimForm.can-delay;
+                        committed(text) => {
+                            AnimForm.commit(1, text);
+                        }
+                    }
+                }
+            }
+
+            if !AnimForm.one-row && AnimForm.rows.length > 0: Text {
+                text: AnimForm.t-one-row;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-tertiary;
+                wrap: word-wrap;
+            }
+
+            if AnimForm.can-para || AnimForm.mark-para: HorizontalLayout {
+                alignment: start;
+                Chips {
+                    items: [AnimForm.t-by-paragraph];
+                    selected: AnimForm.mark-para ? 0 : -1;
+                    chosen(index) => {
+                        AnimForm.command(492);
+                    }
+                }
+            }
+
+            MessageLine {
+                text: AnimForm.problem;
+                color: Tokens.text;
+            }
+
+            Text {
+                text: AnimForm.summary;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-secondary;
+                overflow: elide;
+            }
+        }
+    }
+}

@@ -50,10 +50,12 @@ import { Hairline, ScrollBar, MenuFrame } from "widgets.slint";
 import { FindBar } from "findbar.slint";
 import { FormulaBar, SheetBar } from "sheetbar.slint";
 import { NotesPanel } from "notes.slint";
+import { AnimForm, AnimPane, AnimRow, AnimChoice } from "anim_pane.slint";
 
 export { Tokens, Icons, Strings, ChatItem, ApprovalItem, DeckForm }
 export { FormRow, SlideForm, SlideMenu }
 export { PresenterForm, PvThumb, ShowSetForm }
+export { AnimForm, AnimRow, AnimChoice }
 
 export component AppWindow inherits Window {
     title: root.active-title == "" ? "Aster Office" : root.active-title + " — Aster Office";
@@ -804,7 +806,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -7550,6 +7552,407 @@ export component AppWindow inherits Window {
             MenuSeparator { }
 
             MenuItem {
+                title: AnimForm.m-pane;
+                checkable: true;
+                checked <=> AnimForm.mark-pane;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && AnimForm.can-pane;
+                activated => {
+                    root.slide-command(490);
+                    root.menu-marks();
+                }
+            }
+            Menu {
+                title: AnimForm.m-add;
+
+                Menu {
+                    title: AnimForm.m-entrance;
+
+                    MenuItem {
+                        title: AnimForm.names[0];
+                        enabled: root.viewer == 2 && AnimForm.add-on[0];
+                        activated => {
+                            root.slide-command(450);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[1];
+                        enabled: root.viewer == 2 && AnimForm.add-on[1];
+                        activated => {
+                            root.slide-command(451);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[2];
+                        enabled: root.viewer == 2 && AnimForm.add-on[2];
+                        activated => {
+                            root.slide-command(452);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[3];
+                        enabled: root.viewer == 2 && AnimForm.add-on[3];
+                        activated => {
+                            root.slide-command(453);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[4];
+                        enabled: root.viewer == 2 && AnimForm.add-on[4];
+                        activated => {
+                            root.slide-command(454);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[5];
+                        enabled: root.viewer == 2 && AnimForm.add-on[5];
+                        activated => {
+                            root.slide-command(455);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[6];
+                        enabled: root.viewer == 2 && AnimForm.add-on[6];
+                        activated => {
+                            root.slide-command(456);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[7];
+                        enabled: root.viewer == 2 && AnimForm.add-on[7];
+                        activated => {
+                            root.slide-command(457);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[8];
+                        enabled: root.viewer == 2 && AnimForm.add-on[8];
+                        activated => {
+                            root.slide-command(458);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[9];
+                        enabled: root.viewer == 2 && AnimForm.add-on[9];
+                        activated => {
+                            root.slide-command(459);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[10];
+                        enabled: root.viewer == 2 && AnimForm.add-on[10];
+                        activated => {
+                            root.slide-command(460);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-emphasis;
+
+                    MenuItem {
+                        title: AnimForm.names[14];
+                        enabled: root.viewer == 2 && AnimForm.add-on[14];
+                        activated => {
+                            root.slide-command(464);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[15];
+                        enabled: root.viewer == 2 && AnimForm.add-on[15];
+                        activated => {
+                            root.slide-command(465);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-exit;
+
+                    MenuItem {
+                        title: AnimForm.names[11];
+                        enabled: root.viewer == 2 && AnimForm.add-on[11];
+                        activated => {
+                            root.slide-command(461);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[12];
+                        enabled: root.viewer == 2 && AnimForm.add-on[12];
+                        activated => {
+                            root.slide-command(462);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[13];
+                        enabled: root.viewer == 2 && AnimForm.add-on[13];
+                        activated => {
+                            root.slide-command(463);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-paths;
+
+                    MenuItem {
+                        title: AnimForm.m-path-up;
+                        enabled: root.viewer == 2 && AnimForm.add-on[16];
+                        activated => {
+                            root.slide-command(466);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.m-path-down;
+                        enabled: root.viewer == 2 && AnimForm.add-on[16];
+                        activated => {
+                            root.slide-command(467);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.m-path-left;
+                        enabled: root.viewer == 2 && AnimForm.add-on[16];
+                        activated => {
+                            root.slide-command(468);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.m-path-right;
+                        enabled: root.viewer == 2 && AnimForm.add-on[16];
+                        activated => {
+                            root.slide-command(469);
+                        }
+                    }
+                }
+            }
+
+            Menu {
+                title: AnimForm.m-change;
+
+                Menu {
+                    title: AnimForm.m-entrance;
+
+                    MenuItem {
+                        title: AnimForm.names[0];
+                        enabled: root.viewer == 2 && AnimForm.change-on[0];
+                        activated => {
+                            root.slide-command(470);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[1];
+                        enabled: root.viewer == 2 && AnimForm.change-on[1];
+                        activated => {
+                            root.slide-command(471);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[2];
+                        enabled: root.viewer == 2 && AnimForm.change-on[2];
+                        activated => {
+                            root.slide-command(472);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[3];
+                        enabled: root.viewer == 2 && AnimForm.change-on[3];
+                        activated => {
+                            root.slide-command(473);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[4];
+                        enabled: root.viewer == 2 && AnimForm.change-on[4];
+                        activated => {
+                            root.slide-command(474);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[5];
+                        enabled: root.viewer == 2 && AnimForm.change-on[5];
+                        activated => {
+                            root.slide-command(475);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[6];
+                        enabled: root.viewer == 2 && AnimForm.change-on[6];
+                        activated => {
+                            root.slide-command(476);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[7];
+                        enabled: root.viewer == 2 && AnimForm.change-on[7];
+                        activated => {
+                            root.slide-command(477);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[8];
+                        enabled: root.viewer == 2 && AnimForm.change-on[8];
+                        activated => {
+                            root.slide-command(478);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[9];
+                        enabled: root.viewer == 2 && AnimForm.change-on[9];
+                        activated => {
+                            root.slide-command(479);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[10];
+                        enabled: root.viewer == 2 && AnimForm.change-on[10];
+                        activated => {
+                            root.slide-command(480);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-emphasis;
+
+                    MenuItem {
+                        title: AnimForm.names[14];
+                        enabled: root.viewer == 2 && AnimForm.change-on[14];
+                        activated => {
+                            root.slide-command(484);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[15];
+                        enabled: root.viewer == 2 && AnimForm.change-on[15];
+                        activated => {
+                            root.slide-command(485);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: AnimForm.m-exit;
+
+                    MenuItem {
+                        title: AnimForm.names[11];
+                        enabled: root.viewer == 2 && AnimForm.change-on[11];
+                        activated => {
+                            root.slide-command(481);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[12];
+                        enabled: root.viewer == 2 && AnimForm.change-on[12];
+                        activated => {
+                            root.slide-command(482);
+                        }
+                    }
+                    MenuItem {
+                        title: AnimForm.names[13];
+                        enabled: root.viewer == 2 && AnimForm.change-on[13];
+                        activated => {
+                            root.slide-command(483);
+                        }
+                    }
+                }
+            }
+
+            Menu {
+                title: AnimForm.m-direction;
+
+                if AnimForm.sub-names.length > 0: MenuItem {
+                    title: AnimForm.sub-names[0];
+                    checkable: true;
+                    checked <=> AnimForm.mark-sub-0;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && AnimForm.sub-on[0];
+                    activated => {
+                        root.slide-command(486);
+                        root.menu-marks();
+                    }
+                }
+
+                if AnimForm.sub-names.length > 1: MenuItem {
+                    title: AnimForm.sub-names[1];
+                    checkable: true;
+                    checked <=> AnimForm.mark-sub-1;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && AnimForm.sub-on[1];
+                    activated => {
+                        root.slide-command(487);
+                        root.menu-marks();
+                    }
+                }
+
+                if AnimForm.sub-names.length > 2: MenuItem {
+                    title: AnimForm.sub-names[2];
+                    checkable: true;
+                    checked <=> AnimForm.mark-sub-2;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && AnimForm.sub-on[2];
+                    activated => {
+                        root.slide-command(488);
+                        root.menu-marks();
+                    }
+                }
+
+                if AnimForm.sub-names.length > 3: MenuItem {
+                    title: AnimForm.sub-names[3];
+                    checkable: true;
+                    checked <=> AnimForm.mark-sub-3;
+                    icon: root.menu-epoch;
+                    enabled: root.viewer == 2 && AnimForm.sub-on[3];
+                    activated => {
+                        root.slide-command(489);
+                        root.menu-marks();
+                    }
+                }
+
+            }
+
+            MenuItem {
+                title: AnimForm.m-by-paragraph;
+                checkable: true;
+                checked <=> AnimForm.mark-para;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && AnimForm.can-para;
+                activated => {
+                    root.slide-command(492);
+                    root.menu-marks();
+                }
+            }
+            MenuItem {
+                title: AnimForm.m-remove;
+                enabled: root.viewer == 2 && AnimForm.can-remove;
+                activated => {
+                    root.slide-command(491);
+                }
+            }
+            MenuItem {
+                title: AnimForm.m-earlier;
+                enabled: root.viewer == 2 && AnimForm.can-up;
+                activated => {
+                    root.slide-command(494);
+                }
+            }
+            MenuItem {
+                title: AnimForm.m-later;
+                enabled: root.viewer == 2 && AnimForm.can-down;
+                activated => {
+                    root.slide-command(495);
+                }
+            }
+            MenuItem {
+                title: AnimForm.m-preview;
+                enabled: root.viewer == 2 && AnimForm.can-preview;
+                activated => {
+                    root.slide-command(493);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
                 title: DeckForm.dk-menu-open-link;
                 enabled: root.viewer == 2 && DeckForm.can-open-link;
                 activated => {
@@ -8275,6 +8678,19 @@ export component AppWindow inherits Window {
                 }
                 close => {
                     root.comments-close();
+                }
+                animate width {
+                    duration: 140ms;
+                    easing: ease-out;
+                }
+            }
+
+            // The animation pane of a presentation: right of the document,
+            // left of the assistant (both can be open; the document gives way).
+            anim-pane := AnimPane {
+                width: root.viewer == 2 && AnimForm.open ? self.panel-width : 0px;
+                leave => {
+                    scope.focus();
                 }
                 animate width {
                     duration: 140ms;

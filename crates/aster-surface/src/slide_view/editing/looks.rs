@@ -7,8 +7,8 @@
 //! from its layout is spelled out, so a look can be pasted into another
 //! presentation and looks the same there.
 
-use aster_slides::format::{BodyFormat, CharFormat, Look, ParaFormat, ShapeFormat};
 use aster_slides::edit::TextPos;
+use aster_slides::format::{BodyFormat, CharFormat, Look, ParaFormat, ShapeFormat};
 use aster_slides::{Run, TextBody};
 
 use super::targets::Target;
@@ -91,10 +91,9 @@ impl SlideView {
             .shapes()
             .into_iter()
             .filter(|&i| {
-                slide
-                    .shapes
-                    .get(i)
-                    .is_some_and(|s| !s.inherited && (takes_fill(s) || takes_line(s) || s.takes_text()))
+                slide.shapes.get(i).is_some_and(|s| {
+                    !s.inherited && (takes_fill(s) || takes_line(s) || s.takes_text())
+                })
             })
             .collect()
     }

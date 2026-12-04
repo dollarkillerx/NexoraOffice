@@ -376,12 +376,7 @@ pub(super) fn new_body_pr(body: &TextBody, anchor_always: bool, square: bool, a:
 /// `a:rPr` (or `a:endParaRPr`) with the kind of underline, double
 /// strikethrough, character spacing, capitals and highlight of `run`
 /// written where they differ from `original` (what was read).
-pub(super) fn with_char_formats(
-    props: &str,
-    run: &Run,
-    original: Option<&Run>,
-    a: &str,
-) -> String {
+pub(super) fn with_char_formats(props: &str, run: &Run, original: Option<&Run>, a: &str) -> String {
     let mut props = props.to_owned();
     if run.underline
         && original.is_none_or(|o| !o.underline || o.underline_kind != run.underline_kind)
@@ -471,12 +466,7 @@ pub(super) fn with_bullet_look(
             (None, Some(_)) => format!("<{a}buClrTx/>"),
             _ => String::new(),
         };
-        props = edit_children(
-            &props,
-            &["buClrTx", "buClr"],
-            &new,
-            &BULLET_AFTER_COLOR,
-        );
+        props = edit_children(&props, &["buClrTx", "buClr"], &new, &BULLET_AFTER_COLOR);
     }
     if then.is_none_or(|t| t.size != now.size) {
         let new = if now.size == level.size && then.is_none() {
@@ -508,7 +498,12 @@ pub(super) fn with_bullet_look(
             (None, Some(_)) => format!("<{a}buFontTx/>"),
             _ => String::new(),
         };
-        props = edit_children(&props, &["buFontTx", "buFont"], &new, &BULLET_AFTER_COLOR[3..]);
+        props = edit_children(
+            &props,
+            &["buFontTx", "buFont"],
+            &new,
+            &BULLET_AFTER_COLOR[3..],
+        );
     }
     props
 }

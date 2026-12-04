@@ -34,8 +34,8 @@ pub mod layout;
 pub mod table;
 pub mod text_props;
 
-pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 pub use case::LEVEL_STEP;
+pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 pub use text_props::{AutoFit, BulletLook, BulletSize, Caps, CaseChange, UnderlineKind};
 
 use std::sync::Arc;
@@ -445,7 +445,12 @@ fn chinese(n: u32) -> String {
     if n > 9_999 {
         return n.to_string();
     }
-    let places = [(1_000, Some('千')), (100, Some('百')), (10, Some('十')), (1, None)];
+    let places = [
+        (1_000, Some('千')),
+        (100, Some('百')),
+        (10, Some('十')),
+        (1, None),
+    ];
     let mut out = String::new();
     let mut rest = n;
     let mut zero = false;

@@ -83,7 +83,10 @@ impl Paragraph {
         if level == old {
             return;
         }
-        let (was, now) = (&levels[usize::from(old.min(8))], &levels[usize::from(level)]);
+        let (was, now) = (
+            &levels[usize::from(old.min(8))],
+            &levels[usize::from(level)],
+        );
         let before = self.clone();
         let own_margin =
             self.source.as_ref().is_some_and(|s| s.own_margin) || self.margin != was.margin;
@@ -165,7 +168,11 @@ mod tests {
         b.paragraphs[0].runs[1].bold = true;
         let end = b.end();
         assert!(b.change_case(TextPos::default(), end, CaseChange::Upper));
-        let texts: Vec<&str> = b.paragraphs[0].runs.iter().map(|r| r.text.as_str()).collect();
+        let texts: Vec<&str> = b.paragraphs[0]
+            .runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
         assert_eq!(texts, ["HELLO ", "WOR", "LD. NEXT"]);
         assert!(b.paragraphs[0].runs[1].bold);
         assert!(!b.change_case(TextPos::default(), end, CaseChange::Upper));
@@ -177,7 +184,11 @@ mod tests {
         assert!(b.change_case(TextPos::new(0, 5), TextPos::new(0, 5), CaseChange::Title));
         assert_eq!(b.paragraphs[0].text(), "one Two three");
         let mut b = body(&[&["Done. WORDS HERE"]]);
-        assert!(b.change_case(TextPos::new(0, 6), TextPos::new(0, 16), CaseChange::Sentence));
+        assert!(b.change_case(
+            TextPos::new(0, 6),
+            TextPos::new(0, 16),
+            CaseChange::Sentence
+        ));
         assert_eq!(b.paragraphs[0].text(), "Done. Words here");
         // A longer result moves nothing but the text.
         let mut b = body(&[&["straße"]]);
@@ -196,14 +207,19 @@ mod tests {
             ..Paragraph::default()
         };
         p.move_to_level(1, &levels);
-        assert_eq!((p.level, p.margin, p.indent), (1, 285_750 + LEVEL_STEP, -285_750));
+        assert_eq!(
+            (p.level, p.margin, p.indent),
+            (1, 285_750 + LEVEL_STEP, -285_750)
+        );
         p.move_to_level(0, &levels);
         assert_eq!((p.level, p.margin), (0, 285_750));
         // Levels that differ give their own difference.
         let mut levels = default_levels();
         levels[1].margin = 600_000;
-        let mut p = Paragraph::default();
-        p.margin = 100_000;
+        let mut p = Paragraph {
+            margin: 100_000,
+            ..Paragraph::default()
+        };
         p.move_to_level(1, &levels);
         assert_eq!(p.margin, 700_000);
     }

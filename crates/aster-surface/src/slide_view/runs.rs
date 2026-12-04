@@ -3,7 +3,7 @@
 //! spacing and highlights, and the bullet's own colour, size and typeface.
 
 use aster_slides::{BulletSize, Caps, Paragraph, Run, UnderlineKind};
-use aster_text::{Decor, Family, Shade, Span, Spacing, Stroke, Style as TextStyle};
+use aster_text::{Decor, Family, Shade, Spacing, Span, Stroke, Style as TextStyle};
 
 use super::{PAGE_TEXT, run_style, style};
 
@@ -243,7 +243,13 @@ mod tests {
             .collect();
         assert_eq!(
             sizes,
-            vec![(0..1, 20.0), (1..2, 16.0), (2..3, 20.0), (3..4, 16.0), (4..5, 20.0)]
+            vec![
+                (0..1, 20.0),
+                (1..2, 16.0),
+                (2..3, 20.0),
+                (3..4, 16.0),
+                (4..5, 20.0)
+            ]
         );
     }
 

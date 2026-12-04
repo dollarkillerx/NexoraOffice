@@ -8,8 +8,8 @@
 //! what the dialog shows: `None` where there are no paragraphs, and within
 //! a state `None` for "the paragraphs differ".
 
-use aster_slides::{BulletSize, List, Paragraph, Rgba, TextBody};
 use aster_slides::edit::TextPos;
+use aster_slides::{BulletSize, List, Paragraph, Rgba, TextBody};
 
 use super::SlideView;
 use super::targets::reduce;
@@ -51,10 +51,16 @@ pub enum BulletChoice {
     None,
     /// A character, drawn in `font` (`None`: Arial, PowerPoint's choice
     /// for the usual bullets).
-    Char { text: String, font: Option<String> },
+    Char {
+        text: String,
+        font: Option<String>,
+    },
     /// Numbers of a scheme (one of [`NUMBER_SCHEMES`]) counting from
     /// `start` (1 to 32767).
-    Number { scheme: String, start: u32 },
+    Number {
+        scheme: String,
+        start: u32,
+    },
 }
 
 /// What a bullet dialog shows for the selected paragraphs.

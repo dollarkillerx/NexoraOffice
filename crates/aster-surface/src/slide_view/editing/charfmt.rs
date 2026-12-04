@@ -9,8 +9,8 @@
 //! no text and, inside the state, `None` for a value that differs among the
 //! runs.
 
-use aster_slides::{Caps, CaseChange, Rgba, Run, UnderlineKind};
 use aster_slides::edit::TextPos;
+use aster_slides::{Caps, CaseChange, Rgba, Run, UnderlineKind};
 
 use super::SlideView;
 use super::targets::reduce;

@@ -5,7 +5,7 @@
 //! look is the same wherever it is pasted, in another presentation too.
 
 use crate::{
-    Align, AutoFit, Anchor, BulletLook, Caps, Fill, Levels, LineSpacing, List, Outline, ParaSpace,
+    Align, Anchor, AutoFit, BulletLook, Caps, Fill, Levels, LineSpacing, List, Outline, ParaSpace,
     Paragraph, Rgba, Run, TextBody, UnderlineKind,
 };
 

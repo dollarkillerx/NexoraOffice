@@ -20,10 +20,12 @@ mod bullets;
 mod charfmt;
 mod looks;
 mod multi;
-mod targets;
 mod slide_commands;
+mod targets;
 #[cfg(test)]
 mod tests_batch2;
+#[cfg(test)]
+mod tests_text_h;
 
 use std::sync::Arc;
 

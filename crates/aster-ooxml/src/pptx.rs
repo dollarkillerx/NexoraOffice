@@ -24,9 +24,10 @@ use std::sync::Arc;
 
 use aster_slides::{
     Align, Anchor, Arrow, BodyLook, BulletLook, BulletSize, Caps, DEFAULT_TEXT_POINTS, Dash, Fill,
-    Frame, Geometry, Layout, LevelLook, UnderlineKind, Levels as Looks, LineSpacing, List, Outline, ParaSource, ParaSpace, Paragraph,
-    Picture, Placeholder as SlidePlaceholder, Presentation, Role, Run, RunSource, Shape,
-    ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell, TableRow, TextBody,
+    Frame, Geometry, Layout, LevelLook, Levels as Looks, LineSpacing, List, Outline, ParaSource,
+    ParaSpace, Paragraph, Picture, Placeholder as SlidePlaceholder, Presentation, Role, Run,
+    RunSource, Shape, ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell, TableRow,
+    TextBody, UnderlineKind,
 };
 
 use crate::drawingml::{

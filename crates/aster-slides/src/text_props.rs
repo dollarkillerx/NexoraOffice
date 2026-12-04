@@ -180,11 +180,7 @@ impl CaseChange {
             };
             out.push(changed);
             // A word goes on through letters, digits and apostrophes.
-            if c.is_alphanumeric() || c == '\'' || c == '\u{2019}' {
-                word_start = false;
-            } else {
-                word_start = true;
-            }
+            word_start = !(c.is_alphanumeric() || c == '\'' || c == '\u{2019}');
             if c.is_alphanumeric() {
                 sentence_start = false;
             } else if matches!(c, '.' | '!' | '?' | '。' | '！' | '？' | '\n') {
@@ -215,7 +211,10 @@ mod tests {
 
     #[test]
     fn case_changes_are_unicode_aware() {
-        assert_eq!(run(CaseChange::Upper, "straße ñ 你好", true), "STRASSE Ñ 你好");
+        assert_eq!(
+            run(CaseChange::Upper, "straße ñ 你好", true),
+            "STRASSE Ñ 你好"
+        );
         assert_eq!(run(CaseChange::Lower, "ÀÉÎ Σ", true), "àéî σ");
         assert_eq!(run(CaseChange::Toggle, "aBc ÄÖ", true), "AbC äö");
         assert_eq!(
@@ -250,7 +249,10 @@ mod tests {
             assert_eq!(UnderlineKind::from_file(kind.file_name()), Some(kind));
         }
         assert_eq!(UnderlineKind::from_file("none"), None);
-        assert_eq!(UnderlineKind::from_file("wavyDbl"), Some(UnderlineKind::Wavy));
+        assert_eq!(
+            UnderlineKind::from_file("wavyDbl"),
+            Some(UnderlineKind::Wavy)
+        );
         assert_eq!(Caps::from_file("small"), Caps::Small);
         assert_eq!(Caps::from_file("junk"), Caps::None);
     }

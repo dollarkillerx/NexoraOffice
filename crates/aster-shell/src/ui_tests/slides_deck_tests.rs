@@ -439,7 +439,7 @@ fn the_footer_dialog_applies_to_the_selected_slides_or_to_all() {
     let ui = &app.ui;
     slide_item(ui, 302);
     assert_eq!(form(ui).get_open(), 3);
-    assert_eq!(form(ui).get_ft_formats().row_count(), 7);
+    assert_eq!(form(ui).get_ft_formats().row_count(), 13);
     form(ui).set_ft_footer_on(1);
     form(ui).set_ft_footer("Quarterly".into());
     form(ui).set_ft_number(1);

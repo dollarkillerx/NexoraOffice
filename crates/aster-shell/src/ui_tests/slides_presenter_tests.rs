@@ -826,6 +826,7 @@ fn steps_play_in_the_audience_window_and_the_next_step_is_pictured() {
                     start: Start::OnClick,
                     delay_ms: 0,
                     duration_ms: 400,
+                    ..Default::default()
                 }],
                 auto: false,
             });

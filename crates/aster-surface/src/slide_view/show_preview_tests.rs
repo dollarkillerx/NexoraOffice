@@ -33,6 +33,7 @@ fn entrance(shape: u32) -> Step {
             start: Start::OnClick,
             delay_ms: 0,
             duration_ms: 500,
+            ..Default::default()
         }],
         auto: false,
     }

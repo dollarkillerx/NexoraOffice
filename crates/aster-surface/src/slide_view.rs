@@ -259,6 +259,8 @@ pub struct SlideView {
     /// Smart guides and drawing guides (see `editing/snapping.rs` and
     /// `editing/guides.rs`).
     snap: editing::SnapState,
+    /// A character format waiting for typed text (see `editing/pending.rs`).
+    pending: editing::PendingFormat,
 }
 
 impl SlideView {
@@ -311,6 +313,7 @@ impl SlideView {
                 .map_or(1, |d| d.as_nanos() as u64),
             exporting: false,
             snap: Default::default(),
+            pending: Default::default(),
         }
     }
 

@@ -28,6 +28,7 @@ use aster_slides::{
     Picture, Placeholder as SlidePlaceholder, Presentation, Role, Run, RunSource, Shape,
     ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell, TableRow, TextBody,
 };
+use aster_slides::{Group, GroupSource, Pose};
 
 use crate::drawingml::{
     ColorContext, ColorMap, ColorSpec, FillSpec, LineSpec, Theme, is_color, is_fill, read_color,
@@ -193,9 +194,15 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
             .iter()
             .filter_map(|shape| Some(shape.source.as_ref()?.index))
             .collect();
+        let groups = resolved
+            .groups
+            .iter()
+            .filter_map(|group| Some(group.source.as_ref()?.index))
+            .collect();
         resolved.source = Some(Arc::new(SlideSource {
             part,
             shapes,
+            groups,
             notes,
             copy: false,
         }));
@@ -636,6 +643,12 @@ struct RawShape {
     fallback_image: Option<Arc<[u8]>>,
     /// For a shape inside a group: child to slide coordinates.
     group: Option<Transform>,
+    /// For a shape directly in a group that is read as a [`Group`]: the
+    /// group, and the shape's transform as the element says (in the group's
+    /// child space). `frame`, `rotation` and the flips are where it is
+    /// drawn then.
+    in_group: Option<u32>,
+    child: Option<Pose>,
 }
 
 impl RawShape {
@@ -664,6 +677,8 @@ impl RawShape {
             chart_fallback: None,
             fallback_image: None,
             group: None,
+            in_group: None,
+            child: None,
         }
     }
 
@@ -689,6 +704,8 @@ struct Template {
     /// `cSld`'s `name`: a layout's name.
     name: String,
     shapes: Vec<RawShape>,
+    /// The groups of `shapes`.
+    groups: Vec<Group>,
     show_master_shapes: bool,
     hidden: bool,
     background: Option<Background>,
@@ -733,7 +750,12 @@ fn template(bytes: &[u8], part: &str) -> Result<Template> {
                 out.name = tag.attr("name").unwrap_or_default();
             }
             Ev::Open(tag) if tag.is("spTree") => {
-                shape_tree(&mut reader, Transform::IDENTITY, false, &mut out.shapes)?;
+                let mut walk = Walk {
+                    shapes: &mut out.shapes,
+                    groups: &mut out.groups,
+                    next_group: 0,
+                };
+                shape_tree(&mut reader, Scope::root(), Body::Root, &mut walk)?;
             }
             Ev::Open(tag) if tag.is("bg") => {
                 each_child(&mut reader, |reader, child| {
@@ -904,29 +926,147 @@ fn read_xfrm(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Xfrm> {
     Ok(xfrm)
 }
 
-/// After the `spTree` or `grpSp` open: the shapes inside, flattened.
-/// `nested` inside a group.
+/// What a walk through a shape tree collects.
+struct Walk<'a> {
+    shapes: &'a mut Vec<RawShape>,
+    groups: &'a mut Vec<Group>,
+    /// The number the next `p:grpSp` gets (document order).
+    next_group: u32,
+}
+
+/// What a tree or group body is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Body {
+    /// The `spTree`.
+    Root,
+    /// The body of a `p:grpSp`.
+    Group,
+    /// A `Choice` or `Fallback` of `AlternateContent`: its shapes are in
+    /// whatever the `AlternateContent` is in.
+    Choice,
+}
+
+/// Where a body is: what is around it.
+#[derive(Clone, Copy)]
+struct Scope {
+    /// The transforms of the groups around it, composed (the scale and
+    /// offset only).
+    old: Transform,
+    /// The group (read as a [`Group`]) it is in.
+    real: Option<u32>,
+    /// Inside an `AlternateContent`: groups there are flattened without
+    /// being read as groups.
+    alt: bool,
+    /// The transforms of the flattened groups around it, composed.
+    legacy: Transform,
+}
+
+impl Scope {
+    fn root() -> Self {
+        Self {
+            old: Transform::IDENTITY,
+            real: None,
+            alt: false,
+            legacy: Transform::IDENTITY,
+        }
+    }
+}
+
+/// After the `spTree` or `grpSp` open: the shapes inside, flattened. The
+/// groups are kept as groups, except inside an `AlternateContent`.
 fn shape_tree(
     reader: &mut XmlReader<'_>,
-    transform: Transform,
-    nested: bool,
-    out: &mut Vec<RawShape>,
+    scope: Scope,
+    kind: Body,
+    walk: &mut Walk<'_>,
 ) -> Result<()> {
     let mut group = Transform::IDENTITY;
+    let index = (kind == Body::Group && !scope.alt).then(|| {
+        walk.next_group += 1;
+        walk.next_group - 1
+    });
+    let first_shape = walk.shapes.len();
+    let mut name = String::new();
+    // The group this body is, once its transform is read.
+    let mut mine: Option<u32> = None;
+    let mut has_xfrm = true;
     each_child(reader, |reader, tag| {
         let local = tag.local().to_vec();
         match local.as_slice() {
+            b"nvGrpSpPr" => {
+                each_child(reader, |reader, child| {
+                    if child.is("cNvPr") {
+                        name = child.attr("name").unwrap_or_default();
+                    }
+                    reader.skip()
+                })?;
+            }
             b"grpSpPr" => {
+                let mut xfrm = Xfrm::default();
                 each_child(reader, |reader, child| {
                     if child.is("xfrm") {
-                        group = read_xfrm(reader, &child)?.group();
+                        xfrm = read_xfrm(reader, &child)?;
                         Ok(())
                     } else {
                         reader.skip()
                     }
                 })?;
+                group = xfrm.group();
+                if let Some(index) = index {
+                    has_xfrm = xfrm.off.is_some() && xfrm.ext.is_some();
+                    let id = index + 1;
+                    let file = Pose {
+                        frame: xfrm.frame().unwrap_or_default(),
+                        rotation: normalise_turn(xfrm.rotation),
+                        flip_h: xfrm.flip_h,
+                        flip_v: xfrm.flip_v,
+                    };
+                    let parent = scope.real;
+                    let pose = match parent.and_then(|p| walk.groups.iter().find(|g| g.id == p)) {
+                        Some(parent) => parent.forward(&file),
+                        None => file,
+                    };
+                    let (off, ext) = (xfrm.off.unwrap_or_default(), xfrm.ext.unwrap_or_default());
+                    let (ch_off, ch_ext) = (xfrm.ch_off.unwrap_or(off), xfrm.ch_ext.unwrap_or(ext));
+                    walk.groups.push(Group {
+                        id,
+                        parent,
+                        pose,
+                        child_space: Frame::new(
+                            ch_off.0,
+                            ch_off.1,
+                            ch_ext.0.max(0),
+                            ch_ext.1.max(0),
+                        ),
+                        name: std::mem::take(&mut name),
+                        source: Some(GroupSource {
+                            index,
+                            pose: file,
+                            in_group: parent,
+                            has_xfrm,
+                        }),
+                    });
+                    mine = Some(id);
+                }
             }
-            b"grpSp" => shape_tree(reader, transform.then(group), true, out)?,
+            b"grpSp" => {
+                let full = scope.old.then(group);
+                let inner = if scope.alt {
+                    Scope {
+                        old: full,
+                        legacy: scope.legacy.then(group),
+                        ..scope
+                    }
+                } else {
+                    Scope {
+                        old: full,
+                        real: mine.or(scope.real),
+                        alt: false,
+                        legacy: Transform::IDENTITY,
+                    }
+                };
+                shape_tree(reader, inner, Body::Group, walk)?
+            }
             b"sp" | b"cxnSp" | b"pic" | b"graphicFrame" => {
                 let role = match local.as_slice() {
                     b"pic" => Role::Picture,
@@ -937,35 +1077,87 @@ fn shape_tree(
                 if local == b"cxnSp" && shape.geometry.is_none() {
                     shape.geometry = Some(Geometry::Line);
                 }
-                let full = transform.then(group);
-                shape.frame = shape.frame.map(|frame| full.apply(frame));
+                let full = scope.old.then(group);
+                let real = mine.or(scope.real);
+                let nested = kind == Body::Group || scope.real.is_some() || scope.alt;
+                match (real, shape.frame) {
+                    (Some(real_id), Some(file_frame)) => {
+                        let legacy = if kind == Body::Group && scope.alt {
+                            scope.legacy.then(group)
+                        } else {
+                            scope.legacy
+                        };
+                        let plain = scope.alt && !is_identity(&legacy);
+                        let file = Pose {
+                            frame: legacy.apply(file_frame),
+                            rotation: shape.rotation,
+                            flip_h: shape.flip_h,
+                            flip_v: shape.flip_v,
+                        };
+                        if let Some(parent) = walk.groups.iter().find(|g| g.id == real_id) {
+                            let drawn = parent.forward(&file);
+                            shape.frame = Some(drawn.frame);
+                            shape.rotation = drawn.rotation;
+                            shape.flip_h = drawn.flip_h;
+                            shape.flip_v = drawn.flip_v;
+                            if !plain {
+                                shape.in_group = Some(real_id);
+                                shape.child = Some(Pose {
+                                    frame: file_frame,
+                                    ..file
+                                });
+                            }
+                        }
+                    }
+                    _ => {
+                        shape.frame = shape.frame.map(|frame| full.apply(frame));
+                    }
+                }
                 if nested {
                     shape.group = Some(full);
                 }
-                out.push(shape);
+                walk.shapes.push(shape);
             }
             b"AlternateContent" => {
                 // The first choice is read as if it were in the tree; the
                 // fallback repeats it for older readers.
                 let mut done = false;
-                let inner = transform.then(group);
-                let first = out.len();
+                let inner = Scope {
+                    old: scope.old.then(group),
+                    real: mine.or(scope.real),
+                    alt: true,
+                    legacy: if kind == Body::Group && scope.alt {
+                        scope.legacy.then(group)
+                    } else {
+                        scope.legacy
+                    },
+                };
+                let first = walk.shapes.len();
                 let mut fallback: Vec<RawShape> = Vec::new();
+                let mut spare: Vec<Group> = Vec::new();
                 let is_chart = |s: &RawShape| s.role == Role::Chart && s.chart_rel.is_some();
                 each_child(reader, |reader, child| {
                     if child.is("Choice") && !done {
                         done = true;
-                        shape_tree(reader, inner, nested, out)
-                    } else if child.is("Fallback") && done && out[first..].iter().any(is_chart) {
+                        shape_tree(reader, inner, Body::Choice, walk)
+                    } else if child.is("Fallback")
+                        && done
+                        && walk.shapes[first..].iter().any(is_chart)
+                    {
                         // The picture of a chart, in case the chart cannot
                         // be drawn.
-                        shape_tree(reader, inner, nested, &mut fallback)
+                        let mut other = Walk {
+                            shapes: &mut fallback,
+                            groups: &mut spare,
+                            next_group: 0,
+                        };
+                        shape_tree(reader, inner, Body::Choice, &mut other)
                     } else {
                         reader.skip()
                     }
                 })?;
                 if let Some(blip) = fallback.iter().find_map(|s| s.blip.clone())
-                    && let Some(chart) = out[first..].iter_mut().find(|s| is_chart(s))
+                    && let Some(chart) = walk.shapes[first..].iter_mut().find(|s| is_chart(s))
                 {
                     chart.chart_fallback = Some(blip);
                 }
@@ -973,7 +1165,47 @@ fn shape_tree(
             _ => reader.skip()?,
         }
         Ok(())
-    })
+    })?;
+    // A group without a transform of its own is drawn as if its child space
+    // were the slide's: its box is where its shapes are.
+    if let Some(id) = mine.filter(|_| !has_xfrm) {
+        let mut bounds: Option<(i64, i64, i64, i64)> = None;
+        for shape in &walk.shapes[first_shape..] {
+            if let Some(f) = shape.frame {
+                bounds = Some(
+                    bounds.map_or((f.x, f.y, f.x + f.width, f.y + f.height), |b| {
+                        (
+                            b.0.min(f.x),
+                            b.1.min(f.y),
+                            b.2.max(f.x + f.width),
+                            b.3.max(f.y + f.height),
+                        )
+                    }),
+                );
+            }
+        }
+        if let Some((l, t, r, b)) = bounds
+            && let Some(group) = walk.groups.iter_mut().find(|g| g.id == id)
+        {
+            let frame = Frame::new(l, t, r - l, b - t);
+            group.pose.frame = frame;
+            group.child_space = frame;
+        }
+    }
+    Ok(())
+}
+
+fn is_identity(t: &Transform) -> bool {
+    t.scale_x == 1.0 && t.scale_y == 1.0 && t.dx == 0.0 && t.dy == 0.0
+}
+
+/// A turn in degrees in `[0, 360)`.
+fn normalise_turn(degrees: f64) -> f64 {
+    if degrees.is_finite() {
+        degrees.rem_euclid(360.0)
+    } else {
+        0.0
+    }
 }
 
 /// After a shape's open (`sp`, `cxnSp`, `pic`, `graphicFrame`).
@@ -1941,15 +2173,18 @@ fn resolve_slide(slide: &Template, layout: Option<&Template>, context: &Context<
         on_accent: colors.color(&ColorSpec::scheme("lt1")),
         text: Arc::new(text),
     };
-    Slide {
+    let mut out = Slide {
         shapes,
+        groups: slide.groups.clone(),
         hidden: slide.hidden,
         background: background.flatten(),
         notes: None,
         source: None,
         layout: None,
         look: Arc::new(look),
-    }
+    };
+    out.tidy_groups();
+    out
 }
 
 /// `index`: the shape's place among the slide part's shapes, for a shape of
@@ -2042,6 +2277,8 @@ fn resolve_shape(
             flip_v: raw.flip_v,
         },
         group: raw.group.map(|t| [t.scale_x, t.scale_y, t.dx, t.dy]),
+        child: raw.child,
+        child_in: raw.in_group,
         paragraphs: text
             .as_ref()
             .map(|body| {
@@ -2073,6 +2310,7 @@ fn resolve_shape(
             idx: ph.idx,
         }),
         source,
+        group: index.and(raw.in_group),
     })
 }
 

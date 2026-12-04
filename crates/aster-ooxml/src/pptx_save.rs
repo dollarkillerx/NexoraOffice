@@ -46,6 +46,7 @@ use crate::xml_edit::{
 mod app;
 pub mod blank;
 mod edits;
+mod groups;
 mod look;
 mod notes;
 mod table;
@@ -929,22 +930,12 @@ struct Context<'a> {
     ea: Option<&'a str>,
 }
 
-/// A shape element found in a slide part, in the reader's order.
-#[derive(Clone, Debug)]
-struct FileShape {
-    start: usize,
-    end: usize,
-    /// The child of the shape tree it is in (itself, a group, or
-    /// `AlternateContent`).
-    unit: usize,
-}
-
 /// The shape tree of a slide part.
 struct Tree {
     /// Where its children are.
     inner: (usize, usize),
-    units: Vec<Span>,
-    shapes: Vec<FileShape>,
+    /// Its shapes and groups (see [`groups`]).
+    found: groups::Found,
     /// The highest shape id in the part.
     max_id: u32,
 }
@@ -953,18 +944,7 @@ fn scan(xml: &str) -> Option<Tree> {
     let tree = find_all(xml, "spTree").into_iter().next()?;
     let element = &xml[tree.start..tree.end];
     let (open, close) = inner(element);
-    let units: Vec<Span> = children(element)
-        .into_iter()
-        .map(|s| Span {
-            name: s.name,
-            start: s.start + tree.start,
-            end: s.end + tree.start,
-        })
-        .collect();
-    let mut shapes = Vec::new();
-    for (unit, span) in units.iter().enumerate() {
-        collect_shapes(xml, span, unit, &mut shapes);
-    }
+    let found = groups::find_tree(xml, tree.start, tree.end);
     let max_id = find_all(xml, "cNvPr")
         .iter()
         .filter_map(|s| attribute(&xml[s.start..s.end], "id")?.parse::<u32>().ok())
@@ -972,47 +952,9 @@ fn scan(xml: &str) -> Option<Tree> {
         .unwrap_or(1);
     Some(Tree {
         inner: (tree.start + open, tree.start + close),
-        units,
-        shapes,
+        found,
         max_id,
     })
-}
-
-/// Shapes in a child of the tree, as the reader flattens them.
-fn collect_shapes(xml: &str, span: &Span, unit: usize, out: &mut Vec<FileShape>) {
-    match span.name.as_str() {
-        "sp" | "cxnSp" | "pic" | "graphicFrame" => out.push(FileShape {
-            start: span.start,
-            end: span.end,
-            unit,
-        }),
-        "grpSp" => {
-            for child in children(&xml[span.start..span.end]) {
-                let child = Span {
-                    name: child.name,
-                    start: child.start + span.start,
-                    end: child.end + span.start,
-                };
-                collect_shapes(xml, &child, unit, out);
-            }
-        }
-        "AlternateContent" => {
-            if let Some(choice) = children(&xml[span.start..span.end])
-                .into_iter()
-                .find(|c| c.name == "Choice")
-            {
-                for child in children(&xml[span.start + choice.start..span.start + choice.end]) {
-                    let child = Span {
-                        name: child.name,
-                        start: child.start + span.start + choice.start,
-                        end: child.end + span.start + choice.start,
-                    };
-                    collect_shapes(xml, &child, unit, out);
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Whether a shape read from the file differs from how it was read.
@@ -1030,9 +972,51 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
 fn file_changed(xml: &str, tree: &Tree, index: usize, shape: &Shape, source: &ShapeSource) -> bool {
     shape_changed(shape, source)
         || shape.placeholder.is_some() && {
-            let file = &tree.shapes[index];
-            edits::placeholder_differs(&xml[file.start..file.end], shape)
+            let (start, end) = tree.found.shapes[index];
+            edits::placeholder_differs(&xml[start..end], shape)
         }
+}
+
+/// [`file_changed`] for a shape that may be in a group, or that has been
+/// in one: what the element says is compared with what the groups make of it
+/// (see [`groups::adjusted`]).
+fn file_changed_in(
+    xml: &str,
+    tree: &Tree,
+    index: usize,
+    slide: &Slide,
+    shape: &Shape,
+    source: &ShapeSource,
+) -> bool {
+    match groups::adjusted(slide, shape, source) {
+        None => file_changed(xml, tree, index, shape, source),
+        Some((moved, then)) => {
+            file_changed(xml, tree, index, moved.as_ref().unwrap_or(shape), &then)
+        }
+    }
+}
+
+/// [`patch_shape`] for a shape that may be in a group.
+fn patch_for(
+    element: &str,
+    shape: &Shape,
+    source: &ShapeSource,
+    new_id: Option<u32>,
+    slide: &Slide,
+    a: &str,
+    context: &mut Context<'_>,
+) -> Result<String> {
+    match groups::adjusted(slide, shape, source) {
+        None => patch_shape(element, shape, source, new_id, a, context),
+        Some((moved, then)) => patch_shape(
+            element,
+            moved.as_ref().unwrap_or(shape),
+            &then,
+            new_id,
+            a,
+            context,
+        ),
+    }
 }
 
 fn text_changed(shape: &Shape, source: &ShapeSource) -> bool {
@@ -1076,11 +1060,18 @@ fn write_slide(
     let Some(tree) = scan(xml) else {
         return Ok(None);
     };
-    let own: Vec<&Shape> = slide.shapes.iter().filter(|s| !s.inherited).collect();
+    let places: Vec<usize> = slide
+        .shapes
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.inherited)
+        .map(|(i, _)| i)
+        .collect();
+    let own: Vec<&Shape> = places.iter().map(|&i| &slide.shapes[i]).collect();
     let items: Vec<Item<'_>> = own
         .iter()
         .map(|shape| match &shape.source {
-            Some(source) if (source.index as usize) < tree.shapes.len() => {
+            Some(source) if (source.index as usize) < tree.found.shapes.len() => {
                 if source.copy {
                     Item::Copy(source.index as usize, shape)
                 } else {
@@ -1094,6 +1085,11 @@ fn write_slide(
         .source
         .as_ref()
         .map(|s| s.shapes.iter().map(|&i| i as usize).collect())
+        .unwrap_or_default();
+    let represented_groups: HashSet<usize> = slide
+        .source
+        .as_ref()
+        .map(|s| s.groups.iter().map(|&i| i as usize).collect())
         .unwrap_or_default();
     let present: BTreeSet<usize> = items
         .iter()
@@ -1110,121 +1106,51 @@ fn write_slide(
     let unchanged = !all
         && deleted.is_empty()
         && items.len() == represented.len()
+        && groups::groups_unchanged(slide, &represented_groups)
         && items.iter().zip(&represented).all(|(item, &index)| {
             matches!(item, Item::File(i, shape) if *i == index
-                && !file_changed(xml, &tree, *i, shape, shape.source.as_ref().expect("from the file")))
+                && shape.group == shape.source.as_ref().and_then(|s| s.child_in)
+                && !file_changed_in(xml, &tree, *i, slide, shape, shape.source.as_ref().expect("from the file")))
         });
     if unchanged {
         return Ok(None);
     }
 
     let a = drawing_prefix(xml);
-    let mut next_id = tree.max_id + 1;
     // Patched elements of shapes read, by file index.
     let mut patched: HashMap<usize, String> = HashMap::new();
     for item in &items {
         if let Item::File(index, shape) = item {
             let source = shape.source.as_ref().expect("from the file");
-            if file_changed(xml, &tree, *index, shape, source) {
-                let file = &tree.shapes[*index];
-                let element = &xml[file.start..file.end];
+            if file_changed_in(xml, &tree, *index, slide, shape, source) {
+                let (start, end) = tree.found.shapes[*index];
+                let element = &xml[start..end];
                 patched.insert(
                     *index,
-                    patch_shape(element, shape, source, None, &a, context)?,
+                    patch_for(element, shape, source, None, slide, &a, context)?,
                 );
             }
         }
     }
-    // Shapes in each unit.
-    let mut in_unit: Vec<Vec<usize>> = vec![Vec::new(); tree.units.len()];
-    for (index, shape) in tree.shapes.iter().enumerate() {
-        in_unit[shape.unit].push(index);
-    }
-    let is_single = |unit: usize| {
-        in_unit[unit].len() == 1
-            && matches!(
-                tree.units[unit].name.as_str(),
-                "sp" | "cxnSp" | "pic" | "graphicFrame"
-            )
+    let represented: HashSet<usize> = represented.into_iter().collect();
+    let mut writer = groups::Writer {
+        xml,
+        found: &tree.found,
+        slide,
+        items: &items,
+        places: &places,
+        patched: &patched,
+        represented: &represented,
+        represented_groups: &represented_groups,
+        deleted: &deleted,
+        a: &a,
+        next_id: tree.max_id + 1,
+        emitted: HashSet::new(),
     };
-    let mut emitted = vec![false; tree.units.len()];
-    // A unit is kept in place when none of its shapes are in the model.
-    let unrepresented = |unit: usize| in_unit[unit].iter().all(|i| !represented.contains(i));
+    let (body, _) = writer.children(None, Some(&tree.found.root), context)?;
     let mut out = String::with_capacity(xml.len() + 1024);
     out.push_str(&xml[..tree.inner.0]);
-    let mut cursor_unit = 0;
-    // Everything before the first shape (the group's own properties).
-    let flush = |upto: usize, out: &mut String, emitted: &mut Vec<bool>, cursor: &mut usize| {
-        while *cursor < upto {
-            let unit = *cursor;
-            if !emitted[unit] && unrepresented(unit) {
-                let span = &tree.units[unit];
-                out.push_str(&xml[span.start..span.end]);
-                emitted[unit] = true;
-            }
-            *cursor += 1;
-        }
-    };
-    let first_shape_unit = tree
-        .units
-        .iter()
-        .position(|u| u.name != "nvGrpSpPr" && u.name != "grpSpPr")
-        .unwrap_or(tree.units.len());
-    flush(first_shape_unit, &mut out, &mut emitted, &mut cursor_unit);
-    for item in &items {
-        match item {
-            Item::File(index, _) => {
-                let unit = tree.shapes[*index].unit;
-                if emitted[unit] {
-                    continue;
-                }
-                if unit > cursor_unit {
-                    flush(unit, &mut out, &mut emitted, &mut cursor_unit);
-                }
-                let span = &tree.units[unit];
-                if is_single(unit) {
-                    match patched.get(index) {
-                        Some(new) => out.push_str(new),
-                        None => out.push_str(&xml[span.start..span.end]),
-                    }
-                } else {
-                    // A group: its shapes patched or taken out inside it.
-                    let mut text = xml[span.start..span.end].to_owned();
-                    let mut edits: Vec<(usize, usize, String)> = Vec::new();
-                    for &i in &in_unit[unit] {
-                        let file = &tree.shapes[i];
-                        let (start, end) = (file.start - span.start, file.end - span.start);
-                        if deleted.contains(&i) {
-                            edits.push((start, end, String::new()));
-                        } else if let Some(new) = patched.get(&i) {
-                            edits.push((start, end, new.clone()));
-                        }
-                    }
-                    edits.sort_by_key(|e| std::cmp::Reverse(e.0));
-                    for (start, end, new) in edits {
-                        text.replace_range(start..end, &new);
-                    }
-                    out.push_str(&text);
-                }
-                emitted[unit] = true;
-            }
-            Item::Copy(index, shape) => {
-                let file = &tree.shapes[*index];
-                let element = &xml[file.start..file.end];
-                let source = shape.source.as_ref().expect("from the file");
-                let id = next_id;
-                next_id += 1;
-                out.push_str(&patch_shape(element, shape, source, Some(id), &a, context)?);
-            }
-            Item::New(shape) => {
-                let id = next_id;
-                next_id += 1;
-                out.push_str(&new_shape(shape, id, &a, context)?);
-            }
-        }
-    }
-    // What is left: shapes not in the model, the tree's extensions.
-    flush(tree.units.len(), &mut out, &mut emitted, &mut cursor_unit);
+    out.push_str(&body);
     out.push_str(&xml[tree.inner.1..]);
     Ok(Some(out))
 }

@@ -13,12 +13,15 @@
 
 mod arrow;
 mod custom;
+mod guide;
 mod preset;
 
 pub use arrow::{Arrow, ArrowKind, ArrowSize, Dash, arrow_head, path_ends};
 pub use custom::{CustomPath, arc_to, custom};
+pub use guide::{Guides, MAX_GUIDES};
 pub use preset::{
-    BASIC_NAMES, FAMILY_NAMES, is_connector, is_preset, preset, preset_names, text_insets,
+    AdjustSpec, BASIC_NAMES, FAMILY_NAMES, adjust_specs, is_connector, is_preset, preset,
+    preset_names, text_insets,
 };
 
 /// A point: x to the right, y down.

@@ -111,12 +111,25 @@ struct Ctx<'a> {
     hc: f64,
     vc: f64,
     adj: &'a Adjust<'a>,
+    /// Collects the adjust values the shape asks for (see [`adjust_specs`]).
+    probe: Option<&'a std::cell::RefCell<Vec<AdjustSpec>>>,
 }
 
 impl Ctx<'_> {
     /// The adjust value `name` (100000 is a whole) held between `lo` and
     /// `hi`, `default` when the file gives none.
     fn a(&self, name: &str, default: f64, lo: f64, hi: f64) -> f64 {
+        if let Some(probe) = self.probe {
+            let mut list = probe.borrow_mut();
+            if !list.iter().any(|s| s.name == name) {
+                list.push(AdjustSpec {
+                    name: name.to_owned(),
+                    default,
+                    min: lo,
+                    max: hi.max(lo),
+                });
+            }
+        }
         self.adj.get(name, default).max(lo).min(hi.max(lo))
     }
 
@@ -144,6 +157,75 @@ impl Ctx<'_> {
             0.0
         }
     }
+}
+
+/// One adjust value of a preset: its name in the file (`adj`, `adj1` ...),
+/// the default and the range the outline holds it to (100000 is a whole).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdjustSpec {
+    pub name: String,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// The adjust values preset `name` has in a frame `w` by `h` (the ranges
+/// depend on the proportions of some shapes). Empty for a shape without
+/// any, and for a name that is not a preset.
+pub fn adjust_specs(name: &str, w: f64, h: f64) -> Vec<AdjustSpec> {
+    let (w, h) = (finite(w).max(1.0), finite(h).max(1.0));
+    let ss = w.min(h);
+    let spec = |name: &str, default: f64, max: f64| AdjustSpec {
+        name: name.to_owned(),
+        default,
+        min: 0.0,
+        max,
+    };
+    let (ww, wh) = (100_000.0 * w / ss, 100_000.0 * h / ss);
+    match name {
+        "roundRect" | "bracketPair" => return vec![spec("adj", 16_667.0, 50_000.0)],
+        "triangle" => return vec![spec("adj", 50_000.0, 100_000.0)],
+        "parallelogram" => return vec![spec("adj", 25_000.0, ww)],
+        "trapezoid" | "hexagon" => return vec![spec("adj", 25_000.0, ww / 2.0)],
+        "octagon" => return vec![spec("adj", 29_289.0, 50_000.0)],
+        "plus" => return vec![spec("adj", 25_000.0, 50_000.0)],
+        "star5" => return vec![spec("adj", 19_098.0, 50_000.0)],
+        "rightArrow" | "leftArrow" => {
+            return vec![
+                spec("adj1", 50_000.0, 100_000.0),
+                spec("adj2", 50_000.0, ww),
+            ];
+        }
+        "upArrow" | "downArrow" => {
+            return vec![
+                spec("adj1", 50_000.0, 100_000.0),
+                spec("adj2", 50_000.0, wh),
+            ];
+        }
+        "leftRightArrow" => {
+            return vec![
+                spec("adj1", 50_000.0, 100_000.0),
+                spec("adj2", 50_000.0, ww / 2.0),
+            ];
+        }
+        _ => {}
+    }
+    let adj = Adjust { given: &[] };
+    let probe = std::cell::RefCell::new(Vec::new());
+    let ctx = Ctx {
+        w,
+        h,
+        ss,
+        hc: w / 2.0,
+        vc: h / 2.0,
+        adj: &adj,
+        probe: Some(&probe),
+    };
+    let _ = family(name, &ctx);
+    let mut list = probe.into_inner();
+    // The order the names have (adj1, adj2 ... ), not the order asked.
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list
 }
 
 /// The preset `name` of one of the families.
@@ -492,6 +574,7 @@ pub fn preset(name: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Option<Ve
                 hc,
                 vc,
                 adj: &adj,
+                probe: None,
             };
             return family(name, &ctx).map(|built| sanitize(built.paths, w, h));
         }
@@ -563,6 +646,7 @@ pub fn text_insets(name: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Opti
                 hc,
                 vc,
                 adj: &adj,
+                probe: None,
             };
             let [l, t, r, b] = family(name, &ctx)?.text?;
             [l, t, w - r, h - b]

@@ -62,6 +62,8 @@ mod tests_text_clip;
 #[cfg(test)]
 mod tests_text_h;
 #[cfg(test)]
+mod tests_vertical;
+#[cfg(test)]
 mod tests_word_caret;
 #[cfg(test)]
 mod tests_x2;

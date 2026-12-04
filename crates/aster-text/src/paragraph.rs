@@ -1582,6 +1582,7 @@ impl Paragraph {
         let top = view.lines.first().map_or(0.0, |line| line.top);
         for line in &mut view.lines {
             line.top -= top;
+            line.baseline -= top;
         }
         view.height = view.lines.last().map_or(0.0, |line| line.top + line.height);
         view.width = view.lines.iter().map(|line| line.width).fold(0.0, f32::max);

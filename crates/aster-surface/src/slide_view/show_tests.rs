@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use aster_slides::{
-    Direction, Effect, EffectClass, Fill, Frame, Geometry, Role, Shape, ShapeSource, Start, Step,
-    Transition, TransitionKind,
+    Direction, Effect, EffectClass, Fill, Frame, Geometry, Role, Scope, Shape, ShapeSource, Start,
+    Step, Transition, TransitionKind,
 };
 
 use super::*;
+use crate::slide_view::AnimationScope;
 
 const NAMES: [&str; 5] = [
     "Title Slide",
@@ -412,4 +413,85 @@ fn render_slide_image_draws_the_end_state_at_any_size() {
     assert_eq!(at(90, 30), RED);
     assert_eq!(view.show_notes(), None);
     let _ = Direction::Left;
+}
+
+#[test]
+fn a_transition_is_given_to_slides_with_one_undo_step_and_saved() {
+    let source = aster_ooxml::pptx_save::blank::presentation(&NAMES);
+    let presentation = aster_ooxml::pptx::read(source.clone()).unwrap();
+    let mut view = SlideView::new(Arc::new(presentation));
+    view.add_slide(4);
+    view.add_slide(4);
+    view.go_to(1);
+    let fade = Transition::new(TransitionKind::Fade);
+    assert!(view.can_set_transition(&Some(fade.clone()), Scope::All));
+    assert!(view.set_transition(Some(fade.clone()), Scope::Current));
+    assert_eq!(view.transition(), Some(&fade));
+    assert!(view.presentation.slides[0].transition.is_none());
+    // The same again changes nothing.
+    assert!(!view.set_transition(Some(fade.clone()), Scope::Current));
+    let push = Transition {
+        direction: Some(Direction::Up),
+        ..Transition::new(TransitionKind::Push)
+    };
+    assert!(view.set_transition(Some(push.clone()), Scope::All));
+    assert!(
+        view.presentation
+            .slides
+            .iter()
+            .all(|s| s.transition.as_ref() == Some(&push))
+    );
+    assert!(view.undo());
+    assert_eq!(view.transition(), Some(&fade));
+    assert!(view.presentation.slides[0].transition.is_none());
+    assert!(view.redo());
+    assert!(view.presentation.slides[2].transition.is_some());
+    // What cannot be written is refused.
+    let morph = Transition::new(TransitionKind::Morph);
+    assert!(!view.can_set_transition(&Some(morph.clone()), Scope::All));
+    assert!(!view.set_transition(Some(morph), Scope::All));
+    assert!(!view.set_transition(
+        Some(Transition::new(TransitionKind::Other("zz".into()))),
+        Scope::All
+    ));
+    // Saved: each slide's part has its transition.
+    let saved = aster_ooxml::pptx_save::save(source, &view.presentation).unwrap();
+    let back = aster_ooxml::pptx::read(saved).unwrap();
+    assert_eq!(back.slides.len(), 3);
+    assert!(
+        back.slides
+            .iter()
+            .all(|s| s.transition.as_ref() == Some(&push))
+    );
+    // None takes it away.
+    assert!(view.set_transition(None, Scope::All));
+    assert!(
+        view.presentation
+            .slides
+            .iter()
+            .all(|s| s.transition.is_none())
+    );
+}
+
+#[test]
+fn animations_are_taken_away_for_the_slide_or_the_selected_shapes() {
+    let mut view = deck();
+    assert!(view.has_animations(AnimationScope::Slide));
+    assert!(!view.has_animations(AnimationScope::SelectedShapes));
+    assert_eq!(view.animation_count().steps, 2);
+    let a = view.presentation.slides[0].shape_with_id(10).unwrap();
+    assert!(view.shape_has_animation(a));
+    view.select_shapes(&[a]);
+    assert!(view.has_animations(AnimationScope::SelectedShapes));
+    assert!(view.remove_animations(AnimationScope::SelectedShapes));
+    // A's effects went; B's step stays.
+    assert_eq!(view.animation_count().steps, 1);
+    assert!(!view.shape_has_animation(a));
+    assert!(view.undo());
+    assert_eq!(view.animation_count().steps, 2);
+    assert!(view.remove_animations(AnimationScope::Slide));
+    assert!(!view.has_animations(AnimationScope::Slide));
+    assert!(!view.remove_animations(AnimationScope::Slide));
+    assert!(view.undo());
+    assert!(view.has_animations(AnimationScope::Slide));
 }

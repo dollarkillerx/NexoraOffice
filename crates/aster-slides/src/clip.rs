@@ -117,6 +117,16 @@ impl SlideClip {
     }
 }
 
+/// What pasting slides did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlidePaste {
+    /// Slides put in the presentation.
+    pub pasted: usize,
+    /// Shapes of those slides that could not be written in another
+    /// presentation (charts, diagrams, other graphics) and were left out.
+    pub left_out: usize,
+}
+
 /// What a paste did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PasteOutcome {

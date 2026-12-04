@@ -105,6 +105,9 @@ fn has_links(body: &TextBody) -> bool {
         .any(|p| p.runs.iter().any(|r| r.link.is_some()))
 }
 
+/// The shape, its table cell and the two ends of the text a link edit works on.
+type LinkScope = (usize, Option<(usize, usize)>, TextPos, TextPos);
+
 impl SlideView {
     /// The target of a link kind in this presentation.
     fn target_of(&self, kind: &LinkKind) -> LinkTarget {
@@ -328,7 +331,7 @@ impl SlideView {
     /// The text range the link command acts on, in the text being typed
     /// into: the selection; with a caret the whole link it is inside of,
     /// else the word at it.
-    fn link_scope(&self) -> Option<(usize, Option<(usize, usize)>, TextPos, TextPos)> {
+    fn link_scope(&self) -> Option<LinkScope> {
         let Selection::Text {
             shape,
             cell,

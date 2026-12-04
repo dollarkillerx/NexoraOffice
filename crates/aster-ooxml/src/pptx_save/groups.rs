@@ -573,7 +573,17 @@ impl Writer<'_> {
                         let source = shape.source.as_ref().expect("from the file");
                         let id = self.next_id;
                         self.next_id += 1;
-                        self.ids.insert(shape.uid, id);
+                        // A copy with the id of a shape of the file was not
+                        // numbered again: it is not glued to what the original
+                        // is, and the original keeps its place in the map.
+                        let same_id = shape.uid != 0 && self.ids.contains_key(&shape.uid);
+                        let mut own = Shape::clone(shape);
+                        if same_id {
+                            own.connections = [None, None];
+                        } else {
+                            self.ids.insert(shape.uid, id);
+                        }
+                        let shape = &own;
                         out.push_str(&super::patch_for(
                             element,
                             shape,

@@ -100,7 +100,7 @@ impl ArrowSize {
         }
     }
 
-    fn factor(self) -> f64 {
+    pub(crate) fn factor(self) -> f64 {
         match self {
             ArrowSize::Small => 2.0,
             ArrowSize::Medium => 3.0,

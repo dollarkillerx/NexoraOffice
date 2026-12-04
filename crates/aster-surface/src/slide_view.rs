@@ -747,7 +747,16 @@ impl SlideView {
         }
         // Hairlines stay visible however small the page.
         let min_line = if main { s.max(1.0) * 0.75 } else { 0.5 };
-        for laid_shape in laid.shapes.iter().filter(|s| s.visible) {
+        let prompts = main && !self.presenting && index == self.current;
+        for laid_shape in laid.shapes.iter() {
+            if !laid_shape.visible {
+                // Nothing to draw but, in an empty placeholder, its prompt.
+                if prompts {
+                    self.draw_prompt(laid_shape.index, page);
+                    self.ctx.set_transform(Affine::IDENTITY);
+                }
+                continue;
+            }
             let shape = &slide.shapes[laid_shape.index];
             let frame = Rect::new(
                 page.x0 + shape.frame.x as f64 * px_per_emu,
@@ -868,6 +877,12 @@ impl SlideView {
                     self.scale,
                     &mut self.glyphs,
                 );
+            }
+            // The prompt of an empty placeholder, at its place in the
+            // stacking order.
+            if prompts {
+                self.draw_prompt(laid_shape.index, page);
+                self.ctx.set_transform(Affine::IDENTITY);
             }
         }
         self.ctx.set_transform(Affine::IDENTITY);

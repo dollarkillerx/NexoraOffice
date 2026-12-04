@@ -1371,7 +1371,7 @@ Word 文档的工具在 `src/doc_tools.rs`（不依赖 Slint，有单元测试�
   - 文字：行距、段前、段后写在改过的段落的 `a:pPr` 里（`lnSpc`、`spcBef`、`spcAft`，和继承值相同时去掉）；字体是改过的文字串上的 `a:latin` 和 `a:ea`；上下标是 `baseline`；文字在形状里的位置是 `bodyPr` 的 `anchor`；自动缩小的比例是 `normAutofit` 的 `fontScale` 和 `lnSpcReduction`。只改了这些的形状不重写段落。
   - 备注：旧段落和新的各行对齐，没变的段落原样写回，改过的行保留那一段的 `pPr` 和第一个文字串的 `rPr`，所以备注里的粗体、项目符号在改过别的行以后还在。
   - 表格：没改的表格逐字节不变；打字或改格式只重写那个 `a:tc`；增删行写新的 `a:tr`，增删列改 `a:tblGrid` 和每行的单元格；合并和拆分只改有关单元格的 `gridSpan`、`rowSpan`、`hMerge`、`vMerge`；填充和垂直对齐只改 `a:tcPr`；新表格是一个带样式编号的 `graphicFrame`，包里没有 `ppt/tableStyles.xml` 时加一个。
-  - 幻灯片：隐藏是那张幻灯片根元素上的 `show="0"`；换版式改那张幻灯片关系里版式的目标和对上的占位符的 `type`、`idx`，只是继承的样子变了的文字不重写；同一张幻灯片上复制的形状是原元素的副本，换新的 `id` 和 `a16:creationId`，连接线去掉指向旧形状的 `stCxn`、`endCxn`；粘贴到别的幻灯片或别的演示文稿的形状是新写的元素，带它的几何、填充、轮廓、旋转和文字属性。
+  - 幻灯片：隐藏是那张幻灯片根元素上的 `show="0"`；换版式改那张幻灯片关系里版式的目标和对上的占位符的 `type`、`idx`，只是继承的样子变了的文字不重写；新版式没有对应、又是空的标题和正文占位符（没有文字）从幻灯片里去掉（和 PowerPoint 一样，同一步撤销），有文字的留着，日期、页脚、页码占位符也留着；同一张幻灯片上复制的形状是原元素的副本，换新的 `id` 和 `a16:creationId`，连接线去掉指向旧形状的 `stCxn`、`endCxn`；粘贴到别的幻灯片或别的演示文稿的形状是新写的元素，带它的几何、填充、轮廓、旋转和文字属性。
   - `docProps/app.xml`：幻灯片增删、移动、隐藏、改标题、增删备注时更新幻灯片数、备注数、隐藏数和标题列表；文件里原来的数字和实际对不上时不动它。`docProps/core.xml` 不改。
 
 模型和读取在 `crates/aster-slides` 和 `crates/aster-ooxml/src/pptx.rs`：幻灯片、形状、段落、文字串都带着“从哪里来”（原来的 XML 和读入时的样子）；文字体保存每个列表级别继承来的样子，改级别时没被自己设置的字号、粗细、颜色、对齐、项目符号、缩进跟着新级别；空占位符保留可编辑的空文字体；读出版式列表（每个版式一张“新幻灯片”）和新形状用的主题颜色。`xml.rs` 的读取器能报告字节位置。新增 `crates/aster-ooxml/src/xml_edit.rs`（按文本改 XML 的小工具）。编辑逻辑在 `crates/aster-slides/src/edit.rs`，视图在 `crates/aster-surface/src/slide_view/editing.rs`，外壳接线在 `crates/aster-shell/src/slides_ui.rs`。没有新的第三方依赖（aster-shell 只多依赖了工作区里的 `aster-image`）。

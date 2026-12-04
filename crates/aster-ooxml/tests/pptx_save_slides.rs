@@ -187,6 +187,47 @@ fn a_new_layout_changes_the_relationship_and_the_placeholders() {
 }
 
 #[test]
+fn empty_placeholders_the_new_layout_lacks_leave_the_slide_part() {
+    let source = deck();
+    let mut p = read(&source);
+    let (old, new) = (p.layouts[0].clone(), p.layouts[4].clone());
+    // The title gets text, the subtitle stays empty.
+    let title = p.slides[0]
+        .shapes
+        .iter()
+        .position(|s| s.placeholder.as_ref().is_some_and(|p| p.kind == "ctrTitle"))
+        .unwrap();
+    let mut with_text = p.clone();
+    let body = with_text.slides[0].shapes[title].text.as_mut().unwrap();
+    let at = body.end();
+    body.insert(at, "KEEP");
+    assert!(aster_slides::layout::set_layout(
+        &mut with_text.slides[0],
+        Some(&old),
+        &new,
+        4
+    ));
+    let saved = save(source.clone(), &with_text).unwrap();
+    let slide = text(&saved, "ppt/slides/slide1.xml");
+    assert!(slide.contains("KEEP"), "{slide}");
+    assert_eq!(slide.matches("<p:sp>").count(), 1, "{slide}");
+    let back = read(&saved);
+    assert_eq!(back.slides[0].plain_text(), "KEEP");
+    // Nothing typed: no shape is left.
+    assert!(aster_slides::layout::set_layout(
+        &mut p.slides[0],
+        Some(&old),
+        &new,
+        4
+    ));
+    let saved = save(source, &p).unwrap();
+    let slide = text(&saved, "ppt/slides/slide1.xml");
+    assert_eq!(slide.matches("<p:sp>").count(), 0, "{slide}");
+    let back = read(&saved);
+    assert!(back.slides[0].shapes.iter().all(|s| s.inherited));
+}
+
+#[test]
 fn copies_of_shapes_get_new_ids_and_creation_ids() {
     let bytes = blank::presentation(&NAMES);
     let mut all = parts(&bytes);

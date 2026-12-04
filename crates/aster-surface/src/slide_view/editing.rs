@@ -1214,6 +1214,11 @@ impl SlideView {
         if let Some(table) = found.table.as_mut() {
             tables::scale(table, from, frame);
         }
+        // A body that shrinks its text on overflow follows the frame while
+        // it is dragged (the release works it out again, with no change).
+        if found.text.as_ref().is_some_and(|body| body.shrink) {
+            body::shrink_to_fit(&mut self.shaper, found);
+        }
         self.forget(Some(index));
         true
     }
@@ -2395,12 +2400,18 @@ impl SlideView {
         }
     }
 
-    /// Prompts in empty placeholders, the selection's frame and handles,
-    /// selected text and the caret.
-    pub(super) fn draw_editing(&mut self, page: Rect) {
+    /// The dotted frame and the prompt of an empty placeholder, drawn by
+    /// `draw_slide` at the placeholder's place in the stacking order, so
+    /// that shapes above it cover them. Not while the text is typed into
+    /// (then only the frame).
+    pub(super) fn draw_prompt(&mut self, i: usize, page: Rect) {
         let s = self.s();
         let presentation = self.presentation.clone();
-        let Some(slide) = presentation.slides.get(self.current) else {
+        let Some(shape) = presentation
+            .slides
+            .get(self.current)
+            .and_then(|slide| slide.shapes.get(i))
+        else {
             return;
         };
         let per = page.width() / presentation.size.0.max(1) as f64;
@@ -2410,98 +2421,106 @@ impl SlideView {
             } => Some(shape),
             _ => None,
         };
-        // Empty placeholders: a dotted frame and their prompt.
-        for (i, shape) in slide.shapes.iter().enumerate() {
-            let Some(placeholder) = &shape.placeholder else {
-                continue;
-            };
-            if shape.inherited || !shape.text.as_ref().is_some_and(TextBody::is_empty) {
-                continue;
-            }
-            let rect = Self::frame_rect(&shape.frame, page, per);
-            let transform = shape_transform(shape, rect);
-            self.ctx.set_transform(transform);
-            self.ctx.set_paint(color(self.style.secondary));
-            self.ctx
-                .set_stroke(Stroke::new(s.max(1.0)).with_dashes(0.0, [3.0 * s, 3.0 * s]));
-            self.ctx.stroke_path(&rect.to_path(0.1));
-            self.ctx.set_transform(Affine::IDENTITY);
-            if editing == Some(i) {
-                continue;
-            }
-            let prompt = match placeholder.kind.as_str() {
-                "title" | "ctrTitle" => self.style.prompt_title.clone(),
-                "subTitle" => self.style.prompt_subtitle.clone(),
-                _ => self.style.prompt_text.clone(),
-            };
-            let body = shape.text.as_ref().expect("checked above");
-            let paragraph = body.paragraphs.first();
-            let size = paragraph.map_or(18.0, |p| p.end.size);
-            let size = (f64::from(size) * aster_slides::EMU_PER_POINT * per / s) as f32;
-            let align = match paragraph.map(|p| p.align) {
-                Some(SlideAlign::Center) => Align::Center,
-                Some(SlideAlign::Right) => Align::End,
-                _ => Align::Start,
-            };
-            let mut laid = simple(
-                &mut self.shaper,
-                &prompt,
-                size.max(1.0),
-                [0x80, 0x80, 0x80, 0xff],
-                self.scale,
-                align,
-            );
-            let [left, top, right, bottom] = body.insets.map(|v| v as f64 * per);
-            let room = (rect.width() - left - right).max(1.0);
-            if f64::from(laid.width()) > room {
-                laid = self.shaper.lay_out(&aster_text::Spec {
-                    text: &prompt,
-                    base: aster_text::Style {
-                        family: aster_text::Family::SystemUi,
-                        size: size.max(1.0),
-                        color: [0x80, 0x80, 0x80, 0xff],
-                        bold: false,
-                        italic: false,
-                        underline: false,
-                        strike: false,
-                        rise: 0.0,
-                    },
-                    spans: &[],
-                    language: aster_text::segment::guess_language(
-                        &prompt,
-                        crate::text_surface::DEFAULT_LANGUAGE,
-                    ),
-                    width: Some(room as f32),
-                    scale: self.scale,
-                    line_height: 1.2,
-                    align,
-                    rules: aster_text::Rules::for_language("en"),
-                });
-            }
-            let height = f64::from(laid.height());
-            let y = match body.anchor {
-                Anchor::Top => rect.y0 + top,
-                Anchor::Middle => rect.y0 + top + (rect.height() - top - bottom - height) / 2.0,
-                Anchor::Bottom => rect.y1 - bottom - height,
-            };
-            let x = match align {
-                Align::Start => rect.x0 + left,
-                Align::Center => rect.x0 + left + (room - f64::from(laid.width())) / 2.0,
-                Align::End => rect.x1 - right - f64::from(laid.width()),
-            };
-            self.ctx
-                .set_transform(transform * Affine::translate((x, y)));
-            super::draw_text(
-                &mut self.ctx,
-                &mut self.resources,
-                &laid,
-                f32::MIN,
-                f32::MAX,
-                self.scale,
-                &mut self.glyphs,
-            );
-            self.ctx.set_transform(Affine::IDENTITY);
+        let Some(placeholder) = &shape.placeholder else {
+            return;
+        };
+        if shape.inherited || !shape.text.as_ref().is_some_and(TextBody::is_empty) {
+            return;
         }
+        let rect = Self::frame_rect(&shape.frame, page, per);
+        let transform = shape_transform(shape, rect);
+        self.ctx.set_transform(transform);
+        self.ctx.set_paint(color(self.style.secondary));
+        self.ctx
+            .set_stroke(Stroke::new(s.max(1.0)).with_dashes(0.0, [3.0 * s, 3.0 * s]));
+        self.ctx.stroke_path(&rect.to_path(0.1));
+        self.ctx.set_transform(Affine::IDENTITY);
+        if editing == Some(i) {
+            return;
+        }
+        let prompt = match placeholder.kind.as_str() {
+            "title" | "ctrTitle" => self.style.prompt_title.clone(),
+            "subTitle" => self.style.prompt_subtitle.clone(),
+            _ => self.style.prompt_text.clone(),
+        };
+        let body = shape.text.as_ref().expect("checked above");
+        let paragraph = body.paragraphs.first();
+        let size = paragraph.map_or(18.0, |p| p.end.size);
+        let size = (f64::from(size) * aster_slides::EMU_PER_POINT * per / s) as f32;
+        let align = match paragraph.map(|p| p.align) {
+            Some(SlideAlign::Center) => Align::Center,
+            Some(SlideAlign::Right) => Align::End,
+            _ => Align::Start,
+        };
+        let mut laid = simple(
+            &mut self.shaper,
+            &prompt,
+            size.max(1.0),
+            [0x80, 0x80, 0x80, 0xff],
+            self.scale,
+            align,
+        );
+        let [left, top, right, bottom] = body.insets.map(|v| v as f64 * per);
+        let room = (rect.width() - left - right).max(1.0);
+        if f64::from(laid.width()) > room {
+            laid = self.shaper.lay_out(&aster_text::Spec {
+                text: &prompt,
+                base: aster_text::Style {
+                    family: aster_text::Family::SystemUi,
+                    size: size.max(1.0),
+                    color: [0x80, 0x80, 0x80, 0xff],
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    strike: false,
+                    rise: 0.0,
+                },
+                spans: &[],
+                language: aster_text::segment::guess_language(
+                    &prompt,
+                    crate::text_surface::DEFAULT_LANGUAGE,
+                ),
+                width: Some(room as f32),
+                scale: self.scale,
+                line_height: 1.2,
+                align,
+                rules: aster_text::Rules::for_language("en"),
+            });
+        }
+        let height = f64::from(laid.height());
+        let y = match body.anchor {
+            Anchor::Top => rect.y0 + top,
+            Anchor::Middle => rect.y0 + top + (rect.height() - top - bottom - height) / 2.0,
+            Anchor::Bottom => rect.y1 - bottom - height,
+        };
+        let x = match align {
+            Align::Start => rect.x0 + left,
+            Align::Center => rect.x0 + left + (room - f64::from(laid.width())) / 2.0,
+            Align::End => rect.x1 - right - f64::from(laid.width()),
+        };
+        self.ctx
+            .set_transform(transform * Affine::translate((x, y)));
+        super::draw_text(
+            &mut self.ctx,
+            &mut self.resources,
+            &laid,
+            f32::MIN,
+            f32::MAX,
+            self.scale,
+            &mut self.glyphs,
+        );
+        self.ctx.set_transform(Affine::IDENTITY);
+    }
+
+    /// The selection's frame and handles, selected text and the caret (the
+    /// prompts of empty placeholders are drawn with the slide).
+    pub(super) fn draw_editing(&mut self, page: Rect) {
+        let s = self.s();
+        let presentation = self.presentation.clone();
+        let Some(slide) = presentation.slides.get(self.current) else {
+            return;
+        };
+        let per = page.width() / presentation.size.0.max(1) as f64;
         self.draw_multi(page);
         let Some(shape_index) = self.selection.shape() else {
             return;

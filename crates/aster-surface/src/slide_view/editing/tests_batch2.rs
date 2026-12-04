@@ -552,16 +552,42 @@ fn changing_the_layout_moves_matching_placeholders_and_adds_the_missing() {
     assert_eq!(kinds(&view), old);
     assert!(view.redo());
     assert_eq!(view.current_layout(), Some(1));
-    // To a layout with fewer placeholders: leftovers stay as they are.
+    // To a layout with fewer placeholders: the one with text stays, the
+    // empty content placeholder goes.
     assert!(view.set_layout(4));
     let slide = &view.presentation().slides[0];
-    assert_eq!(
-        slide
+    let left: Vec<_> = slide
+        .shapes
+        .iter()
+        .filter(|s| s.placeholder.is_some())
+        .collect();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].text.as_ref().unwrap().plain_text(), "A TITLE");
+}
+
+#[test]
+fn empty_placeholders_the_new_layout_lacks_are_removed_in_one_step() {
+    let mut view = view();
+    let before = view.presentation().slides[0].shapes.len();
+    assert!(before >= 2);
+    let depth = view.depth();
+    assert!(view.set_layout(4));
+    assert_eq!(view.depth(), depth + 1);
+    assert!(
+        view.presentation().slides[0]
             .shapes
             .iter()
-            .filter(|s| s.placeholder.is_some())
-            .count(),
-        2
+            .all(|s| s.inherited || s.placeholder.is_none())
+    );
+    assert!(view.undo());
+    assert_eq!(view.presentation().slides[0].shapes.len(), before);
+    assert_eq!(view.current_layout(), Some(0));
+    assert!(view.redo());
+    assert!(
+        view.presentation().slides[0]
+            .shapes
+            .iter()
+            .all(|s| s.inherited || s.placeholder.is_none())
     );
 }
 

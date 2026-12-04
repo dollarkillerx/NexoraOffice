@@ -386,6 +386,7 @@ fn a_group_with_a_table_and_a_picture_is_made_turned_and_read_back() {
     picture.picture = Some(Picture {
         image: png(),
         crop: [0.0; 4],
+        ..Default::default()
     });
     slide.shapes.push(picture);
     let style = TableStyle::medium_style_2([0x44, 0x72, 0xC4, 0xFF], [0xFF; 4], [0, 0, 0, 0xFF]);

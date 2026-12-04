@@ -65,6 +65,7 @@ mod groups;
 mod links;
 mod look;
 mod notes;
+mod picture;
 mod show;
 mod table;
 mod table_lines;
@@ -309,6 +310,9 @@ impl Types {
 #[derive(Default)]
 struct Media {
     written: Vec<(Arc<[u8]>, String)>,
+    /// Media parts whose relationship was taken out of a slide: they go
+    /// when no other relationship names them.
+    dropped: BTreeSet<String>,
 }
 
 impl Media {
@@ -488,6 +492,13 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 // The relationships of links the slide no longer has go.
                 if let Some(new) = &written {
                     links::drop_unused(&mut rels, &original.1, new);
+                    picture::drop_unused_images(
+                        &mut rels,
+                        &original.1,
+                        new,
+                        &part,
+                        &mut media.dropped,
+                    );
                 }
                 if let Some(written) = written {
                     let mut bytes = original.0;
@@ -599,6 +610,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 )?
                 .unwrap_or(written);
                 links::drop_unused(&mut rels, &base, &written);
+                picture::drop_unused_images(&mut rels, &base, &written, &part, &mut media.dropped);
                 let mut bytes = XML_DECLARATION.as_bytes().to_vec();
                 bytes.extend_from_slice(strip_declaration(&written).as_bytes());
                 parts.put(&part, bytes);
@@ -731,6 +743,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
         let bytes = [types.bom.as_slice(), types.text.as_bytes()].concat();
         parts.put(TYPES, bytes);
     }
+    picture::drop_orphan_media(&mut parts, &media.dropped);
     let Parts {
         mut package,
         replaced,
@@ -1059,6 +1072,7 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
         || look::look_changed(shape, source)
         || links::shape_changed(shape)
         || adjust::changed(shape, source)
+        || picture::changed(shape, source)
         || shape.table.as_ref().is_some_and(table::changed)
 }
 
@@ -1322,6 +1336,9 @@ fn patch_shape(
     }
     if adjust::changed(shape, source) {
         out = adjust::patch(&out, shape, source);
+    }
+    if picture::changed(shape, source) {
+        out = picture::patch(&out, shape, source, a, context)?;
     }
     if let Some(table) = &shape.table
         && table::changed(table)
@@ -1867,18 +1884,20 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         let rel = context
             .rels
             .add(&context.kinds.of("image"), &relative(context.part, &media));
-        // The crop, the outline's shape and the line round it are kept.
-        let mut crop = String::new();
-        if picture.crop.iter().any(|c| *c != 0.0) {
-            crop.push_str(&format!("<{a}srcRect"));
-            for (name, share) in ["l", "t", "r", "b"].iter().zip(picture.crop) {
-                let value = (share.clamp(-1.0, 1.0) * 100_000.0).round() as i64;
-                if value != 0 {
-                    crop.push_str(&format!(" {name}=\"{value}\""));
-                }
-            }
-            crop.push_str("/>");
-        }
+        // The crop, the colours, the outline's shape and the line round it
+        // are kept.
+        let crop = picture::crop_xml(picture.crop, a);
+        let colours = picture::look_xml(&picture.look, a);
+        let blip = if colours.is_empty() {
+            format!("<{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/>")
+        } else {
+            format!("<{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\">{colours}</{a}blip>")
+        };
+        let lock = if picture.lock_aspect {
+            format!("<{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr>")
+        } else {
+            format!("<{p}cNvPicPr/>")
+        };
         let (geometry, _) = geometry_xml(shape, a);
         let outline = if shape.line.is_some() {
             look::line_xml(shape.line.as_ref(), a)
@@ -1886,7 +1905,7 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             String::new()
         };
         return Ok(format!(
-            "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/><{p}cNvPicPr><{a}picLocks noChangeAspect=\"1\"/></{p}cNvPicPr><{p}nvPr/></{p}nvPicPr><{p}blipFill><{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/>{crop}<{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}{geometry}{outline}</{p}spPr></{p}pic>",
+            "<{p}pic><{p}nvPicPr><{p}cNvPr id=\"{id}\" name=\"Picture {name_number}\"/>{lock}<{p}nvPr/></{p}nvPicPr><{p}blipFill>{blip}{crop}<{a}stretch><{a}fillRect/></{a}stretch></{p}blipFill><{p}spPr>{}{geometry}{outline}</{p}spPr></{p}pic>",
             frame_xml(shape, a)
         ));
     }

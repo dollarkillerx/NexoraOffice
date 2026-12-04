@@ -274,6 +274,7 @@ fn shapes_move_and_new_ones_are_written() {
     picture.picture = Some(Picture {
         image: png.clone(),
         crop: [0.0; 4],
+        ..Default::default()
     });
     slide.shapes.push(picture.clone());
     slide.shapes.push(picture);

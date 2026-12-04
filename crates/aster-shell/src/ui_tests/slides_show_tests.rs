@@ -307,6 +307,7 @@ fn remove_animations_takes_them_from_the_slide_or_from_all() {
                         start: Start::OnClick,
                         delay_ms: 0,
                         duration_ms: 500,
+                        ..Default::default()
                     }],
                     auto: false,
                 });

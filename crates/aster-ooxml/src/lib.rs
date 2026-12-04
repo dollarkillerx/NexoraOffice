@@ -13,6 +13,7 @@
 //! half, writing back untouched parts and untouched bytes as they were read
 //! ([`docx_save`], [`pptx_save`], [`xlsx_save`]).
 
+pub mod animate;
 pub mod chart;
 pub mod chartex;
 pub mod docx;

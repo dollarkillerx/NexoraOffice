@@ -5,18 +5,24 @@
 //! or is too big reads as nothing. Interactive sequences (started by
 //! clicking a shape) are not read; they only keep their bytes.
 
+use std::sync::Arc;
+
 use aster_slides::show::{MAX_DURATION_MS, speed_ms};
-use aster_slides::{Direction, Effect, EffectClass, Start, Step, Transition, TransitionKind};
+use aster_slides::{
+    AnimationLock, Direction, Effect, EffectClass, Start, Step, Transition, TransitionKind,
+};
 
 use crate::error::Result;
 use crate::xml::{Ev, Tag, XmlReader, each_child};
 
-/// The part's transition and animation steps.
-pub(crate) fn read_slide(bytes: &[u8]) -> (Option<Transition>, Vec<Step>) {
-    (
-        read_transition(bytes).ok().flatten(),
-        read_timing(bytes).unwrap_or_default(),
-    )
+/// The part's transition, animation steps and whether the steps can be
+/// edited (see [`AnimationLock`]).
+pub(crate) fn read_slide(bytes: &[u8]) -> (Option<Transition>, Vec<Step>, Option<AnimationLock>) {
+    let (steps, lock) = match read_animation(bytes) {
+        Ok(read) => read,
+        Err(_) => (Vec::new(), Some(AnimationLock::Unreadable)),
+    };
+    (read_transition(bytes).ok().flatten(), steps, lock)
 }
 
 // --- Transitions ---
@@ -110,6 +116,8 @@ struct Node {
     name: String,
     attrs: Vec<(&'static str, String)>,
     kids: Vec<Node>,
+    /// Where the element is in the part (bytes after any byte order mark).
+    span: (usize, usize),
 }
 
 impl Node {
@@ -140,6 +148,7 @@ fn node(
         return Ok(None);
     }
     *budget -= 1;
+    let start = reader.opened_at();
     let mut out = Node {
         name: String::from_utf8_lossy(tag.local()).into_owned(),
         attrs: KEPT
@@ -147,6 +156,7 @@ fn node(
             .filter_map(|&name| Some((name, tag.attr(name)?)))
             .collect(),
         kids: Vec::new(),
+        span: (start, start),
     };
     let mut too_big = false;
     each_child(reader, |reader, child| {
@@ -156,29 +166,144 @@ fn node(
         }
         Ok(())
     })?;
+    out.span.1 = reader.position();
     Ok((!too_big).then_some(out))
 }
 
 /// The click steps of the main sequence of a slide part.
 pub(crate) fn read_timing(bytes: &[u8]) -> Result<Vec<Step>> {
+    Ok(read_animation(bytes)?.0)
+}
+
+/// The click steps of the main sequence of a slide part, and whether they
+/// can be edited: the timing is built the way PowerPoint builds it (a main
+/// sequence of click steps, of groups, of effects each for one shape) or
+/// there is none (one can be made).
+pub(crate) fn read_animation(bytes: &[u8]) -> Result<(Vec<Step>, Option<AnimationLock>)> {
     let mut reader = XmlReader::new(bytes, "slide");
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     loop {
         match reader.next()? {
             Ev::Open(tag) if tag.is("spTree") => reader.skip()?,
             Ev::Open(tag) if tag.is("timing") => {
                 let mut budget = MAX_TREE_NODES;
                 let Some(tree) = node(&mut reader, &tag, 0, &mut budget)? else {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), Some(AnimationLock::Unreadable)));
                 };
-                return Ok(steps_of(&tree));
+                return Ok(analyze(&tree, body));
             }
-            Ev::Eof => return Ok(Vec::new()),
+            Ev::Eof => return Ok((Vec::new(), None)),
             _ => {}
         }
     }
 }
 
-fn steps_of(timing: &Node) -> Vec<Step> {
+/// The steps of a timing tree and the lock on editing them.
+fn analyze(timing: &Node, body: &[u8]) -> (Vec<Step>, Option<AnimationLock>) {
+    let (steps, count) = steps_of(timing, body);
+    let lock = lock_of(timing, body, count);
+    (steps, lock)
+}
+
+/// Why the effects of a timing tree cannot be edited, if they cannot: the
+/// saver takes the main sequence apart in its three levels and puts it
+/// together again, so it must have them, and every effect must be one
+/// effect of one shape.
+fn lock_of(timing: &Node, body: &[u8], effect_nodes: usize) -> Option<AnimationLock> {
+    let Some(root) = timing
+        .kid("tnLst")
+        .and_then(|l| l.kid("par"))
+        .and_then(|p| p.kid("cTn"))
+    else {
+        return Some(AnimationLock::Structure);
+    };
+    let mains: Vec<&Node> = root
+        .kid("childTnLst")
+        .into_iter()
+        .flat_map(|l| &l.kids)
+        .filter(|k| k.name == "seq")
+        .filter(|seq| {
+            seq.kid("cTn")
+                .and_then(|c| c.attr("nodeType"))
+                .is_some_and(|t| t == "mainSeq")
+        })
+        .collect();
+    if mains.len() > 1 {
+        return Some(AnimationLock::Structure);
+    }
+    let main = mains.first()?;
+    let clicks = main
+        .kid("cTn")
+        .and_then(|c| c.kid("childTnLst"))
+        .map(|l| l.kids.as_slice())
+        .unwrap_or(&[]);
+    let mut found = 0usize;
+    for click in clicks {
+        let ctn = click.kid("cTn").filter(|_| click.name == "par");
+        let Some(ctn) = ctn else {
+            return Some(AnimationLock::Structure);
+        };
+        // What starts a click step: a click, or the start of the slide.
+        let conds = ctn
+            .kid("stCondLst")
+            .map(|l| l.kids.as_slice())
+            .unwrap_or(&[]);
+        if conds
+            .iter()
+            .any(|c| c.attr("delay") != Some("indefinite") && c.attr("evt") != Some("onBegin"))
+        {
+            return Some(AnimationLock::Structure);
+        }
+        let groups = ctn
+            .kid("childTnLst")
+            .map(|l| l.kids.as_slice())
+            .unwrap_or(&[]);
+        for group in groups {
+            let gctn = group.kid("cTn").filter(|_| group.name == "par");
+            let Some(gctn) = gctn else {
+                return Some(AnimationLock::Structure);
+            };
+            let effects = gctn
+                .kid("childTnLst")
+                .map(|l| l.kids.as_slice())
+                .unwrap_or(&[]);
+            for effect in effects {
+                if effect.name != "par" || effect.kid("cTn").is_none() {
+                    return Some(AnimationLock::Structure);
+                }
+                let mut one = Vec::new();
+                effects_of(effect, 0, body, &mut one);
+                if one.len() != 1 {
+                    return Some(AnimationLock::Effect);
+                }
+                found += 1;
+            }
+        }
+    }
+    // The effects counted when reading and here are the same ones.
+    (found != effect_nodes).then_some(AnimationLock::Effect)
+}
+
+/// The effect of one effect node (`p:par`) written alone, as the saver
+/// keeps it and edits make it: `None` when it is not one effect of one
+/// shape.
+pub(crate) fn read_effect_xml(xml: &str) -> Option<Effect> {
+    let mut reader = XmlReader::new(xml.as_bytes(), "effect");
+    let tag = loop {
+        match reader.next().ok()? {
+            Ev::Open(tag) if tag.is("par") => break tag,
+            Ev::Eof => return None,
+            _ => {}
+        }
+    };
+    let mut budget = MAX_TREE_NODES;
+    let tree = node(&mut reader, &tag, 0, &mut budget).ok()??;
+    let mut out = Vec::new();
+    effects_of(&tree, 0, xml.as_bytes(), &mut out);
+    (out.len() == 1).then(|| out.remove(0))
+}
+
+fn steps_of(timing: &Node, body: &[u8]) -> (Vec<Step>, usize) {
     let mut steps = Vec::new();
     let mut effects = 0;
     let Some(root) = timing
@@ -187,7 +312,7 @@ fn steps_of(timing: &Node) -> Vec<Step> {
         .and_then(|p| p.kid("cTn"))
         .and_then(|c| c.kid("childTnLst"))
     else {
-        return steps;
+        return (steps, 0);
     };
     let main = root
         .kids
@@ -204,14 +329,14 @@ fn steps_of(timing: &Node) -> Vec<Step> {
         if click.name != "par" {
             continue;
         }
-        if let Some(step) = click_step(click, &mut effects) {
+        if let Some(step) = click_step(click, body, &mut effects) {
             steps.push(step);
         }
         if effects >= MAX_EFFECTS {
             break;
         }
     }
-    steps
+    (steps, effects)
 }
 
 /// The delay of the node's first start condition that has a time.
@@ -224,7 +349,7 @@ fn start_delay(ctn: &Node) -> u32 {
         .min(MAX_DELAY_MS)
 }
 
-fn click_step(click: &Node, count: &mut usize) -> Option<Step> {
+fn click_step(click: &Node, body: &[u8], count: &mut usize) -> Option<Step> {
     let ctn = click.kid("cTn")?;
     let auto = ctn
         .kid("stCondLst")
@@ -249,7 +374,7 @@ fn click_step(click: &Node, count: &mut usize) -> Option<Step> {
             .flat_map(|l| &l.kids)
             .filter(|k| k.name == "par")
         {
-            effects_of(effect, base, &mut step.effects);
+            effects_of(effect, base, body, &mut step.effects);
             *count += 1;
         }
     }
@@ -258,7 +383,7 @@ fn click_step(click: &Node, count: &mut usize) -> Option<Step> {
 
 /// The effect(s) of one effect node: one for each shape (or range of
 /// paragraphs) it targets.
-fn effects_of(effect: &Node, base: u32, out: &mut Vec<Effect>) {
+fn effects_of(effect: &Node, base: u32, body: &[u8], out: &mut Vec<Effect>) {
     let Some(ctn) = effect.kid("cTn") else {
         return;
     };
@@ -298,7 +423,11 @@ fn effects_of(effect: &Node, base: u32, out: &mut Vec<Effect>) {
             duration = duration.max(dur.min(MAX_DURATION_MS));
         }
     });
-    let delay = base.saturating_add(start_delay(ctn)).min(MAX_DELAY_MS);
+    let own = start_delay(ctn);
+    let delay = base.saturating_add(own).min(MAX_DELAY_MS);
+    let from = effect.span.0.min(body.len());
+    let to = effect.span.1.min(body.len()).max(from);
+    let xml: Arc<str> = Arc::from(String::from_utf8_lossy(&body[from..to]).as_ref());
     for (shape, paragraphs) in targets {
         out.push(Effect {
             shape,
@@ -309,6 +438,8 @@ fn effects_of(effect: &Node, base: u32, out: &mut Vec<Effect>) {
             start,
             delay_ms: delay,
             duration_ms: duration,
+            own_delay_ms: own,
+            xml: Some(xml.clone()),
         });
     }
 }

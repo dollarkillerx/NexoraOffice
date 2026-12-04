@@ -314,8 +314,9 @@ impl TransitionKind {
 }
 
 /// What an effect does with its shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EffectClass {
+    #[default]
     Entrance,
     Exit,
     Emphasis,
@@ -325,15 +326,16 @@ pub enum EffectClass {
 }
 
 /// When an effect of a step starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Start {
+    #[default]
     OnClick,
     WithPrevious,
     AfterPrevious,
 }
 
 /// One effect of the main sequence.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effect {
     /// The id of the shape in the file (`p:spTgt spid`).
     pub shape: u32,
@@ -348,9 +350,20 @@ pub struct Effect {
     /// 2 right, 4 bottom, 8 left).
     pub subtype: u32,
     pub start: Start,
-    /// When it starts, in milliseconds after its step does.
+    /// When it starts, in milliseconds after its step does: the effect's
+    /// own delay added to when its group of the step begins (the end of the
+    /// effects before it, for "after previous"). [`Slide::retime`] keeps
+    /// it right when effects are edited.
     pub delay_ms: u32,
     pub duration_ms: u32,
+    /// The "Delay" of the effect itself, the number PowerPoint shows:
+    /// `delay_ms` without the time its group waits.
+    pub own_delay_ms: u32,
+    /// The effect's node of the timing (`p:par` with its `p:cTn`), as the
+    /// file has it or as the catalogue made it: saving writes these bytes
+    /// again (see [`crate::animate`]). `None` for an effect made by code
+    /// that has not got one; saving cannot write it then.
+    pub xml: Option<std::sync::Arc<str>>,
 }
 
 /// What one click plays: its effects, in the file's order.
@@ -396,20 +409,55 @@ pub enum Scope {
     All,
 }
 
+/// Why the animations of a slide cannot be edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimationLock {
+    /// The timing is not built in the three levels PowerPoint writes (a
+    /// click step holding groups holding effects), or has no root to put
+    /// the main sequence in.
+    Structure,
+    /// An effect of the main sequence cannot be read as one effect of one
+    /// shape: it names several shapes, or none, or is something else that
+    /// saving would have to keep in its place.
+    Effect,
+    /// The timing is damaged, too deep or too big to be read whole.
+    Unreadable,
+}
+
 impl Slide {
-    /// The shape of the slide itself the file calls `id`; copies made here
-    /// have none.
+    /// The shape of the slide itself the file calls `id`, or the one made
+    /// here that effects call `id` ([`crate::Shape::anim_id`]); copies made
+    /// here have no id of the file's.
     pub fn shape_with_id(&self, id: u32) -> Option<usize> {
         if id == 0 {
             return None;
         }
         self.shapes.iter().position(|shape| {
             !shape.inherited
-                && shape
-                    .source
-                    .as_ref()
-                    .is_some_and(|source| !source.copy && source.id == id)
+                && (shape.anim_id == id
+                    || shape
+                        .source
+                        .as_ref()
+                        .is_some_and(|source| !source.copy && source.id == id))
         })
+    }
+
+    /// What effects call shape `index`: the id of the file, or for a shape
+    /// made here its [`crate::Shape::anim_id`]; `None` when it has neither
+    /// yet.
+    pub fn effect_id_of(&self, index: usize) -> Option<u32> {
+        let shape = self.shapes.get(index)?;
+        if shape.inherited {
+            return None;
+        }
+        if shape.anim_id != 0 {
+            return Some(shape.anim_id);
+        }
+        shape
+            .source
+            .as_ref()
+            .filter(|s| !s.copy && s.id != 0)
+            .map(|s| s.id)
     }
 
     /// The group (by [`crate::Group::id`]) of the slide the file calls `id`
@@ -445,7 +493,16 @@ impl Slide {
                     .group_with_file_id(effect.shape)
                     .is_some_and(|g| !self.members(g).is_empty());
         };
-        effect.paragraphs.is_none() || paragraphs_as_read(&self.shapes[index])
+        let shape = &self.shapes[index];
+        match effect.paragraphs {
+            None => true,
+            // A shape made here: the paragraphs the effect names are there.
+            Some((_, last)) if shape.source.is_none() => shape
+                .text
+                .as_ref()
+                .is_some_and(|t| (last as usize) < t.paragraphs.len()),
+            Some(_) => paragraphs_as_read(shape),
+        }
     }
 
     /// The steps that can play: effects whose shape has gone (or whose
@@ -516,13 +573,7 @@ impl Slide {
 
     /// Whether shape `index` has an effect.
     pub fn shape_has_animation(&self, index: usize) -> bool {
-        let Some(id) = self
-            .shapes
-            .get(index)
-            .and_then(|s| s.source.as_ref())
-            .filter(|s| !s.copy)
-            .map(|s| s.id)
-        else {
+        let Some(id) = self.effect_id_of(index) else {
             return false;
         };
         id != 0
@@ -548,8 +599,7 @@ impl Slide {
         };
         let mut ids: Vec<u32> = indices
             .iter()
-            .filter_map(|&i| self.shapes.get(i)?.source.as_ref().filter(|s| !s.copy))
-            .map(|s| s.id)
+            .filter_map(|&i| self.effect_id_of(i))
             .filter(|&id| id != 0)
             .collect();
         for &group in groups {
@@ -630,6 +680,7 @@ mod tests {
             start: Start::OnClick,
             delay_ms: 0,
             duration_ms: 500,
+            ..Default::default()
         }
     }
 

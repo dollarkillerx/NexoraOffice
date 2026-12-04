@@ -121,7 +121,7 @@ fn cells_with_their_own_fill_and_lines_paste_them_and_the_header_goes_to_the_bod
     select(&mut view, shape, (3, 1), (3, 1));
     assert_eq!(view.paste_cells(&clip), Ok(true));
     let c = table(&view, shape).cell((3, 1)).unwrap();
-    assert_eq!(c.own_fill, Some(Some([1, 2, 3, 0xFF]).map(Fill::Solid)));
+    assert_eq!(c.own_fill, Some(Some(Fill::Solid([1, 2, 3, 0xFF]))));
     // A header cell into the body, and a body cell into the header.
     select(&mut view, shape, (0, 1), (0, 2));
     let head = view.copy_cells(false).unwrap();

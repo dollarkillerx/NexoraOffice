@@ -462,6 +462,61 @@ fn find_counts_matches_steps_through_slides_and_notes_and_obeys_the_options() {
     assert!(!ui.get_find_open());
 }
 
+/// A key press and release as the window gets them from the keyboard.
+fn press(ui: &AppWindow, key: char, shift: bool) {
+    let window = ui.window();
+    let shift_key = slint::SharedString::from(slint::platform::Key::Shift);
+    let key = slint::SharedString::from(key);
+    if shift {
+        window.dispatch_event(slint::platform::WindowEvent::KeyPressed {
+            text: shift_key.clone(),
+        });
+    }
+    window.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: key.clone() });
+    window.dispatch_event(slint::platform::WindowEvent::KeyReleased { text: key });
+    if shift {
+        window.dispatch_event(slint::platform::WindowEvent::KeyReleased { text: shift_key });
+    }
+}
+
+#[test]
+fn return_in_the_find_bar_after_a_match_in_the_notes_goes_on_and_leaves_the_notes_alone() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let s = strings(&app);
+    with_two_slides(&app);
+    ui.invoke_menu_find();
+    ui.invoke_find_query_edited("beta".into());
+    ui.invoke_find_next();
+    ui.invoke_find_next();
+    assert_eq!(ui.get_status_notice().as_str(), s.find_in_notes);
+    assert!(ui.get_notes_expanded());
+    let notes = || with_slides(&app, |tab| tab.view.presentation().slides[1].notes.clone());
+    let before = notes();
+    assert_eq!(before.as_deref(), Some("notes with beta inside"));
+    // The bar has the keyboard, as it has when the user types the query.
+    ui.invoke_focus_find_query();
+    // Return: wraps to the first slide; Return: on to the second slide's
+    // title; the notes were not typed into either time.
+    press(ui, slint::platform::Key::Return.into(), false);
+    assert_eq!(with_slides(&app, |tab| tab.view.current()), 0);
+    assert_eq!(notes(), before);
+    press(ui, slint::platform::Key::Return.into(), false);
+    assert_eq!(with_slides(&app, |tab| tab.view.current()), 1);
+    assert_eq!(notes(), before);
+    assert_eq!(ui.get_slide_notes().as_str(), "notes with beta inside");
+    // Back with Shift+Return: the notes match again, still not typed into.
+    press(ui, slint::platform::Key::Return.into(), true);
+    press(ui, slint::platform::Key::Return.into(), true);
+    assert_eq!(ui.get_status_notice().as_str(), s.find_in_notes);
+    press(ui, slint::platform::Key::Return.into(), false);
+    assert_eq!(notes(), before);
+    assert_eq!(
+        with_slides(&app, |tab| tab.view.presentation().slides.len()),
+        2
+    );
+}
+
 #[test]
 fn replace_one_goes_on_to_the_next_and_replace_all_says_how_many_in_one_step() {
     let app = slides_app();

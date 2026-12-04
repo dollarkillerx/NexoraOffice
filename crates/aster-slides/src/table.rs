@@ -459,6 +459,7 @@ impl Table {
             borders: reference.borders,
             own_fill: reference.own_fill.clone(),
             own_borders: reference.own_borders,
+            direction: reference.direction,
             ..TableCell::default()
         }
     }

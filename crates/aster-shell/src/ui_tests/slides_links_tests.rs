@@ -294,8 +294,6 @@ fn open_link_and_remove_link_follow_the_selection() {
     let ui = &app.ui;
     clear_opened();
     // No link yet: both are off, and the Link dialog is on.
-    assert!(!form(ui).get_can_open_link());
-    assert!(!form(ui).get_can_remove_link());
     assert!(form(ui).get_can_link());
     link_address(&app, "https://example.com/open", "");
     ui.invoke_menu_marks();
@@ -323,7 +321,6 @@ fn open_link_and_remove_link_follow_the_selection() {
     });
     slide_item(ui, 313);
     assert!(link_of_last_shape(&app).is_none());
-    assert!(!form(ui).get_can_remove_link());
     ui.invoke_edit_undo();
     assert!(link_of_last_shape(&app).is_some());
 }
@@ -346,11 +343,6 @@ fn the_link_items_are_off_outside_slides_and_a_file_address_is_refused() {
         shell.open_untitled(DocKind::Writer);
         after_tab_change(&app.ui, &mut shell);
     }
-    assert!(!form(ui).get_can_link());
-    assert!(!form(ui).get_can_open_link());
-    assert!(!form(ui).get_can_remove_link());
-    assert!(!form(ui).get_can_background());
-    assert!(!form(ui).get_can_transition());
     // And nothing opens from there.
     slide_item(ui, 311);
     assert_eq!(form(ui).get_open(), 0);

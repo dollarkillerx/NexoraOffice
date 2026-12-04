@@ -616,7 +616,7 @@ fn reschedule(ui: &AppWindow, shell: &mut Shell) {
             let weak = ui.as_weak();
             driver.timer.start(TimerMode::Repeated, every, move || {
                 if let Some(ui) = weak.upgrade() {
-                    deliver(ui, Box::new(|ui, shell| tick(ui, shell)));
+                    deliver(ui, Box::new(tick));
                 }
             });
         }

@@ -10974,6 +10974,17 @@ mod tests {
             // The point unit is "pt" in most languages.
             "unit_suffix",
             "unit_word",
+            // The same words in English and French, German or Spanish:
+            // "Transition", "Direction", "Plus", "Horizontal", "Vertical",
+            // "Standard", "animations".
+            "dk_menu_transition",
+            "dk_menu_direction",
+            "dk_tr_plus",
+            "dk_dir_horizontal",
+            "dk_dir_vertical",
+            "dk_size_standard",
+            "dk_status_animations",
+            "dk_status_animation_one",
         ];
         let english = EN.fields();
         for language in Language::ALL {

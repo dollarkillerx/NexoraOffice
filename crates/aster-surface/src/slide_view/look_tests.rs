@@ -320,3 +320,55 @@ fn commands_commit_a_composition_first() {
     assert!(view.set_shape_fill(None));
     assert!(!view.is_composing());
 }
+
+/// An empty title placeholder, the frame given.
+fn empty_title(frame: Frame) -> Shape {
+    let mut title = Shape::new(frame, Geometry::Rect, Role::Title);
+    title.placeholder = Some(aster_slides::Placeholder {
+        kind: "title".to_owned(),
+        idx: None,
+    });
+    let mut body = aster_slides::TextBody::default();
+    body.ensure_paragraph();
+    title.text = Some(body);
+    title
+}
+
+/// Pixels of the page region `[x, x + w) x [y, y + h)` (EMU) that are not
+/// the colour `of`.
+fn pixels_not(view: &mut SlideView, x: i64, y: i64, w: i64, h: i64, of: [u8; 4]) -> usize {
+    let (x0, y0) = on_page(view, x, y);
+    let (x1, y1) = on_page(view, x + w, y + h);
+    let width = usize::from(view.size().0);
+    let data = view.render().data_as_u8_slice();
+    let mut count = 0;
+    for py in (y0.ceil() as usize)..(y1.floor() as usize) {
+        for px in (x0.ceil() as usize)..(x1.floor() as usize) {
+            let at = (py * width + px) * 4;
+            if data[at..at + 4] != of {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+#[test]
+fn the_prompt_of_an_empty_placeholder_is_covered_by_shapes_above_it() {
+    let title = Frame::new(1_000_000, 1_000_000, 6_000_000, 1_500_000);
+    // The prompt and the dotted frame show on their own.
+    let mut view = view_with(vec![empty_title(title)]);
+    let page = [0xFF, 0xFF, 0xFF, 0xFF];
+    assert!(pixels_not(&mut view, 1_000_000, 1_000_000, 6_000_000, 1_500_000, page) > 20);
+    // A filled rectangle above it (later in the list) covers all of it.
+    let mut cover = shape(Geometry::Rect);
+    cover.frame = Frame::new(800_000, 800_000, 6_400_000, 1_900_000);
+    let mut view = view_with(vec![empty_title(title), cover.clone()]);
+    assert_eq!(
+        pixels_not(&mut view, 1_000_000, 1_000_000, 6_000_000, 1_500_000, RED),
+        0
+    );
+    // A rectangle below it does not: the prompt is on top.
+    let mut view = view_with(vec![cover, empty_title(title)]);
+    assert!(pixels_not(&mut view, 1_000_000, 1_000_000, 6_000_000, 1_500_000, RED) > 20);
+}

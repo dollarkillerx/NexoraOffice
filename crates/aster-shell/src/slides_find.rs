@@ -10,9 +10,11 @@
 //! A match in a shape is selected in it, on its slide. A match in the notes
 //! makes its slide the current one, opens the notes panel and selects the
 //! range in the panel's text field; stepping (next, previous, replace) also
-//! gives the field the keyboard so that the selection is drawn, while
-//! typing the query does not (the keyboard stays in the query field), and
-//! the status bar says the match is in the notes.
+//! never gives the field the keyboard: the keyboard stays in the find field,
+//! so that the next Return goes on to the next match instead of typing into
+//! the notes. A text field draws its selection also while it has no focus (it
+//! only loses it when it loses the focus), so the match stays visible; the
+//! status bar says the match is in the notes.
 //!
 //! The view has no number for the current match, so the bar says how many
 //! matches there are ("Found 12"), not "3 / 12".
@@ -103,14 +105,14 @@ pub(crate) fn find(ui: &AppWindow, shell: &mut Shell, action: FindAction) -> boo
             tab.find.query = text;
             // Typing goes to the first match from where the selection is.
             if !tab.find.query.is_empty() {
-                step(ui, shell, true, false);
+                step(ui, shell, true);
             }
         }
         FindAction::Replacement(text) => tab.find.replacement = text,
         FindAction::ToggleCase => tab.find.options.case_sensitive ^= true,
         FindAction::ToggleWholeWord => tab.find.options.whole_word ^= true,
         FindAction::Step(forward) => {
-            step(ui, shell, forward, true);
+            step(ui, shell, forward);
             return true;
         }
         FindAction::ReplaceOne => {
@@ -128,9 +130,9 @@ pub(crate) fn find(ui: &AppWindow, shell: &mut Shell, action: FindAction) -> boo
     true
 }
 
-/// Go to the next or previous match of the query. `focus_notes`: a match in
-/// the notes also takes the keyboard.
-fn step(ui: &AppWindow, shell: &mut Shell, forward: bool, focus_notes: bool) {
+/// Go to the next or previous match of the query. A match in the notes is
+/// selected there, the keyboard is not moved.
+fn step(ui: &AppWindow, shell: &mut Shell, forward: bool) {
     let Some(tab) = shell.active_slides() else {
         return;
     };
@@ -153,14 +155,27 @@ fn step(ui: &AppWindow, shell: &mut Shell, forward: bool, focus_notes: bool) {
     if let Some((start, end)) = notes {
         if let Some(tab) = shell.active_slides() {
             tab.notice = Some(SlideNotice::MatchInNotes);
+            tab.find.notes_marked = true;
         }
         ui.set_notes_expanded(true);
-        ui.set_notes_select_focus(focus_notes);
         ui.set_notes_select_end(i32::try_from(end).unwrap_or(i32::MAX));
         ui.set_notes_select_start(i32::try_from(start).unwrap_or(i32::MAX));
+    } else {
+        unmark_notes(ui, shell);
     }
     refresh_find(ui, shell);
     refresh_status(ui, shell);
+}
+
+/// The search no longer stands at a match in the notes: take away the
+/// selection it left in the notes panel.
+fn unmark_notes(ui: &AppWindow, shell: &mut Shell) {
+    if let Some(tab) = shell.active_slides()
+        && std::mem::take(&mut tab.find.notes_marked)
+    {
+        ui.set_notes_select_end(0);
+        ui.set_notes_select_start(0);
+    }
 }
 
 /// Replace the match the search is at (or go to the first when there is
@@ -173,14 +188,14 @@ fn replace_one(ui: &AppWindow, shell: &mut Shell) {
         return;
     }
     if !tab.view.can_replace() {
-        step(ui, shell, true, true);
+        step(ui, shell, true);
         return;
     }
     let with = tab.find.replacement.clone();
     if tab.view.replace(&with) {
         after_change(ui, shell);
     }
-    step(ui, shell, true, true);
+    step(ui, shell, true);
 }
 
 /// Replace every match in the presentation, as one step of undo, and say
@@ -204,6 +219,7 @@ fn replace_all(ui: &AppWindow, shell: &mut Shell) {
     if let Some(tab) = shell.active_slides() {
         tab.notice = Some(SlideNotice::Replaced(count));
     }
+    unmark_notes(ui, shell);
     refresh_find(ui, shell);
     refresh_status(ui, shell);
 }

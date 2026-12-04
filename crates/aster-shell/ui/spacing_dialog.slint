@@ -113,10 +113,15 @@ export component SpacingDialog inherits Rectangle {
                     }
                 }
 
-                // One line whether or not there is something to say, so that
-                // the buttons do not move when a message comes.
+                // Two lines whether or not there is something to say, so that
+                // the buttons do not move when a message comes (the hint for
+                // a percentage space needs the second line).
                 MessageLine {
                     text: root.problem;
+                    wrap: word-wrap;
+                    overflow: clip;
+                    vertical-alignment: top;
+                    height: Tokens.font-sm * 3.2;
                 }
 
                 HorizontalLayout {

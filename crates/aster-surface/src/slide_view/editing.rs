@@ -38,6 +38,8 @@ mod tests_links;
 #[cfg(test)]
 mod tests_show_links;
 #[cfg(test)]
+mod tests_x2;
+#[cfg(test)]
 mod tests_text_h;
 
 use std::sync::Arc;

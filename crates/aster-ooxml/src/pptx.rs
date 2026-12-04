@@ -57,6 +57,7 @@ use crate::xml::{Ev, Tag, XmlReader, each_child};
 mod behave;
 mod geometry;
 mod links;
+mod picture;
 pub(crate) mod show;
 
 /// A line the file shows but does not size: 0.75 points.
@@ -818,6 +819,10 @@ struct RawShape {
     body: Option<RawBody>,
     /// A picture's relationship id and crop (left, top, right, bottom).
     blip: Option<(String, [f64; 4])>,
+    /// What its `a:blip` says about colours.
+    blip_look: Option<picture::RawLook>,
+    /// `a:picLocks noChangeAspect`.
+    lock_aspect: bool,
     image: Option<Arc<[u8]>>,
     /// The picture of a picture fill.
     fill_image: Option<Arc<[u8]>>,
@@ -866,6 +871,8 @@ impl RawShape {
             font_color: None,
             body: None,
             blip: None,
+            blip_look: None,
+            lock_aspect: false,
             image: None,
             fill_image: None,
             table: None,
@@ -1529,9 +1536,12 @@ fn shape(reader: &mut XmlReader<'_>, role: Role) -> Result<RawShape> {
             b"blipFill" => {
                 let mut crop = [0.0; 4];
                 let mut embed = None;
+                let mut look = None;
                 each_child(reader, |reader, child| {
                     if child.is("blip") {
                         embed = child.attr("embed");
+                        look = Some(picture::read_look(reader)?);
+                        return Ok(());
                     } else if child.is("srcRect") {
                         let share = |name: &str| {
                             (child.attr_f64(name).unwrap_or(0.0) / 100_000.0).clamp(-1.0, 1.0)
@@ -1541,6 +1551,7 @@ fn shape(reader: &mut XmlReader<'_>, role: Role) -> Result<RawShape> {
                     reader.skip()
                 })?;
                 shape.blip = embed.map(|id| (id, crop));
+                shape.blip_look = look;
             }
             b"style" => {
                 each_child(reader, |reader, child| {
@@ -1598,6 +1609,14 @@ fn non_visual(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
                     } else {
                         reader.skip()
                     }
+                })?;
+            }
+            b"cNvPicPr" => {
+                each_child(reader, |reader, child| {
+                    if child.is("picLocks") {
+                        shape.lock_aspect = child.attr_bool("noChangeAspect").unwrap_or(false);
+                    }
+                    reader.skip()
                 })?;
             }
             b"nvPr" => {
@@ -2770,6 +2789,12 @@ fn resolve_shape(
         (Some((_, crop)), Some(image)) => Some(Picture {
             image: image.clone(),
             crop: *crop,
+            look: raw
+                .blip_look
+                .as_ref()
+                .map(|look| picture::resolve(look, colors))
+                .unwrap_or_default(),
+            lock_aspect: raw.lock_aspect,
         }),
         _ => None,
     };
@@ -2805,6 +2830,11 @@ fn resolve_shape(
             .unwrap_or_default(),
         body: text.as_ref().map(BodyLook::of),
         link: raw.link.clone(),
+        picture: picture.as_ref().map(|p| aster_slides::PictureSource {
+            image: p.image.clone(),
+            crop: p.crop,
+            look: p.look,
+        }),
     });
     Some(Shape {
         frame,

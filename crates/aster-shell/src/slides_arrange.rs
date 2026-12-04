@@ -91,6 +91,12 @@ pub(crate) fn cursor_code(cursor: Cursor) -> i32 {
         Cursor::ResizeY => 4,
         Cursor::ResizeDown => 5,
         Cursor::ResizeUp => 6,
+        // The crop handles of crop mode take the resize cursors' numbers
+        // until the window has cursors of its own for them.
+        Cursor::CropX => 3,
+        Cursor::CropY => 4,
+        Cursor::CropDown => 5,
+        Cursor::CropUp => 6,
         Cursor::Rotate => 7,
     }
 }

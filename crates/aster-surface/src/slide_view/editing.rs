@@ -14,6 +14,10 @@ pub(super) mod clipboard;
 pub use boxopts::BoxOptions;
 pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
 pub use charfmt::{CharState, Strike};
+mod crop;
+pub(crate) use crop::CropMode;
+pub use crop::{CropHandle, CropHandleKind};
+pub use picture::{PictureBytes, PictureError};
 mod links;
 pub use deck::{BackgroundState, SlideSelect};
 mod text_clip;
@@ -26,6 +30,7 @@ mod connector_hit;
 mod deck;
 mod looks;
 mod multi;
+mod picture;
 mod place;
 mod slide_commands;
 mod targets;
@@ -33,6 +38,8 @@ mod targets;
 mod tests_assist;
 #[cfg(test)]
 mod tests_batch2;
+#[cfg(test)]
+mod tests_crop;
 #[cfg(test)]
 mod tests_deck;
 #[cfg(test)]
@@ -45,6 +52,8 @@ mod tests_group_resize;
 mod tests_groups;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_picture;
 #[cfg(test)]
 mod tests_place;
 #[cfg(test)]
@@ -188,6 +197,12 @@ pub enum Cursor {
     ResizeUp,
     /// Over the rotation handle.
     Rotate,
+    /// Over a crop handle (crop mode): along the same directions as the
+    /// resize cursors.
+    CropX,
+    CropY,
+    CropDown,
+    CropUp,
 }
 
 /// Shapes the toolbar inserts.
@@ -476,6 +491,7 @@ impl SlideView {
 
     /// Select shape `index` of the current slide, as a click would.
     pub fn select_shape(&mut self, index: usize) {
+        self.leave_crop();
         self.leave_text();
         self.selection = self.valid(Selection::Shape(index));
         self.touch();
@@ -527,6 +543,7 @@ impl SlideView {
     /// The presentation is now as saved: undo steps of the file before stay,
     /// but the file is a new starting point.
     pub fn replace_presentation(&mut self, presentation: Arc<Presentation>) {
+        self.cropping = None;
         self.presentation = presentation;
         self.search.forget_positions();
         if !self.presentation.has_slide_ids() {
@@ -539,6 +556,7 @@ impl SlideView {
 
     pub fn undo(&mut self) -> bool {
         self.commit_preedit();
+        self.leave_crop();
         let Some(step) = self.history.undo.pop() else {
             return false;
         };
@@ -553,6 +571,7 @@ impl SlideView {
 
     pub fn redo(&mut self) -> bool {
         self.commit_preedit();
+        self.leave_crop();
         let Some(step) = self.history.redo.pop() else {
             return false;
         };
@@ -673,6 +692,7 @@ impl SlideView {
         typing: Option<usize>,
         f: impl FnOnce(&mut Slide, &mut Selection, (i64, i64)) -> bool,
     ) -> bool {
+        self.leave_crop();
         let index = self.current;
         let Some(before) = self.presentation.slides.get(index).cloned() else {
             return false;
@@ -726,6 +746,7 @@ impl SlideView {
         f: impl FnOnce(&mut Vec<Slide>, &mut usize) -> bool,
     ) -> bool {
         self.commit_preedit();
+        self.leave_crop();
         let before = self.presentation.slides.clone();
         let mut slides = before.clone();
         let mut current = self.current;
@@ -782,6 +803,7 @@ impl SlideView {
     /// step; `f` returns whether it changed anything.
     fn edit_whole(&mut self, f: impl FnOnce(&mut Presentation) -> bool) -> bool {
         self.commit_preedit();
+        self.leave_crop();
         let before = (*self.presentation).clone();
         let mut after = before.clone();
         if !f(&mut after) {
@@ -1062,6 +1084,9 @@ impl SlideView {
         if self.presenting {
             return self.show_step(true).is_some();
         }
+        if let Some(done) = self.crop_press(x, y) {
+            return done;
+        }
         self.goal_x = None;
         if let Some(index) = self.thumb_at(x, y) {
             self.commit_preedit();
@@ -1241,6 +1266,9 @@ impl SlideView {
     pub fn drag(&mut self, x: f64, y: f64, shift: bool) -> bool {
         let point = Point::new(x, y);
         let s = self.s();
+        if let Some(done) = self.crop_drag(x, y, shift) {
+            return done;
+        }
         let Some(drag) = self.drag.clone() else {
             return false;
         };
@@ -1305,7 +1333,15 @@ impl SlideView {
                 let delta = linear.inverse() * Point::new(point.x - from.x, point.y - from.y);
                 let delta = Vec2::new(delta.x / per, delta.y / per);
                 let line = found.geometry == Geometry::Line;
-                let resized = resize(frame, handle, delta, shift, line);
+                // A picture whose ratio is locked keeps it unless Shift is
+                // held (which then frees it); at its edges too.
+                let locked = found.picture.as_ref().is_some_and(|p| p.lock_aspect);
+                let resized = resize(frame, handle, delta, shift != locked, line);
+                let resized = if locked && !shift {
+                    picture::proportional_edge(frame, resized, handle)
+                } else {
+                    resized
+                };
                 let resized = keep_anchor(
                     frame,
                     resized,
@@ -1418,6 +1454,9 @@ impl SlideView {
 
     /// The button went up.
     pub fn release(&mut self) -> bool {
+        if let Some(done) = self.crop_release() {
+            return done;
+        }
         let Some(drag) = self.drag.take() else {
             return false;
         };
@@ -1520,6 +1559,9 @@ impl SlideView {
             return Cursor::Default;
         }
         let point = Point::new(x, y);
+        if let Some(cursor) = self.crop_cursor_at(point) {
+            return cursor;
+        }
         if let Some(cursor) = self.rotation_cursor(point) {
             return cursor;
         }
@@ -1782,6 +1824,9 @@ impl SlideView {
 
     /// Enter: a new paragraph; with `line_break`, a new line in this one.
     pub fn enter(&mut self, line_break: bool) -> bool {
+        if self.cropping.is_some() {
+            return self.end_crop(true);
+        }
         let Selection::Text {
             shape,
             cell,
@@ -1836,6 +1881,9 @@ impl SlideView {
 
     /// Esc: out of the text, then nothing selected.
     pub fn escape(&mut self) -> bool {
+        if self.cropping.is_some() {
+            return self.end_crop(false);
+        }
         self.strip_focus = false;
         match self.selection {
             Selection::Text { .. } | Selection::Cells { .. } => {
@@ -2402,10 +2450,7 @@ impl SlideView {
             let frame = Frame::new((w - width) / 2, (h - height) / 2, width, height);
             let frame = place::free_frame(slide, frame, (w, h));
             let mut shape = Shape::new(frame, Geometry::Rect, Role::Picture);
-            shape.picture = Some(Picture {
-                image,
-                crop: [0.0; 4],
-            });
+            shape.picture = Some(Picture::new(image));
             slide.shapes.push(shape);
             *selection = Selection::Shape(slide.shapes.len() - 1);
             true
@@ -2785,6 +2830,10 @@ impl SlideView {
             return;
         };
         let per = page.width() / presentation.size.0.max(1) as f64;
+        if self.cropping.is_some() {
+            self.draw_crop(page);
+            return;
+        }
         self.draw_multi(page);
         self.draw_objects(page);
         let Some(shape_index) = self.selection.shape() else {

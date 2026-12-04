@@ -340,6 +340,7 @@ fn picture() -> Shape {
     shape.picture = Some(Picture {
         image: Arc::from(vec![0x89, b'P', b'N', b'G', 1, 2, 3]),
         crop: [0.0; 4],
+        ..Default::default()
     });
     shape
 }

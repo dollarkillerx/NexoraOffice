@@ -47,6 +47,7 @@ pub mod group;
 pub mod import;
 pub mod layout;
 pub mod link;
+pub mod picture;
 pub mod show;
 pub mod table;
 pub mod table_borders;
@@ -57,6 +58,7 @@ pub use fill::{Gradient, GradientPath, PictureFill, PictureMode, Shadow, Tile};
 pub use fill_set::{FocusPlace, GradientKind, ShadowPreset};
 pub use group::{Group, GroupSource, Object, Order, Pose};
 pub use link::{Link, LinkError, LinkKind};
+pub use picture::{PictureLook, Recolour};
 pub use show::{
     AnimationCount, AnimationLock, Direction, Effect, EffectClass, Scope, Start, Step, Transition,
     TransitionKind,
@@ -115,11 +117,18 @@ impl Fill {
 
 /// A picture: the file's own bytes (PNG, JPEG or another format), decoded
 /// when drawn, and how much is cropped off each side.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Picture {
     pub image: std::sync::Arc<[u8]>,
-    /// Shares of the picture cut off the left, top, right and bottom.
+    /// Shares of the picture cut off the left, top, right and bottom
+    /// (negative: a margin); see [`picture`].
     pub crop: [f64; 4],
+    /// What the file says about its colours (transparency, brightness,
+    /// contrast, recolouring).
+    pub look: PictureLook,
+    /// `a:picLocks noChangeAspect`: resizing by a corner keeps the ratio
+    /// (Shift gives it up).
+    pub lock_aspect: bool,
 }
 
 /// A line around a shape or along a table cell's edge.
@@ -770,6 +779,16 @@ pub struct ShapeSource {
     pub look: LookSource,
     /// Its link as read.
     pub link: Option<Link>,
+    /// For a picture: the image, crop and look as read.
+    pub picture: Option<PictureSource>,
+}
+
+/// A picture as read: saving writes again what differs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureSource {
+    pub image: Arc<[u8]>,
+    pub crop: [f64; 4],
+    pub look: PictureLook,
 }
 
 /// The fill, outline and turn of a shape as read.

@@ -66,6 +66,7 @@ pub use editing::{BackgroundState, SlideSelect};
 pub use editing::{
     BoxOptions, BulletChoice, BulletState, CharState, IndentState, NUMBER_SCHEMES, Strike,
 };
+pub use editing::{CropHandle, CropHandleKind, PictureBytes, PictureError};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
@@ -282,6 +283,8 @@ pub struct SlideView {
     field_seed: u64,
     /// Drawing for export (see `export`): no prompts, no editing.
     exporting: bool,
+    /// Crop mode (see `editing::crop`).
+    cropping: Option<editing::CropMode>,
 }
 
 impl SlideView {
@@ -333,6 +336,7 @@ impl SlideView {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64),
             exporting: false,
+            cropping: None,
         }
     }
 
@@ -456,6 +460,7 @@ impl SlideView {
         if index == self.current {
             return false;
         }
+        self.leave_crop();
         self.leave_text();
         self.selection = Selection::None;
         self.current = index;
@@ -907,7 +912,7 @@ impl SlideView {
                 boxed = false;
             }
             if let Some(picture) = &shape.picture {
-                match self.images.get(&picture.image) {
+                match self.images.get_adjusted(&picture.image, &picture.look) {
                     Some(image) => {
                         // A picture in a shape that is not a rectangle (a
                         // rounded rectangle, an ellipse ...) is cut to it.
@@ -1567,6 +1572,7 @@ mod tests {
         photo.picture = Some(Picture {
             image: png([0, 0, 0xff, 0xff], 8, 4),
             crop: [0.25, 0.0, 0.0, 0.0],
+            ..Default::default()
         });
         let mut broken = Shape::new(
             Frame::new(7_000_000, 1_000_000, 2_000_000, 1_000_000),
@@ -1576,6 +1582,7 @@ mod tests {
         broken.picture = Some(Picture {
             image: Arc::from(&b"not a picture"[..]),
             crop: [0.0; 4],
+            ..Default::default()
         });
         let mut table = Shape::new(
             Frame::new(1_000_000, 3_000_000, 4_000_000, 1_000_000),

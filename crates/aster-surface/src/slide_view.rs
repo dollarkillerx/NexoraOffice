@@ -13,9 +13,9 @@
 //! lay text out again; pictures are decoded once.
 
 mod adjust;
-mod cell_links;
 #[cfg(test)]
 mod adjust_tests;
+mod cell_links;
 mod editing;
 mod export;
 mod fill_commands;

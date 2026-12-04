@@ -1192,7 +1192,12 @@ impl SlideView {
                 .filter(|g| g.parent.is_none())
                 .map(|g| moved(g.pose.frame))
                 .collect();
-            frames.extend(shapes.iter().filter(|s| s.group.is_none()).map(|s| moved(s.frame)));
+            frames.extend(
+                shapes
+                    .iter()
+                    .filter(|s| s.group.is_none())
+                    .map(|s| moved(s.frame)),
+            );
             self.presentation
                 .slides
                 .get(self.current)

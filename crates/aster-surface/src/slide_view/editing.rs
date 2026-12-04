@@ -24,10 +24,10 @@ mod bullets;
 mod charfmt;
 mod connector_hit;
 mod deck;
+mod fresh_box;
 mod guides;
 mod looks;
 mod multi;
-mod fresh_box;
 mod pending;
 mod place;
 mod slide_commands;
@@ -48,6 +48,8 @@ mod tests_deck;
 #[cfg(test)]
 mod tests_fields;
 #[cfg(test)]
+mod tests_fresh_box;
+#[cfg(test)]
 mod tests_group_resize;
 #[cfg(test)]
 mod tests_groups;
@@ -55,8 +57,6 @@ mod tests_groups;
 mod tests_guides;
 #[cfg(test)]
 mod tests_links;
-#[cfg(test)]
-mod tests_fresh_box;
 #[cfg(test)]
 mod tests_pending;
 #[cfg(test)]
@@ -2904,9 +2904,7 @@ pub(super) fn apply_text_format(
             let size = size.clamp(1.0, 4000.0);
             body.format(start, end, |r| r.size = size)
         }
-        TextFormat::SizeStep(up) => {
-            body.format(start, end, |r| r.size = size_step(r.size, *up))
-        }
+        TextFormat::SizeStep(up) => body.format(start, end, |r| r.size = size_step(r.size, *up)),
         TextFormat::Color(color) => {
             let paragraphs = body.paragraphs.clone();
             let mut para = start.para;

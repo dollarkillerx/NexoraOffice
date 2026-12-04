@@ -228,7 +228,9 @@ fn looks_like_bare_host(text: &str) -> bool {
     let last = labels[labels.len() - 1];
     // `report.pdf` is a file name, not an address, unless a port or a path
     // (`example.pdf/a`) says it is one.
-    if port.is_none() && end == text.len() && FILE_EXTENSIONS.contains(&last.to_ascii_lowercase().as_str())
+    if port.is_none()
+        && end == text.len()
+        && FILE_EXTENSIONS.contains(&last.to_ascii_lowercase().as_str())
     {
         return false;
     }

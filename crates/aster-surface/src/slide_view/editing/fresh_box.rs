@@ -90,10 +90,16 @@ impl SlideView {
         self.history.version += 1;
         self.history.redo.clear();
         // A file saved with the box in it is no longer what is shown.
-        if self.history.saved.is_some_and(|d| d > self.history.undo.len()) {
+        if self
+            .history
+            .saved
+            .is_some_and(|d| d > self.history.undo.len())
+        {
             self.history.saved = None;
         }
-        self.history.strips.retain(|(at, _)| *at < self.history.undo.len());
+        self.history
+            .strips
+            .retain(|(at, _)| *at < self.history.undo.len());
         self.forget(None);
         self.touch();
         true

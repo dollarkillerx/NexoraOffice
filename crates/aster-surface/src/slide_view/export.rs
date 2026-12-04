@@ -693,7 +693,15 @@ impl SlideView {
                 px_per_emu,
                 zoom,
             );
-            self.pdf_cell_links(shape, &laid_shape.cells, frame, transform, px_per_emu, page, links);
+            self.pdf_cell_links(
+                shape,
+                &laid_shape.cells,
+                frame,
+                transform,
+                px_per_emu,
+                page,
+                links,
+            );
         }
         if let Some(line) = shape.line {
             let px = (line.width as f64 * px_per_emu).max(HAIRLINE);

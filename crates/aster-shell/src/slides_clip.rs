@@ -61,6 +61,9 @@ fn shapes_text(strings: &Strings, clip: &ShapeClip) -> String {
             .all(|shape| shape.role == aster_slides::Role::Picture);
         if pictures {
             strings.clipboard_picture.to_owned()
+        } else if !clip.groups.is_empty() {
+            // Groups without text: the stand-in names what was copied.
+            strings.shape_group.to_owned()
         } else {
             strings.menu_shape.to_owned()
         }
@@ -188,7 +191,10 @@ fn paste(ui: &AppWindow, shell: &mut Shell, text: &str) -> bool {
         None if text.is_empty() || tab.view.strip_has_focus() => false,
         None => {
             // No caret in a shape's text: a new text box takes the text.
-            let boxed = if matches!(tab.view.selection(), Selection::None | Selection::Shapes(_)) {
+            let boxed = if matches!(
+                tab.view.selection(),
+                Selection::None | Selection::Shapes(_) | Selection::Objects { .. }
+            ) {
                 tab.view.insert_shape(NewShape::TextBox)
             } else {
                 false

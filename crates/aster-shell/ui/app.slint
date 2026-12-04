@@ -34,6 +34,9 @@ import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { ColourDialog } from "colour_dialog.slint";
 import { SpacingDialog } from "spacing_dialog.slint";
+import { GradientDialog, GradRow } from "gradient_dialog.slint";
+import { AlphaDialog } from "alpha_dialog.slint";
+import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
 import { RecoveryDialog } from "recovery.slint";
@@ -792,7 +795,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1046,6 +1049,92 @@ export component AppWindow inherits Window {
     // distribute horizontally and vertically, 22 hide or show the slide, 23
     // select all shapes, 30 to 45 a layout.
     callback slide-command(int);
+    // The shapes of a presentation (windows of `slides_arrange`,
+    // `slides_fill`, `slides_insert`): the Slide menu's 100 to 103 group,
+    // ungroup, bring forward, send backward; 110 the gradient dialog; 111 to
+    // 117 the fill's transparency (0, 10, 25, 50, 75, 90 percent, the
+    // dialog); 118 to 124 the outline's; 130 to 132 and 133 to 135 the size
+    // of the arrowhead at the start and the end (small, medium, large); 140
+    // Adjust Shape. `slide-gallery(family, index)` inserts a shape of the
+    // gallery in the Shape menu; its families list their shapes' names.
+    callback slide-gallery(int, int);
+    in property <[string]> gallery-basic;
+    in property <[string]> gallery-arrows;
+    in property <[string]> gallery-stars;
+    in property <[string]> gallery-callouts;
+    in property <[string]> gallery-flowchart;
+    in property <[string]> gallery-brackets;
+    in property <[string]> gallery-equation;
+    in property <[string]> gallery-lines;
+    in property <bool> slide-can-group;
+    in property <bool> slide-can-ungroup;
+    in property <bool> slide-can-order;
+    in property <bool> slide-can-gradient;
+    in property <bool> slide-can-falpha;
+    in property <bool> slide-can-lalpha;
+    in property <bool> slide-can-asize;
+    in property <bool> slide-can-adjust;
+    // The transparency in effect for the fill and the outline (the index in
+    // the menu's 0, 10, 25, 50, 75, 90 percent), the size of the arrowhead at
+    // the start and the end (small, medium, large): -1 for none of them.
+    in property <int> slide-falpha: -1;
+    in property <int> slide-lalpha: -1;
+    in property <int> slide-ssize: -1;
+    in property <int> slide-esize: -1;
+    in-out property <bool> mark-falpha-0;
+    in-out property <bool> mark-falpha-1;
+    in-out property <bool> mark-falpha-2;
+    in-out property <bool> mark-falpha-3;
+    in-out property <bool> mark-falpha-4;
+    in-out property <bool> mark-falpha-5;
+    in-out property <bool> mark-lalpha-0;
+    in-out property <bool> mark-lalpha-1;
+    in-out property <bool> mark-lalpha-2;
+    in-out property <bool> mark-lalpha-3;
+    in-out property <bool> mark-lalpha-4;
+    in-out property <bool> mark-lalpha-5;
+    in-out property <bool> mark-ssize-0;
+    in-out property <bool> mark-ssize-1;
+    in-out property <bool> mark-ssize-2;
+    in-out property <bool> mark-esize-0;
+    in-out property <bool> mark-esize-1;
+    in-out property <bool> mark-esize-2;
+    // The gradient dialog: its stops, what the stops' colours and the
+    // preview's five stops show, the angle, and what is wrong.
+    in property <bool> grad-open;
+    in property <[GradRow]> grad-rows;
+    in property <[color]> grad-colors;
+    in property <[color]> grad-swatches;
+    in property <[color]> grad-preview-colors;
+    in property <[float]> grad-preview-positions;
+    in property <float> grad-preview-angle;
+    in-out property <string> grad-angle;
+    in property <string> grad-problem;
+    in property <bool> grad-can-add;
+    callback grad-edited(int, int, string);
+    callback grad-angle-edited();
+    callback grad-focus(int);
+    callback grad-add();
+    callback grad-remove(int);
+    callback grad-direction(int);
+    callback grad-pick(int);
+    callback grad-accept();
+    callback grad-cancel();
+    // The transparency dialog.
+    in property <bool> alp-open;
+    in property <string> alp-title;
+    in-out property <string> alp-value;
+    in property <string> alp-problem;
+    callback alp-accept();
+    callback alp-cancel();
+    // The adjust dialog.
+    in property <bool> adj-open;
+    in property <[AdjRow]> adj-rows;
+    in property <string> adj-problem;
+    callback adj-edited(int, string);
+    callback adj-reset(int);
+    callback adj-accept();
+    callback adj-cancel();
     // The notes of the current slide were typed into.
     callback notes-edited(string);
     // The slide show: its picture, its size, and a key or click in it.
@@ -2492,7 +2581,8 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.viewer == 4 || root.viewer == 2: Menu {
+            // A Word document's shapes (the seven of codes 145 to 151).
+            if root.viewer == 4: Menu {
                 title: Strings.menu-shape;
 
                 MenuItem {
@@ -2548,6 +2638,118 @@ export component AppWindow inherits Window {
                     enabled: root.shapes-on && root.doc-can-shape;
                     activated => {
                         root.format(151);
+                    }
+                }
+            }
+
+            // A presentation's shapes: a submenu for each family of the
+            // gallery (`slide-gallery(family, index)`) and Adjust Shape.
+            if root.viewer == 2: Menu {
+                title: Strings.menu-shape;
+
+                Menu {
+                    title: Strings.family-basic;
+
+                    for name[index] in root.gallery-basic: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(0, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-arrows;
+
+                    for name[index] in root.gallery-arrows: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(1, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-stars;
+
+                    for name[index] in root.gallery-stars: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(2, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-callouts;
+
+                    for name[index] in root.gallery-callouts: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(3, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-flowchart;
+
+                    for name[index] in root.gallery-flowchart: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(4, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-brackets;
+
+                    for name[index] in root.gallery-brackets: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(5, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-equation;
+
+                    for name[index] in root.gallery-equation: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(6, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.family-lines;
+
+                    for name[index] in root.gallery-lines: MenuItem {
+                        title: name;
+                        enabled: root.shapes-on && root.doc-can-shape;
+                        activated => {
+                            root.slide-gallery(7, index);
+                        }
+                    }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: Strings.menu-adjust-shape;
+                    enabled: root.viewer == 2 && root.slide-can-adjust;
+                    activated => {
+                        root.slide-command(140);
                     }
                 }
             }
@@ -4625,6 +4827,100 @@ export component AppWindow inherits Window {
                         root.format(300);
                     }
                 }
+
+                if root.viewer == 2: MenuItem {
+                    title: Strings.menu-gradient;
+                    enabled: root.slide-can-gradient;
+                    activated => {
+                        root.slide-command(110);
+                    }
+                }
+
+                if root.viewer == 2: Menu {
+                    title: Strings.menu-transparency;
+
+                    MenuItem {
+                        title: "0 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-0;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(111);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "10 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-1;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(112);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "25 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-2;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(113);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "50 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-3;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(114);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "75 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-4;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(115);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "90 %";
+                        checkable: true;
+                        checked <=> root.mark-falpha-5;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(116);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: Strings.menu-transparency-more;
+                        enabled: root.slide-can-falpha;
+                        activated => {
+                            root.slide-command(117);
+                        }
+                    }
+                }
             }
 
             if root.viewer == 4 || root.viewer == 2: Menu {
@@ -4846,6 +5142,92 @@ export component AppWindow inherits Window {
                         enabled: root.line-on;
                         activated => {
                             root.format(301);
+                        }
+                    }
+                }
+
+                if root.viewer == 2: Menu {
+                    title: Strings.menu-transparency;
+
+                    MenuItem {
+                        title: "0 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-0;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(118);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "10 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-1;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(119);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "25 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-2;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(120);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "50 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-3;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(121);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "75 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-4;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(122);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: "90 %";
+                        checkable: true;
+                        checked <=> root.mark-lalpha-5;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(123);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuSeparator { }
+
+                    MenuItem {
+                        title: Strings.menu-transparency-more;
+                        enabled: root.slide-can-lalpha;
+                        activated => {
+                            root.slide-command(124);
                         }
                     }
                 }
@@ -5196,6 +5578,87 @@ export component AppWindow inherits Window {
 
                 }
 
+                // The size of an arrowhead: width and length the same.
+                Menu {
+                    title: Strings.menu-arrow-size-start;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> root.mark-ssize-0;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(130);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> root.mark-ssize-1;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(131);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> root.mark-ssize-2;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(132);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
+                Menu {
+                    title: Strings.menu-arrow-size-end;
+
+                    MenuItem {
+                        title: Strings.size-small;
+                        checkable: true;
+                        checked <=> root.mark-esize-0;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(133);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-medium;
+                        checkable: true;
+                        checked <=> root.mark-esize-1;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(134);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: Strings.size-large;
+                        checkable: true;
+                        checked <=> root.mark-esize-2;
+                        icon: root.menu-epoch;
+                        enabled: root.slide-can-asize;
+                        activated => {
+                            root.slide-command(135);
+                            root.menu-marks();
+                        }
+                    }
+                }
+
             }
 
             if root.viewer == 4: MenuItem {
@@ -5350,7 +5813,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-bring-front;
                 shortcut: @keys(Control + Shift + "]");
-                enabled: root.viewer == 2 && root.slide-shape;
+                enabled: root.viewer == 2 && root.slide-can-order;
                 activated => {
                     root.slide-command(5);
                 }
@@ -5359,15 +5822,51 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-send-back;
                 shortcut: @keys(Control + Shift + "[");
-                enabled: root.viewer == 2 && root.slide-shape;
+                enabled: root.viewer == 2 && root.slide-can-order;
                 activated => {
                     root.slide-command(6);
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-bring-forward;
+                enabled: root.viewer == 2 && root.slide-can-order;
+                activated => {
+                    root.slide-command(102);
+                }
+            }
+
+            MenuItem {
+                title: Strings.menu-send-backward;
+                enabled: root.viewer == 2 && root.slide-can-order;
+                activated => {
+                    root.slide-command(103);
                 }
             }
 
             Menu {
                 title: Strings.menu-arrange;
                 enabled: root.viewer == 2;
+
+                MenuItem {
+                    title: Strings.menu-group;
+                    shortcut: @keys(Control + Alt + G);
+                    enabled: root.viewer == 2 && root.slide-can-group;
+                    activated => {
+                        root.slide-command(100);
+                    }
+                }
+
+                MenuItem {
+                    title: Strings.menu-ungroup;
+                    shortcut: @keys(Control + Alt + Shift + G);
+                    enabled: root.viewer == 2 && root.slide-can-ungroup;
+                    activated => {
+                        root.slide-command(101);
+                    }
+                }
+
+                MenuSeparator { }
 
                 MenuItem {
                     title: Strings.arrange-rotate-right;
@@ -6780,6 +7279,74 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.spc-cancel();
+        }
+    }
+
+    if root.grad-open: GradientDialog {
+        rows: root.grad-rows;
+        colors: root.grad-colors;
+        swatches: root.grad-swatches;
+        preview-colors: root.grad-preview-colors;
+        preview-positions: root.grad-preview-positions;
+        preview-angle: root.grad-preview-angle;
+        angle <=> root.grad-angle;
+        problem: root.grad-problem;
+        can-add: root.grad-can-add;
+        edited(row, field, text) => {
+            root.grad-edited(row, field, text);
+        }
+        angle-edited => {
+            root.grad-angle-edited();
+        }
+        focused(row) => {
+            root.grad-focus(row);
+        }
+        add => {
+            root.grad-add();
+        }
+        remove(row) => {
+            root.grad-remove(row);
+        }
+        direction(index) => {
+            root.grad-direction(index);
+        }
+        pick(index) => {
+            root.grad-pick(index);
+        }
+        confirmed => {
+            root.grad-accept();
+        }
+        dismissed => {
+            root.grad-cancel();
+        }
+    }
+
+    if root.alp-open: AlphaDialog {
+        title: root.alp-title;
+        value <=> root.alp-value;
+        problem: root.alp-problem;
+        confirmed => {
+            root.alp-accept();
+        }
+        dismissed => {
+            root.alp-cancel();
+        }
+    }
+
+    if root.adj-open: AdjustDialog {
+        rows: root.adj-rows;
+        problem: root.adj-problem;
+        edited(row, text) => {
+            root.adj-edited(row, text);
+        }
+        reset(row) => {
+            root.adj-reset(row);
+        }
+        confirmed => {
+            root.adj-accept();
+        }
+        dismissed => {
+            root.adj-cancel();
         }
     }
 

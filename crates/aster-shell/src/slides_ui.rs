@@ -17,7 +17,7 @@ use aster_shell::office::{self, SlidesTab};
 use aster_shell::tabs::TabId;
 use aster_shell::toolbar::{self, CellLook, Command};
 use aster_slides::Align;
-use aster_surface::slide_view::{CaretMove, Cursor, NewShape, Selection, TextFormat};
+use aster_surface::slide_view::{CaretMove, NewShape, Selection, TextFormat};
 use slint::ComponentHandle;
 
 use super::{
@@ -226,8 +226,9 @@ pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
         3 if view.strip_has_focus() => view.duplicate_slide(),
         3 => view.duplicate_shape(),
         4 => view.delete_shape(),
-        5 => view.order_shape(true),
-        6 => view.order_shape(false),
+        // Through `order`, so that a group is moved as one.
+        5 => view.order(aster_slides::Order::Front),
+        6 => view.order(aster_slides::Order::Back),
         7 => view.format(TextFormat::Indent(true)),
         8 => view.format(TextFormat::Indent(false)),
         _ => false,
@@ -472,17 +473,8 @@ pub(crate) fn hover(ui: &AppWindow, shell: &mut Shell, x: f64, y: f64) {
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    let cursor = match tab.view.cursor_at(x, y) {
-        Cursor::Default => 0,
-        Cursor::Text => 1,
-        Cursor::Move => 2,
-        Cursor::ResizeX => 3,
-        Cursor::ResizeY => 4,
-        Cursor::ResizeDown => 5,
-        Cursor::ResizeUp => 6,
-        // The open hand: Slint has no rotation cursor.
-        Cursor::Rotate => 7,
-    };
+    // The numbers of the cursors: see `slides_arrange::cursor_code`.
+    let cursor = super::slides_arrange::cursor_code(tab.view.cursor_at(x, y));
     if cursor != ui.get_slide_cursor() {
         ui.set_slide_cursor(cursor);
     }

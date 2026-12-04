@@ -81,8 +81,11 @@ mod docx_sample;
 
 mod agent;
 mod colour_dialog;
+mod slides_arrange;
 mod slides_clip;
+mod slides_fill;
 mod slides_find;
+mod slides_insert;
 mod slides_shapes;
 mod slides_table;
 mod slides_text;
@@ -297,6 +300,9 @@ struct Shell {
     slide_spacing: Option<slides_text::SpacingState>,
     /// The insert table dialog is open for this presentation.
     slide_table_for: Option<TabId>,
+    /// The gradient, transparency and adjust dialogs of a presentation that
+    /// are open (see `slides_fill` and `slides_insert`).
+    shape_dialogs: slides_fill::ShapeDialogs,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -422,6 +428,7 @@ impl Shell {
             colour_for: None,
             slide_spacing: None,
             slide_table_for: None,
+            shape_dialogs: slides_fill::ShapeDialogs::default(),
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -2115,6 +2122,49 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_shape_round_rect(strings.shape_round_rect.into());
     s.set_shape_ellipse(strings.shape_ellipse.into());
     s.set_shape_line(strings.shape_line.into());
+    s.set_menu_group(strings.menu_group.into());
+    s.set_menu_ungroup(strings.menu_ungroup.into());
+    s.set_menu_bring_forward(strings.menu_bring_forward.into());
+    s.set_menu_send_backward(strings.menu_send_backward.into());
+    s.set_shape_group(strings.shape_group.into());
+    s.set_slide_objects_selected(strings.slide_objects_selected.into());
+    s.set_menu_gradient(strings.menu_gradient.into());
+    s.set_menu_transparency(strings.menu_transparency.into());
+    s.set_menu_transparency_more(strings.menu_transparency_more.into());
+    s.set_menu_arrow_size_start(strings.menu_arrow_size_start.into());
+    s.set_menu_arrow_size_end(strings.menu_arrow_size_end.into());
+    s.set_size_small(strings.size_small.into());
+    s.set_size_medium(strings.size_medium.into());
+    s.set_size_large(strings.size_large.into());
+    s.set_gradient_title(strings.gradient_title.into());
+    s.set_gradient_stop(strings.gradient_stop.into());
+    s.set_gradient_position(strings.gradient_position.into());
+    s.set_gradient_colour(strings.gradient_colour.into());
+    s.set_gradient_angle(strings.gradient_angle.into());
+    s.set_gradient_direction(strings.gradient_direction.into());
+    s.set_gradient_add_stop(strings.gradient_add_stop.into());
+    s.set_gradient_remove_stop(strings.gradient_remove_stop.into());
+    s.set_gradient_err_position(strings.gradient_err_position.into());
+    s.set_gradient_err_angle(strings.gradient_err_angle.into());
+    s.set_transparency_fill_title(strings.transparency_fill_title.into());
+    s.set_transparency_line_title(strings.transparency_line_title.into());
+    s.set_transparency_value(strings.transparency_value.into());
+    s.set_transparency_err(strings.transparency_err.into());
+    s.set_family_basic(strings.family_basic.into());
+    s.set_family_arrows(strings.family_arrows.into());
+    s.set_family_stars(strings.family_stars.into());
+    s.set_family_callouts(strings.family_callouts.into());
+    s.set_family_flowchart(strings.family_flowchart.into());
+    s.set_family_brackets(strings.family_brackets.into());
+    s.set_family_equation(strings.family_equation.into());
+    s.set_family_lines(strings.family_lines.into());
+    s.set_menu_adjust_shape(strings.menu_adjust_shape.into());
+    s.set_adjust_title(strings.adjust_title.into());
+    s.set_adjust_label(strings.adjust_label.into());
+    s.set_adjust_reset(strings.adjust_reset.into());
+    s.set_adjust_err(strings.adjust_err.into());
+    s.set_adjust_hint(strings.adjust_hint.into());
+    slides_insert::set_names(ui, language);
     // Japanese text must not be drawn with Simplified Chinese letterforms, nor
     // the other way round.
     host::configure_shell_fonts_for(language.tag());
@@ -7751,6 +7801,54 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_slide_command(handler!(|ui, shell, item| {
         slides_ui::menu(&ui, shell, item);
+    }));
+    ui.on_slide_gallery(handler!(|ui, shell, family, index| {
+        slides_insert::insert(&ui, shell, family, index);
+    }));
+    ui.on_grad_accept(handler!(|ui, shell| {
+        slides_fill::accept_gradient(&ui, shell);
+    }));
+    ui.on_grad_cancel(handler!(|ui, shell| {
+        slides_fill::cancel_gradient(&ui, shell);
+    }));
+    ui.on_grad_edited(handler!(|ui, shell, row, field, text| {
+        slides_fill::gradient_edited(&ui, shell, row, field, text.as_str());
+    }));
+    ui.on_grad_angle_edited(handler!(|ui, shell| {
+        slides_fill::gradient_angle_edited(&ui, shell);
+    }));
+    ui.on_grad_focus(handler!(|_ui, shell, row| {
+        slides_fill::gradient_focus(shell, row);
+    }));
+    ui.on_grad_add(handler!(|ui, shell| {
+        slides_fill::gradient_button(&ui, shell, slides_fill::GradientButton::Add);
+    }));
+    ui.on_grad_remove(handler!(|ui, shell, row| {
+        slides_fill::gradient_button(&ui, shell, slides_fill::GradientButton::Remove(row));
+    }));
+    ui.on_grad_direction(handler!(|ui, shell, index| {
+        slides_fill::gradient_button(&ui, shell, slides_fill::GradientButton::Direction(index));
+    }));
+    ui.on_grad_pick(handler!(|ui, shell, index| {
+        slides_fill::gradient_button(&ui, shell, slides_fill::GradientButton::Pick(index));
+    }));
+    ui.on_alp_accept(handler!(|ui, shell| {
+        slides_fill::accept_alpha(&ui, shell);
+    }));
+    ui.on_alp_cancel(handler!(|ui, shell| {
+        slides_fill::cancel_alpha(&ui, shell);
+    }));
+    ui.on_adj_accept(handler!(|ui, shell| {
+        slides_insert::accept_adjust(&ui, shell);
+    }));
+    ui.on_adj_cancel(handler!(|ui, shell| {
+        slides_insert::cancel_adjust(&ui, shell);
+    }));
+    ui.on_adj_edited(handler!(|ui, shell, row, text| {
+        slides_insert::adjust_edited(&ui, shell, row, text.as_str());
+    }));
+    ui.on_adj_reset(handler!(|ui, shell, row| {
+        slides_insert::adjust_reset(&ui, shell, row);
     }));
     ui.on_notes_edited(handler!(|ui, shell, text| {
         slides_ui::notes_edited(&ui, shell, text.as_str());
@@ -13975,6 +14073,7 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_shape3_tests;
     mod slides_shape_tests;
     mod slides_table_tests;
     mod slides_text_tests;

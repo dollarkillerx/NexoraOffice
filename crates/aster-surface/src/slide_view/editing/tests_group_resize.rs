@@ -203,3 +203,111 @@ fn a_resized_group_ungrouped_and_a_resized_shape_copied_keep_their_sizes() {
         assert_eq!(slide(&view).shapes[last].frame.height, big.height);
     });
 }
+
+/// A deck read from a file that has a group of two shapes, nothing selected;
+/// the file's bytes and the shapes' indexes.
+fn grouped_file() -> (SlideView, Vec<u8>, usize, usize) {
+    let (mut view, bytes, a, b) = two_shapes(false);
+    view.select_shapes(&[a, b]);
+    assert!(view.group());
+    let bytes = aster_ooxml::pptx_save::save(bytes, view.presentation()).unwrap();
+    let mut reread = SlideView::new(Arc::new(aster_ooxml::pptx::read(bytes.clone()).unwrap()));
+    reread.resize(1600, 1000, 1.0);
+    reread.render();
+    reread.go_to(0);
+    assert_eq!(slide(&reread).groups.len(), 1);
+    (reread, bytes, a, b)
+}
+
+fn ungroup_all(view: &mut SlideView) {
+    let id = slide(view).groups[0].id;
+    view.select_objects(&[Object::Group(id)]);
+    assert!(view.ungroup());
+}
+
+/// The model frames and the frames of a saved and read file agree with
+/// `want`.
+#[track_caller]
+fn assert_frames(view: &SlideView, bytes: &[u8], shapes: &[usize], want: &[Frame]) {
+    assert_eq!(frames(view, shapes), want);
+    assert_eq!(saved_frames(view, bytes.to_vec(), shapes), want);
+}
+
+#[test]
+fn ungroup_resize_group_again_keeps_the_new_size() {
+    let (mut view, bytes, a, b) = grouped_file();
+    let start = frames(&view, &[a, b]);
+    // Ungroup and group again without a change: every pose stays.
+    ungroup_all(&mut view);
+    assert_frames(&view, &bytes, &[a, b], &start);
+    view.select_shapes(&[a, b]);
+    assert!(view.group());
+    assert_frames(&view, &bytes, &[a, b], &start);
+    assert!(view.undo());
+    assert!(view.undo());
+    // The ids of groups taken apart are not used again.
+    ungroup_all(&mut view);
+    let gone = view.presentation().slides[0].shapes[a]
+        .source
+        .as_ref()
+        .and_then(|s| s.child_in);
+    view.select_shape(a);
+    drag_handle(&mut view, 2_500_000, 1_800_000, 1_000_000, 700_000);
+    let after = frames(&view, &[a, b]);
+    assert!(after[0].height > start[0].height);
+    view.select_shapes(&[a, b]);
+    assert!(view.group());
+    let id = view.selected_groups()[0];
+    assert_ne!(Some(id), gone);
+    assert_frames(&view, &bytes, &[a, b], &after);
+    assert!(view.undo());
+    assert_frames(&view, &bytes, &[a, b], &after);
+    // Moved and turned in place of resized.
+    assert!(view.undo());
+    assert!(view.undo());
+    view.select_shape(a);
+    assert!(view.nudge(360_000, 180_000));
+    view.select_shape(b);
+    assert!(view.rotate_by(30.0));
+    let moved = frames(&view, &[a, b]);
+    let turn = slide(&view).shapes[b].rotation;
+    view.select_shapes(&[a, b]);
+    assert!(view.group());
+    assert_frames(&view, &bytes, &[a, b], &moved);
+    assert_eq!(slide(&view).shapes[b].rotation, turn);
+    let saved = aster_ooxml::pptx_save::save(bytes.clone(), view.presentation()).unwrap();
+    let read = aster_ooxml::pptx::read(saved).unwrap();
+    assert_eq!(read.slides[0].shapes[b].rotation, turn);
+}
+
+#[test]
+fn the_same_inside_an_outer_group() {
+    let (mut view, bytes, a, b) = grouped_file();
+    // A third shape; the outer group holds the first group and it.
+    assert!(view.insert_shape(NewShape::Ellipse));
+    let c = view.selection().shape().unwrap();
+    let inner = slide(&view).groups[0].id;
+    view.select_objects(&[Object::Group(inner), Object::Shape(c)]);
+    assert!(view.group());
+    let outer = view.selected_groups()[0];
+    let all = frames(&view, &[a, b, c]);
+    // Ungroup the inner group inside the outer one.
+    view.select_objects(&[Object::Group(inner)]);
+    assert!(view.ungroup());
+    assert_frames(&view, &bytes, &[a, b, c], &all);
+    view.select_shape(a);
+    drag_handle(&mut view, 2_500_000, 1_800_000, 1_000_000, 700_000);
+    let after = frames(&view, &[a, b, c]);
+    assert!(after[0].width > all[0].width);
+    // Group the two again, inside the outer group.
+    view.select_shapes(&[a, b]);
+    assert!(view.group());
+    assert!(slide(&view).group_at(outer).is_some());
+    assert_frames(&view, &bytes, &[a, b, c], &after);
+    // Undo the group, then group again.
+    assert!(view.undo());
+    assert_frames(&view, &bytes, &[a, b, c], &after);
+    view.select_shapes(&[a, b]);
+    assert!(view.group());
+    assert_frames(&view, &bytes, &[a, b, c], &after);
+}

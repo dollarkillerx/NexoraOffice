@@ -205,6 +205,7 @@ pub(super) fn glyph_place(
 /// Draw a paragraph whose characters may need turning one by one, at the
 /// transform `base` (text space onto the page, the paragraph's top left at
 /// its origin).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_turned(
     ctx: &mut RenderContext,
     resources: &mut Resources,
@@ -213,7 +214,13 @@ pub(super) fn draw_turned(
     scale: f32,
     base: Affine,
     buffer: &mut Vec<Glyph>,
+    tint: Option<[u8; 3]>,
 ) {
+    // A colour an animation effect gives the text: every glyph and line in it.
+    let paint = |own| match tint {
+        Some([r, g, b]) => color([r, g, b, 0xff]),
+        None => color(own),
+    };
     ctx.set_transform(base);
     for ([x0, y0, x1, y1], rgba) in paragraph.shades(f32::MIN, f32::MAX) {
         ctx.set_paint(color(rgba));
@@ -240,7 +247,7 @@ pub(super) fn draw_turned(
                 y: g.y,
             }));
             ctx.set_transform(base);
-            glyphs::draw_face_scaled(ctx, resources, &face, color(run.color), buffer, run.x_scale);
+            glyphs::draw_face_scaled(ctx, resources, &face, paint(run.color), buffer, run.x_scale);
             continue;
         }
         for (g, advance) in run.glyphs.iter().zip(&run.advances) {
@@ -252,12 +259,20 @@ pub(super) fn draw_turned(
                 x: g.x,
                 y: g.y,
             });
-            glyphs::draw_face_scaled(ctx, resources, &face, color(run.color), buffer, run.x_scale);
+            glyphs::draw_face_scaled(ctx, resources, &face, paint(run.color), buffer, run.x_scale);
         }
     }
     ctx.set_transform(base);
     for line in paragraph.decorations(f32::MIN, f32::MAX, scale) {
-        crate::preview::draw_decoration(ctx, &line);
+        match tint {
+            Some(rgb) => {
+                ctx.set_paint(color([rgb[0], rgb[1], rgb[2], 0xff]));
+                let (x0, x1) = (f64::from(line.x0), f64::from(line.x1));
+                let (y, t) = (f64::from(line.y), f64::from(line.thickness).max(0.5));
+                ctx.fill_rect(&vello_cpu::kurbo::Rect::new(x0, y, x1, y + t));
+            }
+            None => crate::preview::draw_decoration(ctx, &line),
+        }
     }
 }
 

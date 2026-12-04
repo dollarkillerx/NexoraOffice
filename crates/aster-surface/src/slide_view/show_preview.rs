@@ -29,7 +29,8 @@ pub type Picture = (u16, u16, Vec<u8>);
 impl SlideView {
     /// What a move forward would bring now; `None` when no show runs.
     pub fn show_next_up(&self) -> Option<ShowNext> {
-        if !self.presenting {
+        // A preview of effects is not a show: it has no next step or slide.
+        if !self.is_running_show() {
             return None;
         }
         if self.show.ended {
@@ -39,6 +40,13 @@ impl SlideView {
             return Some(ShowNext::Step);
         }
         Some(self.next_visible().map_or(ShowNext::End, ShowNext::Slide))
+    }
+
+    /// Whether a show runs that is not a preview of effects
+    /// ([`is_previewing_effects`](Self::is_previewing_effects)): what the
+    /// presenter view is for.
+    pub fn is_running_show(&self) -> bool {
+        self.presenting && self.show.preview.is_none()
     }
 
     /// The size a slide gets when it is fitted into `max_w` by `max_h`

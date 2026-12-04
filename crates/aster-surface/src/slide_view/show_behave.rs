@@ -492,3 +492,7 @@ pub(super) fn mask_reveal(mask: &Mask, frame: vello_cpu::kurbo::Rect) -> Reveal 
 #[cfg(test)]
 #[path = "show_behave_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "show_catalogue_tests.rs"]
+mod catalogue_tests;

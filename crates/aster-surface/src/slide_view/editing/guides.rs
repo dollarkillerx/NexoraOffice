@@ -233,6 +233,18 @@ impl SlideView {
         Some(changed)
     }
 
+    /// Give up the guide being dragged: it goes back where it was and no
+    /// step is made. False when none is dragged.
+    pub(super) fn cancel_guide_drag(&mut self) -> bool {
+        let Some(d) = self.snap.guides.drag.take() else {
+            return false;
+        };
+        if self.presentation.guides != d.before {
+            Arc::make_mut(&mut self.presentation).guides = d.before;
+        }
+        true
+    }
+
     /// The button went up with a guide taken. `None` when none is.
     pub(super) fn guide_release(&mut self) -> Option<bool> {
         let d = self.snap.guides.drag.take()?;

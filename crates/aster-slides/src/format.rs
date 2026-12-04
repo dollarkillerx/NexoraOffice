@@ -119,6 +119,11 @@ pub struct BodyFormat {
     pub fit: AutoFit,
     pub columns: u32,
     pub column_spacing: i64,
+    /// The columns run from the right to the left.
+    pub column_rtl: bool,
+    /// Which way the lines run: carried with the columns, which are laid
+    /// out along it.
+    pub direction: crate::TextDirection,
 }
 
 impl BodyFormat {
@@ -130,6 +135,8 @@ impl BodyFormat {
             fit: body.fit(),
             columns: body.columns,
             column_spacing: body.column_spacing,
+            column_rtl: body.column_rtl,
+            direction: body.direction,
         }
     }
 
@@ -144,6 +151,8 @@ impl BodyFormat {
         }
         body.columns = self.columns.max(1);
         body.column_spacing = self.column_spacing.max(0);
+        body.column_rtl = self.column_rtl;
+        body.direction = self.direction;
     }
 }
 

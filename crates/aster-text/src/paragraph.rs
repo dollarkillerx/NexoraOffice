@@ -2910,4 +2910,46 @@ mod extra_tests {
         assert_eq!(broken.caret(3).0, 1);
         assert_eq!(broken.caret(2).0, 0);
     }
+
+    #[test]
+    fn a_view_of_some_lines_starts_at_the_top_and_keeps_the_offsets() {
+        let mut shaper = Shaper::new();
+        let text = "Some words to wrap over a few lines of text, and a few more of them.";
+        let whole = shaper.lay_out(&spec(text, Some(100.0)));
+        let count = whole.lines().len();
+        assert!(count >= 3, "{count} lines");
+        let view = whole.lines_view(1..count);
+        assert_eq!(view.lines().len(), count - 1);
+        assert!(view.lines()[0].top.abs() < 0.001);
+        assert!(view.lines()[0].baseline <= view.lines()[0].height + 0.001);
+        let last = view.lines().last().unwrap();
+        assert!((view.height() - (last.top + last.height)).abs() < 0.001);
+        assert!(view.height() < whole.height());
+        let widest = view.lines().iter().map(|l| l.width).fold(0.0, f32::max);
+        assert!((view.width() - widest).abs() < 0.001);
+        // The offsets are those of the whole text.
+        let first = whole.line_ranges()[1].start;
+        assert_eq!(view.line_ranges()[0].start, first);
+        assert_eq!(view.caret(first).0, 0);
+        // Out of range is kept in range; an empty view has no height.
+        assert_eq!(whole.lines_view(2..99).lines().len(), count - 2);
+        let none = whole.lines_view(count..count + 3);
+        assert!(none.lines().is_empty());
+        assert_eq!(none.height(), 0.0);
+        assert_eq!(none.width(), 0.0);
+    }
+
+    #[test]
+    fn stacked_runs_are_all_upright_and_vertical_runs_only_east_asian_ones() {
+        let mut shaper = Shaper::new();
+        let paragraph = shaper.lay_out(&spec("abc def", None));
+        let range = 0..paragraph.lines().len();
+        let stacked = paragraph.draw_runs_stacked_in(range.clone());
+        assert!(!stacked.is_empty());
+        assert!(stacked.iter().all(|run| run.upright));
+        let vertical = paragraph.draw_runs_vertical_in(range);
+        assert!(vertical.iter().all(|run| !run.upright), "Latin lies down");
+        // No lines, no runs.
+        assert!(paragraph.draw_runs_stacked_in(5..9).is_empty());
+    }
 }

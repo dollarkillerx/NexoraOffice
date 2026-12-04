@@ -218,7 +218,7 @@ pub const LINE_LENGTH: f64 = 0.25;
 
 /// The longest and shortest time of an effect, in milliseconds.
 pub const MIN_EFFECT_MS: u32 = 10;
-pub const MAX_EFFECT_MS: u32 = 600_000;
+pub const MAX_EFFECT_MS: u32 = crate::show::MAX_DURATION_MS;
 /// The longest delay.
 pub const MAX_DELAY_MS: u32 = 3_600_000;
 

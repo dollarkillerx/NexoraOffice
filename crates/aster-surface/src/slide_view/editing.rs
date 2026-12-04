@@ -14,6 +14,7 @@ pub(super) mod clipboard;
 pub use boxopts::BoxOptions;
 pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
 pub use charfmt::{CharState, Strike};
+mod cancel;
 mod crop;
 pub(crate) use crop::CropMode;
 pub use crop::{CropHandle, CropHandleKind};
@@ -98,6 +99,18 @@ mod tests_vertical;
 mod tests_word_caret;
 #[cfg(test)]
 mod tests_x2;
+#[cfg(test)]
+mod tests_x_deck;
+#[cfg(test)]
+mod tests_x_group;
+#[cfg(test)]
+mod tests_x_ids;
+#[cfg(test)]
+mod tests_x_look;
+#[cfg(test)]
+mod tests_x_media;
+#[cfg(test)]
+mod tests_x_pointer;
 
 use std::sync::Arc;
 
@@ -2007,7 +2020,7 @@ impl SlideView {
         if self.cropping.is_some() {
             return self.end_crop(false);
         }
-        if self.cancel_glue_drag() {
+        if self.cancel_glue_drag() || self.cancel_drag() {
             return true;
         }
         self.strip_focus = false;

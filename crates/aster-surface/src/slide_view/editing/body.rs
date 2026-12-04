@@ -10,13 +10,13 @@ use aster_text::Shaper;
 use super::SlideView;
 use crate::slide_view::lay_out_paragraphs;
 
+/// The size the text is laid out at to find its shrink scale.
+const FIT_PIXELS_PER_POINT: f64 = 4.0;
+
 /// The scales PowerPoint goes through as text grows past its frame: the font
 /// scale and the share taken off the line spacing, from no change to the
 /// smallest it uses (a quarter of the size, 20 points of percent off the
 /// spacing). They are tried in this order and the first that fits is kept.
-/// The size the text is laid out at to find its shrink scale.
-const FIT_PIXELS_PER_POINT: f64 = 4.0;
-
 pub const SHRINK_STEPS: [(f32, f32); 13] = [
     (1.0, 0.0),
     (1.0, 0.1),

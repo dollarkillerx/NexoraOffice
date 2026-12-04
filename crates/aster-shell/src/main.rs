@@ -11397,12 +11397,25 @@ mod ui_tests {
         assert_eq!(ui.get_table_columns().as_str(), "3");
         // Something that is not a number, or 0, keeps it open; Escape (its
         // cancel) closes it and does nothing.
+        // The dialog says why, with the Word limits.
+        let said = i18n::fill(
+            &i18n::fill(
+                app.shell.borrow().language.strings().table_err_size,
+                "rows",
+                "10000",
+            ),
+            "columns",
+            "63",
+        );
         ui.set_table_rows("x".into());
         ui.invoke_table_accept();
         assert!(ui.get_table_open());
+        assert_eq!(ui.get_table_problem().as_str(), said);
+        ui.set_table_problem("".into());
         ui.set_table_rows("0".into());
         ui.invoke_table_accept();
         assert!(ui.get_table_open());
+        assert_eq!(ui.get_table_problem().as_str(), said);
         ui.invoke_table_cancel();
         assert!(!ui.get_table_open());
         assert!(with_doc(&app, |tab| first_table(tab.view.document()).is_none()));

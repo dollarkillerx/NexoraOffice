@@ -131,6 +131,8 @@ export component AppWindow inherits Window {
     in-out property <string> table-rows;
     in-out property <string> table-columns;
     in property <string> table-hint;
+    // Why OK did not close the dialog (the numbers are not usable).
+    in-out property <string> table-problem;
     callback table-accept();
     callback table-cancel();
     // The split cell dialog of a Word document: how many columns and rows
@@ -6602,6 +6604,7 @@ export component AppWindow inherits Window {
         rows <=> root.table-rows;
         columns <=> root.table-columns;
         hint: root.table-hint;
+        problem: root.table-problem;
         confirmed => {
             root.table-accept();
         }

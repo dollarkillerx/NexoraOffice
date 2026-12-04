@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use aster_platform::dialogs::{self, FileType};
 use aster_shell::change_names;
+use aster_shell::dialog_forms;
 use aster_shell::page_form::{self, PageForm};
 use aster_shell::recovery::{Candidate, RecordInfo};
 use aster_shell::review::Reviewer;
@@ -2156,17 +2157,27 @@ pub(crate) fn open_table_dialog(ui: &AppWindow, shell: &mut Shell) {
     shell.doc_table_for = Some(id);
     ui.set_table_rows("3".into());
     ui.set_table_columns("3".into());
+    ui.set_table_problem(SharedString::new());
     ui.set_table_open(true);
 }
 
 /// OK in the insert table dialog. Numbers that are not whole numbers, or
-/// are 0, keep the dialog open; larger ones than the limits are cut to them.
+/// are 0, keep the dialog open and the dialog says so; larger ones than the
+/// limits are cut to them.
 pub(crate) fn accept_table(ui: &AppWindow, shell: &mut Shell) {
-    let number = |text: SharedString| text.trim().parse::<usize>().ok().filter(|n| *n > 0);
-    let (Some(rows), Some(columns)) = (number(ui.get_table_rows()), number(ui.get_table_columns()))
-    else {
-        return;
+    let (rows, columns) = match dialog_forms::table_sides(
+        shell.language.strings(),
+        ui.get_table_rows().as_str(),
+        ui.get_table_columns().as_str(),
+        (dialog_forms::WRITER_MAX_ROWS, dialog_forms::WRITER_MAX_COLUMNS),
+    ) {
+        Ok(sides) => sides,
+        Err(said) => {
+            ui.set_table_problem(said.into());
+            return;
+        }
     };
+    ui.set_table_problem(SharedString::new());
     ui.set_table_open(false);
     if let Some(id) = shell.doc_table_for.take()
         && let Some(tab) = shell.doc(id)

@@ -10,6 +10,8 @@ export component TableDialog inherits Rectangle {
     in-out property <string> rows;
     in-out property <string> columns;
     in property <string> hint;
+    // Said instead of the hint when OK found the numbers unusable.
+    in property <string> problem;
     callback confirmed();
     callback dismissed();
     background: #00000040;
@@ -73,10 +75,10 @@ export component TableDialog inherits Rectangle {
                     }
                 }
 
-                if root.hint != "": Text {
-                    text: root.hint;
+                if root.hint != "" || root.problem != "": Text {
+                    text: root.problem != "" ? root.problem : root.hint;
                     font-size: Tokens.font-sm;
-                    color: Tokens.text-secondary;
+                    color: root.problem != "" ? Tokens.text : Tokens.text-secondary;
                     wrap: word-wrap;
                 }
 

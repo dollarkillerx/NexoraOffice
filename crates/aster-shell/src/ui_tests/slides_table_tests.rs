@@ -154,15 +154,35 @@ fn the_table_dialog_says_its_limits_makes_the_table_and_undoes_in_one_step() {
         aster_shell::i18n::fill(s.table_limit_hint, "max", "75")
     );
     // Words and 0 keep it open and make nothing.
+    // and the dialog says why.
+    let said = aster_shell::i18n::fill(
+        &aster_shell::i18n::fill(s.table_err_size, "rows", "75"),
+        "columns",
+        "75",
+    );
+    assert_eq!(ui.get_table_problem().as_str(), "");
     ui.set_table_rows("x".into());
     ui.invoke_table_accept();
     assert!(ui.get_table_open());
+    assert_eq!(ui.get_table_problem().as_str(), said);
     ui.set_table_rows("0".into());
+    ui.set_table_problem("".into());
+    ui.invoke_table_accept();
+    assert!(ui.get_table_open());
+    assert_eq!(ui.get_table_problem().as_str(), said);
+    // A bad number of columns is said too.
+    ui.set_table_rows("2".into());
+    ui.set_table_columns("2.5".into());
     ui.invoke_table_accept();
     assert!(ui.get_table_open());
     ui.invoke_table_cancel();
     assert!(!ui.get_table_open());
     assert_eq!(ui.get_table_hint().as_str(), "");
+    assert_eq!(ui.get_table_problem().as_str(), "");
+    // Opened again it starts without the message.
+    choose(ui, 10);
+    assert_eq!(ui.get_table_problem().as_str(), "");
+    ui.invoke_table_cancel();
     assert!(with_slides(&app, |tab| tab.view.presentation().slides[0]
         .shapes
         .iter()

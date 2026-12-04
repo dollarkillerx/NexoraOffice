@@ -153,6 +153,30 @@ pub(crate) fn points_in(label: Label, text: &str, min: f32, max: f32) -> Result<
     }
 }
 
+/// The most rows and columns of a table the Word editor makes (its own
+/// limits, `aster_writer::edit::table`).
+pub const WRITER_MAX_ROWS: usize = 10_000;
+pub const WRITER_MAX_COLUMNS: usize = 63;
+
+/// The rows and columns typed into the Insert Table dialog: whole numbers
+/// of at least 1; larger ones are cut to the limits. Anything else gives
+/// the sentence the dialog shows.
+pub fn table_sides(
+    strings: &Strings,
+    rows: &str,
+    columns: &str,
+    (max_rows, max_columns): (usize, usize),
+) -> Result<(usize, usize), String> {
+    let number = |text: &str| text.trim().parse::<usize>().ok().filter(|n| *n > 0);
+    match (number(rows), number(columns)) {
+        (Some(rows), Some(columns)) => Ok((rows.min(max_rows), columns.min(max_columns))),
+        _ => {
+            let text = i18n::fill(strings.table_err_size, "rows", &max_rows.to_string());
+            Err(i18n::fill(&text, "columns", &max_columns.to_string()))
+        }
+    }
+}
+
 pub(crate) fn same(now: &str, shown: &str) -> bool {
     now.trim() == shown.trim()
 }

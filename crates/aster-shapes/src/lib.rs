@@ -17,8 +17,8 @@ mod line;
 mod preset;
 
 pub use arrow::{Arrow, ArrowKind, ArrowSize, Dash, arrow_head, path_ends};
-pub use line::{LineCap, LineJoin, arrow_inset, shorten};
 pub use custom::{CustomPath, arc_to, custom};
+pub use line::{LineCap, LineJoin, arrow_inset, shorten};
 pub use preset::{is_preset, preset, text_insets};
 
 /// A point: x to the right, y down.

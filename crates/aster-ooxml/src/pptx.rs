@@ -1794,10 +1794,7 @@ impl Colors<'_> {
                     mode: match &blip.tile {
                         Some(tile) => PictureMode::Tile(Tile {
                             offset: (tile.tx, tile.ty),
-                            scale: (
-                                tile.sx.clamp(0.01, 100.0),
-                                tile.sy.clamp(0.01, 100.0),
-                            ),
+                            scale: (tile.sx.clamp(0.01, 100.0), tile.sy.clamp(0.01, 100.0)),
                             flip: (tile.flip.contains('x'), tile.flip.contains('y')),
                             align: tile_align(&tile.align),
                         }),
@@ -1891,7 +1888,10 @@ impl Colors<'_> {
 
 /// The share of a pattern fill (`prst`) that is foreground, roughly.
 fn pattern_density(preset: &str) -> f32 {
-    if let Some(percent) = preset.strip_prefix("pct").and_then(|n| n.parse::<f32>().ok()) {
+    if let Some(percent) = preset
+        .strip_prefix("pct")
+        .and_then(|n| n.parse::<f32>().ok())
+    {
         return (percent / 100.0).clamp(0.0, 1.0);
     }
     match preset {
@@ -2105,11 +2105,7 @@ fn resolve_shape(
     // Its own outer shadow (an empty list means none), else its style's.
     let shadow = chain.iter().flatten().find_map(|s| {
         if let Some(effect) = &s.effect {
-            return Some(
-                effect
-                    .as_ref()
-                    .map(|spec| colors.shadow(spec, None)),
-            );
+            return Some(effect.as_ref().map(|spec| colors.shadow(spec, None)));
         }
         let reference = s.effect_ref.as_ref().filter(|r| r.index > 0)?;
         let spec = colors.theme.effects.get(reference.index as usize - 1)?;

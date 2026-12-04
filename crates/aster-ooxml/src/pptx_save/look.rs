@@ -339,8 +339,19 @@ fn patch_fill_alpha(props: &str, was: &Fill, now: &Fill, a: &str) -> Option<Stri
                     .iter()
                     .zip(&new.stops)
                     .all(|(x, y)| x.0 == y.0 && x.1[..3] == y.1[..3])
-                && (old.angle, old.path, old.scaled, old.rotate_with_shape, old.focus)
-                    == (new.angle, new.path, new.scaled, new.rotate_with_shape, new.focus) =>
+                && (
+                    old.angle,
+                    old.path,
+                    old.scaled,
+                    old.rotate_with_shape,
+                    old.focus,
+                ) == (
+                    new.angle,
+                    new.path,
+                    new.scaled,
+                    new.rotate_with_shape,
+                    new.focus,
+                ) =>
         {
             let kids = children(props);
             let fill = kids.iter().find(|c| c.name == "gradFill")?;
@@ -461,10 +472,7 @@ pub(super) fn line_xml(line: Option<&Outline>, a: &str) -> String {
     } else {
         format!(" cap=\"{}\"", line.cap.name())
     };
-    format!(
-        "<{a}ln w=\"{}\"{cap}>{inner}</{a}ln>",
-        line.width.max(0)
-    )
+    format!("<{a}ln w=\"{}\"{cap}>{inner}</{a}ln>", line.width.max(0))
 }
 
 /// `props` (a `spPr`) with its outline written for `now`, where it differs
@@ -493,7 +501,9 @@ fn patch_line(props: &str, then: Option<&Outline>, now: Option<&Outline>, a: &st
                     });
                 ln = match alpha_only {
                     Some(patched) => patched,
-                    None => edit_children(&ln, &FILLS, &solid_fill(a, now.color), &IN_LINE_AFTER_FILL),
+                    None => {
+                        edit_children(&ln, &FILLS, &solid_fill(a, now.color), &IN_LINE_AFTER_FILL)
+                    }
                 };
             }
             // Without a line before, what the element says about dashes and
@@ -530,9 +540,7 @@ fn patch_line(props: &str, then: Option<&Outline>, now: Option<&Outline>, a: &st
                     // The same kind of head with another size: only the
                     // size attributes change.
                     let resized = match (was, is) {
-                        (Some(old), Some(new)) if old.kind == new.kind => {
-                            resize_end(&ln, tag, new)
-                        }
+                        (Some(old), Some(new)) if old.kind == new.kind => resize_end(&ln, tag, new),
                         _ => None,
                     };
                     ln = match resized {

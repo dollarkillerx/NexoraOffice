@@ -56,7 +56,12 @@ fn read(bytes: &[u8]) -> Presentation {
 }
 
 /// The file with a part's text edited and parts added.
-fn rebuilt(bytes: &[u8], part: &str, edit: impl Fn(String) -> String, add: &[(&str, &[u8])]) -> Vec<u8> {
+fn rebuilt(
+    bytes: &[u8],
+    part: &str,
+    edit: impl Fn(String) -> String,
+    add: &[(&str, &[u8])],
+) -> Vec<u8> {
     use zip::write::SimpleFileOptions;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -172,7 +177,11 @@ fn an_untouched_gradient_keeps_its_bytes_when_the_outline_changes() {
     ));
     let mut presentation = read(&source);
     let i = own(&presentation, 2);
-    presentation.slides[0].shapes[i].line.as_mut().unwrap().width = 25_400;
+    presentation.slides[0].shapes[i]
+        .line
+        .as_mut()
+        .unwrap()
+        .width = 25_400;
     presentation.slides[0].shapes[i].frame.x += 1_000;
     let saved = save(source.clone(), &presentation).unwrap();
     assert_eq!(changed(&source, &saved), [SLIDE]);
@@ -190,7 +199,11 @@ fn a_gradient_set_here_is_written_as_a_gradient_and_read_back() {
     let mut presentation = read(&source);
     let i = own(&presentation, 2);
     let wanted = Fill::linear(
-        vec![(0.0, [0xFF, 0, 0, 0xFF]), (0.25, [0, 0, 0xFF, 0x80]), (1.0, [0, 0xFF, 0, 0xFF])],
+        vec![
+            (0.0, [0xFF, 0, 0, 0xFF]),
+            (0.25, [0, 0, 0xFF, 0x80]),
+            (1.0, [0, 0xFF, 0, 0xFF]),
+        ],
         45.0,
     );
     presentation.slides[0].shapes[i].fill = Some(wanted.clone());
@@ -198,8 +211,14 @@ fn a_gradient_set_here_is_written_as_a_gradient_and_read_back() {
     assert_eq!(changed(&source, &saved), [SLIDE]);
     let xml = text(&saved, SLIDE);
     assert!(xml.contains(r#"<a:gradFill rotWithShape="1">"#), "{xml}");
-    assert!(xml.contains(r#"<a:lin ang="2700000" scaled="0"/>"#), "{xml}");
-    assert!(xml.contains(r#"<a:gs pos="25000"><a:srgbClr val="0000FF"><a:alpha val="50196"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<a:lin ang="2700000" scaled="0"/>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<a:gs pos="25000"><a:srgbClr val="0000FF"><a:alpha val="50196"/>"#),
+        "{xml}"
+    );
     assert_eq!(read(&saved).slides[0].shapes[i].fill, Some(wanted));
     // The fill element is the only thing of the shape that changed.
     assert!(xml.contains("<p:style>"));
@@ -251,7 +270,10 @@ fn only_a_changed_transparency_sets_the_alpha_and_keeps_the_scheme_colour() {
     let saved = save(source, &presentation).unwrap();
     let xml = text(&saved, SLIDE);
     assert!(xml.contains(r#"<a:gs pos="0"><a:schemeClr val="accent2"><a:alpha val="25098"/></a:schemeClr></a:gs>"#), "{xml}");
-    assert!(xml.contains(r#"<a:srgbClr val="00FF00"><a:alpha val="25098"/></a:srgbClr></a:gs>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<a:srgbClr val="00FF00"><a:alpha val="25098"/></a:srgbClr></a:gs>"#),
+        "{xml}"
+    );
     assert!(xml.contains(r#"rotWithShape="0""#) && xml.contains(r#"scaled="1""#));
 }
 
@@ -262,7 +284,11 @@ fn the_transparency_of_an_outline_keeps_its_colour_element() {
     );
     let mut presentation = read(&source);
     let i = own(&presentation, 2);
-    presentation.slides[0].shapes[i].line.as_mut().unwrap().color[3] = 100;
+    presentation.slides[0].shapes[i]
+        .line
+        .as_mut()
+        .unwrap()
+        .color[3] = 100;
     let saved = save(source, &presentation).unwrap();
     let xml = text(&saved, SLIDE);
     assert!(
@@ -320,7 +346,10 @@ fn outer_shadows_are_read_from_the_shape_and_from_its_style() {
     // An empty list says "no shadow".
     let source = with_sp_pr(r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:effectLst/>"#);
     let presentation = read(&source);
-    assert_eq!(presentation.slides[0].shapes[own(&presentation, 2)].shadow, None);
+    assert_eq!(
+        presentation.slides[0].shapes[own(&presentation, 2)].shadow,
+        None
+    );
     // Untouched, it is written back as it was.
     let saved = save(source.clone(), &presentation).unwrap();
     assert_eq!(changed(&source, &saved), Vec::<String>::new());
@@ -479,12 +508,13 @@ fn picture_fills_are_read_and_kept_when_the_outline_changes() {
     let saved = save(stretched.clone(), &edited).unwrap();
     let xml = text(&saved, SLIDE);
     assert!(xml.contains(r#"<a:alphaModFix amt="40000"/>"#), "{xml}");
-    assert!(xml.contains(r#"<a:fillRect l="5000" t="-5000" r="0" b="10000"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<a:fillRect l="5000" t="-5000" r="0" b="10000"/>"#),
+        "{xml}"
+    );
     assert_eq!(parts(&saved)["ppt/media/fill1.png"], png);
 
-    let tiled = build(
-        r#"<a:tile tx="95250" ty="0" sx="50000" sy="200000" flip="x" algn="ctr"/>"#,
-    );
+    let tiled = build(r#"<a:tile tx="95250" ty="0" sx="50000" sy="200000" flip="x" algn="ctr"/>"#);
     let presentation = read(&tiled);
     let Some(Fill::Picture(fill)) = &presentation.slides[0].shapes[i].fill else {
         panic!()

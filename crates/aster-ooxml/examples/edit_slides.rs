@@ -541,8 +541,14 @@ fn main() {
             }
             "gradient" => {
                 let (s, n) = (number(rest.next()), number(rest.next()));
-                let first = rest.next().and_then(|c| color(c)).unwrap_or_else(|| usage());
-                let last = rest.next().and_then(|c| color(c)).unwrap_or_else(|| usage());
+                let first = rest
+                    .next()
+                    .and_then(|c| color(c))
+                    .unwrap_or_else(|| usage());
+                let last = rest
+                    .next()
+                    .and_then(|c| color(c))
+                    .unwrap_or_else(|| usage());
                 let angle: f64 = rest
                     .next()
                     .and_then(|v| v.parse().ok())

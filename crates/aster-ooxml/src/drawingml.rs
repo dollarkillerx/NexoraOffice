@@ -597,8 +597,7 @@ pub fn read_fill(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<Fil
                     geom.path = child.attr("path").or_else(|| Some("shape".to_owned()));
                     each_child(reader, |reader, rect| {
                         if rect.is("fillToRect") {
-                            let share =
-                                |name: &str| rect.attr_f64(name).unwrap_or(0.0) / 100_000.0;
+                            let share = |name: &str| rect.attr_f64(name).unwrap_or(0.0) / 100_000.0;
                             geom.focus = [share("l"), share("t"), share("r"), share("b")];
                         }
                         reader.skip()
@@ -691,7 +690,9 @@ pub fn read_fill(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<Fil
 pub fn read_line(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<LineSpec> {
     let mut line = LineSpec {
         width: tag.attr_i64("w"),
-        cap: tag.attr("cap").map(|cap| aster_shapes::LineCap::from_name(&cap)),
+        cap: tag
+            .attr("cap")
+            .map(|cap| aster_shapes::LineCap::from_name(&cap)),
         ..LineSpec::default()
     };
     each_child(reader, |reader, child| {
@@ -743,12 +744,17 @@ pub fn read_effect_list(reader: &mut XmlReader<'_>) -> Result<Option<ShadowSpec>
     let mut found = None;
     each_child(reader, |reader, child| {
         if child.is("outerShdw") && found.is_none() {
-            let blur = child.attr_i64("blurRad").unwrap_or(0).clamp(0, 2_000_000_000);
-            let distance = child.attr_i64("dist").unwrap_or(0).clamp(-2_000_000_000, 2_000_000_000);
+            let blur = child
+                .attr_i64("blurRad")
+                .unwrap_or(0)
+                .clamp(0, 2_000_000_000);
+            let distance = child
+                .attr_i64("dist")
+                .unwrap_or(0)
+                .clamp(-2_000_000_000, 2_000_000_000);
             let direction = child.attr_f64("dir").unwrap_or(0.0) / 60_000.0;
             let rot_with_shape = child.attr_bool("rotWithShape").unwrap_or(true);
-            let color = read_color_in(reader)?
-                .unwrap_or_else(|| ColorSpec::rgb([0, 0, 0, 0xff]));
+            let color = read_color_in(reader)?.unwrap_or_else(|| ColorSpec::rgb([0, 0, 0, 0xff]));
             found = Some(ShadowSpec {
                 color,
                 blur,

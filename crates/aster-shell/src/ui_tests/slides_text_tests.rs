@@ -193,6 +193,13 @@ fn a_bad_value_in_the_spacing_dialog_is_said_and_the_dialog_stays() {
     ui.invoke_spc_accept();
     assert!(ui.get_spc_open());
     assert!(ui.get_spc_problem().contains("1584"));
+    // The unit is the language's word for the point, not "pt".
+    let unit = strings(&app).unit_word;
+    assert!(
+        ui.get_spc_problem().contains(&format!("1584 {unit}")),
+        "{}",
+        ui.get_spc_problem()
+    );
     assert_eq!(look(&app), before);
     ui.set_spc_before("0".into());
     ui.set_spc_after("-2".into());

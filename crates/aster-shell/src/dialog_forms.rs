@@ -109,10 +109,18 @@ pub fn message(strings: &Strings, problem: Problem) -> String {
     match problem {
         Problem::Number(label) => i18n::fill(strings.page_err_number, "field", label.text(strings)),
         Problem::Range(label, min, max, points) => {
-            let text = i18n::fill(strings.page_err_range, "field", label.text(strings));
+            // The unit word of the language ("磅", "pt"), with the space
+            // the template has before it; a plain number leaves both out.
+            let template = strings.page_err_range.replace(" {unit}", "{unit}");
+            let text = i18n::fill(&template, "field", label.text(strings));
             let text = i18n::fill(&text, "min", &points_text(min));
             let text = i18n::fill(&text, "max", &points_text(max));
-            i18n::fill(&text, "unit", if points { "pt" } else { "" })
+            let unit = if points {
+                format!(" {}", strings.unit_word)
+            } else {
+                String::new()
+            };
+            i18n::fill(&text, "unit", &unit)
         }
         Problem::Color(label) => i18n::fill(strings.form_err_color, "field", label.text(strings)),
         Problem::Script => strings.font_err_script.to_owned(),
@@ -697,6 +705,29 @@ mod tests {
     use super::*;
     use crate::i18n::Language;
     use aster_surface::doc_view::BorderState;
+
+    #[test]
+    fn a_range_message_names_the_unit_in_the_words_of_the_language() {
+        for language in Language::ALL {
+            let strings = language.strings();
+            let points = message(strings, Problem::Range(Label::Before, 0.0, 1584.0, true));
+            assert!(points.contains(&format!("1584 {}", strings.unit_word)), "{points}");
+            if strings.unit_word != "pt" {
+                assert!(!points.contains("pt"), "{language:?} {points}");
+            }
+            // A plain number leaves the unit and its space out.
+            let plain = message(strings, Problem::Range(Label::LineValue, 0.1, 9.0, false));
+            assert!(plain.contains('9') && !plain.contains("{unit}"), "{plain}");
+            assert!(!plain.contains("  ") && !plain.contains(" ."), "{plain}");
+        }
+        assert_eq!(
+            message(
+                Language::ZhHans.strings(),
+                Problem::Range(Label::Before, 0.0, 1584.0, true)
+            ),
+            "“段前”应在 0 到 1584 磅之间。"
+        );
+    }
 
     #[test]
     fn colours_are_six_hex_digits() {

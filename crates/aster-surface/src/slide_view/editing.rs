@@ -64,6 +64,8 @@ mod tests_text_clip;
 #[cfg(test)]
 mod tests_text_h;
 #[cfg(test)]
+mod tests_vertical;
+#[cfg(test)]
 mod tests_word_caret;
 #[cfg(test)]
 mod tests_x2;
@@ -92,15 +94,14 @@ use aster_slides::{
 };
 use vello_cpu::kurbo::{Affine, Point, Rect, Shape as _, Stroke, Vec2};
 
-use super::{
-    LaidPara, LaidShape, SlideView, color, lay_out_paragraphs, shape_transform, shapes, simple,
-};
+use super::{LaidPara, LaidShape, SlideView, color, shape_transform, shapes, simple};
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
 
 mod grouped;
 mod groups;
 mod tables;
+mod text_space;
 
 /// What is selected on the current slide.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -809,21 +810,16 @@ impl SlideView {
             self.grow_table(index, shape);
             return;
         }
-        let Some(body) = found.text.as_ref().filter(|b| b.grow) else {
+        if !found.text.as_ref().is_some_and(|b| b.grow) {
             return;
-        };
-        // Laid out as precisely as the shrink fit is.
-        let per_emu = body::FIT_PIXELS_PER_POINT / aster_slides::EMU_PER_POINT;
-        let (_, _, used) = lay_out_paragraphs(
-            &mut self.shaper,
-            body,
-            found.frame.width as f64 * per_emu,
-            per_emu,
-        );
-        let height = (used / per_emu).round() as i64 + body.insets[1] + body.insets[3];
-        if height != found.frame.height {
+        }
+        // Laid out as precisely as the shrink fit is, along the lines'
+        // direction and with the columns the body has.
+        let mut grown = found.clone();
+        body::grow_to_fit(&mut self.shaper, &mut grown);
+        if grown.frame != found.frame {
             let slide = &mut Arc::make_mut(&mut self.presentation).slides[index];
-            slide.shapes[shape].frame.height = height.max(1);
+            slide.shapes[shape].frame = grown.frame;
         }
     }
 
@@ -921,7 +917,14 @@ impl SlideView {
         let (texts, paras) = match cell {
             Some(at) => {
                 let rect = self.cell_rect(shape, at)?;
-                super::lay_out_text(&mut self.shaper, &shown, rect.width(), rect.height(), per)
+                let direction = self.text_direction_of(shape, cell);
+                super::table_layout::lay_out_cell_text(
+                    &mut self.shaper,
+                    &shown,
+                    direction,
+                    (rect.width(), rect.height()),
+                    per,
+                )
             }
             None => shapes::lay_out_shape_text(&mut self.shaper, found, &shown, per),
         };
@@ -986,27 +989,18 @@ impl SlideView {
         let laid = self.text_layout(shape, cell)?;
         let presentation = self.presentation.clone();
         let found = presentation.slides.get(self.current)?.shapes.get(shape)?;
-        let (rect, _) = self.placed(found);
-        // The text turns with the shape but is not mirrored.
-        let transform = shapes::text_transform(found, rect);
-        let rect = match cell {
-            Some(at) => tables::inside(rect, self.cell_rect(shape, at)?),
-            None => rect,
-        };
+        // The text turns with the shape (or the way the cell says) but is
+        // not mirrored.
+        let (rect, transform) = self.text_space(shape, cell)?;
         let local = transform.inverse() * point;
         let (x, y) = (local.x - rect.x0, local.y - rect.y0);
         let body = tables::text_of(found, cell)?;
-        let index = laid
-            .paras
-            .iter()
-            .position(|p| y < p.y + p.height)
-            .unwrap_or(laid.paras.len().saturating_sub(1));
-        let para = laid.paras.get(index)?;
+        let para = laid.paras.get(text_space::piece_at(&laid.paras, x, y)?)?;
         let offset = match &para.laid {
             Some(paragraph) => paragraph.offset_at((x - para.x) as f32, (y - para.y) as f32),
             None => 0,
         };
-        Some(body.clamp(TextPos::new(index, offset)))
+        Some(body.clamp(TextPos::new(para.index, offset)))
     }
 
     /// Where the caret is drawn: x, top and height in the shape's frame.
@@ -1918,6 +1912,8 @@ impl SlideView {
         let Some(body) = self.body(shape).cloned() else {
             return false;
         };
+        // Text that runs down the page: the arrow keys follow the screen.
+        let direction = Self::arrow_for_screen(self.text_direction_of(shape, cell), direction);
         let (start, end) = (anchor.min(caret), anchor.max(caret));
         let mut vertical = false;
         let to = match direction {
@@ -2007,24 +2003,28 @@ impl SlideView {
         down: bool,
     ) -> Option<TextPos> {
         let laid = self.text_layout(shape, cell)?;
-        let para = laid.paras.get(caret.para)?;
+        // Lines go on from piece to piece (paragraph to paragraph, column
+        // to column) in the order of the text.
+        let at = text_space::piece_of(&laid.paras, caret.para, caret.offset)?;
+        let para = laid.paras.get(at)?;
         let (x, y, h) = Self::caret_box(para, caret.offset);
-        let goal = *self.goal_x.get_or_insert(x);
+        // The goal is the distance along the line from the column's left.
+        let goal = *self.goal_x.get_or_insert(x - para.col_x);
         let target_y = if down { y + h * 1.5 } else { y - h * 0.5 };
         let (index, target) = if down {
             if target_y < para.y + para.height {
-                (caret.para, para)
+                (at, para)
             } else {
-                let next = caret.para + 1;
+                let next = at + 1;
                 (next, laid.paras.get(next)?)
             }
         } else if target_y >= para.y {
-            (caret.para, para)
+            (at, para)
         } else {
-            let previous = caret.para.checked_sub(1)?;
+            let previous = at.checked_sub(1)?;
             (previous, laid.paras.get(previous)?)
         };
-        let local_y = if index == caret.para {
+        let local_y = if index == at {
             target_y - target.y
         } else if down {
             1.0
@@ -2032,10 +2032,12 @@ impl SlideView {
             target.height - 1.0
         };
         let offset = match &target.laid {
-            Some(paragraph) => paragraph.offset_at((goal - target.x) as f32, local_y as f32),
+            Some(paragraph) => {
+                paragraph.offset_at((goal + target.col_x - target.x) as f32, local_y as f32)
+            }
             None => 0,
         };
-        Some(TextPos::new(index, offset))
+        Some(TextPos::new(target.index, offset))
     }
 
     /// The start or end of the line the caret is on.
@@ -2047,7 +2049,9 @@ impl SlideView {
         end: bool,
     ) -> Option<TextPos> {
         let laid = self.text_layout(shape, cell)?;
-        let para = laid.paras.get(caret.para)?;
+        let para = laid
+            .paras
+            .get(text_space::piece_of(&laid.paras, caret.para, caret.offset)?)?;
         let Some(paragraph) = &para.laid else {
             return Some(TextPos::new(caret.para, 0));
         };
@@ -2805,19 +2809,18 @@ impl SlideView {
         } = self.selection.clone()
             && let Some(laid) = self.text_layout(shape_index, cell)
         {
-            // Where the text area starts: the frame, or the cell in it.
-            let rect = match cell {
-                Some(at) => self
-                    .cell_rect(shape_index, at)
-                    .map_or(rect, |cell| tables::inside(rect, cell)),
-                None => rect,
-            };
+            // Where the text area starts (the frame, or the cell in it) and
+            // how the text is turned there.
+            let (rect, transform) = self
+                .text_space(shape_index, cell)
+                .unwrap_or((rect, transform));
             let (start, end) = (anchor.min(caret), anchor.max(caret));
             if start != end {
                 let mut highlight = accent;
                 highlight[3] = 0x50;
                 self.ctx.set_paint(color(highlight));
-                for (i, para) in laid.paras.iter().enumerate() {
+                for para in laid.paras.iter() {
+                    let i = para.index;
                     if i < start.para || i > end.para {
                         continue;
                     }
@@ -2842,7 +2845,8 @@ impl SlideView {
                 }
             }
             let shown = self.shown_caret(caret);
-            if let Some(para) = laid.paras.get(shown.para) {
+            let piece = text_space::piece_of(&laid.paras, shown.para, shown.offset);
+            if let Some(para) = piece.and_then(|at| laid.paras.get(at)) {
                 let (x, y, h) = Self::caret_box(para, shown.offset);
                 let bar = Rect::new(
                     rect.x0 + x,
@@ -2855,8 +2859,10 @@ impl SlideView {
                     self.ctx.set_paint(color(self.style.text_caret()));
                     self.ctx.fill_rect(&bar);
                 }
-                let top_left = transform * Point::new(bar.x0, bar.y0);
-                self.ime_area = (top_left.x, top_left.y, bar.width(), bar.height());
+                // The input method's rectangle is the caret's box on the
+                // page: for text that runs down the page it lies across.
+                let on_page = text_space::bounds(transform, bar);
+                self.ime_area = (on_page.x0, on_page.y0, on_page.width(), on_page.height());
             }
             self.ctx.set_transform(Affine::IDENTITY);
         }

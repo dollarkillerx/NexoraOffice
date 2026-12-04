@@ -704,6 +704,8 @@ struct BodyProps {
     /// `numCol` and `spcCol`.
     columns: Option<u32>,
     column_spacing: Option<i64>,
+    /// `rtlCol`.
+    column_rtl: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1684,6 +1686,7 @@ fn text_body(reader: &mut XmlReader<'_>) -> Result<RawBody> {
                 props.wrap = tag.attr("wrap").map(|wrap| wrap != "none");
                 props.columns = tag.attr_i64("numCol").map(|n| n.clamp(1, 16) as u32);
                 props.column_spacing = tag.attr_i64("spcCol").map(|n| n.clamp(0, 51_206_400));
+                props.column_rtl = tag.attr("rtlCol").map(|v| matches!(v.trim(), "1" | "true"));
                 props.direction = tag.attr("vert").map(|v| TextDirection::from_name(&v));
                 each_child(reader, |reader, child| {
                     if child.is("spAutoFit") {
@@ -3011,6 +3014,7 @@ fn resolve_body(
     out.line_reduction = body.props.line_reduction.unwrap_or(0.0);
     out.columns = props.iter().find_map(|p| p.columns).unwrap_or(1);
     out.column_spacing = props.iter().find_map(|p| p.column_spacing).unwrap_or(0);
+    out.column_rtl = props.iter().find_map(|p| p.column_rtl).unwrap_or(false);
     out.link_color = colors.color(&ColorSpec::scheme("hlink"));
     let lists: Vec<&Levels> = std::iter::once(&body.list)
         .chain(inherited.iter().map(|b| &b.list))

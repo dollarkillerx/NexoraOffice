@@ -149,18 +149,15 @@ impl SlideView {
             return None;
         }
         let laid = self.text_layout(shape, cell)?;
-        let (rect, _) = self.placed(found);
-        // The text turns with the shape but is not mirrored.
-        let transform = super::shapes::text_transform(found, rect);
-        let rect = match cell {
-            Some(at) => tables::inside(rect, self.cell_rect(shape, at)?),
-            None => rect,
-        };
+        // The text turns with the shape (or the way the cell says) but is
+        // not mirrored.
+        let (rect, transform) = self.text_space(shape, cell)?;
         let local = transform.inverse() * point;
         let (x, y) = (local.x - rect.x0, local.y - rect.y0);
         let slop = f64::from(self.scale).max(1.0);
-        for (index, para) in laid.paras.iter().enumerate() {
-            let (Some(paragraph), Some(source)) = (&para.laid, body.paragraphs.get(index)) else {
+        for para in laid.paras.iter() {
+            let (Some(paragraph), Some(source)) = (&para.laid, body.paragraphs.get(para.index))
+            else {
                 continue;
             };
             let (px, py) = (x - para.x, y - para.y);

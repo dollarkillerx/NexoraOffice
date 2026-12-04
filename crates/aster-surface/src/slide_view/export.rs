@@ -44,6 +44,7 @@ use krilla::surface::Surface;
 use vello_cpu::kurbo::{Affine, BezPath, Rect, Shape as _};
 use vello_cpu::{Pixmap, RenderContext};
 
+use super::export_turned::pdf_body_paragraph;
 use super::fills::{FillAt, sample};
 use super::{LaidCell, LaidShape, PAGE, PAGE_BOX, PAGE_LINE, SlideView, shape_transform, shapes};
 use crate::pdf_common::{Fonts, clusters, draw_runs, fill, image, path, stroke};
@@ -175,19 +176,7 @@ pub(crate) fn pdf_paragraph(
     x: f64,
     y: f64,
 ) {
-    for ([x0, y0, x1, y1], rgba) in paragraph.shades(f32::MIN, f32::MAX) {
-        let rect = Rect::new(
-            x + f64::from(x0),
-            y + f64::from(y0),
-            x + f64::from(x1),
-            y + f64::from(y1),
-        );
-        if let Some(shape) = path(&rect) {
-            surface.set_fill(Some(fill(rgba)));
-            surface.set_stroke(None);
-            surface.draw_path(&shape);
-        }
-    }
+    pdf_shades(surface, paragraph, x, y);
     let ranges = paragraph.line_ranges();
     for (index, line) in paragraph.lines().iter().enumerate() {
         pdf_line(
@@ -202,6 +191,29 @@ pub(crate) fn pdf_paragraph(
             y,
         );
     }
+    pdf_decorations(surface, paragraph, x, y);
+}
+
+/// The highlights behind a paragraph whose top left corner is at `(x, y)`.
+pub(super) fn pdf_shades(surface: &mut Surface<'_>, paragraph: &Paragraph, x: f64, y: f64) {
+    for ([x0, y0, x1, y1], rgba) in paragraph.shades(f32::MIN, f32::MAX) {
+        let rect = Rect::new(
+            x + f64::from(x0),
+            y + f64::from(y0),
+            x + f64::from(x1),
+            y + f64::from(y1),
+        );
+        if let Some(shape) = path(&rect) {
+            surface.set_fill(Some(fill(rgba)));
+            surface.set_stroke(None);
+            surface.draw_path(&shape);
+        }
+    }
+}
+
+/// The underlines and strikethroughs of a paragraph whose top left corner is
+/// at `(x, y)`.
+pub(super) fn pdf_decorations(surface: &mut Surface<'_>, paragraph: &Paragraph, x: f64, y: f64) {
     for decoration in paragraph.decorations(f32::MIN, f32::MAX, (0.25 * UNITS) as f32) {
         pdf_decoration(surface, &decoration, x, y);
     }
@@ -724,20 +736,25 @@ impl SlideView {
         // Text turns with the shape but is not mirrored by a flip.
         let text_transform = shapes::text_transform(shape, frame);
         surface.push_transform(&kt(text_transform));
+        let direction = shape
+            .text
+            .as_ref()
+            .map_or(aster_slides::TextDirection::Horizontal, |b| b.direction);
         for (x, y, paragraph) in &laid_shape.texts {
-            pdf_paragraph(
+            pdf_body_paragraph(
                 surface,
                 &mut state.fonts,
                 paragraph,
                 frame.x0 + x,
                 frame.y0 + y,
+                direction,
             );
         }
         surface.pop();
         // Links: on the text, then on the shape.
         if let Some(body) = &shape.text {
-            for (index, para) in laid_shape.paras.iter().enumerate() {
-                let (Some(paragraph), Some(source)) = (&para.laid, body.paragraphs.get(index))
+            for para in laid_shape.paras.iter() {
+                let (Some(paragraph), Some(source)) = (&para.laid, body.paragraphs.get(para.index))
                 else {
                     continue;
                 };
@@ -937,15 +954,14 @@ impl SlideView {
                 continue;
             };
             surface.push_clip_path(&clip, &PdfRule::NonZero);
+            // A cell's text runs the way it says about the cell's middle.
+            let turn =
+                super::table_layout::cell_turn(cell.direction, (rect.width(), rect.height()));
+            surface.push_transform(&kt(Affine::translate((rect.x0, rect.y0)) * turn));
             for (x, y, paragraph) in &cell.texts {
-                pdf_paragraph(
-                    surface,
-                    &mut state.fonts,
-                    paragraph,
-                    rect.x0 + x,
-                    rect.y0 + y,
-                );
+                pdf_body_paragraph(surface, &mut state.fonts, paragraph, *x, *y, cell.direction);
             }
+            surface.pop();
             surface.pop();
         }
         let origin = frame.origin();

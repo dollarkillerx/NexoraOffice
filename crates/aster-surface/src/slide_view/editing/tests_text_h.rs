@@ -445,6 +445,11 @@ fn every_new_command_commits_a_composition_first() {
         ("set_insets", Box::new(|v| v.set_insets(1, 2, 3, 4))),
         ("set_wrap", Box::new(|v| v.set_wrap(false))),
         ("set_columns", Box::new(|v| v.set_columns(2, 0))),
+        (
+            "set_text_direction",
+            Box::new(|v| v.set_text_direction(aster_slides::TextDirection::Down)),
+        ),
+        ("set_columns_rtl", Box::new(|v| v.set_columns_rtl(true))),
         ("paste_look", Box::new(|v| v.paste_look(&Look::default()))),
     ];
     for (name, command) in commands {

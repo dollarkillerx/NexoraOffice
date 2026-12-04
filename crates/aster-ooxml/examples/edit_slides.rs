@@ -161,6 +161,14 @@
 //!   `motion`, `colour:ATTR` or `other`; an unplayable one has `!`), to
 //!   count what the show can play.
 //!
+//! - `vert S N KIND`: which way the lines of shape N's text run (`vert` of
+//!   `a:bodyPr`: `horz`, `vert`, `vert270`, `eaVert`, `wordArtVert`,
+//!   `wordArtVertRtl`, `mongolianVert`);
+//! - `columns S N COUNT [GAP] [rtl]`: the columns of shape N's text (GAP in
+//!   EMU, `rtl` for columns that run from the right);
+//! - `cellvert S N ROW COL KIND`: which way the text of a table cell runs
+//!   (KIND as for `vert`; `S N` may be `t t` as for the table edits above).
+//!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
 
@@ -464,7 +472,7 @@ fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | anim S add N PRESET [SUB] [click|with|after] [MS] | anim S del N | anim S move N M | anim S set N start|dur|delay|dir V | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | gradient S N linear|circle|rect|shape STOP.. [angle=D] [focus=F] [scaled] [fixed] | picfill S N FILE [tile] [alpha=P] | picfillall S FILE [tile] | shadow S N none|RRGGBB BLUR DIST ANGLE [OPAQUE] | shadowpreset S N br|b|bl|r|c|l|tr|t|tl] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | anim S add N PRESET [SUB] [click|with|after] [MS] | anim S del N | anim S move N M | anim S set N start|dur|delay|dir V | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | gradient S N linear|circle|rect|shape STOP.. [angle=D] [focus=F] [scaled] [fixed] | picfill S N FILE [tile] [alpha=P] | picfillall S FILE [tile] | shadow S N none|RRGGBB BLUR DIST ANGLE [OPAQUE] | shadowpreset S N br|b|bl|r|c|l|tr|t|tl | vert S N KIND | columns S N COUNT [GAP] [rtl] | cellvert S N R C KIND] ..."
     );
     std::process::exit(2);
 }
@@ -1796,6 +1804,56 @@ fn main() {
                     }
                     slide.shapes.push(shape);
                 }
+            }
+            "vert" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let kind = rest.next().unwrap_or_else(|| usage());
+                let direction = aster_slides::TextDirection::from_name(kind);
+                if direction.name() != kind.as_str() {
+                    usage();
+                }
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                shape.text.get_or_insert_with(Default::default).direction = direction;
+            }
+            "columns" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let count: u32 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let mut gap = 0i64;
+                let mut rtl = false;
+                while let Some(word) = rest.clone().next() {
+                    if word == "rtl" {
+                        rtl = true;
+                    } else if let Ok(value) = word.parse() {
+                        gap = value;
+                    } else {
+                        break;
+                    }
+                    rest.next();
+                }
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                let body = shape.text.get_or_insert_with(Default::default);
+                body.columns = count.clamp(1, 16);
+                body.column_spacing = gap.max(0);
+                body.column_rtl = rtl;
+            }
+            "cellvert" => {
+                let (s, i) = locate(&presentation, &mut rest);
+                let at = (number(rest.next()), number(rest.next()));
+                let kind = rest.next().unwrap_or_else(|| usage());
+                let direction = aster_slides::CellDirection::from_attribute(kind);
+                if direction.attribute() != Some(kind.as_str()) {
+                    usage();
+                }
+                let table = presentation.slides[s].shapes[i]
+                    .table
+                    .as_mut()
+                    .expect("not a table");
+                table.set_direction(aster_slides::CellRange::new(at, at), direction);
             }
             _ => usage(),
         }

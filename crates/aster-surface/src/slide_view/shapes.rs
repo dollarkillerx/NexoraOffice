@@ -20,7 +20,7 @@ use aster_slides::{Geometry, Outline, Shape};
 use aster_text::{Paragraph, Shaper};
 use vello_cpu::kurbo::{Affine, BezPath, Cap, Ellipse, Join, Rect, Shape as _, Stroke};
 
-use super::{LaidPara, lay_out_text};
+use super::{LaidPara, lay_out_text, turned};
 
 /// One path of a shape's outline in page pixels, and how it is painted.
 pub(super) struct Part {
@@ -196,9 +196,11 @@ pub(super) fn text_insets(shape: &Shape) -> [f64; 4] {
 }
 
 /// A body laid out in a shape: inside the preset's text rectangle, in
-/// positions relative to the frame's top-left, physical pixels. A body with
-/// a vertical direction is laid out in a rectangle of swapped width and
-/// height that has the text rectangle's centre; [`text_transform`] turns it.
+/// positions relative to the frame's top-left, physical pixels. A body that
+/// runs down the page is laid out in a rectangle of swapped width and height
+/// that has the text rectangle's centre, in text space (see `turned`);
+/// [`text_transform`] turns it onto the page. The body's insets stay on the
+/// sides of the shape they name.
 pub(super) fn lay_out_shape_text(
     shaper: &mut Shaper,
     shape: &Shape,
@@ -208,12 +210,25 @@ pub(super) fn lay_out_shape_text(
     let [l, t, r, b] = text_insets(shape).map(|v| v * px_per_emu);
     let width = (shape.frame.width as f64 * px_per_emu - l - r).max(1.0);
     let height = (shape.frame.height as f64 * px_per_emu - t - b).max(1.0);
-    let (laid_w, laid_h) = if body.direction.is_vertical() {
+    let direction = body.direction;
+    let (laid_w, laid_h) = if direction.is_vertical() {
         (height, width)
     } else {
         (width, height)
     };
-    let (mut texts, mut paras) = lay_out_text(shaper, body, laid_w, laid_h, px_per_emu);
+    let layout = super::flow::Layout {
+        body,
+        direction,
+        width: laid_w,
+        height: laid_h,
+        insets: turned::local_insets(
+            direction,
+            body.insets.map(|inset| inset as f64 * px_per_emu),
+        ),
+        wrap: body.wrap,
+        px_per_emu,
+    };
+    let (mut texts, mut paras) = lay_out_text(shaper, &layout);
     // The laid rectangle's top-left, on the text rectangle's centre.
     let x = l + (width - laid_w) / 2.0;
     let y = t + (height - laid_h) / 2.0;
@@ -225,6 +240,7 @@ pub(super) fn lay_out_shape_text(
         for para in &mut paras {
             para.x += x;
             para.y += y;
+            para.col_x += x;
         }
     }
     (texts, paras)
@@ -233,8 +249,8 @@ pub(super) fn lay_out_shape_text(
 /// The turn the text of a shape takes, on top of the frame's own position:
 /// the shape's rotation about the frame's centre, then about the centre of
 /// the text rectangle half a turn for a shape flipped upside down (text is
-/// not mirrored by a flip) and the quarter turn of a vertical text
-/// direction.
+/// not mirrored by a flip) and the turn of the text direction (see
+/// `turned`).
 pub(super) fn text_transform(shape: &Shape, frame: Rect) -> Affine {
     let outer = if shape.rotation == 0.0 {
         Affine::IDENTITY
@@ -244,9 +260,11 @@ pub(super) fn text_transform(shape: &Shape, frame: Rect) -> Affine {
     let direction = shape
         .text
         .as_ref()
-        .map_or(0.0, |body| body.direction.degrees());
-    let inner = (if shape.flip_v { 180.0 } else { 0.0 } + direction) % 360.0;
-    if inner == 0.0 {
+        .map_or(aster_slides::TextDirection::Horizontal, |body| {
+            body.direction
+        });
+    let inner = turned::linear_with_flip(direction, shape.flip_v);
+    if inner == turned::IDENTITY {
         return outer;
     }
     let per = if shape.frame.width > 0 {
@@ -263,9 +281,5 @@ pub(super) fn text_transform(shape: &Shape, frame: Rect) -> Affine {
         (frame.x0 + l + frame.x1 - r) / 2.0,
         (frame.y0 + t + frame.y1 - b) / 2.0,
     );
-    outer
-        * Affine::rotate_about(
-            inner.to_radians(),
-            vello_cpu::kurbo::Point::new(centre.0, centre.1),
-        )
+    outer * turned::about(centre, inner)
 }

@@ -1487,14 +1487,9 @@ fn main() {
                 }) =>
             {
                 let (s, n) = (number(rest.next()), number(rest.next()));
-                let words: Vec<String> = rest
-                    .as_slice()
-                    .iter()
-                    .take_while(|w| is_gradient_word(w))
-                    .cloned()
-                    .collect();
-                for _ in &words {
-                    rest.next();
+                let mut words: Vec<String> = vec![rest.next().unwrap_or_else(|| usage()).clone()];
+                while rest.as_slice().first().is_some_and(|w| is_gradient_word(w)) {
+                    words.push(rest.next().unwrap_or_else(|| usage()).clone());
                 }
                 let i = own(&mut presentation, s, n);
                 presentation.slides[s].shapes[i].fill =

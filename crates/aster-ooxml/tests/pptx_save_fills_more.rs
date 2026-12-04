@@ -598,6 +598,21 @@ fn a_picture_fill_in_a_table_cell_is_written() {
     assert!(xml.contains("<a:blipFill"), "{xml}");
     assert!(xml.contains("<a:stretch>"), "{xml}");
     assert!(text(&saved, SLIDE_RELS).contains("../media/image1.png"));
+    let back = read(&saved);
+    let cell = back.slides[0]
+        .shapes
+        .iter()
+        .find_map(|s| s.table.as_ref())
+        .unwrap()
+        .cell((0, 0))
+        .unwrap()
+        .clone();
+    match cell.own_fill {
+        Some(Some(Fill::Picture(read_back))) => {
+            assert_eq!(read_back.image, picture_fill(4).image);
+        }
+        other => panic!("the cell lost its picture: {other:?}"),
+    }
 }
 
 #[test]

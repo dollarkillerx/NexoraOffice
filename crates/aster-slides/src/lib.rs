@@ -1470,6 +1470,9 @@ impl Run {
 }
 
 #[cfg(test)]
+mod word_caret_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -258,6 +258,8 @@ component ColourField inherits HorizontalLayout {
     in property <string> label;
     in-out property <string> text;
     in property <color> swatch;
+    // The first field of its dialog: it takes the keyboard when it appears.
+    in property <bool> first;
     // The field was typed into.
     callback edited();
     // The swatch was clicked.
@@ -267,6 +269,11 @@ component ColourField inherits HorizontalLayout {
     LabeledInput {
         label: root.label;
         text <=> root.text;
+        init => {
+            if (root.first) {
+                self.focus-input();
+            }
+        }
         accepted => {
             root.accepted();
         }
@@ -307,6 +314,9 @@ component Card inherits Rectangle {
     callback dismissed();
     // Return was pressed.
     callback accepted();
+    // A field of the dialog takes the keyboard when it appears (its own
+    // `init` runs before the card's, so the card must not take it back).
+    in property <bool> field-first: false;
     background: #00000040;
 
     TouchArea {
@@ -317,7 +327,9 @@ component Card inherits Rectangle {
 
     FocusScope {
         init => {
-            self.focus();
+            if (!root.field-first) {
+                self.focus();
+            }
         }
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) {
@@ -361,6 +373,7 @@ component Card inherits Rectangle {
 
 component BackgroundDialog inherits Card {
     title: DeckForm.dk-bg-title;
+    field-first: DeckForm.bg-mode == 1 || DeckForm.bg-mode == 2;
     dismissed => {
         DeckForm.cancel();
     }
@@ -378,6 +391,7 @@ component BackgroundDialog inherits Card {
     }
 
     if DeckForm.bg-mode == 1: ColourField {
+        first: true;
         label: DeckForm.dk-bg-color;
         text <=> DeckForm.bg-color1;
         swatch: DeckForm.bg-swatch1;
@@ -395,6 +409,7 @@ component BackgroundDialog inherits Card {
     if DeckForm.bg-mode == 2: VerticalLayout {
         spacing: Tokens.space-md;
         ColourField {
+            first: true;
             label: DeckForm.dk-bg-color-from;
             text <=> DeckForm.bg-color1;
             swatch: DeckForm.bg-swatch1;
@@ -489,6 +504,7 @@ component BackgroundDialog inherits Card {
 
 component SlideSizeDialog inherits Card {
     title: DeckForm.dk-size-title;
+    field-first: true;
     dismissed => {
         DeckForm.cancel();
     }
@@ -511,6 +527,9 @@ component SlideSizeDialog inherits Card {
         LabeledInput {
             label: DeckForm.dk-size-width;
             text <=> DeckForm.sz-width;
+            init => {
+                self.focus-input();
+            }
             accepted => {
                 DeckForm.accept(0);
             }
@@ -568,6 +587,7 @@ component SlideSizeDialog inherits Card {
 
 component FooterDialog inherits Card {
     title: DeckForm.dk-footer-title;
+    field-first: DeckForm.ft-footer-on == 1 || (DeckForm.ft-date == 1 && DeckForm.ft-date-mode == 1);
     dismissed => {
         DeckForm.cancel();
     }
@@ -607,6 +627,9 @@ component FooterDialog inherits Card {
         if DeckForm.ft-date-mode == 1: LabeledInput {
             label: DeckForm.dk-footer-fixed-text;
             text <=> DeckForm.ft-fixed;
+            init => {
+                self.focus-input();
+            }
             accepted => {
                 DeckForm.accept(0);
             }
@@ -626,6 +649,12 @@ component FooterDialog inherits Card {
     if DeckForm.ft-footer-on == 1: LabeledInput {
         label: DeckForm.dk-footer-text;
         text <=> DeckForm.ft-footer;
+        init => {
+            // The date's own field, when it is up, is the first.
+            if (!(DeckForm.ft-date == 1 && DeckForm.ft-date-mode == 1)) {
+                self.focus-input();
+            }
+        }
         accepted => {
             DeckForm.accept(0);
         }
@@ -672,6 +701,7 @@ component FooterDialog inherits Card {
 
 component SlideLinkDialog inherits Card {
     title: Strings.link-title;
+    field-first: true;
     card-width: 480px;
     dismissed => {
         DeckForm.cancel();
@@ -692,6 +722,9 @@ component SlideLinkDialog inherits Card {
     if DeckForm.lk-kind == 0: LabeledInput {
         label: Strings.link-address;
         text <=> DeckForm.lk-address;
+        init => {
+            self.focus-input();
+        }
         accepted => {
             DeckForm.accept(0);
         }
@@ -760,6 +793,12 @@ component SlideLinkDialog inherits Card {
     LabeledInput {
         label: DeckForm.dk-link-tooltip;
         text <=> DeckForm.lk-tooltip;
+        init => {
+            // With an address the address is first.
+            if (DeckForm.lk-kind != 0) {
+                self.focus-input();
+            }
+        }
         accepted => {
             DeckForm.accept(0);
         }
@@ -799,6 +838,7 @@ component SlideLinkDialog inherits Card {
 
 component NumberDialog inherits Card {
     title: DeckForm.pr-title;
+    field-first: true;
     card-width: 420px;
     dismissed => {
         DeckForm.cancel();
@@ -810,6 +850,9 @@ component NumberDialog inherits Card {
     LabeledInput {
         label: DeckForm.pr-label;
         text <=> DeckForm.pr-text;
+        init => {
+            self.focus-input();
+        }
         accepted => {
             DeckForm.accept(0);
         }

@@ -180,7 +180,6 @@ fn shapes_snap_to_shown_guides_and_not_to_hidden_ones() {
     // A guide at 4 000 000, away from the page lines and from the mover.
     let at = view.screen_point(4_000_000, 1_000_000);
     view.add_guide_at(GuideOrientation::Vertical, at.0, at.1);
-    assert_eq!(guides(&view)[0].1 % 1, 0);
     let line = guides(&view)[0].1;
     assert!((line - 4_000_000).abs() < 20_000, "{line}");
     // The mover's left edge 3 pixels short of the guide.

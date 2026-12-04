@@ -45,10 +45,7 @@ fn read(bytes: &[u8], list: &str, origin: GuideOrigin) -> Option<Vec<Guide>> {
     // The guide a colour belongs to, and how deep that guide is.
     let mut open_guide: Option<usize> = None;
     let mut guide_depth = 0usize;
-    loop {
-        let Ok(event) = reader.next() else {
-            break;
-        };
+    while let Ok(event) = reader.next() {
         match event {
             Ev::Open(tag) => {
                 depth += 1;

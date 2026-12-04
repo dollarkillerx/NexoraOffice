@@ -269,13 +269,13 @@ impl SlideView {
         };
         let (fx, fy) = handle.at();
         let edge_x = |f: &Frame| match fx {
-            x if x == 0.0 => Some(f.x as f64),
-            x if x == 1.0 => Some((f.x + f.width) as f64),
+            0.0 => Some(f.x as f64),
+            1.0 => Some((f.x + f.width) as f64),
             _ => None,
         };
         let edge_y = |f: &Frame| match fy {
-            y if y == 0.0 => Some(f.y as f64),
-            y if y == 1.0 => Some((f.y + f.height) as f64),
+            0.0 => Some(f.y as f64),
+            1.0 => Some((f.y + f.height) as f64),
             _ => None,
         };
         // How far each dragged edge is from the line it would snap to.

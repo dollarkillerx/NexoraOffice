@@ -25,13 +25,14 @@ use std::sync::Arc;
 use aster_slides::{
     Align, Anchor, Arrow, BodyLook, DEFAULT_TEXT_POINTS, Dash, Fill, Frame, Geometry, Layout,
     LevelLook, Levels as Looks, LineSpacing, List, Outline, ParaSource, ParaSpace, Paragraph,
-    Picture, Placeholder as SlidePlaceholder, Presentation, Role, Run, RunSource, Shape,
-    ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell, TableRow, TextBody,
+    Picture, PictureFill, PictureMode, Placeholder as SlidePlaceholder, Presentation, Role, Run,
+    RunSource, Shadow, Shape, ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell,
+    TableRow, TextBody, TextDirection, Tile,
 };
 
 use crate::drawingml::{
-    ColorContext, ColorMap, ColorSpec, FillSpec, LineSpec, Theme, is_color, is_fill, read_color,
-    read_color_in, read_fill, read_line, read_theme,
+    ColorContext, ColorMap, ColorSpec, FillSpec, LineSpec, ShadowSpec, Theme, is_color, is_fill,
+    read_color, read_color_in, read_effect_list, read_fill, read_line, read_theme,
 };
 use crate::error::Result;
 use crate::package::{Kind, Package};
@@ -525,6 +526,8 @@ struct BodyProps {
     insets: [Option<i64>; 4],
     anchor: Option<Anchor>,
     wrap: Option<bool>,
+    /// `vert`.
+    direction: Option<TextDirection>,
     font_scale: Option<f32>,
     /// `lnSpcReduction` of `normAutofit`, as a share.
     line_reduction: Option<f32>,
@@ -617,6 +620,10 @@ struct RawShape {
     line: Option<LineSpec>,
     fill_ref: Option<StyleRef>,
     line_ref: Option<StyleRef>,
+    /// `effectLst` of the shape's own properties: `Some(None)` is an empty
+    /// list, which switches the style's effects off.
+    effect: Option<Option<ShadowSpec>>,
+    effect_ref: Option<StyleRef>,
     /// The text colour of the shape's style.
     font_color: Option<ColorSpec>,
     body: Option<RawBody>,
@@ -653,6 +660,8 @@ impl RawShape {
             line: None,
             fill_ref: None,
             line_ref: None,
+            effect: None,
+            effect_ref: None,
             font_color: None,
             body: None,
             blip: None,
@@ -669,7 +678,7 @@ impl RawShape {
 
     fn fill_picture(&self) -> Option<&String> {
         match &self.fill {
-            Some(FillSpec::Picture(id)) => Some(id),
+            Some(FillSpec::Picture(blip)) => Some(&blip.embed),
             _ => None,
         }
     }
@@ -700,7 +709,7 @@ struct Template {
 impl Template {
     fn background_picture(&self) -> Option<&String> {
         match &self.background {
-            Some(Background::Fill(FillSpec::Picture(id))) => Some(id),
+            Some(Background::Fill(FillSpec::Picture(blip))) => Some(&blip.embed),
             _ => None,
         }
     }
@@ -1058,6 +1067,12 @@ fn shape(reader: &mut XmlReader<'_>, role: Role) -> Result<RawShape> {
                             shape.fill_ref = Some(style);
                             Ok(())
                         }
+                        b"effectRef" => {
+                            let mut style = reference();
+                            style.color = read_color_in(reader)?;
+                            shape.effect_ref = Some(style);
+                            Ok(())
+                        }
                         b"fontRef" => {
                             shape.font_color = read_color_in(reader)?;
                             Ok(())
@@ -1125,6 +1140,7 @@ fn shape_props(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
                 shape.adjust = Vec::new();
             }
             b"ln" => shape.line = Some(read_line(reader, &tag)?),
+            b"effectLst" => shape.effect = Some(read_effect_list(reader)?),
             _ if is_fill(&tag) => {
                 if let Some(fill) = read_fill(reader, &tag)? {
                     shape.fill = Some(fill);
@@ -1155,6 +1171,7 @@ fn text_body(reader: &mut XmlReader<'_>) -> Result<RawBody> {
                     _ => None,
                 };
                 props.wrap = tag.attr("wrap").map(|wrap| wrap != "none");
+                props.direction = tag.attr("vert").map(|v| TextDirection::from_name(&v));
                 each_child(reader, |reader, child| {
                     if child.is("spAutoFit") {
                         props.grow = Some(true);
@@ -1746,23 +1763,63 @@ impl Colors<'_> {
         match spec {
             FillSpec::None | FillSpec::Group => None,
             FillSpec::Solid(color) => Some(Fill::Solid(context.resolve(color))),
-            FillSpec::Gradient(stops, angle) => Some(Fill::Gradient {
+            FillSpec::Gradient(stops, geom) => Some(Fill::Gradient(aster_slides::Gradient {
                 stops: stops
                     .iter()
                     .map(|(at, color)| (*at as f32, context.resolve(color)))
                     .collect(),
-                angle: *angle,
-            }),
-            FillSpec::Pattern(fg, bg) => fg
-                .as_ref()
-                .or(bg.as_ref())
-                .map(|c| Fill::Solid(context.resolve(c))),
-            FillSpec::Picture(_) => image.map(|image| {
-                Fill::Picture(Picture {
+                angle: geom.angle,
+                path: geom
+                    .path
+                    .as_deref()
+                    .and_then(aster_slides::GradientPath::from_name),
+                scaled: geom.scaled,
+                rotate_with_shape: geom.rot_with_shape,
+                focus: geom.focus.map(|share| share.clamp(-4.0, 4.0) as f32),
+            })),
+            // Drawn as a flat mix of the two colours by how much of the
+            // pattern is foreground.
+            FillSpec::Pattern(fg, bg, preset) => match (fg, bg) {
+                (Some(fg), Some(bg)) => {
+                    let (fg, bg) = (context.resolve(fg), context.resolve(bg));
+                    Some(Fill::Solid(mix(fg, bg, pattern_density(preset))))
+                }
+                (Some(only), None) | (None, Some(only)) => Some(Fill::Solid(context.resolve(only))),
+                (None, None) => None,
+            },
+            FillSpec::Picture(blip) => image.map(|image| {
+                Fill::Picture(PictureFill {
                     image: image.clone(),
-                    crop: [0.0; 4],
+                    crop: blip.crop,
+                    mode: match &blip.tile {
+                        Some(tile) => PictureMode::Tile(Tile {
+                            offset: (tile.tx, tile.ty),
+                            scale: (
+                                tile.sx.clamp(0.01, 100.0),
+                                tile.sy.clamp(0.01, 100.0),
+                            ),
+                            flip: (tile.flip.contains('x'), tile.flip.contains('y')),
+                            align: tile_align(&tile.align),
+                        }),
+                        None => PictureMode::Stretch {
+                            insets: blip.fill_rect,
+                        },
+                    },
+                    alpha: blip.alpha.unwrap_or(1.0) as f32,
                 })
             }),
+        }
+    }
+
+    /// An outer shadow with its colour worked out; `placeholder` is what
+    /// `phClr` means.
+    fn shadow(&self, spec: &ShadowSpec, placeholder: Option<[u8; 4]>) -> Shadow {
+        Shadow {
+            color: self.context(placeholder).resolve(&spec.color),
+            blur: spec.blur,
+            distance: spec.distance,
+            direction: spec.direction,
+            rotate_with_shape: spec.rot_with_shape,
         }
     }
 
@@ -1820,7 +1877,59 @@ impl Colors<'_> {
             dash,
             head: end(|l| l.head),
             tail: end(|l| l.tail),
+            cap: own
+                .and_then(|l| l.cap)
+                .or_else(|| style_line.and_then(|l| l.cap))
+                .unwrap_or_default(),
+            join: own
+                .and_then(|l| l.join)
+                .or_else(|| style_line.and_then(|l| l.join))
+                .unwrap_or_default(),
         })
+    }
+}
+
+/// The share of a pattern fill (`prst`) that is foreground, roughly.
+fn pattern_density(preset: &str) -> f32 {
+    if let Some(percent) = preset.strip_prefix("pct").and_then(|n| n.parse::<f32>().ok()) {
+        return (percent / 100.0).clamp(0.0, 1.0);
+    }
+    match preset {
+        "ltHorz" | "ltVert" | "ltUpDiag" | "ltDnDiag" | "narHorz" | "narVert" | "dashHorz"
+        | "dashVert" | "dashUpDiag" | "dashDnDiag" | "sphere" | "weave" | "shingle" | "plaid"
+        | "divot" | "dotGrid" | "dotDmnd" | "smCheck" => 0.25,
+        "horz" | "vert" | "upDiag" | "dnDiag" | "cross" | "diagCross" | "smGrid" | "openDmnd"
+        | "trellis" | "zigZag" | "wave" | "smConfetti" => 0.4,
+        "dkHorz" | "dkVert" | "dkUpDiag" | "dkDnDiag" | "wdUpDiag" | "wdDnDiag" | "lgGrid"
+        | "lgCheck" | "lgConfetti" | "solidDmnd" => 0.55,
+        _ => 0.5,
+    }
+}
+
+/// `a` where `share` is 1 and `b` where it is 0.
+fn mix(a: [u8; 4], b: [u8; 4], share: f32) -> [u8; 4] {
+    let blend = |x: u8, y: u8| (f32::from(x) * share + f32::from(y) * (1.0 - share)).round() as u8;
+    [
+        blend(a[0], b[0]),
+        blend(a[1], b[1]),
+        blend(a[2], b[2]),
+        blend(a[3], b[3]),
+    ]
+}
+
+/// Where a tile grid starts, as the share of the area from the left and the
+/// top (`algn`).
+fn tile_align(name: &str) -> (f32, f32) {
+    match name {
+        "t" => (0.5, 0.0),
+        "tr" => (1.0, 0.0),
+        "l" => (0.0, 0.5),
+        "ctr" => (0.5, 0.5),
+        "r" => (1.0, 0.5),
+        "bl" => (0.0, 1.0),
+        "b" => (0.5, 1.0),
+        "br" => (1.0, 1.0),
+        _ => (0.0, 0.0),
     }
 }
 
@@ -1993,6 +2102,21 @@ fn resolve_shape(
         }
         _ => None,
     };
+    // Its own outer shadow (an empty list means none), else its style's.
+    let shadow = chain.iter().flatten().find_map(|s| {
+        if let Some(effect) = &s.effect {
+            return Some(
+                effect
+                    .as_ref()
+                    .map(|spec| colors.shadow(spec, None)),
+            );
+        }
+        let reference = s.effect_ref.as_ref().filter(|r| r.index > 0)?;
+        let spec = colors.theme.effects.get(reference.index as usize - 1)?;
+        let placeholder = reference.color.as_ref().map(|c| colors.color(c));
+        Some(spec.as_ref().map(|spec| colors.shadow(spec, placeholder)))
+    });
+    let shadow = shadow.flatten();
     let font_color = chain
         .iter()
         .flatten()
@@ -2067,6 +2191,7 @@ fn resolve_shape(
         picture,
         table,
         chart: raw.chart.clone(),
+        shadow,
         inherited: false,
         placeholder: raw.placeholder.as_ref().map(|ph| SlidePlaceholder {
             kind: ph.kind.clone(),
@@ -2207,6 +2332,9 @@ fn resolve_body(
     }
     if let Some(wrap) = props.iter().find_map(|p| p.wrap) {
         out.wrap = wrap;
+    }
+    if let Some(direction) = props.iter().find_map(|p| p.direction) {
+        out.direction = direction;
     }
     out.grow = props.iter().find_map(|p| p.grow).unwrap_or(false);
     out.font_scale = body.props.font_scale.unwrap_or(1.0);

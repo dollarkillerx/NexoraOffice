@@ -284,6 +284,13 @@ pub(super) fn new_body_pr(body: &TextBody, anchor_always: bool, square: bool, a:
         }
     }
     attributes.push_str(" rtlCol=\"0\"");
+    match body.direction {
+        aster_slides::TextDirection::Horizontal => {}
+        aster_slides::TextDirection::Down => attributes.push_str(" vert=\"vert\""),
+        aster_slides::TextDirection::Up => attributes.push_str(" vert=\"vert270\""),
+        aster_slides::TextDirection::EastAsian => attributes.push_str(" vert=\"eaVert\""),
+        aster_slides::TextDirection::Stacked => attributes.push_str(" vert=\"wordArtVert\""),
+    }
     match body.anchor {
         Anchor::Top if anchor_always => attributes.push_str(" anchor=\"t\""),
         Anchor::Top => {}

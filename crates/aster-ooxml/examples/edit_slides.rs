@@ -45,7 +45,12 @@
 //! - `merge S N R1 C1 R2 C2`: merge the cells of a range;
 //! - `cellfill S N ROW COL RRGGBB|none`: fill a cell (`none`: no fill);
 //! - `table S ROWS COLS`: add a table in PowerPoint's default style in the
-//!   middle of slide S.
+//!   middle of slide S;
+//! - `gradient S N RRGGBB RRGGBB ANGLE`: fill shape N with a linear gradient
+//!   from the first colour to the second, ANGLE degrees clockwise from left
+//!   to right;
+//! - `arrowsize S N HEAD_W HEAD_LEN TAIL_W TAIL_LEN`: the sizes (`sm`, `med`,
+//!   `lg`) of the arrowheads of line N, where it has them.
 //!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
@@ -139,7 +144,7 @@ fn locate(
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL] ..."
     );
     std::process::exit(2);
 }
@@ -533,6 +538,43 @@ fn main() {
                 slide
                     .shapes
                     .push(aster_slides::table::new_table_shape(table, size));
+            }
+            "gradient" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let first = rest.next().and_then(|c| color(c)).unwrap_or_else(|| usage());
+                let last = rest.next().and_then(|c| color(c)).unwrap_or_else(|| usage());
+                let angle: f64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| usage());
+                let i = own(&mut presentation, s, n);
+                presentation.slides[s].shapes[i].fill =
+                    Some(Fill::linear(vec![(0.0, first), (1.0, last)], angle));
+            }
+            "arrowsize" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let mut sizes = [ArrowSize::Medium; 4];
+                for size in &mut sizes {
+                    *size = match rest.next().map(String::as_str) {
+                        Some("sm") => ArrowSize::Small,
+                        Some("med") => ArrowSize::Medium,
+                        Some("lg") => ArrowSize::Large,
+                        _ => usage(),
+                    };
+                }
+                let i = own(&mut presentation, s, n);
+                let line = presentation.slides[s].shapes[i]
+                    .line
+                    .as_mut()
+                    .expect("the shape has an outline");
+                if let Some(head) = line.head.as_mut() {
+                    head.width = sizes[0];
+                    head.length = sizes[1];
+                }
+                if let Some(tail) = line.tail.as_mut() {
+                    tail.width = sizes[2];
+                    tail.length = sizes[3];
+                }
             }
             _ => usage(),
         }

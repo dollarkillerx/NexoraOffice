@@ -28,9 +28,11 @@
 
 pub mod clip;
 pub mod edit;
+pub mod fill;
 pub mod layout;
 pub mod table;
 
+pub use fill::{Gradient, GradientPath, PictureFill, PictureMode, Shadow, Tile};
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 
 use std::sync::Arc;
@@ -44,7 +46,7 @@ pub const DEFAULT_SIZE: (i64, i64) = (12_192_000, 6_858_000);
 /// Text size when nothing says otherwise.
 pub const DEFAULT_TEXT_POINTS: f32 = 18.0;
 
-pub use aster_shapes::{Arrow, ArrowKind, ArrowSize, CustomPath, Dash};
+pub use aster_shapes::{Arrow, ArrowKind, ArrowSize, CustomPath, Dash, LineCap, LineJoin};
 
 /// Red, green, blue, alpha.
 pub type Rgba = [u8; 4];
@@ -53,22 +55,24 @@ pub type Rgba = [u8; 4];
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
     Solid(Rgba),
-    /// Stops (position 0 to 1, colour) and the direction in degrees,
-    /// clockwise from left to right.
-    Gradient {
-        stops: Vec<(f32, Rgba)>,
-        angle: f64,
-    },
-    /// A picture stretched over the area.
-    Picture(Picture),
+    /// Linear or path gradient.
+    Gradient(Gradient),
+    /// A picture, stretched or tiled.
+    Picture(PictureFill),
 }
 
 impl Fill {
+    /// A linear gradient from stops (position 0 to 1, colour) in a
+    /// direction in degrees, clockwise from left to right.
+    pub fn linear(stops: Vec<(f32, Rgba)>, angle: f64) -> Fill {
+        Fill::Gradient(Gradient::linear(stops, angle))
+    }
+
     /// The colour that best stands for the fill: a gradient's first stop.
     pub fn main_color(&self) -> Option<Rgba> {
         match self {
             Fill::Solid(color) => Some(*color),
-            Fill::Gradient { stops, .. } => stops.first().map(|(_, color)| *color),
+            Fill::Gradient(gradient) => gradient.stops.first().map(|(_, color)| *color),
             Fill::Picture(_) => None,
         }
     }
@@ -95,6 +99,10 @@ pub struct Outline {
     /// (`a:headEnd`, `a:tailEnd`); none on a table cell's edge.
     pub head: Option<Arrow>,
     pub tail: Option<Arrow>,
+    /// How its ends and its corners look (`cap`, `a:round`, `a:bevel`,
+    /// `a:miter`). A compound line (`cmpd`) is drawn as a single one.
+    pub cap: LineCap,
+    pub join: LineJoin,
 }
 
 impl Outline {
@@ -106,6 +114,8 @@ impl Outline {
             dash: Dash::Solid,
             head: None,
             tail: None,
+            cap: LineCap::Flat,
+            join: LineJoin::Round,
         }
     }
 }
@@ -614,6 +624,8 @@ pub struct Shape {
     /// For charts the file has a model of (drawn from the values saved in
     /// the chart part).
     pub chart: Option<Arc<aster_sheets::chart::Chart>>,
+    /// The outer shadow it casts (its own, or its style's).
+    pub shadow: Option<Shadow>,
     /// Comes from the layout or the master, not from the slide itself.
     pub inherited: bool,
     /// For a placeholder: which one.
@@ -638,6 +650,7 @@ impl Shape {
             picture: None,
             table: None,
             chart: None,
+            shadow: None,
             inherited: false,
             placeholder: None,
             source: None,
@@ -758,6 +771,55 @@ pub struct TextBody {
     /// What its paragraphs inherit at each level; `None` where nothing
     /// was worked out (table cells).
     pub levels: Option<Arc<Levels>>,
+    /// Which way the lines run (`vert` of `a:bodyPr`).
+    pub direction: TextDirection,
+}
+
+/// Which way the lines of a text body run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TextDirection {
+    /// `horz`.
+    #[default]
+    Horizontal,
+    /// `vert`: the body turned a quarter clockwise, lines run down the
+    /// shape from its right side to its left.
+    Down,
+    /// `vert270`: turned a quarter anticlockwise, lines run up.
+    Up,
+    /// `eaVert`: East Asian vertical text. Drawn as `Down` (the characters
+    /// are not stacked one under the other).
+    EastAsian,
+    /// `wordArtVert` and the other values this program does not lay out:
+    /// drawn as `Down`.
+    Stacked,
+}
+
+impl TextDirection {
+    /// The direction a `vert` value names; unknown names are horizontal.
+    pub fn from_name(name: &str) -> TextDirection {
+        match name.trim() {
+            "vert" => TextDirection::Down,
+            "vert270" => TextDirection::Up,
+            "eaVert" => TextDirection::EastAsian,
+            "wordArtVert" | "wordArtVertRtl" | "mongolianVert" => TextDirection::Stacked,
+            _ => TextDirection::Horizontal,
+        }
+    }
+
+    /// The text body is turned by a quarter: its lines run along the
+    /// shape's height.
+    pub fn is_vertical(self) -> bool {
+        self != TextDirection::Horizontal
+    }
+
+    /// The turn of the body, degrees clockwise.
+    pub fn degrees(self) -> f64 {
+        match self {
+            TextDirection::Horizontal => 0.0,
+            TextDirection::Up => 270.0,
+            _ => 90.0,
+        }
+    }
 }
 
 impl Default for TextBody {
@@ -774,6 +836,7 @@ impl Default for TextBody {
             line_reduction: 0.0,
             grow: false,
             levels: None,
+            direction: TextDirection::Horizontal,
         }
     }
 }

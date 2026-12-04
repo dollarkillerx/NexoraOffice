@@ -417,13 +417,14 @@ fn text_shape(direction: TextDirection) -> Shape {
         Geometry::Rect,
         Role::Shape,
     );
-    let mut body = TextBody::default();
-    body.paragraphs = vec![aster_slides::Paragraph {
-        runs: vec![Run::new(&"長い文字列のテキスト ".repeat(8), 18.0)],
-        ..aster_slides::Paragraph::default()
-    }];
-    body.direction = direction;
-    shape.text = Some(body);
+    shape.text = Some(TextBody {
+        paragraphs: vec![aster_slides::Paragraph {
+            runs: vec![Run::new("長い文字列のテキスト ".repeat(8), 18.0)],
+            ..aster_slides::Paragraph::default()
+        }],
+        direction,
+        ..TextBody::default()
+    });
     shape
 }
 

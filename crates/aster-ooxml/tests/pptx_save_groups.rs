@@ -439,3 +439,40 @@ fn deleting_every_shape_of_a_group_takes_the_group_with_it() {
     assert!(again.slides[0].groups.is_empty());
     same_shapes(&presentation, &again);
 }
+
+#[test]
+fn a_duplicated_group_is_saved_as_a_new_group_of_new_shapes() {
+    let source = deck();
+    let mut presentation = read(&source);
+    let outer = presentation.slides[0].groups[0].id;
+    let made = presentation.slides[0].duplicate_objects(&[Object::Group(outer)], 228_600, 228_600);
+    assert_eq!(made.len(), 1);
+    let saved = save(source.clone(), &presentation).unwrap();
+    let after = text(&saved, SLIDE);
+    // The original is as it was, and every id is still unique.
+    assert!(after.contains(&sp(63, "B", 50_000, 50_000, 100_000, 100_000)));
+    let all = ids(&after);
+    let mut unique = all.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(all.len(), unique.len(), "ids are unique: {all:?}");
+    let again = read(&saved);
+    same_shapes(&presentation, &again);
+    assert_eq!(
+        again.slides[0].groups.len(),
+        presentation.slides[0].groups.len()
+    );
+}
+
+#[test]
+fn a_copy_of_a_shape_in_a_group_is_a_shape_of_the_slide() {
+    let source = deck();
+    let mut presentation = read(&source);
+    let a = find(&presentation, "A");
+    let made = presentation.slides[0].duplicate_objects(&[Object::Shape(a)], 100_000, 0);
+    assert_eq!(made.len(), 1);
+    let saved = save(source.clone(), &presentation).unwrap();
+    let again = read(&saved);
+    same_shapes(&presentation, &again);
+    assert!(again.slides[0].shapes.last().unwrap().group.is_none());
+}

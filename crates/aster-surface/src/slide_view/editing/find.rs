@@ -430,7 +430,7 @@ impl SlideView {
                 )
             }
             // Several shapes: the search goes on from the first of them.
-            (Selection::Shapes(shapes), _) => {
+            (Selection::Shapes(shapes) | Selection::Objects { shapes, .. }, _) => {
                 let at = (current, shapes.first().copied().unwrap_or(0), 0, 0, 0);
                 (at, at)
             }

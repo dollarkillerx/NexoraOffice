@@ -291,12 +291,15 @@ impl SlideView {
     /// Whether [`SlideView::rotate_by`] and [`SlideView::flip`] have a
     /// shape to act on.
     pub fn can_rotate(&self) -> bool {
-        !self.styled(takes_turn).is_empty()
+        self.group_can_turn() || !self.styled(takes_turn).is_empty()
     }
 
     /// The rotation of the first selected shape that can turn, degrees
     /// clockwise in `[0, 360)`; `None` when none can.
     pub fn rotation(&self) -> Option<f64> {
+        if let Some(pose) = self.selected_group_pose() {
+            return Some(normalise(pose.rotation));
+        }
         let index = *self.styled(takes_turn).first()?;
         Some(normalise(self.shape_at_index(index)?.rotation))
     }
@@ -304,6 +307,9 @@ impl SlideView {
     /// Whether the first selected shape that can turn is flipped
     /// (horizontally, vertically).
     pub fn flips(&self) -> Option<(bool, bool)> {
+        if let Some(pose) = self.selected_group_pose() {
+            return Some((pose.flip_h, pose.flip_v));
+        }
         let index = *self.styled(takes_turn).first()?;
         let shape = self.shape_at_index(index)?;
         Some((shape.flip_h, shape.flip_v))
@@ -315,6 +321,14 @@ impl SlideView {
     /// `degrees` is a whole number of turns.
     pub fn rotate_by(&mut self, degrees: f64) -> bool {
         self.commit_preedit();
+        if degrees.is_finite()
+            && let Some(done) = self.turn_objects(|pose| {
+                pose.rotation = normalise(pose.rotation + degrees);
+                true
+            })
+        {
+            return done;
+        }
         let targets = self.styled(takes_turn);
         if targets.is_empty() || !degrees.is_finite() {
             return false;
@@ -337,6 +351,14 @@ impl SlideView {
     /// Turn the selected shapes to an exact rotation, degrees clockwise.
     pub fn set_rotation(&mut self, degrees: f64) -> bool {
         self.commit_preedit();
+        if degrees.is_finite()
+            && let Some(done) = self.turn_objects(|pose| {
+                pose.rotation = normalise(degrees);
+                true
+            })
+        {
+            return done;
+        }
         let targets = self.styled(takes_turn);
         if targets.is_empty() || !degrees.is_finite() {
             return false;
@@ -364,6 +386,17 @@ impl SlideView {
     /// can turn.
     pub fn flip(&mut self, horizontal: bool) -> bool {
         self.commit_preedit();
+        if let Some(done) = self.turn_objects(|pose| {
+            if horizontal {
+                pose.flip_h = !pose.flip_h;
+            } else {
+                pose.flip_v = !pose.flip_v;
+            }
+            pose.rotation = normalise(-pose.rotation);
+            true
+        }) {
+            return done;
+        }
         let targets = self.styled(takes_turn);
         if targets.is_empty() {
             return false;

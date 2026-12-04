@@ -295,13 +295,19 @@ pub(crate) fn key(
     let is = |key: Key| text.chars().eq(std::iter::once(char::from(key)));
     let view = &mut tab.view;
     let editing = view.is_editing_text();
-    let selected = matches!(view.selection(), Selection::Shape(_) | Selection::Shapes(_));
+    let selected = matches!(
+        view.selection(),
+        Selection::Shape(_) | Selection::Shapes(_) | Selection::Objects { .. }
+    );
     // A range of cells is selected: Tab, the arrows, Return, typing and the
     // formats act on it as the view says (the first cell, the next cell,
     // the cells' text).
     let cells = matches!(view.selection(), Selection::Cells { .. });
     let typing = editing || cells;
-    let one_selected = matches!(view.selection(), Selection::Shape(_));
+    let one_selected = matches!(
+        view.selection(),
+        Selection::Shape(_) | Selection::Objects { .. }
+    );
     let caret = |left: CaretMove, word: CaretMove, line: CaretMove| {
         if primary {
             line

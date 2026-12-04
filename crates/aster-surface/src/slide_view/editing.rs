@@ -16,6 +16,8 @@ mod multi;
 mod slide_commands;
 #[cfg(test)]
 mod tests_batch2;
+#[cfg(test)]
+mod tests_groups;
 
 use std::sync::Arc;
 
@@ -34,7 +36,7 @@ pub(in crate::slide_view) use tables::origins as tables_origins;
 use aster_slides::edit::{LINE_BREAK, TextPos};
 use aster_slides::{
     Align as SlideAlign, Anchor, Arrow, ArrowKind, ArrowSize, Fill, Frame, Geometry, LineSpacing,
-    List, Outline, ParaSpace, Paragraph, Picture, Role, Shape, Slide, TextBody,
+    List, Object, Outline, ParaSpace, Paragraph, Picture, Pose, Role, Shape, Slide, TextBody,
 };
 use vello_cpu::kurbo::{Affine, Point, Rect, Shape as _, Stroke, Vec2};
 
@@ -44,6 +46,7 @@ use super::{
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
 
+mod groups;
 mod tables;
 
 /// What is selected on the current slide.
@@ -71,13 +74,23 @@ pub enum Selection {
         anchor: (usize, usize),
         head: (usize, usize),
     },
+    /// One or more groups of shapes, perhaps with other shapes: `groups`
+    /// are the selected groups (ascending ids; never one inside another),
+    /// `shapes` every shape of the selection, those in the groups too
+    /// (ascending). Built with [`SlideView::select_objects`]; a selection
+    /// of shapes only is a [`Selection::Shape`] or [`Selection::Shapes`].
+    Objects {
+        shapes: Vec<usize>,
+        groups: Vec<u32>,
+    },
 }
 
 impl Selection {
-    /// The one selected shape; `None` for nothing or for several.
+    /// The one selected shape; `None` for nothing or for several, and for
+    /// groups.
     pub fn shape(&self) -> Option<usize> {
         match self {
-            Selection::None | Selection::Shapes(_) => None,
+            Selection::None | Selection::Shapes(_) | Selection::Objects { .. } => None,
             Selection::Shape(shape)
             | Selection::Text { shape, .. }
             | Selection::Cells { shape, .. } => Some(*shape),
@@ -99,10 +112,10 @@ impl Selection {
     /// Every selected shape, in drawing order: one for a shape or a caret
     /// in its text. Commands that act on shapes (fill, outline, order,
     /// align) take their shapes from here, so that they follow a selection
-    /// of several shapes.
+    /// of several shapes. For groups: the shapes in them.
     pub fn shapes(&self) -> Vec<usize> {
         match self {
-            Selection::Shapes(shapes) => shapes.clone(),
+            Selection::Shapes(shapes) | Selection::Objects { shapes, .. } => shapes.clone(),
             _ => self.shape().into_iter().collect(),
         }
     }
@@ -306,7 +319,27 @@ pub(crate) enum Drag {
         before: Box<Slide>,
         moved: bool,
         collapse: Option<usize>,
+        /// The boxes of the selected groups (and the groups in them), which
+        /// move with their shapes.
+        groups: Vec<(u32, Frame)>,
+        /// What a click that does not move selects instead (a shape inside
+        /// the selected group, say), when set; it goes before `collapse`.
+        then: Option<Selection>,
     },
+    /// Resizing the box around a group or around several shapes by one of
+    /// its handles (see `groups.rs`).
+    Box {
+        handle: Handle,
+        from: Point,
+        /// The box when the press began, and what is in it.
+        pose: Pose,
+        objects: Vec<Object>,
+        /// The group, when the box is one group's.
+        group: Option<u32>,
+        before: Box<Slide>,
+    },
+    /// Turning a group by its rotation handle.
+    BoxRotate { group: u32, before: Box<Slide> },
     /// A rubber band from an empty place: it selects `base` and the shapes
     /// it touches.
     Band {
@@ -504,6 +537,7 @@ impl SlideView {
                     .filter(|&i| i < slide.shapes.len())
                     .collect(),
             ),
+            Selection::Objects { shapes, groups } => groups::valid_objects(slide, shapes, groups),
             Selection::Text {
                 shape,
                 cell,
@@ -941,6 +975,12 @@ impl SlideView {
             });
             return true;
         }
+        if let Some(done) = self.box_press(point) {
+            return done;
+        }
+        if let Some(done) = self.group_press(point, shift, toggle, was_strip, clicks) {
+            return done;
+        }
         // A press over a table cell goes to the table (caret, range, border)
         // unless it takes part in a selection of several shapes: Cmd/Ctrl or
         // Shift (when no cell of that table is selected), or one of the shapes
@@ -1069,6 +1109,8 @@ impl SlideView {
         }
         match drag {
             Drag::Many { .. } | Drag::Band { .. } => self.multi_drag(drag, point, shift),
+            Drag::Box { .. } => self.box_drag(drag, point, shift),
+            Drag::BoxRotate { group, .. } => self.box_rotate_drag(group, point, shift),
             Drag::Pending { shape, from, .. } => {
                 if (point - from).hypot() <= CLICK_SLOP * s {
                     return false;
@@ -1263,7 +1305,9 @@ impl SlideView {
             }
             Drag::Move { before, .. }
             | Drag::Resize { before, .. }
-            | Drag::Rotate { before, .. } => {
+            | Drag::Rotate { before, .. }
+            | Drag::Box { before, .. }
+            | Drag::BoxRotate { before, .. } => {
                 let index = self.current;
                 // A body that shrinks its text on overflow is fitted to the
                 // new frame.
@@ -1314,8 +1358,16 @@ impl SlideView {
         if let Some(cursor) = self.rotation_cursor(point) {
             return cursor;
         }
-        if let Some((_, handle)) = self.handle_at(point) {
-            return handle.cursor();
+        if let Some(cursor) = self.box_cursor(point) {
+            return cursor;
+        }
+        if let Some((shape, handle)) = self.handle_at(point) {
+            return match self.presentation.slides[self.current].shapes.get(shape) {
+                Some(found) => {
+                    groups::handle_cursor(handle, found.rotation, (found.flip_h, found.flip_v))
+                }
+                None => handle.cursor(),
+            };
         }
         if let Some(cursor) = self.table_cursor(x, y) {
             return cursor;
@@ -1410,7 +1462,7 @@ impl SlideView {
                 };
                 true
             }
-            Selection::None | Selection::Shapes(_) => false,
+            Selection::None | Selection::Shapes(_) | Selection::Objects { .. } => false,
         }
     }
 
@@ -1549,7 +1601,9 @@ impl SlideView {
                     true
                 })
             }
-            Selection::Shape(_) | Selection::Shapes(_) => self.delete_shape(),
+            Selection::Shape(_) | Selection::Shapes(_) | Selection::Objects { .. } => {
+                self.delete_shape()
+            }
             Selection::None => false,
         }
     }
@@ -1613,8 +1667,11 @@ impl SlideView {
                 self.leave_text();
                 true
             }
-            Selection::Shape(_) | Selection::Shapes(_) => {
-                self.selection = Selection::None;
+            Selection::Shape(_) | Selection::Shapes(_) | Selection::Objects { .. } => {
+                // A shape in a group: the group; then nothing.
+                if !self.select_parent() {
+                    self.selection = Selection::None;
+                }
                 self.touch();
                 true
             }
@@ -1862,7 +1919,10 @@ impl SlideView {
                 let body = self.body(shape)?;
                 Some((shape, TextPos::default(), body.end()))
             }
-            Selection::Cells { .. } | Selection::None | Selection::Shapes(_) => None,
+            Selection::Cells { .. }
+            | Selection::None
+            | Selection::Shapes(_)
+            | Selection::Objects { .. } => None,
         }
     }
 
@@ -2147,6 +2207,7 @@ impl SlideView {
                 changed = true;
             }
             if changed {
+                slide.tidy_groups();
                 *selection = Selection::None;
             }
             changed
@@ -2160,6 +2221,9 @@ impl SlideView {
         let shapes = self.selection.shapes();
         if shapes.is_empty() {
             return false;
+        }
+        if self.in_groups() {
+            return self.duplicate_objects_selected();
         }
         self.edit(None, |slide, selection, _| {
             let mut made = Vec::new();
@@ -2193,6 +2257,13 @@ impl SlideView {
         let shapes = self.selection.shapes();
         if shapes.is_empty() {
             return false;
+        }
+        if self.in_groups() {
+            return self.order(if front {
+                aster_slides::Order::Front
+            } else {
+                aster_slides::Order::Back
+            });
         }
         self.edit(None, |slide, selection, _| {
             let shapes: Vec<usize> = shapes
@@ -2245,6 +2316,9 @@ impl SlideView {
     /// Move the selected shape, or all the selected shapes, by EMU, or with
     /// nothing selected change nothing.
     pub fn nudge(&mut self, dx: i64, dy: i64) -> bool {
+        if matches!(self.selection, Selection::Objects { .. }) {
+            return self.nudge_objects(dx, dy);
+        }
         let shapes = match &self.selection {
             Selection::Shape(_) | Selection::Shapes(_) => self.selection.shapes(),
             _ => return false,
@@ -2522,6 +2596,7 @@ impl SlideView {
         };
         let per = page.width() / presentation.size.0.max(1) as f64;
         self.draw_multi(page);
+        self.draw_objects(page);
         let Some(shape_index) = self.selection.shape() else {
             return;
         };

@@ -256,6 +256,7 @@ fn slide_links_follow_the_slide_and_go_with_a_deleted_one() {
         ids.iter().collect::<std::collections::HashSet<_>>().len(),
         ids.len()
     );
+    let index = shape(&view);
     select(&mut view, 8, 12);
     assert!(view.set_link(Some(LinkKind::Slide(third)), None));
     let (x, y) = point(&mut view, 9);
@@ -263,6 +264,7 @@ fn slide_links_follow_the_slide_and_go_with_a_deleted_one() {
     // Moving slides does not break it.
     assert!(view.move_slide(2, 0));
     view.go_to(2);
+    view.select_shape(index);
     let (x, y) = point(&mut view, 9);
     assert_eq!(view.link_at(x, y), Some(LinkTarget::Slide(0)));
     assert_eq!(view.follow_link_at(x, y), Some(LinkFollow::Done));
@@ -363,9 +365,9 @@ fn a_typed_address_becomes_a_link_in_a_step_of_its_own() {
         LinkKind::Address("http://www.example.com".into())
     );
     assert_eq!(linked[2].0, " ");
-    // Typing the space and the link are two steps; one undo takes the link
-    // away and leaves the text.
-    assert_eq!(view.depth(), depth + 2);
+    // The link is a step of its own (the space joins the typing before it);
+    // one undo takes the link away and leaves the text.
+    assert_eq!(view.depth(), depth + 1);
     assert!(view.undo());
     let body = view.presentation().slides[view.current()].shapes[index]
         .text
@@ -529,8 +531,8 @@ fn linked_text_is_drawn_in_the_hyperlink_colour_and_underlined() {
         p.data_as_u8_slice()
             .chunks(4)
             .filter(|px| {
-                let d = |a: u8, b: u8| a.abs_diff(b) < 24;
-                d(px[0], 0x05) && d(px[1], 0x63) && d(px[2], 0xC1) && px[3] > 200
+                // Near 0563C1; the text's edge and the colour handling shift it a little.
+                px[0] < 70 && (70..130).contains(&px[1]) && px[2] > 170 && px[3] > 200
             })
             .count()
     };

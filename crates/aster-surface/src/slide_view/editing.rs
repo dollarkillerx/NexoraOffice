@@ -77,8 +77,6 @@ mod tests_picture;
 #[cfg(test)]
 mod tests_place;
 #[cfg(test)]
-mod tests_window;
-#[cfg(test)]
 mod tests_seams;
 #[cfg(test)]
 mod tests_seams_more;
@@ -98,6 +96,8 @@ mod tests_text_clip;
 mod tests_text_h;
 #[cfg(test)]
 mod tests_vertical;
+#[cfg(test)]
+mod tests_window;
 #[cfg(test)]
 mod tests_word_caret;
 #[cfg(test)]

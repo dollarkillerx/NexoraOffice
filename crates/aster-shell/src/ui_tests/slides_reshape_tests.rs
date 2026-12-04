@@ -154,8 +154,8 @@ fn the_change_shape_lists_follow_the_selection_and_use_the_galleries_names() {
     for (i, (name, _)) in list(ui, 0).iter().enumerate() {
         assert_eq!(name.as_str(), gallery.row_data(i).unwrap().as_str());
     }
-    for family in 0..8 {
-        assert_eq!(list(ui, family).len(), GALLERY[family].len());
+    for (family, presets) in GALLERY.iter().enumerate() {
+        assert_eq!(list(ui, family).len(), presets.len());
     }
     // Nothing selected: every item is off.
     for family in 0..8 {

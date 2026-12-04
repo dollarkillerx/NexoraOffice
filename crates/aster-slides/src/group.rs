@@ -450,8 +450,26 @@ impl Slide {
         all
     }
 
+    /// An id no group has and none that anything still names: a shape's
+    /// `source.child_in` or a group's `source.in_group` may name a group
+    /// that was taken apart, and a new group with its id would be taken for
+    /// the space those numbers are in.
     fn new_group_id(&self) -> u32 {
-        self.groups.iter().map(|g| g.id).max().map_or(1, |m| m + 1)
+        let named = self
+            .shapes
+            .iter()
+            .filter_map(|s| s.source.as_ref().and_then(|src| src.child_in))
+            .chain(
+                self.groups
+                    .iter()
+                    .filter_map(|g| g.source.as_ref().and_then(|src| src.in_group)),
+            );
+        self.groups
+            .iter()
+            .map(|g| g.id)
+            .chain(named)
+            .max()
+            .map_or(1, |m| m + 1)
     }
 
     /// Groups with no shape in them are taken out; the shapes' groups that

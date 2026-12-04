@@ -56,7 +56,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         .collect();
     let bytes = package.read(&main)?;
     let head = presentation(&bytes, &main)?;
-    let mut table_styles = builtin_table_styles();
+    let (mut table_styles, mut table_style_names) = builtin_table_styles();
     if let Some(part) = main_rels
         .iter()
         .find(|rel| rel.kind == "tableStyles")
@@ -64,8 +64,9 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         .filter(|part| package.has(part))
     {
         // A table style list that does not parse only loses table styles.
-        if let Ok(styles) = read_table_styles(&package.read(&part)?, &part) {
+        if let Ok((styles, names)) = read_table_styles(&package.read(&part)?, &part) {
             table_styles.extend(styles);
+            table_style_names.extend(names);
         }
     }
 
@@ -162,6 +163,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         master,
         defaults: &head.default_style,
         table_styles: &table_styles,
+        table_style_names: &table_style_names,
         language: language_tag,
     };
     let mut out_layouts = Vec::new();
@@ -1425,6 +1427,10 @@ struct RawCell {
     /// Left, top, right, bottom, EMU.
     margins: [Option<i64>; 4],
     anchor: Option<Anchor>,
+    /// `a:lnTlToBr` and `a:lnBlToTr`.
+    diagonals: [Option<LineSpec>; 2],
+    /// `vert` of `a:tcPr`.
+    direction: Option<String>,
 }
 
 /// After the open of `a:tbl`.
@@ -1499,6 +1505,7 @@ fn table_cell(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawCell> {
                 Some("b") => Some(Anchor::Bottom),
                 _ => None,
             };
+            cell.direction = child.attr("vert");
             each_child(reader, |reader, property| {
                 let side = match property.local() {
                     b"lnL" => Some(0),
@@ -1507,8 +1514,16 @@ fn table_cell(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawCell> {
                     b"lnB" => Some(3),
                     _ => None,
                 };
+                let diagonal = match property.local() {
+                    b"lnTlToBr" => Some(0),
+                    b"lnBlToTr" => Some(1),
+                    _ => None,
+                };
                 if let Some(side) = side {
                     cell.borders[side] = Some(read_line(reader, &property)?);
+                    Ok(())
+                } else if let Some(which) = diagonal {
+                    cell.diagonals[which] = Some(read_line(reader, &property)?);
                     Ok(())
                 } else if is_fill(&property) {
                     if let Some(fill) = read_fill(reader, &property)? {
@@ -1540,13 +1555,20 @@ struct TablePart {
 type TableStyle = HashMap<String, TablePart>;
 
 /// The table styles of `tableStyles.xml` by their ids.
-fn read_table_styles(bytes: &[u8], part: &str) -> Result<HashMap<String, TableStyle>> {
+fn read_table_styles(
+    bytes: &[u8],
+    part: &str,
+) -> Result<(HashMap<String, TableStyle>, HashMap<String, String>)> {
     let mut reader = XmlReader::new(bytes, part);
     let mut styles = HashMap::new();
+    let mut names = HashMap::new();
     loop {
         match reader.next()? {
             Ev::Open(tag) if tag.is("tblStyle") => {
                 let id = tag.attr("styleId").unwrap_or_default();
+                if let Some(name) = tag.attr("styleName") {
+                    names.insert(id.clone(), name);
+                }
                 let mut style = TableStyle::new();
                 each_child(&mut reader, |reader, part| {
                     let name = String::from_utf8_lossy(part.local()).into_owned();
@@ -1555,7 +1577,7 @@ fn read_table_styles(bytes: &[u8], part: &str) -> Result<HashMap<String, TableSt
                 })?;
                 styles.insert(id, style);
             }
-            Ev::Eof => return Ok(styles),
+            Ev::Eof => return Ok((styles, names)),
             _ => {}
         }
     }
@@ -1638,7 +1660,7 @@ const MEDIUM_STYLE_2_ACCENT_1: &str = r#"<a:tblStyleLst xmlns:a="http://schemas.
  <a:firstRow><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:prstClr val="black"/></a:fontRef><a:schemeClr val="lt1"/></a:tcTxStyle><a:tcStyle><a:tcBdr><a:bottom><a:ln w="38100"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></a:bottom></a:tcBdr><a:fill><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:fill></a:tcStyle></a:firstRow>
 </a:tblStyle></a:tblStyleLst>"#;
 
-fn builtin_table_styles() -> HashMap<String, TableStyle> {
+fn builtin_table_styles() -> (HashMap<String, TableStyle>, HashMap<String, String>) {
     read_table_styles(MEDIUM_STYLE_2_ACCENT_1.as_bytes(), "built-in table style")
         .expect("the built-in table style parses")
 }
@@ -1675,6 +1697,8 @@ struct Context<'a> {
     master: Option<&'a Master>,
     defaults: &'a Levels,
     table_styles: &'a HashMap<String, TableStyle>,
+    /// The `styleName` of each table style that has one.
+    table_style_names: &'a HashMap<String, String>,
     /// The East Asian language for text not marked with one.
     language: &'a str,
 }
@@ -2356,6 +2380,32 @@ fn model_style(style: &TableStyle, colors: &Colors<'_>) -> aster_slides::TableSt
     }
 }
 
+/// The table styles the file lists, for a table to be given another: none
+/// when the file has only PowerPoint's default one.
+fn style_choices(
+    context: &Context<'_>,
+    colors: &Colors<'_>,
+) -> Arc<Vec<aster_slides::TableStyleChoice>> {
+    if context.table_styles.len() < 2 {
+        return Arc::default();
+    }
+    let mut choices: Vec<aster_slides::TableStyleChoice> = context
+        .table_styles
+        .iter()
+        .map(|(id, style)| aster_slides::TableStyleChoice {
+            id: id.clone(),
+            name: context
+                .table_style_names
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.clone()),
+            style: Arc::new(model_style(style, colors)),
+        })
+        .collect();
+    choices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    Arc::new(choices)
+}
+
 /// Apply a table's style and its cells' own formatting.
 fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> Table {
     let style = raw
@@ -2396,6 +2446,7 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
         base_levels: Some(Arc::new(base_levels)),
         column_origin: (0..cols as u32).map(Some).collect(),
         source: None,
+        styles: style_choices(context, colors),
     };
     for (r, (height, cells)) in raw.rows.iter().enumerate() {
         let mut row = TableRow {
@@ -2467,6 +2518,17 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
                 own_fill,
                 own_borders,
                 origin: Some((r as u32, c as u32)),
+                diagonals: std::array::from_fn(|which| {
+                    cell.diagonals[which]
+                        .as_ref()
+                        .and_then(|spec| colors.line(Some(spec), None))
+                }),
+                direction: cell
+                    .direction
+                    .as_deref()
+                    .map_or(aster_slides::CellDirection::Horizontal, |value| {
+                        aster_slides::CellDirection::from_attribute(value)
+                    }),
             });
         }
         out.rows.push(row);

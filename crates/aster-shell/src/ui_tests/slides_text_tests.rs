@@ -518,6 +518,40 @@ fn return_in_the_find_bar_after_a_match_in_the_notes_goes_on_and_leaves_the_note
 }
 
 #[test]
+fn the_find_bar_follows_undo_redo_and_edits_and_a_replaced_notice_does_not_outlive_them() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let s = strings(&app);
+    with_two_slides(&app);
+    let found = |n: &str| aster_shell::i18n::fill(s.find_found, "count", n);
+    let replaced = |n: usize| aster_shell::i18n::fill(s.notice_replaced, "count", &n.to_string());
+    ui.invoke_menu_replace();
+    ui.invoke_find_query_edited("beta".into());
+    ui.invoke_find_replacement_edited("X".into());
+    assert_eq!(ui.get_find_position().as_str(), found("3"));
+    ui.invoke_replace_all();
+    assert_eq!(ui.get_find_position().as_str(), s.find_none);
+    assert_eq!(ui.get_status_notice().as_str(), replaced(3));
+    // One undo brings the three back, and the notice goes.
+    ui.invoke_edit_undo();
+    assert_eq!(ui.get_find_position().as_str(), found("3"));
+    assert_eq!(ui.get_status_notice().as_str(), "");
+    // Redo: none again; another undo: three again.
+    ui.invoke_edit_redo();
+    assert_eq!(ui.get_find_position().as_str(), s.find_none);
+    assert_eq!(ui.get_status_notice().as_str(), "");
+    ui.invoke_edit_undo();
+    assert_eq!(ui.get_find_position().as_str(), found("3"));
+    // An edit of the text counts again too.
+    with_slides(&app, |tab| {
+        tab.view.go_to(0);
+        tab.view.set_notes("beta beta");
+    });
+    after_change_in(&app);
+    assert_eq!(ui.get_find_position().as_str(), found("5"));
+}
+
+#[test]
 fn replace_one_goes_on_to_the_next_and_replace_all_says_how_many_in_one_step() {
     let app = slides_app();
     let ui = &app.ui;

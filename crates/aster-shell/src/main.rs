@@ -3017,6 +3017,12 @@ fn after_edit(ui: &AppWindow, shell: &mut Shell, text_changed: bool) {
     if shell.active_sheet().is_some() || shell.active_slides().is_some() {
         refresh_viewer(ui, shell);
     }
+    if text_changed && let Some(tab) = shell.active_slides() {
+        // Undo, redo or an edit: what the status bar said about the
+        // last replace or match is stale, and the find bar's count with it.
+        tab.notice = None;
+        refresh_find(ui, shell);
+    }
     follow_selection(ui, shell);
     refresh_status(ui, shell);
     present(ui, shell);

@@ -136,7 +136,12 @@ fn a_table_moved_resized_typed_into_and_filled_is_one_clean_save() {
     );
     assert!(xml.contains(r#"<a:gridCol w="2500000">"#), "{xml}");
     assert!(xml.contains(">B!<"), "{xml}");
-    assert!(xml.contains(r#"<a:srgbClr val="010203"/>"#), "{xml}");
+    // A cell's fill is written by the code that writes a shape's: the
+    // colour element has a closing tag, as there.
+    assert!(
+        xml.contains(r#"<a:srgbClr val="010203"></a:srgbClr>"#),
+        "{xml}"
+    );
     // The cell nobody touched keeps its bytes, and the extension ids stay.
     assert!(xml.contains(r#"<a:t>A</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#));
     assert!(xml.contains(r#"val="200""#) && xml.contains(r#"val="201""#));

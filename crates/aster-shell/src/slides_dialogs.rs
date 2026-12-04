@@ -24,6 +24,7 @@ pub(crate) fn any_open(ui: &AppWindow, shell: &Shell) -> bool {
         || ui.get_spc_open()
         || ui.get_colour_open()
         || ui.get_export_open()
+        || super::slides_presenter::settings_open(ui)
         || shell.slide_table_for.is_some()
 }
 
@@ -56,6 +57,9 @@ pub(crate) fn close_all(ui: &AppWindow, shell: &mut Shell) {
     }
     if ui.get_export_open() {
         super::slides_export::cancel(ui, shell);
+    }
+    if super::slides_presenter::settings_open(ui) {
+        super::slides_presenter::cancel_settings(ui, shell);
     }
     if shell.slide_table_for.is_some() {
         super::slides_table::cancel(ui, shell);

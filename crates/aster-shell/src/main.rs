@@ -95,6 +95,7 @@ mod slides_form;
 mod slides_insert;
 mod slides_links;
 mod slides_para;
+mod slides_presenter;
 mod slides_shapes;
 mod slides_show;
 mod slides_table;
@@ -2263,6 +2264,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_adjust_hint(strings.adjust_hint.into());
     slides_insert::set_names(ui, language);
     slides_deck::install_text(ui, strings);
+    slides_presenter::install_text(ui, strings);
     s.set_menu_export_pictures(strings.menu_export_pictures.into());
     s.set_export_dialog_pdf(strings.export_dialog_pdf.into());
     s.set_export_dialog_pictures(strings.export_dialog_pictures.into());
@@ -5501,7 +5503,9 @@ fn refresh_viewer(ui: &AppWindow, shell: &mut Shell) {
         };
         ui.set_viewer(2);
         ui.set_viewer_note(note.into());
+        let idle = !tab.view.is_composing() && !tab.view.is_presenting();
         slides_ui::refresh(ui, tab);
+        slides_presenter::sync(ui, shell, idle);
         return;
     }
     if shell.active_doc().is_some() {
@@ -6228,6 +6232,8 @@ fn close_tab(ui: &AppWindow, shell: &mut Shell, index: usize) {
 /// Quit, or ask first if documents have unsaved changes. Returns whether the
 /// application is going to quit now.
 fn request_quit(ui: &AppWindow, shell: &mut Shell) -> bool {
+    // A show that is running ends first (and its audience window with it).
+    slides_show::abort(ui, shell);
     shell.sync_modified();
     let unsaved = shell.tabs.modified_count();
     if unsaved == 0 {
@@ -8044,6 +8050,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         slides_show::click(&ui, shell, x, y);
     }));
     slides_deck::connect(&ui, &shell);
+    slides_presenter::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
         if slides_composing(shell) {
             return;
@@ -14306,6 +14313,7 @@ mod ui_tests {
     mod slides_export_tests;
     mod slides_links_tests;
     mod slides_marks_tests;
+    mod slides_presenter_tests;
     mod slides_shape3_tests;
     mod slides_shape_tests;
     mod slides_show_ime_tests;

@@ -36,9 +36,7 @@
 
 use std::sync::Arc;
 
-use crate::{
-    Fill, Frame, Layout, PictureFill, Presentation, Rgba, Shape, Slide, Table, TextBody,
-};
+use crate::{Fill, Frame, Layout, PictureFill, Presentation, Rgba, Shape, Slide, Table, TextBody};
 
 /// 16:9, 13.333 by 7.5 inches.
 pub const WIDESCREEN: (i64, i64) = (12_192_000, 6_858_000);

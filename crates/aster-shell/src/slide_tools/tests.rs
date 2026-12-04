@@ -46,7 +46,11 @@ pub(super) fn reread(tab: &SlidesTab) -> SlidesTab {
     )
 }
 
-pub(super) fn call(tab: &mut SlidesTab, tool: &str, mut args: Value) -> Result<(Value, bool), String> {
+pub(super) fn call(
+    tab: &mut SlidesTab,
+    tool: &str,
+    mut args: Value,
+) -> Result<(Value, bool), String> {
     // What the invoker does before a tool runs: the document is named by
     // every call on one.
     args["document"] = json!("1");
@@ -587,9 +591,9 @@ fn shapes_are_added_moved_formatted_and_deleted() {
         fail(
             &mut tab,
             "add_shape",
-            json!({ "slide": 1, "kind": "octagon" })
+            json!({ "slide": 1, "kind": "notAShape" })
         )
-        .contains("must be one of")
+        .contains("unknown kind")
     );
     assert!(
         fail(

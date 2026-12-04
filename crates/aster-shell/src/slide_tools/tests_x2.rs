@@ -37,14 +37,16 @@ fn read_slides_marks_groups_links_transitions_and_animations() {
         for &m in &members {
             slide.shapes[m].group = Some(7);
         }
-        slide.shapes[members[0]].link =
-            Some(aster_slides::Link::new(LinkKind::Slide(target)));
+        slide.shapes[members[0]].link = Some(aster_slides::Link::new(LinkKind::Slide(target)));
         // A run with an address in the body.
         let body = slide.shapes[members[1]].text.as_mut().unwrap();
         body.paragraphs[0].runs[0].link = Some(aster_slides::Link::new(
             LinkKind::address("https://example.com/x").unwrap(),
         ));
-        slide.shapes[members[1]].source.get_or_insert_with(Default::default).id = 40;
+        slide.shapes[members[1]]
+            .source
+            .get_or_insert_with(Default::default)
+            .id = 40;
         slide.transition = Some(Transition::new(TransitionKind::Push));
         slide.animation = vec![Step {
             effects: vec![Effect {
@@ -112,7 +114,11 @@ fn a_link_address_is_cut_and_never_followed() {
         .find(|s| s.get("link").is_some())
         .unwrap();
     let address = found["link"]["address"].as_str().unwrap();
-    assert!(address.chars().count() <= ADDRESS_READ + 1, "{}", address.len());
+    assert!(
+        address.chars().count() <= ADDRESS_READ + 1,
+        "{}",
+        address.len()
+    );
 }
 
 #[test]
@@ -154,16 +160,24 @@ fn add_shape_takes_any_preset_the_program_draws() {
     let index = crate::slide_tools::shape_index(slide, &handle).unwrap();
     assert!(slide.shapes[index].fill.is_none() && slide.shapes[index].line.is_some());
     assert_eq!(
-        slide.shapes[index].geometry.preset_name().as_deref(),
+        slide.shapes[index].geometry.preset_name(),
         Some("bentConnector3")
     );
     // An unknown name is refused and nothing changes.
     let steps = tab.view.depth();
-    let error = fail(&mut tab, "add_shape", json!({ "slide": 1, "kind": "notAShape" }));
+    let error = fail(
+        &mut tab,
+        "add_shape",
+        json!({ "slide": 1, "kind": "notAShape" }),
+    );
     assert!(error.contains("unknown kind"), "{error}");
     assert_eq!(tab.view.depth(), steps);
     // The old words still work and are not read as presets.
-    ok(&mut tab, "add_shape", json!({ "slide": 1, "kind": "ellipse" }));
+    ok(
+        &mut tab,
+        "add_shape",
+        json!({ "slide": 1, "kind": "ellipse" }),
+    );
     // Undo takes one back.
     assert!(tab.view.undo());
 }

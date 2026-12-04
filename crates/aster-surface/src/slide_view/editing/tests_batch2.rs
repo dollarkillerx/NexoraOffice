@@ -482,9 +482,10 @@ fn slides_are_copied_and_pasted_within_the_presentation() {
     assert_eq!(view.count(), 0);
     assert!(view.paste_slide(&clip));
     assert_eq!(view.count(), 1);
-    // Not into another presentation.
+    // Into another presentation it is allowed: the slides become new ones on
+    // the layouts there (see `aster_slides::import`).
     let other = self::view();
-    assert!(!other.can_paste_slide(&clip));
+    assert!(other.can_paste_slide(&clip));
 }
 
 #[test]

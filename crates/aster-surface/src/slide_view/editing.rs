@@ -33,11 +33,11 @@ mod tests_batch2;
 #[cfg(test)]
 mod tests_deck;
 #[cfg(test)]
+mod tests_fields;
+#[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
 mod tests_links;
-#[cfg(test)]
-mod tests_fields;
 #[cfg(test)]
 mod tests_show_links;
 #[cfg(test)]
@@ -45,9 +45,9 @@ mod tests_size_text;
 #[cfg(test)]
 mod tests_text_clip;
 #[cfg(test)]
-mod tests_x2;
-#[cfg(test)]
 mod tests_text_h;
+#[cfg(test)]
+mod tests_x2;
 
 use std::sync::Arc;
 

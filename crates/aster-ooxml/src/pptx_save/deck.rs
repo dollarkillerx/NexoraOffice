@@ -501,7 +501,11 @@ mod tests {
         };
         assert!(scaled_part(xml, &keep).is_none());
         let pres = r#"<p:presentation xmlns:p="p" xmlns:a="a"><p:defaultTextStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:defaultTextStyle></p:presentation>"#;
-        assert!(scaled_default_text(pres, &map).unwrap().contains(r#"sz="1350""#));
+        assert!(
+            scaled_default_text(pres, &map)
+                .unwrap()
+                .contains(r#"sz="1350""#)
+        );
         assert!(scaled_default_text(pres, &keep).is_none());
     }
 }

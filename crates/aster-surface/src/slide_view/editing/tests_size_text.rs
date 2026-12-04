@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use aster_slides::deck::{SizeScale, STANDARD};
-use aster_slides::edit::TextPos;
 use aster_slides::Role;
+use aster_slides::deck::{STANDARD, SizeScale};
+use aster_slides::edit::TextPos;
 
 use super::*;
 use crate::slide_view::SlideView;

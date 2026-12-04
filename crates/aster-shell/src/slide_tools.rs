@@ -707,7 +707,13 @@ fn shape_in_group(slide: &Slide, direct: Option<u32>, wanted: u32) -> bool {
     for _ in 0..=slide.groups.len() {
         match at {
             Some(id) if id == wanted => return true,
-            Some(id) => at = slide.groups.iter().find(|g| g.id == id).and_then(|g| g.parent),
+            Some(id) => {
+                at = slide
+                    .groups
+                    .iter()
+                    .find(|g| g.id == id)
+                    .and_then(|g| g.parent)
+            }
             None => return false,
         }
     }

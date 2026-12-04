@@ -119,7 +119,10 @@ fn the_numeric_formats_and_the_times_are_shown_live_and_names_come_from_the_word
         second: 9,
     });
     let clock = at(date, afternoon, None);
-    assert_eq!(date_text_at(1, &clock, "en-US").as_deref(), Some("12/4/2026"));
+    assert_eq!(
+        date_text_at(1, &clock, "en-US").as_deref(),
+        Some("12/4/2026")
+    );
     assert_eq!(
         date_text_at(8, &clock, "en-US").as_deref(),
         Some("12/4/2026 2:05 PM")
@@ -129,11 +132,29 @@ fn the_numeric_formats_and_the_times_are_shown_live_and_names_come_from_the_word
         Some("12/4/2026 2:05:09 PM")
     );
     assert_eq!(date_text_at(10, &clock, "en-US").as_deref(), Some("14:05"));
-    assert_eq!(date_text_at(11, &clock, "ja-JP").as_deref(), Some("14:05:09"));
-    assert_eq!(date_text_at(12, &clock, "en-US").as_deref(), Some("2:05 PM"));
     assert_eq!(
-        date_text_at(13, &at(date, Some(Time { hour: 0, minute: 0, second: 0 }), None), "en-US")
-            .as_deref(),
+        date_text_at(11, &clock, "ja-JP").as_deref(),
+        Some("14:05:09")
+    );
+    assert_eq!(
+        date_text_at(12, &clock, "en-US").as_deref(),
+        Some("2:05 PM")
+    );
+    assert_eq!(
+        date_text_at(
+            13,
+            &at(
+                date,
+                Some(Time {
+                    hour: 0,
+                    minute: 0,
+                    second: 0
+                }),
+                None
+            ),
+            "en-US"
+        )
+        .as_deref(),
         Some("12:00:00 AM")
     );
     // Without the time of day, and in a language whose 12 hour form is not

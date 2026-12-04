@@ -82,8 +82,13 @@ impl TextBody {
         }
         let (start, end) = (self.clamp(start.min(end)), self.clamp(start.max(end)));
         let mut out = Vec::new();
-        for para in start.para..=end.para {
-            let source = &self.paragraphs[para];
+        for (para, source) in self
+            .paragraphs
+            .iter()
+            .enumerate()
+            .take(end.para + 1)
+            .skip(start.para)
+        {
             let from = if para == start.para { start.offset } else { 0 };
             let to = if para == end.para {
                 end.offset
@@ -166,9 +171,7 @@ impl TextBody {
             start = end;
         }
         let added: usize = runs.iter().map(|run| run.text.len()).sum();
-        paragraph
-            .runs
-            .splice(place..place, runs.iter().map(plain));
+        paragraph.runs.splice(place..place, runs.iter().map(plain));
         TextPos::new(at.para, at.offset + added)
     }
 }
@@ -215,8 +218,9 @@ mod tests {
     fn one_paragraph_goes_into_the_middle_of_another_with_its_looks() {
         let mut source = body(&["big"]);
         source.paragraphs[0].runs[0].size = 40.0;
-        source.paragraphs[0].runs[0].link =
-            Some(crate::Link::new(LinkKind::address("https://example.com").unwrap()));
+        source.paragraphs[0].runs[0].link = Some(crate::Link::new(
+            LinkKind::address("https://example.com").unwrap(),
+        ));
         let fragment = source.fragment(TextPos::new(0, 0), TextPos::new(0, 3));
         let mut target = body(&["abcd"]);
         let after = target.insert_fragment(TextPos::new(0, 2), &fragment);

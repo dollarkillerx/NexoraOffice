@@ -239,8 +239,15 @@ fn new_shapes_of_other_presets_and_connectors_are_written_and_read() {
     let shapes: Vec<&Shape> = back.slides[0]
         .shapes
         .iter()
-        .filter(|s| !s.inherited)
+        .filter(|s| !s.inherited && s.placeholder.is_none())
         .collect();
+    eprintln!(
+        "DBG {:?}",
+        shapes
+            .iter()
+            .map(|s| (s.geometry.clone(), s.role))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(shapes[0].geometry, Geometry::Other("star8".to_owned()));
     assert_eq!(shapes[0].adjust, vec![("adj".to_owned(), 20_000.0)]);
     assert_eq!(

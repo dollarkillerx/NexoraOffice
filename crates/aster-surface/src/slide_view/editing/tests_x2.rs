@@ -129,10 +129,7 @@ fn rich_source() -> SlideView {
     let png = crate::md_picture::png_bytes(4, 4, [10, 200, 30, 255]);
     assert!(view.set_background(BackgroundFill::Picture(Arc::from(png))));
     view.go_to(1);
-    assert!(view.set_transition(
-        Some(Transition::new(TransitionKind::Push)),
-        Scope::Current
-    ));
+    assert!(view.set_transition(Some(Transition::new(TransitionKind::Push)), Scope::Current));
     // A shape with an effect and a link to the third slide.
     let target = view.presentation().slides[2].id;
     assert!(view.insert_shape(NewShape::Rect));

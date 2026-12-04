@@ -19,7 +19,11 @@
 //! left, 12 and 13 flip horizontally and vertically, 14 to 19 align (left,
 //! centre, right, top, middle, bottom), 20 and 21 distribute horizontally
 //! and vertically, 22 hide or show the slide, 23 select all shapes, 30 to 45
-//! a layout of the list.
+//! a layout of the list. 100 to 149 are answered first by the modules of the
+//! shape batch: `slides_arrange` (100 to 103: group, ungroup, forward,
+//! backward), `slides_fill` (110 to 135: gradient, transparency, arrowhead
+//! sizes) and `slides_insert` (140: adjust shape). The shape gallery has its
+//! own callback, `slide-gallery(family, index)`.
 //!
 //! Nothing here acts while an input method composes: the items are disabled
 //! and [`format`] and [`arrange`] return.
@@ -177,6 +181,9 @@ pub(crate) fn sync(ui: &AppWindow, tab: &SlidesTab) {
             .and_then(|l| i32::try_from(l).ok())
             .unwrap_or(-1),
     );
+    super::slides_arrange::sync(ui, view);
+    super::slides_fill::sync(ui, view);
+    super::slides_insert::sync(ui, view);
 }
 
 /// The layout names of the submenu, set only when they differ (a new list
@@ -235,6 +242,7 @@ pub(crate) fn sync_marks(ui: &AppWindow) {
     ui.set_mark_layout_13(layout == 13);
     ui.set_mark_layout_14(layout == 14);
     ui.set_mark_layout_15(layout == 15);
+    super::slides_fill::sync_marks(ui);
 }
 
 /// Set the fill of the selected shapes (`None`: no fill). For the colour
@@ -361,6 +369,14 @@ fn set_arrowhead(view: &mut SlideView, tail: bool, kind: usize) -> bool {
 /// The Slide menu's arrange, hide, select-all and layout items (see the
 /// module documentation). Returns whether the item was one of these.
 pub(crate) fn arrange(ui: &AppWindow, shell: &mut Shell, item: i32) -> bool {
+    // 100 to 149: groups and order, fills and arrowhead sizes, adjust values
+    // (the codes of `slides_arrange`, `slides_fill` and `slides_insert`).
+    if super::slides_arrange::command(ui, shell, item)
+        || super::slides_fill::command(ui, shell, item)
+        || super::slides_insert::command(ui, shell, item)
+    {
+        return true;
+    }
     if !matches!(item, 10..=23 | 30..=45) {
         return false;
     }
@@ -409,6 +425,10 @@ pub(crate) fn cycle(view: &mut SlideView, backwards: bool) -> bool {
 /// or chart; "N shapes selected" for several; nothing for no selection or
 /// text being typed.
 pub(crate) fn selection_name(strings: &Strings, view: &SlideView) -> Option<String> {
+    // A group, or several objects of which one is a group.
+    if let Some(name) = super::slides_arrange::objects_name(strings, view) {
+        return Some(name);
+    }
     match view.selection() {
         Selection::Shape(index) => {
             let shape = view

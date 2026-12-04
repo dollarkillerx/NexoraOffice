@@ -469,6 +469,7 @@ dependencies = [
  "aster-ooxml",
  "aster-pdf",
  "aster-platform",
+ "aster-shapes",
  "aster-sheets",
  "aster-slides",
  "aster-storage",

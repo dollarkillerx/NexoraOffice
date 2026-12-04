@@ -1,0 +1,50 @@
+import { Tokens } from "tokens.slint";
+
+// A one-line text field for the rows of the shape dialogs (gradient stops,
+// adjust values), where a label above every field would repeat. It says
+// `edited` after typing, `accepted` on Return and `focused` when it gets the
+// focus; the text is in-out so the Rust side can set it.
+export component ShapeField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> label;
+    callback edited();
+    callback accepted();
+    callback focused();
+    height: Tokens.control-height;
+    border-radius: Tokens.radius-md;
+    border-width: 1px;
+    border-color: input.has-focus ? Tokens.accent : Tokens.hairline;
+    background: Tokens.surface;
+    clip: true;
+
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
+
+    input := TextInput {
+        x: Tokens.space-sm;
+        width: parent.width - 2 * Tokens.space-sm;
+        height: parent.height;
+        vertical-alignment: center;
+        single-line: true;
+        wrap: no-wrap;
+        font-size: Tokens.font-md;
+        color: Tokens.text;
+        text <=> root.text;
+        accessible-label: root.label;
+        selection-background-color: Tokens.selection;
+        selection-foreground-color: Tokens.text;
+        accepted => {
+            root.accepted();
+        }
+        edited => {
+            root.edited();
+        }
+        changed has-focus => {
+            if (self.has-focus) {
+                root.focused();
+            }
+        }
+    }
+}

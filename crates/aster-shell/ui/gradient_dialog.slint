@@ -1,0 +1,302 @@
+import { Tokens, Strings } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+import { MessageLine } from "dialog_parts.slint";
+import { ShapeField } from "shape_fields.slint";
+
+// One stop of the gradient: its label ("Stop 1"), its position in whole
+// percent and its colour as `RRGGBB`, and whether it may be taken out (the
+// gradient keeps two at least).
+export struct GradRow {
+    label: string,
+    position: string,
+    hex: string,
+    can-remove: bool,
+}
+
+// Gradient Fill: two to five stops, the angle in degrees, eight direction
+// presets, the palette as quick picks for the stop that has the focus, and a
+// preview. The Rust side keeps what was typed (`edited` with the row, the
+// field 0 for the position or 1 for the colour, and the text; `angle-edited`
+// for the angle), keeps `colors` (what each stop's colour shows as) and the
+// preview's five stops in step, rebuilds `rows` after a button (`add`,
+// `remove`, `direction`, `pick`) and says what is wrong in `problem` without
+// closing. Return accepts, Escape cancels.
+export component GradientDialog inherits Rectangle {
+    in property <[GradRow]> rows;
+    in property <[color]> colors;
+    in property <[color]> swatches;
+    in property <[color]> preview-colors;
+    in property <[float]> preview-positions;
+    // The angle as Slint draws it (0 is from the bottom to the top).
+    in property <float> preview-angle;
+    in-out property <string> angle;
+    in property <string> problem;
+    in property <bool> can-add;
+    callback edited(int, int, string);
+    callback angle-edited();
+    callback focused(int);
+    callback add();
+    callback remove(int);
+    callback direction(int);
+    callback pick(int);
+    callback confirmed();
+    callback dismissed();
+    property <[string]> arrows: ["→", "↘", "↓", "↙", "←", "↖", "↑", "↗"];
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: 480px;
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: Strings.gradient-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                Rectangle {
+                    height: 36px;
+                    border-radius: Tokens.radius-md;
+                    border-width: 1px;
+                    border-color: Tokens.hairline;
+                    background: @linear-gradient(root.preview-angle * 1deg, root.preview-colors[0] root.preview-positions[0] * 100%, root.preview-colors[1] root.preview-positions[1] * 100%, root.preview-colors[2] root.preview-positions[2] * 100%, root.preview-colors[3] root.preview-positions[3] * 100%, root.preview-colors[4] root.preview-positions[4] * 100%);
+                }
+
+                VerticalLayout {
+                    spacing: Tokens.space-xs;
+                    HorizontalLayout {
+                        spacing: Tokens.space-md;
+                        Rectangle {
+                            width: 70px;
+                        }
+
+                        Text {
+                            horizontal-stretch: 0;
+                            width: 90px;
+                            text: Strings.gradient-position;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: Strings.gradient-colour;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                        }
+                    }
+
+                    for row[index] in root.rows: HorizontalLayout {
+                        spacing: Tokens.space-md;
+                        Text {
+                            width: 70px;
+                            text: row.label;
+                            font-size: Tokens.font-md;
+                            color: Tokens.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        ShapeField {
+                            width: 90px;
+                            text: row.position;
+                            label: Strings.gradient-position;
+                            init => {
+                                if (index == 0) {
+                                    self.focus-input();
+                                }
+                            }
+                            edited => {
+                                root.edited(index, 0, self.text);
+                            }
+                            focused => {
+                                root.focused(index);
+                            }
+                            accepted => {
+                                root.confirmed();
+                            }
+                        }
+
+                        ShapeField {
+                            horizontal-stretch: 1;
+                            text: row.hex;
+                            label: Strings.gradient-colour;
+                            edited => {
+                                root.edited(index, 1, self.text);
+                            }
+                            focused => {
+                                root.focused(index);
+                            }
+                            accepted => {
+                                root.confirmed();
+                            }
+                        }
+
+                        Rectangle {
+                            width: 28px;
+                            height: Tokens.control-height;
+                            border-radius: Tokens.radius-md;
+                            border-width: 1px;
+                            border-color: Tokens.hairline;
+                            background: root.colors[index];
+                        }
+
+                        if row.can-remove: TextButton {
+                            text: Strings.gradient-remove-stop;
+                            clicked => {
+                                root.remove(index);
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: start;
+                    TextButton {
+                        text: Strings.gradient-add-stop;
+                        opacity: root.can-add ? 1.0 : 0.45;
+                        clicked => {
+                            if (root.can-add) {
+                                root.add();
+                            }
+                        }
+                    }
+                }
+
+                // The palette's colours go to the stop whose field has the focus.
+                HorizontalLayout {
+                    spacing: Tokens.space-xs;
+                    alignment: start;
+                    for swatch[index] in root.swatches: Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: Tokens.radius-sm;
+                        border-width: 1px;
+                        border-color: Tokens.hairline;
+                        background: swatch;
+                        TouchArea {
+                            clicked => {
+                                root.pick(index);
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                    VerticalLayout {
+                        spacing: 4px;
+                        width: 150px;
+                        Text {
+                            text: Strings.gradient-angle;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                        }
+
+                        ShapeField {
+                            text <=> root.angle;
+                            label: Strings.gradient-angle;
+                            edited => {
+                                root.angle-edited();
+                            }
+                            accepted => {
+                                root.confirmed();
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: Strings.gradient-direction;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-xs;
+                            alignment: start;
+                            for glyph[index] in root.arrows: Rectangle {
+                                width: 30px;
+                                height: Tokens.control-height;
+                                border-radius: Tokens.radius-md;
+                                border-width: 1px;
+                                border-color: Tokens.hairline;
+                                background: dir-touch.has-hover ? Tokens.hover : transparent;
+                                accessible-role: button;
+                                accessible-label: glyph;
+                                accessible-action-default => {
+                                    root.direction(index);
+                                }
+                                Text {
+                                    text: glyph;
+                                    font-size: Tokens.font-md;
+                                    color: Tokens.text;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                dir-touch := TouchArea {
+                                    clicked => {
+                                        root.direction(index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MessageLine {
+                    text: root.problem;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            root.dismissed();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            root.confirmed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

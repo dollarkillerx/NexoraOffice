@@ -89,14 +89,14 @@ impl SlideView {
                 self.ctx.set_paint(color(*rgba));
                 self.ctx.fill_path(area);
             }
-            Fill::Gradient(gradient) => self.fill_gradient(gradient, area, frame, at),
+            Fill::Gradient(gradient) => self.paint_gradient(gradient, area, frame, at),
             Fill::Picture(picture) => self.fill_picture(picture, area, frame, at),
         }
         self.ctx.set_paint_transform(Affine::IDENTITY);
         self.ctx.set_transform(Affine::IDENTITY);
     }
 
-    fn fill_gradient(&mut self, gradient: &Gradient, area: &BezPath, frame: Rect, at: FillAt) {
+    fn paint_gradient(&mut self, gradient: &Gradient, area: &BezPath, frame: Rect, at: FillAt) {
         let stops: Vec<(f32, Rgba)> = gradient
             .stops
             .iter()

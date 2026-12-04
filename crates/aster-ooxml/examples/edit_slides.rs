@@ -131,8 +131,23 @@
 //! - `gradient S N RRGGBB RRGGBB ANGLE`: fill shape N with a linear gradient
 //!   from the first colour to the second, ANGLE degrees clockwise from left
 //!   to right;
+//! - `gradient S N linear|circle|rect|shape STOP STOP ... [angle=DEG]
+//!   [focus=center|tl|tr|bl|br|L,T,R,B] [scaled] [fixed]`: a gradient of the
+//!   kind (`circle` is radial, `rect` rectangular, `shape` follows the
+//!   outline) with 2 to 10 stops, each `RRGGBB[:POSITION_PERCENT[:OPAQUE_PERCENT]]`
+//!   (positions spread evenly where not given), `scaled` for `a:lin
+//!   scaled="1"`, `fixed` for a gradient that does not turn with the shape;
+//!   the focus (shares in percent for `L,T,R,B`) is for the kinds but linear;
+//! - `picfill S N FILE [tile] [alpha=PERCENT_OPAQUE]`: fill shape N with a
+//!   picture (a PNG or JPEG file), stretched, or tiled; `picfillall S FILE
+//!   [tile]` is the same for every autoshape of slide S;
+//! - `shadow S N none|RRGGBB BLUR_PT DIST_PT ANGLE [OPAQUE_PERCENT]`: an outer
+//!   shadow for shape N (blur and distance in points, the angle clockwise
+//!   from the right, opaque 40 by default), or none; `shadowpreset S N
+//!   br|b|bl|r|c|l|tr|t|tl` gives one of PowerPoint's presets;
 //! - `arrowsize S N HEAD_W HEAD_LEN TAIL_W TAIL_LEN`: the sizes (`sm`, `med`,
-//!   `lg`) of the arrowheads of line N, where it has them;
+//!   `lg`, or `-` to leave one as it is) of the arrowheads of line N, where
+//!   it has them;
 //!
 //! - `adjust S N NAME VALUE`: set the adjust value NAME (`adj`, `adj1` ...;
 //!   100000 is a whole) of preset shape N;
@@ -449,7 +464,7 @@ fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | anim S add N PRESET [SUB] [click|with|after] [MS] | anim S del N | anim S move N M | anim S set N start|dur|delay|dir V | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP]] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | anim S add N PRESET [SUB] [click|with|after] [MS] | anim S del N | anim S move N M | anim S set N start|dur|delay|dir V | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | gradient S N linear|circle|rect|shape STOP.. [angle=D] [focus=F] [scaled] [fixed] | picfill S N FILE [tile] [alpha=P] | picfillall S FILE [tile] | shadow S N none|RRGGBB BLUR DIST ANGLE [OPAQUE] | shadowpreset S N br|b|bl|r|c|l|tr|t|tl] ..."
     );
     std::process::exit(2);
 }
@@ -1576,6 +1591,108 @@ fn main() {
                     }
                 }
             }
+            "gradient"
+                if rest.as_slice().get(2).is_some_and(|w| {
+                    matches!(w.as_str(), "linear" | "circle" | "rect" | "shape")
+                }) =>
+            {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let mut words: Vec<String> = vec![rest.next().unwrap_or_else(|| usage()).clone()];
+                while rest.as_slice().first().is_some_and(|w| is_gradient_word(w)) {
+                    words.push(rest.next().unwrap_or_else(|| usage()).clone());
+                }
+                let i = own(&mut presentation, s, n);
+                presentation.slides[s].shapes[i].fill =
+                    Some(Fill::Gradient(gradient_words(&words)));
+            }
+            "picfill" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let file = rest.next().unwrap_or_else(|| usage());
+                let words: Vec<String> = rest
+                    .as_slice()
+                    .iter()
+                    .take_while(|w| *w == "tile" || w.starts_with("alpha="))
+                    .cloned()
+                    .collect();
+                for _ in &words {
+                    rest.next();
+                }
+                let i = own(&mut presentation, s, n);
+                presentation.slides[s].shapes[i].fill =
+                    Some(Fill::Picture(picture_words(file, &words)));
+            }
+            "picfillall" => {
+                let s = number(rest.next());
+                let file = rest.next().unwrap_or_else(|| usage());
+                let words: Vec<String> = rest
+                    .as_slice()
+                    .iter()
+                    .take_while(|w| *w == "tile")
+                    .cloned()
+                    .collect();
+                for _ in &words {
+                    rest.next();
+                }
+                let fill = Fill::Picture(picture_words(file, &words));
+                for shape in presentation.slides[s]
+                    .shapes
+                    .iter_mut()
+                    .filter(|shape| !shape.inherited && shape.role == Role::Shape)
+                {
+                    shape.fill = Some(fill.clone());
+                }
+            }
+            "shadow" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let i = own(&mut presentation, s, n);
+                let first = rest.next().unwrap_or_else(|| usage());
+                presentation.slides[s].shapes[i].shadow = if first == "none" {
+                    None
+                } else {
+                    let mut number = |name: &str| -> f64 {
+                        rest.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+                            eprintln!("shadow: {name} is a number");
+                            usage()
+                        })
+                    };
+                    let (blur, distance, angle) =
+                        (number("blur"), number("distance"), number("angle"));
+                    let opaque = rest
+                        .as_slice()
+                        .first()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .inspect(|_| {
+                            rest.next();
+                        })
+                        .unwrap_or(40.0);
+                    let mut color = color(first).unwrap_or_else(|| usage());
+                    color[3] = (opaque.clamp(0.0, 100.0) * 2.55).round() as u8;
+                    Some(aster_slides::Shadow {
+                        color,
+                        blur: (blur * aster_slides::EMU_PER_POINT).round() as i64,
+                        distance: (distance * aster_slides::EMU_PER_POINT).round() as i64,
+                        direction: angle,
+                        rotate_with_shape: false,
+                    })
+                };
+            }
+            "shadowpreset" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let preset = match rest.next().map(String::as_str) {
+                    Some("br") => aster_slides::ShadowPreset::BottomRight,
+                    Some("b") => aster_slides::ShadowPreset::Bottom,
+                    Some("bl") => aster_slides::ShadowPreset::BottomLeft,
+                    Some("r") => aster_slides::ShadowPreset::Right,
+                    Some("c") => aster_slides::ShadowPreset::Center,
+                    Some("l") => aster_slides::ShadowPreset::Left,
+                    Some("tr") => aster_slides::ShadowPreset::TopRight,
+                    Some("t") => aster_slides::ShadowPreset::Top,
+                    Some("tl") => aster_slides::ShadowPreset::TopLeft,
+                    _ => usage(),
+                };
+                let i = own(&mut presentation, s, n);
+                presentation.slides[s].shapes[i].shadow = Some(preset.shadow());
+            }
             "gradient" => {
                 let (s, n) = (number(rest.next()), number(rest.next()));
                 let first = rest
@@ -1596,12 +1713,13 @@ fn main() {
             }
             "arrowsize" => {
                 let (s, n) = (number(rest.next()), number(rest.next()));
-                let mut sizes = [ArrowSize::Medium; 4];
+                let mut sizes = [None; 4];
                 for size in &mut sizes {
                     *size = match rest.next().map(String::as_str) {
-                        Some("sm") => ArrowSize::Small,
-                        Some("med") => ArrowSize::Medium,
-                        Some("lg") => ArrowSize::Large,
+                        Some("sm") => Some(ArrowSize::Small),
+                        Some("med") => Some(ArrowSize::Medium),
+                        Some("lg") => Some(ArrowSize::Large),
+                        Some("-") => None,
                         _ => usage(),
                     };
                 }
@@ -1611,12 +1729,12 @@ fn main() {
                     continue;
                 };
                 if let Some(head) = line.head.as_mut() {
-                    head.width = sizes[0];
-                    head.length = sizes[1];
+                    head.width = sizes[0].unwrap_or(head.width);
+                    head.length = sizes[1].unwrap_or(head.length);
                 }
                 if let Some(tail) = line.tail.as_mut() {
-                    tail.width = sizes[2];
-                    tail.length = sizes[3];
+                    tail.width = sizes[2].unwrap_or(tail.width);
+                    tail.length = sizes[3].unwrap_or(tail.length);
                 }
             }
             "adjust" => {
@@ -1837,4 +1955,94 @@ fn describe_effect(effect: &aster_slides::Effect) -> String {
         effect.is_endless(),
         kinds.join(",")
     )
+}
+
+/// Whether a word after `gradient S N KIND` belongs to the gradient: a
+/// colour stop or an option.
+fn is_gradient_word(word: &str) -> bool {
+    word.starts_with("angle=")
+        || word.starts_with("focus=")
+        || word == "scaled"
+        || word == "fixed"
+        || color(word.split(':').next().unwrap_or("")).is_some()
+}
+
+/// A gradient from the words of the `gradient` edit after the shape: the kind,
+/// the stops, and options.
+fn gradient_words(words: &[String]) -> aster_slides::Gradient {
+    let mut gradient = aster_slides::Gradient {
+        path: match words[0].as_str() {
+            "circle" => Some(aster_slides::GradientPath::Circle),
+            "rect" => Some(aster_slides::GradientPath::Rect),
+            "shape" => Some(aster_slides::GradientPath::Shape),
+            _ => None,
+        },
+        angle: 90.0,
+        ..Default::default()
+    };
+    let mut stops: Vec<(Option<f32>, [u8; 4])> = Vec::new();
+    for word in &words[1..] {
+        if let Some(angle) = word.strip_prefix("angle=") {
+            gradient.angle = angle.parse().unwrap_or_else(|_| usage());
+        } else if let Some(focus) = word.strip_prefix("focus=") {
+            gradient.focus = match focus {
+                "center" => aster_slides::FocusPlace::Center.focus(),
+                "tl" => aster_slides::FocusPlace::TopLeft.focus(),
+                "tr" => aster_slides::FocusPlace::TopRight.focus(),
+                "bl" => aster_slides::FocusPlace::BottomLeft.focus(),
+                "br" => aster_slides::FocusPlace::BottomRight.focus(),
+                shares => {
+                    let numbers: Vec<f32> = shares
+                        .split(',')
+                        .filter_map(|v| v.parse::<f32>().ok())
+                        .map(|v| v / 100.0)
+                        .collect();
+                    numbers.try_into().unwrap_or_else(|_| usage())
+                }
+            };
+        } else if word == "scaled" {
+            gradient.scaled = true;
+        } else if word == "fixed" {
+            gradient.rotate_with_shape = false;
+        } else {
+            let mut parts = word.split(':');
+            let mut colour = color(parts.next().unwrap_or("")).unwrap_or_else(|| usage());
+            let position = parts
+                .next()
+                .and_then(|v| v.parse::<f32>().ok())
+                .map(|v| v / 100.0);
+            if let Some(opaque) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                colour[3] = (opaque.clamp(0.0, 100.0) * 2.55).round() as u8;
+            }
+            stops.push((position, colour));
+        }
+    }
+    if stops.len() < 2 || stops.len() > 10 {
+        usage();
+    }
+    let last = (stops.len() - 1) as f32;
+    gradient.stops = stops
+        .iter()
+        .enumerate()
+        .map(|(i, (position, colour))| (position.unwrap_or(i as f32 / last), *colour))
+        .collect();
+    gradient
+}
+
+/// A picture fill from a file and the options of the `picfill` edit.
+fn picture_words(file: &str, words: &[String]) -> aster_slides::PictureFill {
+    let bytes: Arc<[u8]> = std::fs::read(file).expect("the picture").into();
+    let mut fill = aster_slides::PictureFill::new(bytes);
+    for word in words {
+        if word == "tile" {
+            fill.mode = aster_slides::PictureMode::Tile(aster_slides::Tile::default());
+        } else if let Some(alpha) = word.strip_prefix("alpha=") {
+            fill.alpha = alpha
+                .parse::<f32>()
+                .unwrap_or_else(|_| usage())
+                .clamp(0.0, 100.0)
+                / 100.0;
+        }
+    }
+    fill
 }

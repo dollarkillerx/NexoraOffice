@@ -430,7 +430,16 @@ impl Images {
             .chain([template.background_picture()])
             .flatten()
             .next()
-            .is_some();
+            .is_some()
+            || template.shapes.iter().any(|shape| {
+                shape.table.as_ref().is_some_and(|table| {
+                    table.rows.iter().any(|(_, cells)| {
+                        cells
+                            .iter()
+                            .any(|cell| matches!(cell.fill, Some(FillSpec::Picture(_))))
+                    })
+                })
+            });
         if !wanted {
             return Ok(());
         }
@@ -462,6 +471,16 @@ impl Images {
             }
             if let Some((id, _)) = &shape.chart_fallback {
                 shape.fallback_image = load(id)?;
+            }
+            // The pictures that fill table cells.
+            if let Some(table) = shape.table.as_mut() {
+                for (_, cells) in &mut table.rows {
+                    for cell in cells {
+                        if let Some(FillSpec::Picture(blip)) = &cell.fill {
+                            cell.fill_image = load(&blip.embed)?;
+                        }
+                    }
+                }
             }
         }
         if let Some(id) = template.background_picture().cloned() {
@@ -2012,6 +2031,8 @@ struct RawCell {
     span: (u32, u32),
     merged: bool,
     fill: Option<FillSpec>,
+    /// The picture of a picture fill, once read from its part.
+    fill_image: Option<Arc<[u8]>>,
     /// Left, top, right, bottom.
     borders: [Option<LineSpec>; 4],
     /// Left, top, right, bottom, EMU.
@@ -3269,7 +3290,10 @@ fn resolve_table(raw: &RawTable, context: &Context<'_>, colors: &Colors<'_>) -> 
                 .as_ref()
                 .map(|style| style.resolve(flags, (r, c), (rows, cols), cell.span))
                 .unwrap_or_default();
-            let own_fill = cell.fill.as_ref().map(|spec| colors.fill(spec, None, None));
+            let own_fill = cell
+                .fill
+                .as_ref()
+                .map(|spec| colors.fill(spec, None, cell.fill_image.as_ref()));
             let fill = match &own_fill {
                 Some(own) => own.clone(),
                 None => look.fill.clone(),

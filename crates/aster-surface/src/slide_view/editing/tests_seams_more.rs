@@ -18,7 +18,7 @@ fn picture_fill() -> Fill {
 }
 
 #[test]
-fn a_gradient_and_a_shadow_are_part_of_a_look_and_a_picture_fill_is_not() {
+fn a_gradient_a_picture_fill_and_a_shadow_are_part_of_a_look() {
     use aster_slides::Shadow;
     let (mut view, a, _) = with_group();
     let shadow = Shadow {
@@ -46,17 +46,18 @@ fn a_gradient_and_a_shadow_are_part_of_a_look_and_a_picture_fill_is_not() {
     assert!(view.paste_look(&look));
     assert!(matches!(shapes(&view)[a + 3].fill, Some(Fill::Gradient(_))));
     assert_eq!(shapes(&view)[a + 3].shadow, Some(shadow));
-    // A look taken from a picture fill carries no fill: the target keeps its
-    // own.
+    // A look taken from a picture fill carries the picture along.
     let index = view.current();
     Arc::make_mut(&mut view.presentation).slides[index].shapes[a + 3].fill = Some(picture_fill());
     view.select_shapes(&[a + 3]);
     let look = view.copy_look().unwrap();
-    assert_eq!(look.shape.as_ref().unwrap().fill, None);
+    assert_eq!(
+        look.shape.as_ref().unwrap().fill,
+        Some(Some(picture_fill()))
+    );
     view.select_shapes(&[a + 2]);
-    let before = shapes(&view)[a + 2].fill.clone();
-    view.paste_look(&look);
-    assert_eq!(shapes(&view)[a + 2].fill, before);
+    assert!(view.paste_look(&look));
+    assert_eq!(shapes(&view)[a + 2].fill, Some(picture_fill()));
 }
 
 #[test]

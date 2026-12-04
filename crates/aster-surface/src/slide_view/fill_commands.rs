@@ -11,7 +11,7 @@ use super::SlideView;
 use super::styling::{normalise, takes_fill, takes_line};
 
 /// The most stops a gradient set here has.
-pub const MAX_GRADIENT_STOPS: usize = 16;
+pub const MAX_GRADIENT_STOPS: usize = aster_slides::fill_set::MAX_STOPS;
 
 /// Which end of a line an arrowhead is at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,14 +100,14 @@ impl SlideView {
     // --- Transparency ---
 
     /// The shapes of the selection with a fill that has a transparency to
-    /// set: a colour or a gradient (not a picture).
+    /// set: a colour, a gradient or a picture.
     fn alpha_fill_targets(&self) -> Vec<usize> {
         self.styled(takes_fill)
             .into_iter()
             .filter(|&i| {
                 matches!(
                     self.shape_at_index(i).and_then(|s| s.fill.as_ref()),
-                    Some(Fill::Solid(_) | Fill::Gradient(_))
+                    Some(Fill::Solid(_) | Fill::Gradient(_) | Fill::Picture(_))
                 )
             })
             .collect()
@@ -119,20 +119,21 @@ impl SlideView {
         !self.alpha_fill_targets().is_empty()
     }
 
-    /// How opaque the fill of the first selected shape that has a colour or
-    /// gradient fill is, in percent (100 opaque, 0 clear); a gradient's is
+    /// How opaque the fill of the first selected shape that has a colour,
+    /// gradient or picture fill is, in percent (100 opaque, 0 clear); a gradient's is
     /// that of its first stop. `None` when there is no such shape.
     pub fn fill_alpha(&self) -> Option<f64> {
         let index = *self.alpha_fill_targets().first()?;
         match self.shape_at_index(index)?.fill.as_ref()? {
             Fill::Solid(color) => Some(percent(color[3])),
             Fill::Gradient(gradient) => gradient.stops.first().map(|(_, color)| percent(color[3])),
-            Fill::Picture(_) => None,
+            Fill::Picture(picture) => Some(f64::from(picture.alpha) * 100.0),
         }
     }
 
     /// Make the fills of the selected shapes this opaque (0 to 100 percent,
-    /// 100 being opaque); every stop of a gradient gets it. The colours are
+    /// 100 being opaque); every stop of a gradient gets it, a picture is
+    /// made as opaque (`a:alphaModFix`). The colours are
     /// not changed, and a file's scheme colours stay scheme colours when
     /// saved (only their `a:alpha` is written). False where there is no
     /// colour or gradient fill or they have it already.
@@ -160,6 +161,13 @@ impl SlideView {
                                 color[3] = alpha;
                                 changed = true;
                             }
+                        }
+                    }
+                    Some(Fill::Picture(picture)) => {
+                        let wanted = (percent.clamp(0.0, 100.0) / 100.0) as f32;
+                        if (picture.alpha - wanted).abs() > f32::EPSILON {
+                            picture.alpha = wanted;
+                            changed = true;
                         }
                     }
                     _ => {}

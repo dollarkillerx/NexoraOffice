@@ -202,7 +202,10 @@ impl SlideView {
 
     /// Change each selected slide with `f` (given the slide and its place)
     /// in one step of the history. `f` returns whether it changed the slide.
-    pub(super) fn edit_slides(&mut self, f: impl Fn(&mut Slide, usize) -> bool) -> bool {
+    pub(in crate::slide_view) fn edit_slides(
+        &mut self,
+        f: impl Fn(&mut Slide, usize) -> bool,
+    ) -> bool {
         self.commit_preedit();
         let targets = self.selected_slides();
         if targets.len() <= 1 {

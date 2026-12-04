@@ -40,6 +40,7 @@ pub mod deck;
 pub mod edit;
 pub mod fields;
 pub mod fill;
+pub mod fill_set;
 pub mod footers;
 pub mod format;
 pub mod group;
@@ -53,6 +54,7 @@ pub mod table_cells;
 pub mod table_options;
 
 pub use fill::{Gradient, GradientPath, PictureFill, PictureMode, Shadow, Tile};
+pub use fill_set::{FocusPlace, GradientKind, ShadowPreset};
 pub use group::{Group, GroupSource, Object, Order, Pose};
 pub use link::{Link, LinkError, LinkKind};
 pub use show::{

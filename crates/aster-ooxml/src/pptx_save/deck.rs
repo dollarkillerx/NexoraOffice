@@ -33,7 +33,7 @@ use crate::xml_edit::{
     attribute, children, edit_children, find_all, prefix_of, remove_attribute, set_attribute,
 };
 
-use super::{Context, Parts, REL, relative};
+use super::{Context, Parts};
 
 /// Where the root element of a part starts.
 fn root_start(xml: &str) -> Option<usize> {
@@ -98,17 +98,7 @@ fn fill_xml(fill: &Fill, a: &str, context: &mut Context<'_>) -> Option<String> {
     Some(match fill {
         Fill::Solid(color) => format!("<{a}solidFill>{}</{a}solidFill>", color_xml(*color, a)),
         Fill::Gradient(gradient) => super::look::gradient_xml(gradient, a),
-        Fill::Picture(picture) => {
-            let media = context
-                .media
-                .part_for(context.parts, context.types, &picture.image);
-            let rel = context
-                .rels
-                .add(&context.kinds.of("image"), &relative(context.part, &media));
-            format!(
-                "<{a}blipFill dpi=\"0\" rotWithShape=\"1\"><{a}blip xmlns:r=\"{REL}\" r:embed=\"{rel}\"/><{a}srcRect/><{a}stretch><{a}fillRect/></{a}stretch></{a}blipFill>"
-            )
-        }
+        Fill::Picture(picture) => super::fills::background_picture(picture, a, context),
     })
 }
 

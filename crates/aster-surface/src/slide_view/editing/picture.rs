@@ -375,7 +375,7 @@ impl SlideView {
     // --- Colours ---
 
     /// Change the look of every selected picture; `f` returns the new look.
-    fn edit_looks(&mut self, f: impl Fn(&PictureLook) -> PictureLook + 'static) -> bool {
+    pub(super) fn edit_looks(&mut self, f: impl Fn(&PictureLook) -> PictureLook + 'static) -> bool {
         self.commit_preedit();
         if !self.can_set_picture_look() {
             return false;

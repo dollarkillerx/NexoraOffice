@@ -28,12 +28,14 @@ mod bullets;
 mod charfmt;
 mod connector_hit;
 mod deck;
+mod drag_state;
 mod fresh_box;
 mod guides;
 mod looks;
 mod multi;
 mod pending;
 mod picture;
+mod picture_look;
 mod place;
 mod slide_commands;
 mod targets;
@@ -74,6 +76,8 @@ mod tests_pending;
 mod tests_picture;
 #[cfg(test)]
 mod tests_place;
+#[cfg(test)]
+mod tests_window;
 #[cfg(test)]
 mod tests_seams;
 #[cfg(test)]

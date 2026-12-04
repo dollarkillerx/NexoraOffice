@@ -12815,6 +12815,8 @@ mod tests {
             "dk_size_standard",
             "dk_status_animations",
             "dk_status_animation_one",
+            // A number with a percent sign is the same everywhere.
+            "pic_percent",
         ];
         let english = EN.fields();
         for language in Language::ALL {

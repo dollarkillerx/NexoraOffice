@@ -29,8 +29,10 @@
 pub mod clip;
 pub mod edit;
 pub mod layout;
+pub mod link;
 pub mod table;
 
+pub use link::{Link, LinkError, LinkKind};
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 
 use std::sync::Arc;
@@ -214,6 +216,10 @@ pub struct Slide {
     pub layout: Option<usize>,
     /// How shapes and text boxes inserted on this slide look.
     pub look: Arc<SlideLook>,
+    /// Names the slide for the links that point at it, and stays the same
+    /// while slides move; 0 for a slide not given one yet (see
+    /// [`Presentation::assign_slide_ids`]).
+    pub id: u64,
 }
 
 /// A slide as read from its part.
@@ -557,6 +563,8 @@ pub struct ShapeSource {
     pub body: Option<BodyLook>,
     /// Its fill, outline and turn as read: saving writes again what differs.
     pub look: LookSource,
+    /// Its link as read.
+    pub link: Option<Link>,
 }
 
 /// The fill, outline and turn of a shape as read.
@@ -620,6 +628,8 @@ pub struct Shape {
     pub placeholder: Option<Placeholder>,
     /// Where it was read from; `None` for a shape added since.
     pub source: Option<ShapeSource>,
+    /// What a click on the shape does in the show.
+    pub link: Option<Link>,
 }
 
 impl Shape {
@@ -641,6 +651,7 @@ impl Shape {
             inherited: false,
             placeholder: None,
             source: None,
+            link: None,
         }
     }
 
@@ -758,7 +769,12 @@ pub struct TextBody {
     /// What its paragraphs inherit at each level; `None` where nothing
     /// was worked out (table cells).
     pub levels: Option<Arc<Levels>>,
+    /// The colour of linked text: the theme's hyperlink colour.
+    pub link_color: Rgba,
 }
+
+/// Office's hyperlink colour, for text without a theme.
+pub const DEFAULT_LINK_COLOR: Rgba = [0x05, 0x63, 0xC1, 0xFF];
 
 impl Default for TextBody {
     fn default() -> Self {
@@ -774,6 +790,7 @@ impl Default for TextBody {
             line_reduction: 0.0,
             grow: false,
             levels: None,
+            link_color: DEFAULT_LINK_COLOR,
         }
     }
 }
@@ -1042,6 +1059,8 @@ pub struct Run {
     /// Superscript (positive) or subscript (negative): how far the text is
     /// raised or lowered, in percent of its size; 0 for none.
     pub baseline: f32,
+    /// What a click on the text does.
+    pub link: Option<Link>,
     /// Where it was read from; `None` for text typed here in a paragraph
     /// made here.
     pub source: Option<Arc<RunSource>>,
@@ -1066,6 +1085,7 @@ impl Run {
             font: None,
             east_asian_font: None,
             baseline: 0.0,
+            link: None,
             source: None,
         }
     }
@@ -1081,6 +1101,7 @@ impl Run {
             && self.font == other.font
             && self.east_asian_font == other.east_asian_font
             && self.baseline == other.baseline
+            && self.link == other.link
     }
 
     /// The same look and the same source: two such runs side by side can

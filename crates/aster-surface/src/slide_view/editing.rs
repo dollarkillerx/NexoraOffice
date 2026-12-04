@@ -17,6 +17,8 @@ mod multi;
 mod slide_commands;
 #[cfg(test)]
 mod tests_batch2;
+#[cfg(test)]
+mod tests_deck;
 
 use std::sync::Arc;
 

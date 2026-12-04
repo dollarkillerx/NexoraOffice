@@ -457,4 +457,42 @@ mod tests {
         assert_eq!(slide.shapes[0].fill, own.fill);
         assert_eq!(slide.shapes[0].source.as_ref().unwrap().look.fill, red);
     }
+
+    /// The footer placeholders follow the new layout's place and index, but
+    /// one the user moved stays where it is.
+    #[test]
+    fn the_date_and_footer_follow_the_new_layout() {
+        let footer = |frame: Frame, idx: u32| {
+            let mut shape = Shape::new(frame, Geometry::Rect, Role::Footer);
+            shape.placeholder = Some(ph("ftr", Some(idx)));
+            shape
+        };
+        let mut old = layout_of(placeholder(None, Anchor::Top));
+        old.footers = vec![footer(Frame::new(0, 900, 300, 50), 11)];
+        let mut new = layout_of(placeholder(None, Anchor::Top));
+        new.footers = vec![footer(Frame::new(400, 800, 500, 60), 12)];
+        let mut slide = Slide {
+            shapes: vec![
+                placeholder(None, Anchor::Top),
+                footer(Frame::new(0, 900, 300, 50), 11),
+            ],
+            layout: Some(0),
+            ..Default::default()
+        };
+        assert!(set_layout(&mut slide, Some(&old), &new, 1));
+        assert_eq!(slide.shapes[1].frame, Frame::new(400, 800, 500, 60));
+        assert_eq!(slide.shapes[1].placeholder.as_ref().unwrap().idx, Some(12));
+        // A moved one keeps its place, and still follows the index.
+        let mut slide = Slide {
+            shapes: vec![
+                placeholder(None, Anchor::Top),
+                footer(Frame::new(5, 5, 300, 50), 11),
+            ],
+            layout: Some(0),
+            ..Default::default()
+        };
+        assert!(set_layout(&mut slide, Some(&old), &new, 1));
+        assert_eq!(slide.shapes[1].frame, Frame::new(5, 5, 300, 50));
+        assert_eq!(slide.shapes[1].placeholder.as_ref().unwrap().idx, Some(12));
+    }
 }

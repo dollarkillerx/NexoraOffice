@@ -165,6 +165,7 @@ impl SlideView {
         if self.count() == 0 {
             return false;
         }
+        self.commit_preedit();
         let was = self.selected_slides().len();
         self.slides_selected = (0..self.count()).collect();
         self.slide_anchor = 0;

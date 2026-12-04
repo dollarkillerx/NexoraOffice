@@ -23,6 +23,11 @@
 //! paragraph moved to another level looks as that level does. [`edit`] has
 //! the text edits.
 //!
+//! The deck as a whole is in [`deck`] (a slide's own background, hiding the
+//! layout's graphics, the slide size), [`footers`] (date, footer and slide
+//! number placeholders), [`fields`] (what slide number and date fields show)
+//! and [`import`] (a slide copied from another presentation).
+//!
 //! Nothing here reads files; `aster-ooxml` turns PPTX packages into this
 //! model. Nothing here knows about the GUI toolkit either.
 

@@ -31,7 +31,7 @@
 use std::collections::{HashMap, HashSet};
 
 use aster_slides::show::speed_word;
-use aster_slides::{Slide, Transition, TransitionKind};
+use aster_slides::{Slide, Step, Transition, TransitionKind};
 
 use crate::pptx::show::{read_timing, read_transition};
 use crate::xml_edit::{
@@ -307,6 +307,66 @@ fn dead_ids(original: &str, slide: &Slide) -> (HashSet<u32>, HashSet<u32>) {
     (gone, paragraphs)
 }
 
+/// Whether the model's effects are those the file has. The model has the
+/// theme colours of the behaviours resolved to RGB when it was read, the
+/// file read alone has their names: such a colour counts as the same.
+fn same_as_file(model: &[Step], file: &[Step]) -> bool {
+    use aster_slides::behave::{BehaviourKind, Colour, SetValue};
+    if model == file {
+        return true;
+    }
+    if model.len() != file.len() {
+        return false;
+    }
+    let mut patched = model.to_vec();
+    for (m, f) in patched.iter_mut().zip(file) {
+        if m.effects.len() != f.effects.len() {
+            return false;
+        }
+        for (m, f) in m.effects.iter_mut().zip(&f.effects) {
+            if m.behaviours.len() != f.behaviours.len() {
+                return false;
+            }
+            for (m, f) in m.behaviours.iter_mut().zip(&f.behaviours) {
+                match (&mut m.kind, &f.kind) {
+                    (
+                        BehaviourKind::Colour { from, to, .. },
+                        BehaviourKind::Colour {
+                            from: file_from,
+                            to: file_to,
+                            ..
+                        },
+                    ) => {
+                        if matches!(file_from, Some(Colour::Scheme(_))) {
+                            *from = file_from.clone();
+                        }
+                        if matches!(file_to, Some(Colour::Scheme(_))) {
+                            *to = file_to.clone();
+                        }
+                    }
+                    (
+                        BehaviourKind::Set {
+                            value: SetValue::Colour(colour),
+                            ..
+                        },
+                        BehaviourKind::Set {
+                            value: SetValue::Colour(file_colour @ Colour::Scheme(_)),
+                            ..
+                        },
+                    ) => *colour = file_colour.clone(),
+                    // A colour the theme could not give reads as no
+                    // behaviour at all.
+                    (kind @ BehaviourKind::Other, BehaviourKind::Set { .. }) => {
+                        *kind = f.kind.clone();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    patched == file
+}
+
 fn with_timing(
     original: &str,
     text: &str,
@@ -315,7 +375,8 @@ fn with_timing(
 ) -> Option<String> {
     let file = read_timing(original.as_bytes()).unwrap_or_default();
     let (mut gone, paragraphs) = dead_ids(original, slide);
-    if slide.animation != file && slide.animation_lock.is_none() {
+    let edited = !same_as_file(&slide.animation, &file);
+    if edited && slide.animation_lock.is_none() {
         // The effects were edited and the timing can be taken apart: the
         // main sequence is put together again from them (effects of gone
         // shapes and stale paragraph effects are left out there).
@@ -334,7 +395,7 @@ fn with_timing(
         }
     }
     let all = slide.animation.is_empty() && !file.is_empty();
-    if slide.animation != file {
+    if edited {
         // Animations taken away here: those of shapes whose effects are not
         // in the model any more.
         for step in &file {
@@ -619,6 +680,44 @@ fn prune_main(text: &str, seq: &Span, gone: &HashSet<u32>, paragraphs: &HashSet<
 mod tests {
     use super::*;
     use aster_slides::Direction;
+
+    /// A step with one emphasis effect whose colour behaviour has `colour`.
+    fn coloured(colour: aster_slides::behave::Colour) -> Vec<Step> {
+        use aster_slides::behave::{Attr, Behaviour, BehaviourKind, Timing};
+        use aster_slides::{Effect, EffectClass};
+        vec![Step {
+            effects: vec![Effect {
+                shape: 5,
+                class: EffectClass::Emphasis,
+                behaviours: vec![Behaviour {
+                    timing: Timing::default(),
+                    kind: BehaviourKind::Colour {
+                        attr: Attr::TextColour,
+                        from: None,
+                        to: Some(colour),
+                        by: None,
+                    },
+                }],
+                ..Default::default()
+            }],
+            auto: false,
+        }]
+    }
+
+    #[test]
+    fn a_theme_colour_resolved_at_reading_is_not_an_edit() {
+        use aster_slides::behave::Colour;
+        let file = coloured(Colour::Scheme("hlink".into()));
+        let model = coloured(Colour::Rgb([0, 0, 255]));
+        assert!(same_as_file(&model, &file));
+        // An RGB colour of the file is compared as it is.
+        assert!(!same_as_file(
+            &coloured(Colour::Rgb([1, 2, 3])),
+            &coloured(Colour::Rgb([0, 0, 255]))
+        ));
+        // A different number of effects is an edit.
+        assert!(!same_as_file(&[], &file));
+    }
 
     const P: &str = "xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
 

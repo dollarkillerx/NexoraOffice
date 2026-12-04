@@ -3208,6 +3208,12 @@ pub enum SlideNotice {
     Replaced(usize),
     /// The match the search went to is in the notes of the slide.
     MatchInNotes,
+    /// Cells were not pasted: the pasted area would cut a merged cell.
+    CellsCutMerged,
+    /// Cells were not pasted: the table would be too large.
+    CellsTooLarge,
+    /// There were no cells to paste.
+    CellsNothing,
 }
 
 /// The find bar of a presentation: what is typed, the options and how many

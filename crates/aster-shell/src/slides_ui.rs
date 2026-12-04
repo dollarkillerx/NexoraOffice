@@ -50,6 +50,9 @@ pub(crate) fn refresh(ui: &AppWindow, tab: &SlidesTab) {
     slides_shapes::sync(ui, tab);
     slides_text::sync(ui, tab);
     super::slides_table::sync(ui, tab);
+    super::slides_chars::sync(ui, tab);
+    super::slides_para::sync(ui, tab);
+    super::slides_cells::sync(ui, tab);
     let view = &tab.view;
     let notes = view
         .presentation()
@@ -98,7 +101,12 @@ pub(crate) fn toolbar_state(tab: &SlidesTab) -> (CellLook, bool, u8, bool) {
 }
 
 /// The lists of the New Slide and Shapes buttons.
-pub(crate) fn fill_lists(items: &mut [toolbar::Item], tab: &SlidesTab, strings: &i18n::Strings) {
+pub(crate) fn fill_lists(
+    items: &mut [toolbar::Item],
+    tab: &SlidesTab,
+    strings: &i18n::Strings,
+    language: &str,
+) {
     for item in items {
         match item.command {
             Some(Command::NewSlide) => {
@@ -110,7 +118,9 @@ pub(crate) fn fill_lists(items: &mut [toolbar::Item], tab: &SlidesTab, strings: 
                     .map(|layout| layout.name.clone())
                     .collect();
             }
-            Some(Command::FontFamily) => item.options = slides_text::fonts(&tab.view),
+            Some(Command::FontFamily) => {
+                item.options = super::slides_chars::shown_names(&tab.view, language);
+            }
             Some(Command::InsertShape) => {
                 item.options = [
                     strings.shape_rect,
@@ -149,7 +159,7 @@ pub(crate) fn run(shell: &mut Shell, command: Command) -> bool {
         Command::Bold => format(TextFormat::Bold),
         Command::Italic => format(TextFormat::Italic),
         Command::Underline => format(TextFormat::Underline),
-        Command::Strikethrough => format(TextFormat::Strike),
+        Command::Strikethrough => return toggle_strike(view),
         Command::FontSizeUp => format(TextFormat::SizeStep(true)),
         Command::FontSizeDown => format(TextFormat::SizeStep(false)),
         Command::FontSize => format(TextFormat::Size(18.0)),
@@ -161,6 +171,17 @@ pub(crate) fn run(shell: &mut Shell, command: Command) -> bool {
         _ => None,
     };
     format.is_some_and(|format| tab.view.format(format))
+}
+
+/// Strikethrough as the toolbar button and the Format menu's item have it:
+/// a single line when there is none, none when there is any (single or
+/// double; the double line has its own item).
+fn toggle_strike(view: &mut aster_surface::slide_view::SlideView) -> bool {
+    use aster_surface::slide_view::Strike;
+    let on = view
+        .char_state()
+        .is_some_and(|state| matches!(state.strike, Some(Strike::Single | Strike::Double)));
+    view.set_strike(if on { Strike::None } else { Strike::Single })
 }
 
 /// The layout a new slide takes: the current slide's, except after a
@@ -194,7 +215,7 @@ pub(crate) fn option(ui: &AppWindow, shell: &mut Shell, command: Command, index:
             Some(color) => tab.view.format(TextFormat::Color(color)),
             None => false,
         },
-        Command::FontFamily => slides_text::choose_font(shell, index),
+        Command::FontFamily => super::slides_chars::choose_font(shell, index),
         _ => false,
     };
     if changed {

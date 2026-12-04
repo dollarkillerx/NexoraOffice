@@ -324,6 +324,21 @@ pub(crate) fn format(ui: &AppWindow, shell: &mut Shell, code: i32) {
             super::slides_text::format(ui, shell, code);
             return;
         }
+        // The character formats, copy formatting, More Fonts (201 to 249,
+        // 253), bullets, indents and the text box (250 to 252), the lines,
+        // margins, options and styles of table cells (260 to 299).
+        201..=249 | 253 => {
+            super::slides_chars::format(ui, shell, code);
+            return;
+        }
+        250..=252 => {
+            super::slides_para::format(ui, shell, code);
+            return;
+        }
+        260..=299 => {
+            super::slides_cells::format(ui, shell, code);
+            return;
+        }
         _ => false,
     };
     if done {

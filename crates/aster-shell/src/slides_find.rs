@@ -16,8 +16,10 @@
 //! only loses it when it loses the focus), so the match stays visible; the
 //! status bar says the match is in the notes.
 //!
-//! The view has no number for the current match, so the bar says how many
-//! matches there are ("Found 12"), not "3 / 12".
+//! The bar says where the search stands ("3 of 12", from
+//! `SlideView::match_position`); when it stands at no match (nothing found
+//! yet, or the selection is elsewhere) it says how many there are
+//! ("Found 12").
 
 use aster_shell::i18n;
 use aster_shell::office::SlideNotice;
@@ -63,10 +65,20 @@ pub(crate) fn refresh_bar(ui: &AppWindow, shell: &mut Shell) -> bool {
     ui.set_find_busy(false);
     ui.set_find_whole_cell(false);
     ui.set_find_workbook(false);
+    // "3 of 12" when the search stands at a match, else "Found 12".
+    let at = if find.query.is_empty() || find.matches == 0 {
+        None
+    } else {
+        tab.view.match_position(&find.query, find.options)
+    };
+    let find = &tab.find;
     let position = if find.query.is_empty() {
         String::new()
     } else if find.matches == 0 {
         strings.find_none.to_owned()
+    } else if let Some((index, count)) = at {
+        let text = i18n::fill(strings.find_position, "index", &group_digits(index));
+        i18n::fill(&text, "count", &group_digits(count))
     } else {
         i18n::fill(strings.find_found, "count", &group_digits(find.matches))
     };

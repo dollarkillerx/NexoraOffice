@@ -1,7 +1,7 @@
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
 import { LabeledInput } from "link_dialog.slint";
-import { Chips, CheckLine, MessageLine } from "dialog_parts.slint";
+import { ChipGrid, Chips, CheckLine, MessageLine, PickList } from "dialog_parts.slint";
 
 // One line of a form: what it is (0 a text field, 1 a row of choices, 2 a
 // check box, 3 a list to pick one from, 4 a heading or a note), its label,
@@ -15,6 +15,9 @@ export struct FormRow {
     selected: int,
     state: int,
     enabled: bool,
+    // A row of choices: how many to a row of the grid they are shown in
+    // (0 for one row of chips).
+    columns: int,
 }
 
 // The one form dialog of the presentation tab (bullets and numbering,
@@ -27,6 +30,10 @@ export global SlideForm {
     in-out property <string> title;
     in-out property <[FormRow]> rows;
     in-out property <string> problem;
+    // The row whose text field takes the keyboard when the dialog opens (its
+    // text selected); -1 when the form has no text field, and the dialog
+    // takes the keys itself.
+    in-out property <int> focus-row: -1;
     // A text field was typed into: its row and its text.
     callback edited(int, string);
     // A choice of a row of choices or a list: the row and the choice.
@@ -108,9 +115,19 @@ export component SlideFormDialog inherits Rectangle {
     }
 
     FocusScope {
+        init => {
+            // Keys go to this dialog and never to the slide behind it.
+            if (SlideForm.focus-row < 0) {
+                self.focus();
+            }
+        }
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) {
                 SlideForm.cancel();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                SlideForm.accept();
                 return accept;
             }
             return reject;
@@ -151,6 +168,11 @@ export component SlideFormDialog inherits Rectangle {
                                 label: row.label;
                                 text: row.text;
                                 editable: row.enabled;
+                                init => {
+                                    if (index == SlideForm.focus-row) {
+                                        self.focus-input();
+                                    }
+                                }
                                 edited => {
                                     SlideForm.edited(index, self.text);
                                 }
@@ -166,9 +188,17 @@ export component SlideFormDialog inherits Rectangle {
                                     color: Tokens.text-secondary;
                                 }
 
-                                Chips {
+                                if row.columns == 0: Chips {
                                     items: row.options;
                                     selected: row.selected;
+                                    chosen(choice) => {
+                                        SlideForm.chose(index, choice);
+                                    }
+                                }
+                                if row.columns > 0: ChipGrid {
+                                    items: row.options;
+                                    selected: row.selected;
+                                    columns: row.columns;
                                     chosen(choice) => {
                                         SlideForm.chose(index, choice);
                                     }
@@ -189,42 +219,11 @@ export component SlideFormDialog inherits Rectangle {
                                     color: Tokens.text-secondary;
                                 }
 
-                                Rectangle {
-                                    height: min(row.options.length, 6) * Tokens.control-height + 2px;
-                                    border-radius: Tokens.radius-md;
-                                    border-width: 1px;
-                                    border-color: Tokens.hairline;
-                                    clip: true;
-                                    Flickable {
-                                        content-height: row.options.length * Tokens.control-height;
-                                        for option[i] in row.options: Rectangle {
-                                            y: i * Tokens.control-height;
-                                            height: Tokens.control-height;
-                                            width: parent.width;
-                                            background: i == row.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
-                                            accessible-role: button;
-                                            accessible-label: option;
-                                            accessible-checkable: true;
-                                            accessible-checked: i == row.selected;
-                                            accessible-action-default => {
-                                                SlideForm.chose(index, i);
-                                            }
-                                            Text {
-                                                x: Tokens.space-sm;
-                                                width: parent.width - 2 * Tokens.space-sm;
-                                                text: option;
-                                                font-size: Tokens.font-md;
-                                                color: i == row.selected ? Tokens.accent : Tokens.text;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-
-                                            touch := TouchArea {
-                                                clicked => {
-                                                    SlideForm.chose(index, i);
-                                                }
-                                            }
-                                        }
+                                PickList {
+                                    items: row.options;
+                                    selected: row.selected;
+                                    chosen(choice) => {
+                                        SlideForm.chose(index, choice);
                                     }
                                 }
                             }

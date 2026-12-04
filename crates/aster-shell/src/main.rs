@@ -87,6 +87,7 @@ mod slides_chars;
 mod slides_clip;
 mod slides_clock;
 mod slides_deck;
+mod slides_dialogs;
 mod slides_export;
 mod slides_fill;
 mod slides_find;
@@ -315,6 +316,11 @@ struct Shell {
     /// The form dialog of a presentation (bullets, indents, text box, border
     /// style, cell margins, character spacing, more fonts) that is open.
     slide_form: Option<slides_form::Open>,
+    /// The tab that was in front when the window last looked: the dialogs
+    /// of a presentation close when it changes.
+    dialog_tab: Option<TabId>,
+    /// The system input method is switched off because a slide show runs.
+    ime_off_for_show: bool,
     /// The dialogs of the deck and the links of a presentation (see
     /// `slides_deck`), and the slide show's clock and timer (see
     /// `slides_show`).
@@ -455,6 +461,8 @@ impl Shell {
             slide_table_for: None,
             shape_dialogs: slides_fill::ShapeDialogs::default(),
             slide_form: None,
+            dialog_tab: None,
+            ime_off_for_show: false,
             deck: Default::default(),
             slide_show: Default::default(),
             clock: Default::default(),
@@ -637,6 +645,9 @@ impl Shell {
 
     fn leave_active_document(&mut self) {
         match self.active_content() {
+            Some(Content::Slides(tab)) if tab.view.is_composing() => {
+                tab.view.ime(ImeEvent::Disabled);
+            }
             Some(Content::Doc(tab)) if tab.view.is_composing() => {
                 tab.view.cancel_composition();
             }
@@ -2780,6 +2791,14 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 Some(office::SlideNotice::ExportedPages(count)) => {
                     i18n::fill(strings.export_done_pdf, "count", &group_digits(count))
                 }
+                Some(office::SlideNotice::ExportedPagesOfSlides { slides, pages }) => {
+                    let said = i18n::fill(
+                        strings.export_done_pdf_notes,
+                        "slides",
+                        &group_digits(slides),
+                    );
+                    i18n::fill(&said, "pages", &group_digits(pages))
+                }
                 Some(office::SlideNotice::ExportedPictures(count)) => {
                     i18n::fill(strings.export_done_pictures, "count", &group_digits(count))
                 }
@@ -3128,7 +3147,7 @@ fn finish_preview(ui: &AppWindow, shell: &mut Shell, key: u64, layout: PreviewLa
 
 /// Tell the platform to drop any composition it is holding. The input method
 /// is switched on again by `present` once a document has the keyboard.
-fn stop_platform_composition(ui: &AppWindow) {
+pub(crate) fn stop_platform_composition(ui: &AppWindow) {
     ui.window().with_winit_window(|window| {
         #[cfg(target_os = "macos")]
         macos::discard_marked_text(window);
@@ -3136,8 +3155,24 @@ fn stop_platform_composition(ui: &AppWindow) {
     });
 }
 
+/// A presentation is in front and an input method is composing in it: every
+/// command is refused until the composition ends (the rule of the view's own
+/// commands, kept here once for the menus, the toolbar and the shortcuts).
+fn slides_composing(shell: &mut Shell) -> bool {
+    shell
+        .active_slides()
+        .is_some_and(|tab| tab.view.is_composing())
+}
+
 /// After the set of tabs or the tab in front changed.
 fn after_tab_change(ui: &AppWindow, shell: &mut Shell) {
+    // The dialogs of a presentation belong to the tab they were opened in:
+    // when another comes to the front (or theirs closes) they go, unapplied.
+    let front = shell.tabs.active_id();
+    if front != shell.dialog_tab {
+        shell.dialog_tab = front;
+        slides_dialogs::close_all(ui, shell);
+    }
     // What a PDF tab showed in the toolbar was another tab's.
     shell.shown_pdf = None;
     shell.shown_doc = None;
@@ -6522,15 +6557,8 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                     }
                     return EventResult::PreventDefault;
                 }
-                Some(Content::Slides(tab)) => {
-                    let committed = matches!(event, ImeEvent::Commit(_));
-                    if tab.view.ime(event) {
-                        if committed {
-                            slides_ui::after_change(&ui, shell);
-                        } else {
-                            present(&ui, shell);
-                        }
-                    }
+                Some(Content::Slides(_)) => {
+                    slides_ui::ime(&ui, shell, event);
                     return EventResult::PreventDefault;
                 }
                 _ => return EventResult::Propagate,
@@ -7164,6 +7192,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_toolbar_command(handler!(|ui, shell, id| {
+        if slides_composing(shell) {
+            return;
+        }
         if shell.active_doc().is_some() {
             match Command::from_id(id) {
                 Some(Command::InsertLink) => return writer_ui::open_link_dialog(&ui, shell),
@@ -7226,6 +7257,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     });
 
     ui.on_toolbar_option(handler!(|ui, shell, id, index| {
+        if slides_composing(shell) {
+            return;
+        }
         if shell.active_doc().is_some() {
             if let (Some(command), Ok(index)) = (Command::from_id(id), usize::try_from(index)) {
                 writer_ui::option(&ui, shell, command, index);
@@ -7306,6 +7340,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         writer_ui::accept_table(&ui, shell);
     }));
     ui.on_file_export_pictures(handler!(|ui, shell| {
+        if slides_composing(shell) {
+            return;
+        }
         slides_export::open(&ui, shell, true);
     }));
     ui.on_export_accept(handler!(|ui, shell| {
@@ -7886,6 +7923,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_format(handler!(|ui, shell, code| {
+        if slides_composing(shell) {
+            return;
+        }
+        slides_dialogs::close_all(&ui, shell);
         if shell.active_doc().is_some() {
             writer_ui::format(&ui, shell, code);
             return;
@@ -7935,9 +7976,17 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     slides_form::wire(&ui, &shell);
     ui.on_slide_command(handler!(|ui, shell, item| {
+        if slides_composing(shell) {
+            return;
+        }
+        slides_dialogs::close_all(&ui, shell);
         slides_ui::menu(&ui, shell, item);
     }));
     ui.on_slide_gallery(handler!(|ui, shell, family, index| {
+        if slides_composing(shell) {
+            return;
+        }
+        slides_dialogs::close_all(&ui, shell);
         slides_insert::insert(&ui, shell, family, index);
     }));
     ui.on_grad_accept(handler!(|ui, shell| {
@@ -7996,6 +8045,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     slides_deck::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
+        if slides_composing(shell) {
+            return;
+        }
+        slides_dialogs::close_all(&ui, shell);
         if shell.active_doc().is_some() {
             writer_ui::format_menu(&ui, shell, code);
             return;
@@ -8029,6 +8082,13 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         register(
             &ui,
             Box::new(handler!(|ui, shell| {
+                // Undo and redo change the document: not behind a dialog.
+                if matches!(command, Command::Undo | Command::Redo) {
+                    if slides_composing(shell) {
+                        return;
+                    }
+                    slides_dialogs::close_all(&ui, shell);
+                }
                 if shell.run(command) {
                     refresh_toolbar(&ui, shell);
                     after_edit(&ui, shell, true);
@@ -8149,7 +8209,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 return;
             }
             if borrowed.active_slides().is_some() {
-                slides_export::open(&ui, &mut borrowed, false);
+                if !slides_composing(&mut borrowed) {
+                    slides_export::open(&ui, &mut borrowed, false);
+                }
                 return;
             }
             let strings = borrowed.language.strings();
@@ -8255,6 +8317,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     // --- Clipboard and selection ---
 
     ui.on_edit_cut(handler!(|ui, shell| {
+        if slides_composing(shell) {
+            return;
+        }
+        slides_dialogs::close_all(&ui, shell);
         if shell.active_doc().is_some() {
             writer_ui::cut(&ui, shell);
             return;
@@ -8284,6 +8350,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_edit_copy(handler!(|ui, shell| {
+        if slides_composing(shell) {
+            return;
+        }
         if slides_clip::edit(&ui, shell, slides_clip::Edit::Copy) {
             return;
         }
@@ -8321,6 +8390,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_edit_paste(handler!(|ui, shell| {
+        if slides_composing(shell) {
+            return;
+        }
+        slides_dialogs::close_all(&ui, shell);
         if shell.active_doc().is_some() {
             writer_ui::paste(&ui, shell);
             return;
@@ -8360,6 +8433,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_edit_select_all(handler!(|ui, shell| {
+        if slides_composing(shell) {
+            return;
+        }
         if slides_clip::edit(&ui, shell, slides_clip::Edit::SelectAll) {
             return;
         }
@@ -9044,6 +9120,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_replace_one(handler!(|ui, shell| {
+        if slides_composing(shell) {
+            return;
+        }
         if writer_ui::find(&ui, shell, writer_ui::FindAction::ReplaceOne)
             || slides_find::find(&ui, shell, slides_find::FindAction::ReplaceOne)
         {
@@ -9063,6 +9142,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     ui.on_replace_all(handler!(|ui, shell| {
+        if slides_composing(shell) {
+            return;
+        }
         if writer_ui::find(&ui, shell, writer_ui::FindAction::ReplaceAll)
             || slides_find::find(&ui, shell, slides_find::FindAction::ReplaceAll)
         {
@@ -14213,15 +14295,20 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod slides_assistant_tests;
     mod slides_cells_tests;
     mod slides_chars_tests;
     mod slides_clip_text_tests;
     mod slides_clock_tests;
+    mod slides_composing_tests;
     mod slides_deck_tests;
+    mod slides_dialog_tests;
     mod slides_export_tests;
     mod slides_links_tests;
+    mod slides_marks_tests;
     mod slides_shape3_tests;
     mod slides_shape_tests;
+    mod slides_show_ime_tests;
     mod slides_show_tests;
     mod slides_table_tests;
     mod slides_text_tests;

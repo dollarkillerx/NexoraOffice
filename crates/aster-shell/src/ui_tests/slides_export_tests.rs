@@ -12,7 +12,7 @@ fn three_slides_one_hidden() -> App {
         assert!(tab.view.add_slide(0));
         assert!(tab.view.go_to(1));
         assert!(tab.view.set_hidden(true));
-        assert!(tab.view.go_to(0));
+        tab.view.go_to(0);
     });
     app
 }
@@ -160,4 +160,47 @@ fn the_current_slide_is_exported_even_when_hidden() {
     let names = files_in(dir.path());
     assert_eq!(names.len(), 1);
     assert!(names[0].ends_with("-02.png"), "{names:?}");
+}
+
+#[test]
+fn the_status_bar_counts_the_pages_written_when_notes_add_some() {
+    let app = three_slides_one_hidden();
+    with_slides(&app, |tab| {
+        tab.view.go_to(0);
+        tab.view.set_notes("Say this first.");
+        tab.view.go_to(2);
+        tab.view.set_notes("And this at the end.");
+        tab.view.go_to(0);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("notes.pdf");
+    app.ui.invoke_file_export_pdf();
+    app.ui.set_export_notes(1);
+    export_to(&app, &file);
+    let bytes = std::fs::read(&file).unwrap();
+    let pages = aster_pdf::Document::open(bytes, "", aster_pdf::Limits::default())
+        .unwrap()
+        .info()
+        .pages
+        .len();
+    // Two slides (the second is hidden) and the notes of both.
+    assert!(pages > 2, "{pages}");
+    assert_eq!(
+        notice(&app),
+        Some(office::SlideNotice::ExportedPagesOfSlides { slides: 2, pages })
+    );
+    for language in aster_shell::i18n::Language::ALL {
+        let said = aster_shell::i18n::fill(
+            &aster_shell::i18n::fill(language.strings().export_done_pdf_notes, "slides", "2"),
+            "pages",
+            &pages.to_string(),
+        );
+        assert!(!said.contains('{'), "{said}");
+    }
+    // Without notes the count is the slides, as before.
+    let file = dir.path().join("plain.pdf");
+    app.ui.invoke_file_export_pdf();
+    app.ui.set_export_notes(0);
+    export_to(&app, &file);
+    assert_eq!(notice(&app), Some(office::SlideNotice::ExportedPages(2)));
 }

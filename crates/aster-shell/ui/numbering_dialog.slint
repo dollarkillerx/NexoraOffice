@@ -33,6 +33,8 @@ export component PageNumberDialog inherits Rectangle {
         init => {
             if (root.mode == 1) {
                 start-input.focus-input();
+            } else {
+                self.focus();
             }
         }
         capture-key-pressed(event) => {

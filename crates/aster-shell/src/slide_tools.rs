@@ -2509,6 +2509,8 @@ pub fn shape_index(slide: &Slide, handle: &str) -> Option<usize> {
     find_shape(slide, 0, handle).ok()
 }
 
+mod context;
+pub use context::context_of;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

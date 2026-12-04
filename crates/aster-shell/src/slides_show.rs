@@ -490,6 +490,11 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell, from_first: bool) {
     shell.slide_show.started = Some(Instant::now());
     ui.set_presenting(true);
     ui.window().set_fullscreen(true);
+    // The letters of the show (B, W, N) must reach it, not start a
+    // composition: the input method is off until the show ends (`present`
+    // is what switches it on again, once the editor is drawn).
+    shell.ime_off_for_show = true;
+    super::stop_platform_composition(ui);
     // The view takes the window's size before its first tick, so that the
     // first picture is drawn at it.
     super::slides_ui::present_show(ui, shell);
@@ -519,6 +524,7 @@ fn finish(ui: &AppWindow, shell: &mut Shell) {
     shell.slide_show.timer.stop();
     shell.slide_show.interval = None;
     ui.set_presenting(false);
+    shell.ime_off_for_show = false;
     ui.window().set_fullscreen(false);
     let form = ui.global::<DeckForm>();
     form.set_show_digits(SharedString::new());

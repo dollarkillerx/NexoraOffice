@@ -29,7 +29,7 @@ use aster_slides::show::MAX_DURATION_MS;
 use aster_slides::{Effect, EffectClass, Step, TransitionKind};
 use vello_cpu::kurbo::{Affine, Rect, Shape as _};
 
-use super::show_transition::{Plan, compose, plan};
+use super::show_transition::{Plan, compose_in, plan};
 use super::{LaidPara, SlideView};
 
 /// What the screen is blanked with.
@@ -817,11 +817,20 @@ impl SlideView {
             let progress = (self.show.now.saturating_sub(playing.started)) as f32
                 / playing.duration.max(1) as f32;
             let (w, h) = (u32::from(self.width), u32::from(self.height));
-            compose(
+            // The motion and the masks are those of the slide, not of the
+            // screen: a screen of another shape has bars that stay black.
+            let page = self.page_rect();
+            let rect = (
+                page.x0.round().max(0.0) as u32,
+                page.y0.round().max(0.0) as u32,
+                page.width().round().max(0.0) as u32,
+                page.height().round().max(0.0) as u32,
+            );
+            compose_in(
                 playing.plan,
                 progress,
-                w,
-                h,
+                (w, h),
+                rect,
                 &playing.from,
                 playing.to.as_deref().unwrap_or(&[]),
                 self.pixmap.data_as_u8_slice_mut(),

@@ -667,7 +667,9 @@ impl Slide {
             return Some(id);
         }
         let shape = self.shapes.get(index)?;
-        if shape.inherited {
+        // A shape of the file is named by the id it has there; one that has
+        // none cannot be (nothing could carry the effect to the file).
+        if shape.inherited || shape.source.as_ref().is_some_and(|s| !s.copy) {
             return None;
         }
         let id = self.free_effect_id();

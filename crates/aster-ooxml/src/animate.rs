@@ -28,7 +28,9 @@
 
 use std::sync::Arc;
 
-use aster_slides::animate::{MAX_DELAY_MS, MAX_EFFECT_MS, MIN_EFFECT_MS, NewEffect, clamp_share};
+use aster_slides::animate::{
+    MAX_DELAY_MS, MAX_EFFECT_MS, MIN_EFFECT_MS, NewEffect, Preset, clamp_share,
+};
 use aster_slides::{Effect, EffectClass, Start};
 
 use crate::pptx::show::read_effect_xml;
@@ -533,6 +535,26 @@ fn scale_times(text: &str, old: u32, new: u32) -> String {
         out.replace_range(start..end, &new);
     }
     out
+}
+
+/// The effect `old` made into `preset` (with `subtype`, or the default):
+/// for the same shape and paragraphs, starting the same way and after the
+/// same delay, playing as long when both play for a time. Written new, so
+/// what only the old one had (a colour, a path) is not kept; `old`'s
+/// options are why a preset that takes some cannot be changed this way.
+/// `None` when the catalogue cannot write the preset.
+pub fn change_preset(old: &Effect, preset: &'static Preset, subtype: Option<u32>) -> Option<Effect> {
+    let mut new = NewEffect::new(preset, old.shape);
+    if let Some(subtype) = subtype {
+        new.subtype = subtype;
+    }
+    new.start = old.start;
+    new.delay_ms = old.own_delay_ms.min(MAX_DELAY_MS);
+    new.paragraphs = old.paragraphs.filter(|_| preset.paragraphs);
+    if !preset.instant() && old.duration_ms > 1 {
+        new.duration_ms = Some(old.duration_ms);
+    }
+    make_effect(&new)
 }
 
 /// The same effect for another shape (the one effects call `shape`):

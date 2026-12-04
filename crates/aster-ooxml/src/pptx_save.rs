@@ -56,6 +56,7 @@ use crate::xml_edit::{
     free_rel_number, inner, is_bare, prefix_of, remove_attribute, rename, set_attribute, text_of,
 };
 
+mod adjust;
 mod app;
 pub mod blank;
 mod deck;
@@ -1054,6 +1055,7 @@ fn shape_changed(shape: &Shape, source: &ShapeSource) -> bool {
         || text::body_changed(shape, source)
         || look::look_changed(shape, source)
         || links::shape_changed(shape)
+        || adjust::changed(shape, source)
         || shape.table.as_ref().is_some_and(table::changed)
 }
 
@@ -1314,6 +1316,9 @@ fn patch_shape(
     }
     if look::look_changed(shape, source) {
         out = look::patch_look(&out, shape, source, group, a);
+    }
+    if adjust::changed(shape, source) {
+        out = adjust::patch(&out, shape, source);
     }
     if let Some(table) = &shape.table
         && table::changed(table)
@@ -1879,7 +1884,7 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             frame_xml(shape, a)
         ));
     }
-    if shape.geometry == Geometry::Line {
+    if shape.geometry.is_line() {
         // The default look (one point in the accent colour) is the theme's.
         let ln = if shape.line == Some(Outline::new(look.accent, 12_700)) {
             format!(
@@ -1888,8 +1893,22 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
         } else {
             look::line_xml(shape.line.as_ref(), a)
         };
+        // An elbow or curved connector keeps its preset and adjust values.
+        let (kind, geometry) = match &shape.geometry {
+            Geometry::Other(name) if name.starts_with("bent") => {
+                ("Elbow", geometry_xml(shape, a).0)
+            }
+            Geometry::Other(name) if name.starts_with("curved") => {
+                ("Curved", geometry_xml(shape, a).0)
+            }
+            Geometry::Other(_) => ("Straight", geometry_xml(shape, a).0),
+            _ => (
+                "Straight",
+                format!("<{a}prstGeom prst=\"line\"><{a}avLst/></{a}prstGeom>"),
+            ),
+        };
         return Ok(format!(
-            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"Straight Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}<{a}prstGeom prst=\"line\"><{a}avLst/></{a}prstGeom>{ln}</{p}spPr></{p}cxnSp>",
+            "<{p}cxnSp><{p}nvCxnSpPr><{p}cNvPr id=\"{id}\" name=\"{kind} Connector {name_number}\"/><{p}cNvCxnSpPr/><{p}nvPr/></{p}nvCxnSpPr><{p}spPr>{}{geometry}{ln}</{p}spPr></{p}cxnSp>",
             frame_xml(shape, a)
         ));
     }

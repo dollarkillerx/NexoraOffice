@@ -730,6 +730,8 @@ struct RawShape {
     flip_h: bool,
     flip_v: bool,
     geometry: Option<Geometry>,
+    /// The text rectangle of a custom geometry (fractions of the frame).
+    text_rect: Option<[f64; 4]>,
     /// The adjust values that go with the geometry.
     adjust: Vec<(String, f64)>,
     role: Role,
@@ -782,6 +784,7 @@ impl RawShape {
             flip_h: false,
             flip_v: false,
             geometry: None,
+            text_rect: None,
             adjust: Vec::new(),
             role,
             placeholder: None,
@@ -1506,15 +1509,20 @@ fn shape_props(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
                     "roundRect" => Geometry::RoundRect,
                     "ellipse" => Geometry::Ellipse,
                     "line" | "straightConnector1" => Geometry::Line,
-                    p if p.contains("Connector") => Geometry::Line,
                     other => Geometry::Other(other.to_owned()),
                 });
-                shape.adjust = geometry::preset_adjust(reader)?;
+                let size = shape.frame.map(|f| (f.width as f64, f.height as f64));
+                shape.adjust = geometry::preset_adjust(reader, size)?;
+                shape.text_rect = None;
             }
             b"custGeom" => {
-                shape.geometry = Some(match geometry::custom_geometry(reader)? {
-                    Some(paths) => Geometry::Custom(Arc::new(paths)),
-                    // Drawn as its frame.
+                let size = shape.frame.map(|f| (f.width as f64, f.height as f64));
+                shape.geometry = Some(match geometry::custom_geometry(reader, size)? {
+                    Some(custom) => {
+                        shape.text_rect = custom.text_rect;
+                        Geometry::Custom(Arc::new(custom.paths))
+                    }
+                    // Nothing to draw: drawn as its frame.
                     None => Geometry::Other("custom".to_owned()),
                 });
                 shape.adjust = Vec::new();
@@ -2529,6 +2537,7 @@ fn resolve_shape(
         .and_then(|s| s.geometry.clone())
         .unwrap_or(Geometry::Rect);
     let adjust = geometry_from.map_or_else(Vec::new, |s| s.adjust.clone());
+    let text_rect = geometry_from.and_then(|s| s.text_rect);
     let role = match (&raw.placeholder, raw.role) {
         (Some(ph), _) => match ph.family() {
             "title" => Role::Title,
@@ -2613,6 +2622,7 @@ fn resolve_shape(
             rotation: raw.rotation,
             flip_h: raw.flip_h,
             flip_v: raw.flip_v,
+            adjust: adjust.clone(),
         },
         group: raw.group.map(|t| [t.scale_x, t.scale_y, t.dx, t.dy]),
         child: raw.child,
@@ -2636,6 +2646,7 @@ fn resolve_shape(
         flip_v: raw.flip_v,
         geometry,
         adjust,
+        text_rect,
         role,
         fill,
         line,

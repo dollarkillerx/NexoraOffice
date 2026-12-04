@@ -12,6 +12,9 @@
 //! per size, so moving through the slides and scrolling the strip do not
 //! lay text out again; pictures are decoded once.
 
+mod adjust;
+#[cfg(test)]
+mod adjust_tests;
 mod editing;
 mod fill_commands;
 #[cfg(test)]
@@ -36,6 +39,7 @@ use aster_slides::{
     Role, Shape, Slide, Table, TextBody,
 };
 
+pub use adjust::AdjustSpec;
 use aster_text::{
     Align, Extra, Family, LineRule, Paragraph, Rules, Shaper, Spec, Style as TextStyle,
 };
@@ -822,7 +826,7 @@ impl SlideView {
             let parts = shapes::shape_parts(shape, frame);
             self.draw_shadow(shape, &parts, frame, transform, px_per_emu, main);
             if let Some(fill) = &shape.fill
-                && shape.geometry != Geometry::Line
+                && !shape.geometry.is_line()
             {
                 let at = fills::FillAt {
                     turn: shape.rotation,

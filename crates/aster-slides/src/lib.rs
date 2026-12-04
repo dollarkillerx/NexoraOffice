@@ -671,6 +671,16 @@ impl Geometry {
             Geometry::Custom(_) => None,
         }
     }
+
+    /// Whether it is a line, not an area: a straight line, or an elbow or
+    /// curved connector. Such a shape has no fill and takes no text.
+    pub fn is_line(&self) -> bool {
+        match self {
+            Geometry::Line => true,
+            Geometry::Other(name) => aster_shapes::is_connector(name),
+            _ => false,
+        }
+    }
 }
 
 /// Why the shape is there.
@@ -744,6 +754,8 @@ pub struct LookSource {
     pub rotation: f64,
     pub flip_h: bool,
     pub flip_v: bool,
+    /// The adjust values of its preset as read (see `Shape::adjust`).
+    pub adjust: Vec<(String, f64)>,
 }
 
 /// What of a text body, besides its paragraphs, can be changed and written
@@ -787,6 +799,10 @@ pub struct Shape {
     /// The adjust values of a preset (`a:gd name="adj" fmla="val 25000"`:
     /// name and number, 100000 being a whole), empty for the defaults.
     pub adjust: Vec<(String, f64)>,
+    /// The rectangle text goes in for custom geometry (`a:rect`): its left,
+    /// top, right and bottom edges as fractions of the frame. `None`: the
+    /// whole frame (presets have their own, see `aster_shapes::text_insets`).
+    pub text_rect: Option<[f64; 4]>,
     pub role: Role,
     /// What is inside its outline.
     pub fill: Option<Fill>,
@@ -825,6 +841,7 @@ impl Shape {
             flip_v: false,
             geometry,
             adjust: Vec::new(),
+            text_rect: None,
             role,
             fill: None,
             line: None,
@@ -847,7 +864,7 @@ impl Shape {
         matches!(
             self.role,
             Role::Title | Role::Body | Role::Footer | Role::Shape
-        ) && self.geometry != Geometry::Line
+        ) && !self.geometry.is_line()
             && !self.inherited
     }
 }

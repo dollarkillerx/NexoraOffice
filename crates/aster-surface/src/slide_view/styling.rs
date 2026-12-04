@@ -10,7 +10,7 @@
 //! of undo; every other is one step. Like the text commands they commit a
 //! composition first (see `SlideView::format`).
 
-use aster_slides::{Arrow, Dash, Fill, Geometry, Outline, Rgba, Role, Shape};
+use aster_slides::{Arrow, Dash, Fill, Outline, Rgba, Role, Shape};
 
 use super::SlideView;
 
@@ -48,7 +48,7 @@ pub(super) fn takes_fill(shape: &Shape) -> bool {
             shape.role,
             Role::Shape | Role::Title | Role::Body | Role::Footer
         )
-        && shape.geometry != Geometry::Line
+        && !shape.geometry.is_line()
 }
 
 /// Whether the shape takes an outline: the shapes that take a fill, lines
@@ -239,9 +239,7 @@ impl SlideView {
     // --- Arrowheads ---
 
     pub(super) fn line_targets(&self) -> Vec<usize> {
-        self.styled(|shape| {
-            !shape.inherited && shape.geometry == Geometry::Line && shape.line.is_some()
-        })
+        self.styled(|shape| !shape.inherited && shape.geometry.is_line() && shape.line.is_some())
     }
 
     /// Whether [`SlideView::set_line_ends`] has a line to act on: a line

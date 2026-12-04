@@ -68,9 +68,9 @@ use super::{
 use crate::text_surface::ImeEvent;
 use aster_text::Align;
 
+mod grouped;
 mod groups;
 mod tables;
-mod grouped;
 
 /// What is selected on the current slide.
 #[derive(Clone, Debug, Default, PartialEq)]

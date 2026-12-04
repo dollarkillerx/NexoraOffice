@@ -1039,8 +1039,8 @@ impl SlideView {
                 let at =
                     para_moved * text_transform * Affine::translate((frame.x0 + x, frame.y0 + y));
                 match tint {
-                    // A colour an effect gives the text. Text whose glyphs
-                    // are turned one by one keeps its own colours.
+                    // A colour an effect gives the text; turned text gives
+                    // it to every glyph it turns too.
                     Some(rgb) if !turned::needs_glyph_turns(direction) => {
                         self.ctx.set_transform(at);
                         show_paint::draw_text_tinted(
@@ -1052,7 +1052,7 @@ impl SlideView {
                             rgb,
                         );
                     }
-                    _ => self.draw_body_paragraph(paragraph, direction, at),
+                    _ => self.draw_body_paragraph(paragraph, direction, at, tint),
                 }
                 self.ctx.set_transform(Affine::IDENTITY);
                 for _ in 0..text_layers {
@@ -1111,7 +1111,7 @@ impl SlideView {
                     * Affine::translate((rect.x0, rect.y0))
                     * turn
                     * Affine::translate((*x, *y));
-                self.draw_body_paragraph(paragraph, cell.direction, at);
+                self.draw_body_paragraph(paragraph, cell.direction, at, None);
             }
             self.ctx.set_transform(Affine::IDENTITY);
             self.ctx.pop_layer();
@@ -1196,6 +1196,7 @@ impl SlideView {
         paragraph: &Paragraph,
         direction: aster_slides::TextDirection,
         at: Affine,
+        tint: Option<[u8; 3]>,
     ) {
         if turned::needs_glyph_turns(direction) {
             turned::draw_turned(
@@ -1206,6 +1207,7 @@ impl SlideView {
                 self.scale,
                 at,
                 &mut self.glyphs,
+                tint,
             );
         } else {
             self.ctx.set_transform(at);

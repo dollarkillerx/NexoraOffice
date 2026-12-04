@@ -128,3 +128,75 @@ fn a_paragraph_effect_hides_its_paragraph_in_vertical_text_in_columns() {
         Frame::new(600_000, 600_000, 3_000_000, 5_600_000),
     );
 }
+
+/// How many pixels of the picture of the show, once the colour effect has
+/// run, are red (the text's own colour is black).
+fn red_after_colour_effect(direction: TextDirection) -> usize {
+    use aster_slides::behave::{Attr, Behaviour, BehaviourKind, Colour, Timing};
+    let bytes = aster_ooxml::pptx_save::blank::presentation(&NAMES);
+    let presentation = aster_ooxml::pptx::read(bytes).unwrap();
+    let mut view = SlideView::new(Arc::new(presentation));
+    view.resize(800, 500, 1.0);
+    view.go_to(0);
+    let slides = &mut Arc::make_mut(&mut view.presentation).slides;
+    slides[0].shapes.retain(|s| s.inherited);
+    let mut shape = Shape::new(
+        Frame::new(600_000, 600_000, 3_000_000, 3_600_000),
+        Geometry::Rect,
+        Role::Shape,
+    );
+    shape.anim_id = 7;
+    let body = shape.text.get_or_insert_with(Default::default);
+    body.direction = direction;
+    let end = body.end();
+    body.insert(end, "AAAA AAAA\nBBBB BBBB");
+    slides[0].shapes.push(shape);
+    let colour = Behaviour {
+        timing: Timing {
+            duration_ms: 100,
+            ..Default::default()
+        },
+        kind: BehaviourKind::Colour {
+            attr: Attr::TextColour,
+            from: Some(Colour::Rgb([255, 0, 0])),
+            to: Some(Colour::Rgb([255, 0, 0])),
+            by: None,
+        },
+    };
+    slides[0].animation = vec![Step {
+        effects: vec![Effect {
+            shape: 7,
+            class: EffectClass::Emphasis,
+            preset: 1,
+            duration_ms: 100,
+            behaviours: vec![colour],
+            ..Default::default()
+        }],
+        auto: false,
+    }];
+    view.forget(None);
+    view.start_show();
+    view.show_tick(1000);
+    view.show_next();
+    view.show_tick(3000);
+    view.render()
+        .data_as_u8_slice()
+        .chunks(4)
+        .filter(|p| p[0] > 200 && p[1] < 80 && p[2] < 80)
+        .count()
+}
+
+#[test]
+fn a_colour_effect_tints_turned_text_as_well_as_plain_text() {
+    for direction in [
+        TextDirection::Horizontal,
+        TextDirection::EastAsian,
+        TextDirection::Down,
+        TextDirection::Stacked,
+    ] {
+        assert!(
+            red_after_colour_effect(direction) > 50,
+            "{direction:?}: the text is red"
+        );
+    }
+}

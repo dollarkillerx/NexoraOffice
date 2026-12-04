@@ -115,6 +115,7 @@ impl SlideView {
             let (width, height) = match kind {
                 NewShape::TextBox => (4.0 * INCH, 0.5 * INCH),
                 NewShape::Line | NewShape::Arrow => (3.0 * INCH, 0.0),
+                NewShape::Preset(name) if aster_shapes::is_connector(name) => (2.0 * INCH, INCH),
                 _ => (2.0 * INCH, 1.5 * INCH),
             };
             let (width, height) = (width as i64, height as i64);
@@ -127,6 +128,13 @@ impl SlideView {
                 NewShape::Line | NewShape::Arrow => Geometry::Line,
                 NewShape::Triangle => Geometry::Other("triangle".to_owned()),
                 NewShape::RightArrow => Geometry::Other("rightArrow".to_owned()),
+                NewShape::Preset("straightConnector1" | "line") => Geometry::Line,
+                NewShape::Preset("rect") => Geometry::Rect,
+                NewShape::Preset("roundRect") => Geometry::RoundRect,
+                NewShape::Preset("ellipse") => Geometry::Ellipse,
+                NewShape::Preset(name) if aster_shapes::is_preset(name) => {
+                    Geometry::Other(name.to_owned())
+                }
                 #[allow(unreachable_patterns)]
                 _ => Geometry::Rect,
             };
@@ -151,6 +159,9 @@ impl SlideView {
                         });
                     }
                     shape.line = Some(line);
+                }
+                NewShape::Preset(name) if aster_shapes::is_connector(name) => {
+                    shape.line = Some(Outline::new(look.accent, 12_700));
                 }
                 _ => {
                     shape.fill = Some(Fill::Solid(look.accent));

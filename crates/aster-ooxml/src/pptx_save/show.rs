@@ -242,8 +242,8 @@ fn dead_ids(original: &str, slide: &Slide) -> (HashSet<u32>, HashSet<u32>) {
     let Some(tree) = scan(original) else {
         return (gone, paragraphs);
     };
-    for (index, file) in tree.shapes.iter().enumerate() {
-        let element = &original[file.start..file.end];
+    for (index, &(start, end)) in tree.found.shapes.iter().enumerate() {
+        let element = &original[start..end];
         let Some(id) = find_all(element, "cNvPr").first().and_then(|s| {
             attribute(&element[s.start..s.end], "id")?
                 .parse::<u32>()

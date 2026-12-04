@@ -90,17 +90,14 @@ impl SlideView {
             return None;
         }
         let slide = self.presentation.slides.get(self.current)?;
-        let shapes = self
-            .copyable()
-            .into_iter()
-            .map(|i| slide.shapes[i].clone())
-            .collect();
-        let clip = ShapeClip::new(
+        let (shapes, groups) = super::groups::clip_parts(slide, &self.copyable());
+        let mut clip = ShapeClip::new(
             shapes,
             self.pasting.id,
             slide_key(slide, self.current),
             self.presentation.size,
         );
+        clip.groups = groups;
         // A copy leaves the original where it is, so the first paste moves;
         // a cut pastes in the same place first.
         self.pasting.used = Some((clip.id, u32::from(!cut)));
@@ -136,6 +133,9 @@ impl SlideView {
         let ids: std::collections::HashSet<u64> =
             self.presentation.slides.iter().map(|s| s.id).collect();
         let resized = clip.size != self.presentation.size;
+        if !clip.groups.is_empty() {
+            return self.paste_grouped(clip, own_slide, shift, resized);
+        }
         let mut shapes = Vec::new();
         let mut left_out = 0;
         for shape in &clip.shapes {

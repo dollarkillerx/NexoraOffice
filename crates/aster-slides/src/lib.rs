@@ -39,6 +39,7 @@ pub mod edit;
 pub mod fields;
 pub mod footers;
 pub mod format;
+pub mod group;
 pub mod import;
 pub mod layout;
 pub mod link;
@@ -48,6 +49,7 @@ pub mod table_borders;
 pub mod table_cells;
 pub mod table_options;
 
+pub use group::{Group, GroupSource, Object, Order, Pose};
 pub use link::{Link, LinkError, LinkKind};
 pub use show::{
     AnimationCount, Direction, Effect, EffectClass, Scope, Start, Step, Transition, TransitionKind,
@@ -251,6 +253,9 @@ pub struct Layout {
 pub struct Slide {
     /// In drawing order: layout and master shapes first.
     pub shapes: Vec<Shape>,
+    /// The groups of its own shapes (see [`group`]); the shapes of a group
+    /// are next to each other in `shapes`.
+    pub groups: Vec<Group>,
     /// Skipped in a slide show.
     pub hidden: bool,
     /// Its own, its layout's or its master's; `None` for white.
@@ -287,6 +292,8 @@ pub struct SlideSource {
     pub part: String,
     /// The [`ShapeSource::index`] of each of its own shapes, in order.
     pub shapes: Vec<u32>,
+    /// The [`GroupSource::index`] of each of its groups, in order.
+    pub groups: Vec<u32>,
     /// The speaker notes as read.
     pub notes: Option<String>,
     /// A copy of that slide, to be written as a new part.
@@ -696,8 +703,18 @@ pub struct ShapeSource {
     pub id: u32,
     /// For a shape in a group: how the group's child coordinates map to
     /// the slide's, `slide = offset + child × scale`, as x scale, y scale,
-    /// x offset, y offset.
+    /// x offset, y offset, as read (it ignores the turn and flips of the
+    /// group; see `child`). The saver uses it only for a shape in a group
+    /// that has no [`Group`] of its own (inside an `AlternateContent`).
     pub group: Option<[f64; 4]>,
+    /// For a shape in a group read as a [`Group`]: the transform in the
+    /// element as read, in the group's child coordinates, and which group
+    /// that was. Saving writes the element's transform again only where the
+    /// model no longer is what this and the group make of it (see
+    /// [`group`]).
+    pub child: Option<Pose>,
+    /// The group whose child space `child` is in (`None`: the slide).
+    pub child_in: Option<u32>,
     /// The paragraphs of its text as read, in order.
     pub paragraphs: Vec<Arc<ParaSource>>,
     /// How its text body was set as read; `None` for a shape without one.
@@ -782,6 +799,9 @@ pub struct Shape {
     pub source: Option<ShapeSource>,
     /// What a click on the shape does in the show.
     pub link: Option<Link>,
+    /// The group it is directly in ([`Slide::groups`]); `None` on the slide
+    /// itself. Its frame, turn and flips are where it is drawn.
+    pub group: Option<u32>,
 }
 
 impl Shape {
@@ -804,6 +824,7 @@ impl Shape {
             placeholder: None,
             source: None,
             link: None,
+            group: None,
         }
     }
 

@@ -110,6 +110,17 @@
 //! - `links`: print how many links of each kind the deck has, and on which
 //!   slides (never the addresses); after a save the saved file is counted too.
 //!
+//! - for the group edits below, an object is a shape number `N`, or `gK`
+//!   for the Kth group of the slide in file order (`g` is the first), and `S`
+//!   may be `g`, the first slide that has a group;
+//! - `group S N M ...`: make a group of the objects (`group s` takes the
+//!   first two shapes of the first slide that can have them grouped);
+//! - `ungroup S N`: take the group N apart (one level);
+//! - `order S N front|back|forward|backward`: move an object in the drawing
+//!   order among the objects in its place;
+//! - `scale S FACTOR N M ...`: scale the objects about the top left of the
+//!   box around them (a group by its own box), FACTOR times as large.
+//!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
 
@@ -121,7 +132,7 @@ use aster_ooxml::pptx_save::save;
 use aster_slides::edit::TextPos;
 use aster_slides::{
     Anchor, Arrow, ArrowKind, ArrowSize, Dash, Fill, Frame, Geometry, LineSpacing, LinkKind,
-    Outline, ParaSpace, Role, Shape,
+    Object, Order, Outline, ParaSpace, Pose, Role, Shape,
 };
 
 fn color(text: &str) -> Option<[u8; 4]> {
@@ -374,10 +385,46 @@ fn count_links(presentation: &aster_slides::Presentation, label: &str) {
         total[0], total[1], total[2], total[3]
     );
 }
+/// The slide a group edit names: a number, or `g` for the first slide that
+/// has a group.
+fn group_slide(presentation: &aster_slides::Presentation, text: Option<&String>) -> usize {
+    match text.map(String::as_str) {
+        Some("g") => presentation
+            .slides
+            .iter()
+            .position(|slide| !slide.groups.is_empty())
+            .expect("no group in the file"),
+        _ => number(text),
+    }
+}
+
+/// The object a group edit names on a slide: `N` for the Nth own shape, `gK`
+/// for the Kth group.
+fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
+    let text = text.unwrap_or_else(|| usage());
+    if let Some(k) = text.strip_prefix('g') {
+        let k = if k.is_empty() {
+            1
+        } else {
+            k.parse::<usize>().unwrap_or_else(|_| usage())
+        };
+        return Object::Group(slide.groups.get(k - 1).expect("no such group").id);
+    }
+    let n = number(Some(text));
+    let i = slide
+        .shapes
+        .iter()
+        .enumerate()
+        .filter(|(_, shape)| !shape.inherited)
+        .nth(n)
+        .map(|(i, _)| i)
+        .expect("no such shape");
+    Object::Shape(i)
+}
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ...] ..."
     );
     std::process::exit(2);
 }
@@ -1300,6 +1347,108 @@ fn main() {
                 target.slides.push(done.slide);
                 source = bytes;
                 presentation = target;
+            }
+            "group" => {
+                let first = rest.next();
+                if first.map(String::as_str) == Some("s") {
+                    // The first slide with two shapes that can be grouped.
+                    let (s, objects) = (0..presentation.slides.len())
+                        .find_map(|s| {
+                            let slide = &presentation.slides[s];
+                            let two: Vec<Object> = slide
+                                .objects_in(None)
+                                .into_iter()
+                                .filter(|o| match *o {
+                                    Object::Shape(i) => {
+                                        let shape = &slide.shapes[i];
+                                        shape.placeholder.is_none()
+                                            && !matches!(
+                                                shape.role,
+                                                Role::Title | Role::Body | Role::Footer
+                                            )
+                                    }
+                                    Object::Group(_) => true,
+                                })
+                                .take(2)
+                                .collect();
+                            (two.len() == 2 && slide.can_group(&two)).then_some((s, two))
+                        })
+                        .expect("no slide with two shapes to group");
+                    presentation.slides[s]
+                        .group_objects(&objects)
+                        .expect("the group was refused");
+                    continue;
+                }
+                let s = group_slide(&presentation, first);
+                let slide = &presentation.slides[s];
+                let mut objects = Vec::new();
+                while let Some(next) = rest.clone().next() {
+                    if next.parse::<usize>().is_err() && !next.starts_with('g') {
+                        break;
+                    }
+                    objects.push(group_object(slide, rest.next()));
+                }
+                presentation.slides[s]
+                    .group_objects(&objects)
+                    .expect("the group was refused");
+            }
+            "ungroup" => {
+                let s = group_slide(&presentation, rest.next());
+                let Object::Group(id) = group_object(&presentation.slides[s], rest.next()) else {
+                    usage()
+                };
+                assert!(!presentation.slides[s].ungroup(id).is_empty());
+            }
+            "order" => {
+                let s = group_slide(&presentation, rest.next());
+                let object = group_object(&presentation.slides[s], rest.next());
+                let order = match rest.next().map(String::as_str) {
+                    Some("front") => Order::Front,
+                    Some("back") => Order::Back,
+                    Some("forward") => Order::Forward,
+                    Some("backward") => Order::Backward,
+                    _ => usage(),
+                };
+                // Nothing to move is not a failure.
+                let _ = presentation.slides[s].order_objects(&[object], order);
+            }
+            "scale" => {
+                let s = group_slide(&presentation, rest.next());
+                let factor: f64 = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|f: &f64| f.is_finite() && *f > 0.0)
+                    .unwrap_or_else(|| usage());
+                let slide = &presentation.slides[s];
+                let mut objects = Vec::new();
+                while let Some(next) = rest.clone().next() {
+                    if next.parse::<usize>().is_err() && !next.starts_with('g') {
+                        break;
+                    }
+                    objects.push(group_object(slide, rest.next()));
+                }
+                let slide = &mut presentation.slides[s];
+                match objects.as_slice() {
+                    [Object::Group(id)] => {
+                        let mut pose = slide.group_at(*id).expect("the group").pose;
+                        pose.frame.width = (pose.frame.width as f64 * factor).round() as i64;
+                        pose.frame.height = (pose.frame.height as f64 * factor).round() as i64;
+                        slide.transform_group(*id, pose);
+                    }
+                    _ => {
+                        let (l, t, r, b) = slide.bounds_of(&objects).expect("objects");
+                        let from = Pose::new(Frame::new(
+                            l as i64,
+                            t as i64,
+                            ((r - l) as i64).max(1),
+                            ((b - t) as i64).max(1),
+                        ));
+                        let mut to = from;
+                        to.frame.width = (from.frame.width as f64 * factor).round() as i64;
+                        to.frame.height = (from.frame.height as f64 * factor).round() as i64;
+                        slide.remap_objects(&objects, &from, &to, true);
+                    }
+                }
             }
             _ => usage(),
         }

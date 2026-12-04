@@ -44,7 +44,7 @@ impl SlideView {
     /// The centre of a shape and where its rotation handle is, physical
     /// pixels. The handle stays above the shape as it looks turned (a
     /// flip does not move it).
-    fn rotation_handle(&self, shape: &Shape) -> (Point, Point) {
+    pub(in crate::slide_view) fn rotation_handle(&self, shape: &Shape) -> (Point, Point) {
         let (rect, _) = self.placed(shape);
         let centre = rect.center();
         let up = shape.rotation.to_radians();

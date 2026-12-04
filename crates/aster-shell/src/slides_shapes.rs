@@ -401,32 +401,8 @@ pub(crate) fn arrange(ui: &AppWindow, shell: &mut Shell, item: i32) -> bool {
 /// one shape is selected (the shapes of the layout and master are not
 /// selectable). Returns whether the selection moved.
 pub(crate) fn cycle(view: &mut SlideView, backwards: bool) -> bool {
-    let Selection::Shape(now) = *view.selection() else {
-        return false;
-    };
-    let Some(slide) = view.presentation().slides.get(view.current()) else {
-        return false;
-    };
-    let own: Vec<usize> = slide
-        .shapes
-        .iter()
-        .enumerate()
-        .filter(|(_, shape)| !shape.inherited)
-        .map(|(i, _)| i)
-        .collect();
-    let Some(at) = own.iter().position(|&i| i == now) else {
-        return false;
-    };
-    let next = if backwards {
-        own[(at + own.len() - 1) % own.len()]
-    } else {
-        own[(at + 1) % own.len()]
-    };
-    if next == now {
-        return false;
-    }
-    view.select_shape(next);
-    true
+    // A group counts as one shape (see `SlideView::cycle_selection`).
+    view.cycle_selection(backwards)
 }
 
 /// What the status bar calls what is selected: a shape, line, picture, table
@@ -451,7 +427,7 @@ pub(crate) fn selection_name(strings: &Strings, view: &SlideView) -> Option<Stri
             };
             Some(name.to_owned())
         }
-        Selection::Shapes(shapes) => Some(i18n::fill(
+        Selection::Shapes(shapes) | Selection::Objects { shapes, .. } => Some(i18n::fill(
             strings.slide_shapes_selected,
             "count",
             &shapes.len().to_string(),

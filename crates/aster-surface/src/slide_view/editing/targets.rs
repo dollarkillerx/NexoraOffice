@@ -49,7 +49,10 @@ impl SlideView {
                 range: Some((*anchor.min(caret), *anchor.max(caret))),
             }),
             Selection::None => {}
-            Selection::Shape(_) | Selection::Shapes(_) | Selection::Cells { .. } => {
+            Selection::Shape(_)
+            | Selection::Shapes(_)
+            | Selection::Objects { .. }
+            | Selection::Cells { .. } => {
                 if !matches!(self.selection, Selection::Cells { .. }) {
                     for i in self.selection.shapes() {
                         let Some(shape) = slide.shapes.get(i) else {

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::table::DEFAULT_STYLE_ID;
-use crate::{Geometry, Layout, Paragraph, Role, Run, Shape, Slide, Table, TextBody};
+use crate::{Geometry, Group, Layout, Paragraph, Role, Run, Shape, Slide, Table, TextBody};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -37,6 +37,10 @@ pub struct ShapeClip {
     pub from_view: u64,
     pub from_slide: String,
     pub size: (i64, i64),
+    /// The groups the shapes are in, as they were on the slide (with the
+    /// ids the shapes' `group` say); empty when none is. A group is here
+    /// when all its shapes are.
+    pub groups: Vec<Group>,
 }
 
 impl ShapeClip {
@@ -47,6 +51,7 @@ impl ShapeClip {
             from_view,
             from_slide,
             size,
+            groups: Vec::new(),
         }
     }
 }

@@ -15,10 +15,13 @@ pub use multi::AlignEdge;
 mod multi;
 mod slide_commands;
 #[cfg(test)]
+mod tests_assist;
+#[cfg(test)]
 mod tests_batch2;
 
 use std::sync::Arc;
 
+mod assist;
 mod body;
 mod find;
 mod formats;
@@ -27,6 +30,7 @@ mod tests_cross;
 #[cfg(test)]
 mod text_tests;
 
+pub use assist::SlideEdit;
 pub(crate) use find::SearchState;
 pub use find::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub(in crate::slide_view) use tables::origins as tables_origins;

@@ -354,6 +354,15 @@ impl SlideView {
         self.count() > 0 && !self.presenting
     }
 
+    /// Every match of `query` in all the slides, in the order they are
+    /// searched.
+    pub fn find_all(&self, query: &str, options: FindOptions) -> Vec<Match> {
+        hits(&self.presentation.slides, query, options)
+            .iter()
+            .map(Hit::found)
+            .collect()
+    }
+
     /// How many matches `query` has in all the slides.
     pub fn match_count(&self, query: &str, options: FindOptions) -> usize {
         hits(&self.presentation.slides, query, options).len()

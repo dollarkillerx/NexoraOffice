@@ -102,6 +102,14 @@
 //!   end of OTHER; what follows edits OTHER, and OTHER's result is the
 //!   output.
 //!
+//! - `link S N URL|slide:K|next|prev|first|last|end|none`: link all of shape
+//!   N's text (a web or e-mail address, slide K, a jump of the show, or no
+//!   link);
+//! - `shapelink S N URL|slide:K|next|prev|first|last|end|none`: the same for
+//!   the shape itself (what a click on it does in the show);
+//! - `links`: print how many links of each kind the deck has, and on which
+//!   slides (never the addresses); after a save the saved file is counted too.
+//!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
 
@@ -112,8 +120,8 @@ use std::sync::Arc;
 use aster_ooxml::pptx_save::save;
 use aster_slides::edit::TextPos;
 use aster_slides::{
-    Anchor, Arrow, ArrowKind, ArrowSize, Dash, Fill, Frame, Geometry, LineSpacing, Outline,
-    ParaSpace, Role, Shape,
+    Anchor, Arrow, ArrowKind, ArrowSize, Dash, Fill, Frame, Geometry, LineSpacing, LinkKind,
+    Outline, ParaSpace, Role, Shape,
 };
 
 fn color(text: &str) -> Option<[u8; 4]> {
@@ -297,10 +305,79 @@ fn footer(presentation: &mut aster_slides::Presentation, scope: &str, items: &st
     presentation.show_special_on_title = !options.skip_title_slide;
     println!("footers: {changed} slides changed, {missing} placeholders missing on their layout");
 }
+/// A link target as the words of `link` give it.
+fn link_kind(presentation: &mut aster_slides::Presentation, word: &str) -> Option<LinkKind> {
+    presentation.assign_slide_ids();
+    Some(match word {
+        "none" => return None,
+        "next" => LinkKind::Next,
+        "prev" => LinkKind::Previous,
+        "first" => LinkKind::First,
+        "last" => LinkKind::Last,
+        "end" => LinkKind::EndShow,
+        w if w.starts_with("slide:") => {
+            let k: usize = w[6..].parse().unwrap_or_else(|_| usage());
+            LinkKind::Slide(presentation.slides[k - 1].id)
+        }
+        url => LinkKind::address(url).unwrap_or_else(|e| panic!("not an address: {e:?}")),
+    })
+}
+
+/// How many links of each kind the deck has: address, slide, jump (next,
+/// previous, first, last, end of show), other; on text and on shapes.
+fn count_links(presentation: &aster_slides::Presentation, label: &str) {
+    let mut total = [0usize; 4];
+    let (mut on_shapes, mut on_text) = (0usize, 0usize);
+    for (i, slide) in presentation.slides.iter().enumerate() {
+        let mut here = [0usize; 4];
+        let mut tally = |link: &aster_slides::Link| {
+            let k = match link.kind {
+                LinkKind::Address(_) => 0,
+                LinkKind::Slide(_) => 1,
+                LinkKind::Other(_) => 3,
+                _ => 2,
+            };
+            here[k] += 1;
+        };
+        for shape in slide.shapes.iter().filter(|s| !s.inherited) {
+            if let Some(link) = &shape.link {
+                tally(link);
+                on_shapes += 1;
+            }
+        }
+        let all = aster_slides::link::links_of(slide);
+        let own = slide
+            .shapes
+            .iter()
+            .filter(|s| !s.inherited && s.link.is_some())
+            .count();
+        for link in all.iter().skip(own) {
+            tally(link);
+            on_text += 1;
+        }
+        if here.iter().sum::<usize>() > 0 {
+            println!(
+                "{label} slide {}: address {} slide {} jump {} other {}",
+                i + 1,
+                here[0],
+                here[1],
+                here[2],
+                here[3]
+            );
+        }
+        for (t, h) in total.iter_mut().zip(here) {
+            *t += h;
+        }
+    }
+    println!(
+        "{label} links: address {} slide {} jump {} other {} (on text {on_text}, on shapes {on_shapes})",
+        total[0], total[1], total[2], total[3]
+    );
+}
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links] ..."
     );
     std::process::exit(2);
 }
@@ -501,19 +578,43 @@ fn main() {
                     .clone();
                 presentation.slides.push(slide);
             }
+            "link" | "shapelink" => {
+                let (s, n) = (number(rest.next()), number(rest.next()));
+                let word = rest.next().unwrap_or_else(|| usage()).clone();
+                let kind = link_kind(&mut presentation, &word);
+                let link = kind.map(aster_slides::Link::new);
+                let i = own(&mut presentation, s, n);
+                let shape = &mut presentation.slides[s].shapes[i];
+                if command == "shapelink" {
+                    shape.link = link;
+                } else if let Some(body) = shape.text.as_mut() {
+                    let end = body.end();
+                    body.set_link(TextPos::default(), end, link);
+                }
+            }
+            "links" => count_links(&presentation, "now"),
             "copy" => {
                 let s = number(rest.next());
+                presentation.assign_slide_ids();
                 let mut copy = presentation.slides[s].clone();
+                copy.id = 0;
                 if let Some(source) = &copy.source {
                     let mut source = (**source).clone();
                     source.copy = true;
                     copy.source = Some(Arc::new(source));
                 }
                 presentation.slides.push(copy);
+                presentation.assign_slide_ids();
             }
             "delete" => {
                 let s = number(rest.next());
-                presentation.slides.remove(s);
+                let gone = presentation.slides.remove(s);
+                if gone.id != 0 {
+                    aster_slides::link::drop_links_to(
+                        &mut presentation.slides,
+                        &std::collections::HashSet::from([gone.id]),
+                    );
+                }
             }
             "notes" => {
                 let s = number(rest.next());
@@ -1248,6 +1349,12 @@ fn main() {
                 c.other
             );
         }
+    }
+    if args[2..]
+        .iter()
+        .any(|w| matches!(w.as_str(), "link" | "shapelink" | "links"))
+    {
+        count_links(&again, "saved");
     }
     for (i, slide) in again.slides.iter().enumerate() {
         let notes = slide.notes.as_deref().map_or(String::new(), |n| {

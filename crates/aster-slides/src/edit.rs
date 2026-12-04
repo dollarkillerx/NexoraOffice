@@ -389,11 +389,22 @@ impl TextBody {
         // look of the text before it.
         let mut start = 0;
         let count = paragraph.runs.len();
-        for (i, run) in paragraph.runs.iter_mut().enumerate() {
-            let end = start + run.text.len();
+        for i in 0..count {
+            let end = start + paragraph.runs[i].text.len();
             if at.offset <= end && (at.offset > start || start == 0 || i + 1 == count) {
-                let inside = (at.offset - start).min(run.text.len());
-                run.text.insert_str(inside, text);
+                let inside = (at.offset - start).min(paragraph.runs[i].text.len());
+                if paragraph.runs[i].link.is_some()
+                    && (inside == 0 || inside == paragraph.runs[i].text.len())
+                {
+                    // Text typed at an end of a link is not part of it.
+                    let mut plain = paragraph.runs[i].clone();
+                    plain.link = None;
+                    plain.text = text.to_owned();
+                    let place = if inside == 0 { i } else { i + 1 };
+                    paragraph.runs.insert(place, plain);
+                    return TextPos::new(at.para, at.offset + text.len());
+                }
+                paragraph.runs[i].text.insert_str(inside, text);
                 return TextPos::new(at.para, at.offset + text.len());
             }
             start = end;

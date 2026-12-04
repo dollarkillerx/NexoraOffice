@@ -14,6 +14,8 @@ pub(super) mod clipboard;
 pub use boxopts::BoxOptions;
 pub use bullets::{BulletChoice, BulletState, IndentState, NUMBER_SCHEMES};
 pub use charfmt::{CharState, Strike};
+mod links;
+pub use links::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub use multi::AlignEdge;
 mod boxopts;
 mod bullets;
@@ -29,6 +31,8 @@ mod tests_assist;
 mod tests_batch2;
 #[cfg(test)]
 mod tests_deck;
+#[cfg(test)]
+mod tests_links;
 #[cfg(test)]
 mod tests_text_h;
 
@@ -455,6 +459,9 @@ impl SlideView {
     pub fn replace_presentation(&mut self, presentation: Arc<Presentation>) {
         self.presentation = presentation;
         self.search.forget_positions();
+        if !self.presentation.has_slide_ids() {
+            Arc::make_mut(&mut self.presentation).assign_slide_ids();
+        }
         self.forget(None);
     }
 
@@ -650,6 +657,16 @@ impl SlideView {
         if !f(&mut slides, &mut current) {
             return false;
         }
+        // Slides new to the deck get an id, and the links to slides that are
+        // gone go with them, in this same step.
+        aster_slides::link::assign_ids(&mut slides);
+        let kept: std::collections::HashSet<u64> = slides.iter().map(|s| s.id).collect();
+        let gone: std::collections::HashSet<u64> = before
+            .iter()
+            .map(|s| s.id)
+            .filter(|id| *id != 0 && !kept.contains(id))
+            .collect();
+        aster_slides::link::drop_links_to(&mut slides, &gone);
         let from = (self.current, self.selection.clone());
         Arc::make_mut(&mut self.presentation).slides = slides.clone();
         self.current = current.min(slides.len().saturating_sub(1));
@@ -1448,9 +1465,10 @@ impl SlideView {
         let Selection::Text { shape, cell, .. } = self.selection else {
             return false;
         };
+        let ends_a_word = text.ends_with(char::is_whitespace);
         let text = text.to_owned();
         self.goal_x = None;
-        self.edit(
+        let changed = self.edit(
             Some(tables::typing_key(shape, cell)),
             move |slide, selection, _| {
                 let Selection::Text { anchor, caret, .. } = selection.clone() else {
@@ -1469,7 +1487,13 @@ impl SlideView {
                 };
                 true
             },
-        )
+        );
+        if changed && ends_a_word {
+            // A web address before a space becomes a link, in a step of its
+            // own.
+            self.auto_link();
+        }
+        changed
     }
 
     /// With a shape selected, typing replaces its text: select all of it.
@@ -1664,7 +1688,7 @@ impl SlideView {
             };
         };
         self.goal_x = None;
-        self.edit(None, move |slide, selection, _| {
+        let changed = self.edit(None, move |slide, selection, _| {
             let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                 return false;
             };
@@ -1681,7 +1705,11 @@ impl SlideView {
                 caret: at,
             };
             true
-        })
+        });
+        if changed && !line_break {
+            self.auto_link();
+        }
+        changed
     }
 
     /// Tab: at the start of a paragraph, or over several, one level deeper

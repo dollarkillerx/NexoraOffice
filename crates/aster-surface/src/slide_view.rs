@@ -41,6 +41,7 @@ pub use editing::{
     BoxOptions, BulletChoice, BulletState, CharState, IndentState, NUMBER_SCHEMES, Strike,
 };
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub use show::{Blank, ShowClick, ShowMove, ShowStatus};
 pub use show_commands::AnimationScope;
 pub use show_transition::is_real as transition_is_drawn;
@@ -233,7 +234,11 @@ pub struct SlideView {
 }
 
 impl SlideView {
-    pub fn new(presentation: Arc<Presentation>) -> Self {
+    pub fn new(mut presentation: Arc<Presentation>) -> Self {
+        // Every slide has an id of its own, for the links that point at it.
+        if !presentation.has_slide_ids() {
+            Arc::make_mut(&mut presentation).assign_slide_ids();
+        }
         let mut shaper = Shaper::new();
         shaper.set_han_fallbacks(&HAN_FALLBACK_FAMILIES);
         Self {
@@ -1310,7 +1315,7 @@ fn lay_out_paragraphs(
     for (n, paragraph) in body.paragraphs.iter().enumerate() {
         let margin = paragraph.margin as f64 * px_per_emu;
         let indent = paragraph.indent as f64 * px_per_emu;
-        let pieces = runs::pieces(paragraph, points_to_px);
+        let pieces = runs::pieces(paragraph, points_to_px, body.link_color);
         let text = pieces.text.clone();
         let size = (f64::from(paragraph.size()) * points_to_px) as f32;
         // Space before the first paragraph is not kept, as in PowerPoint.

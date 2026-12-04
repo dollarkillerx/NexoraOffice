@@ -133,6 +133,8 @@ impl SlideView {
             0
         };
         let (width, height) = self.presentation.size;
+        let ids: std::collections::HashSet<u64> =
+            self.presentation.slides.iter().map(|s| s.id).collect();
         let resized = clip.size != self.presentation.size;
         let mut shapes = Vec::new();
         let mut left_out = 0;
@@ -149,6 +151,13 @@ impl SlideView {
                 left_out += 1;
                 continue;
             };
+            // A link to a slide of another presentation points at nothing
+            // here; one to a slide of this presentation that is gone too.
+            if clip.from_view != self.pasting.id {
+                aster_slides::link::drop_slide_links_in_shape(&mut shape);
+            } else {
+                aster_slides::link::drop_dead_slide_links_in_shape(&mut shape, &ids);
+            }
             shape.frame.x += shift;
             shape.frame.y += shift;
             if resized || shift > 0 {

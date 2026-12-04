@@ -54,6 +54,9 @@ fn is_picture(bytes: &[u8]) -> bool {
 
 fn copy_of(slide: &Slide) -> Slide {
     let mut copy = slide.clone();
+    // The copy is a slide of its own: links to the original stay with the
+    // original, and the copy gets an id when it enters the deck.
+    copy.id = 0;
     if let Some(source) = &copy.source {
         let mut source = (**source).clone();
         source.copy = true;
@@ -562,7 +565,12 @@ impl SlideView {
                     &mut seed,
                 ) {
                     left_out += done.left_out;
-                    out.push(done.slide);
+                    // The slides its links named are not in this
+                    // presentation.
+                    let mut slide = done.slide;
+                    slide.id = 0;
+                    aster_slides::link::drop_slide_links(&mut slide);
+                    out.push(slide);
                 }
             }
             self.field_seed = seed;

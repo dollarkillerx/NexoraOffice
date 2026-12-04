@@ -2,7 +2,7 @@
 //! layout: capitals, kinds of underline and strikethrough, character
 //! spacing and highlights, and the bullet's own colour, size and typeface.
 
-use aster_slides::{BulletSize, Caps, Paragraph, Run, UnderlineKind};
+use aster_slides::{BulletSize, Caps, Paragraph, Rgba, Run, UnderlineKind};
 use aster_text::{Decor, Family, Shade, Spacing, Span, Stroke, Style as TextStyle};
 
 use super::{PAGE_TEXT, run_style, style};
@@ -44,13 +44,20 @@ fn stroke_of(kind: UnderlineKind) -> Stroke {
 }
 
 /// The spans and the rest for the runs of `paragraph`; sizes are scaled
-/// by `points_to_px`, `size_of` giving a run's size in pixels.
-pub(super) fn pieces(paragraph: &Paragraph, points_to_px: f64) -> Pieces {
+/// by `points_to_px`. Linked text is underlined and drawn in `link_color`
+/// (the theme's hyperlink colour), unless the link keeps the text's own.
+pub(super) fn pieces(paragraph: &Paragraph, points_to_px: f64, link_color: Rgba) -> Pieces {
     let mut out = Pieces::default();
     let mut start = 0;
     for run in &paragraph.runs {
         let size = (f64::from(run.size) * points_to_px) as f32;
-        let base = run_style(run, size);
+        let mut base = run_style(run, size);
+        if let Some(link) = &run.link {
+            base.underline = true;
+            if !link.own_color {
+                base.color = link_color;
+            }
+        }
         let text_start = out.text.len();
         match run.caps {
             Caps::None => out.text.push_str(&run.text),
@@ -225,7 +232,7 @@ mod tests {
     fn capitals_keep_the_length_of_the_text() {
         let mut run = Run::new("abc ß é", 18.0);
         run.caps = Caps::All;
-        let out = pieces(&paragraph(vec![run]), 1.0);
+        let out = pieces(&paragraph(vec![run]), 1.0, [0, 0, 0, 255]);
         assert_eq!(out.text, "ABC ß É");
         assert_eq!(out.spans.len(), 1);
     }
@@ -234,7 +241,7 @@ mod tests {
     fn small_capitals_make_pieces_of_two_sizes() {
         let mut run = Run::new("Ab cD", 20.0);
         run.caps = Caps::Small;
-        let out = pieces(&paragraph(vec![run]), 1.0);
+        let out = pieces(&paragraph(vec![run]), 1.0, [0, 0, 0, 255]);
         assert_eq!(out.text, "AB CD");
         let sizes: Vec<(std::ops::Range<usize>, f32)> = out
             .spans

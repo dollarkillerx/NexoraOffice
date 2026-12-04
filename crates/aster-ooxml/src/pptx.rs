@@ -18,7 +18,11 @@
 //! with their cells, merges, fills and borders (their own or the table
 //! style's), and each slide's speaker notes as plain text. Each slide's
 //! transition and the click steps of its main animation sequence are read
-//! (`show.rs`); interactive animations, effects of shapes and 3-D are not.
+//! (`show.rs`). Links (`a:hlinkClick` on runs and on shapes) are read by
+//! [`links`]: an address, a slide (named by an id the reader gives each slide:
+//! its place in the presentation's list from 1), a jump of the show, or
+//! "other"; the colour linked text is drawn in is the theme's `hlink`.
+//! Interactive animations, charts, effects of shapes and 3-D are not read.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,6 +46,7 @@ use crate::package::{Kind, Package};
 use crate::xml::{Ev, Tag, XmlReader, each_child};
 
 mod geometry;
+mod links;
 pub(crate) mod show;
 
 /// A line the file shows but does not size: 0.75 points.
@@ -85,6 +90,17 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         .iter()
         .filter_map(|id| rels.get(id).cloned().flatten())
         .collect();
+    // Each slide part's id, for the links that point at slides: its place in
+    // the presentation's list (from 1).
+    let slide_ids: HashMap<String, u64> = head
+        .slide_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(n, id)| {
+            let part = rels.get(id)?.clone()?;
+            package.has(&part).then_some((part, n as u64 + 1))
+        })
+        .collect();
     let mut read_slides = Vec::with_capacity(head.slide_ids.len());
     // What each of them does in a show, in the same order.
     let mut shows = Vec::with_capacity(head.slide_ids.len());
@@ -99,6 +115,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         let mut slide = template(&bytes, part)?;
         shows.push(show::read_slide(&bytes));
         images.attach(package, part, &mut slide)?;
+        links::attach(package, part, &mut slide, &slide_ids);
         let layout_part = linked(package, part, "slideLayout")?;
         load_layout(package, &mut images, &mut layouts, layout_part.as_deref())?;
         let master_part = match &layout_part {
@@ -210,6 +227,7 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         let mut resolved = resolve_slide(&slide, layout, &context_for(master));
         resolved.notes = notes.clone();
         (resolved.transition, resolved.animation) = show;
+        resolved.id = slide_ids.get(&part).copied().unwrap_or(0);
         resolved.layout = layout_part
             .as_ref()
             .and_then(|p| out_layouts.iter().position(|l| &l.part == p));
@@ -641,6 +659,10 @@ struct RawRun {
     /// The run element and its properties element as written.
     xml: String,
     props_xml: String,
+    /// `a:hlinkClick` as written, and what it comes to once the slide's
+    /// relationships are looked up.
+    raw_link: Option<links::RawLink>,
+    link: Option<aster_slides::Link>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -726,6 +748,9 @@ struct RawShape {
     group: Option<Transform>,
     /// `p:cNvPr id`, which animations name the shape by.
     id: u32,
+    /// `a:hlinkClick` of its `p:cNvPr`, as written and resolved.
+    raw_link: Option<links::RawLink>,
+    link: Option<aster_slides::Link>,
 }
 
 impl RawShape {
@@ -755,6 +780,8 @@ impl RawShape {
             fallback_image: None,
             group: None,
             id: 0,
+            raw_link: None,
+            link: None,
         }
     }
 
@@ -1188,7 +1215,14 @@ fn non_visual(reader: &mut XmlReader<'_>, shape: &mut RawShape) -> Result<()> {
                     .attr_i64("id")
                     .and_then(|id| u32::try_from(id).ok())
                     .unwrap_or(0);
-                reader.skip()?;
+                each_child(reader, |reader, child| {
+                    if child.is("hlinkClick") && shape.raw_link.is_none() {
+                        shape.raw_link = Some(links::read_click(reader, &child)?);
+                        Ok(())
+                    } else {
+                        reader.skip()
+                    }
+                })?;
             }
             b"nvPr" => {
                 each_child(reader, |reader, child| {
@@ -1494,6 +1528,10 @@ fn run_props(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<RawRun> {
         b"ea" => {
             run.east_asian = child.attr("typeface").filter(|face| !face.is_empty());
             reader.skip()
+        }
+        b"hlinkClick" => {
+            run.raw_link = Some(links::read_click(reader, &child)?);
+            Ok(())
         }
         _ => reader.skip(),
     })?;
@@ -2125,6 +2163,7 @@ fn resolve_slide(slide: &Template, layout: Option<&Template>, context: &Context<
         source: None,
         layout: None,
         look: Arc::new(look),
+        id: 0,
         ..Slide::default()
     }
 }
@@ -2230,6 +2269,7 @@ fn resolve_shape(
             })
             .unwrap_or_default(),
         body: text.as_ref().map(BodyLook::of),
+        link: raw.link.clone(),
     });
     Some(Shape {
         frame,
@@ -2251,6 +2291,7 @@ fn resolve_shape(
             idx: ph.idx,
         }),
         source,
+        link: raw.link.clone(),
     })
 }
 
@@ -2408,6 +2449,7 @@ fn resolve_body(
     out.line_reduction = body.props.line_reduction.unwrap_or(0.0);
     out.columns = props.iter().find_map(|p| p.columns).unwrap_or(1);
     out.column_spacing = props.iter().find_map(|p| p.column_spacing).unwrap_or(0);
+    out.link_color = colors.color(&ColorSpec::scheme("hlink"));
     let lists: Vec<&Levels> = std::iter::once(&body.list)
         .chain(inherited.iter().map(|b| &b.list))
         .collect();
@@ -2452,6 +2494,7 @@ fn resolve_body(
                     .or_else(|| colors.theme.typeface("+mn-lt", language)),
                 east_asian_font: face(run.east_asian.as_ref().or(east_asian.as_ref()))
                     .or_else(|| colors.theme.typeface("+mn-ea", language)),
+                link: run.link.clone(),
                 source: None,
             }
         };
@@ -2467,6 +2510,8 @@ fn resolve_body(
         });
         let mut end = make_run(&end_raw);
         end.text.clear();
+        // Text typed into an empty paragraph is not linked.
+        end.link = None;
         let end_size = end_raw.size.unwrap_or(size);
         let mut paragraph = Paragraph {
             runs: runs.iter().map(|(run, _)| run.clone()).collect(),

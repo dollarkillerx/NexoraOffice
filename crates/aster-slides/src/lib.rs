@@ -17,7 +17,8 @@
 //!
 //! Slides, shapes, paragraphs and runs read from a file carry where they came
 //! from ([`SlideSource`], [`ShapeSource`], [`ParaSource`], [`RunSource`]):
-//! the XML as written and the model as read. Saving compares the model with
+//! the XML as written and the model as read ([`link`] has the links on runs
+//! and shapes, and the ids of slides they point at). Saving compares the model with
 //! what was read and writes back as written whatever did not change. Text
 //! bodies also carry what each outline level inherits ([`LevelLook`]), so a
 //! paragraph moved to another level looks as that level does. [`edit`] has
@@ -40,12 +41,14 @@ pub mod footers;
 pub mod format;
 pub mod import;
 pub mod layout;
+pub mod link;
 pub mod show;
 pub mod table;
 pub mod table_borders;
 pub mod table_cells;
 pub mod table_options;
 
+pub use link::{Link, LinkError, LinkKind};
 pub use show::{
     AnimationCount, Direction, Effect, EffectClass, Scope, Start, Step, Transition, TransitionKind,
 };
@@ -271,6 +274,10 @@ pub struct Slide {
     /// "Hide background graphics" (`showMasterSp="0"`): the shapes of the
     /// layout and master are not drawn, and `shapes` has none of them.
     pub hide_background_graphics: bool,
+    /// Names the slide for the links that point at it, and stays the same
+    /// while slides move; 0 for a slide not given one yet (see
+    /// [`Presentation::assign_slide_ids`]).
+    pub id: u64,
 }
 
 /// A slide as read from its part.
@@ -697,6 +704,8 @@ pub struct ShapeSource {
     pub body: Option<BodyLook>,
     /// Its fill, outline and turn as read: saving writes again what differs.
     pub look: LookSource,
+    /// Its link as read.
+    pub link: Option<Link>,
 }
 
 /// The fill, outline and turn of a shape as read.
@@ -771,6 +780,8 @@ pub struct Shape {
     pub placeholder: Option<Placeholder>,
     /// Where it was read from; `None` for a shape added since.
     pub source: Option<ShapeSource>,
+    /// What a click on the shape does in the show.
+    pub link: Option<Link>,
 }
 
 impl Shape {
@@ -792,6 +803,7 @@ impl Shape {
             inherited: false,
             placeholder: None,
             source: None,
+            link: None,
         }
     }
 
@@ -925,7 +937,12 @@ pub struct TextBody {
     /// the space between them, EMU (`spcCol`).
     pub columns: u32,
     pub column_spacing: i64,
+    /// The colour of linked text: the theme's hyperlink colour.
+    pub link_color: Rgba,
 }
+
+/// Office's hyperlink colour, for text without a theme.
+pub const DEFAULT_LINK_COLOR: Rgba = [0x05, 0x63, 0xC1, 0xFF];
 
 impl Default for TextBody {
     fn default() -> Self {
@@ -943,6 +960,7 @@ impl Default for TextBody {
             levels: None,
             columns: 1,
             column_spacing: 0,
+            link_color: DEFAULT_LINK_COLOR,
         }
     }
 }
@@ -1257,6 +1275,8 @@ pub struct Run {
     /// Superscript (positive) or subscript (negative): how far the text is
     /// raised or lowered, in percent of its size; 0 for none.
     pub baseline: f32,
+    /// What a click on the text does.
+    pub link: Option<Link>,
     /// Where it was read from; `None` for text typed here in a paragraph
     /// made here.
     pub source: Option<Arc<RunSource>>,
@@ -1286,6 +1306,7 @@ impl Run {
             font: None,
             east_asian_font: None,
             baseline: 0.0,
+            link: None,
             source: None,
         }
     }
@@ -1306,6 +1327,7 @@ impl Run {
             && self.font == other.font
             && self.east_asian_font == other.east_asian_font
             && self.baseline == other.baseline
+            && self.link == other.link
     }
 
     /// The same look and the same source: two such runs side by side can

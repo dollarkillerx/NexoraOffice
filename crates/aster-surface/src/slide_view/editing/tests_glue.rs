@@ -216,7 +216,7 @@ fn no_handles_for_text_tables_or_several_shapes() {
     assert!(view.adjust_handle_points().is_empty());
     view.select_shape(a);
     assert_eq!(view.adjust_handle_points().len(), 1);
-    view.select_shape(0.max(slide(&view).shapes.len()));
+    view.select_shape(slide(&view).shapes.len());
     assert!(view.adjust_handle_points().is_empty());
 }
 

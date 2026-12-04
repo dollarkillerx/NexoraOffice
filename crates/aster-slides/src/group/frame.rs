@@ -110,7 +110,7 @@ impl Slide {
             .iter()
             .map(|g| (self.group_chain(Some(g.id)).len(), g.id))
             .collect();
-        order.sort_by(|a, b| b.0.cmp(&a.0));
+        order.sort_by_key(|a| std::cmp::Reverse(a.0));
         for (_, id) in order {
             let Some(old) = before.group_at(id) else {
                 continue;

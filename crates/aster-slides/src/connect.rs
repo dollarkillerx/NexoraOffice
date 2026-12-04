@@ -853,7 +853,11 @@ fn pose_of(s: &Shape) -> (Frame, i64, bool, bool) {
 }
 
 /// What a shape's sites depend on.
-fn target_state(s: &Shape) -> (Frame, i64, bool, bool, Option<String>, Vec<(String, i64)>) {
+/// What decides where a shape's connection sites are: its pose, its kind and
+/// its adjust values.
+type TargetState = (Frame, i64, bool, bool, Option<String>, Vec<(String, i64)>);
+
+fn target_state(s: &Shape) -> TargetState {
     let (frame, rot, fh, fv) = pose_of(s);
     (
         frame,

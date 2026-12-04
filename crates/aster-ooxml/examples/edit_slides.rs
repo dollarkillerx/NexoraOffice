@@ -131,7 +131,7 @@
 //!   of preset shape N;
 //! - `connect S C start|end N SITE`: glue that end of connector C to site
 //!   SITE (from 0) of shape N, and place the connector on it (`none` for N cuts
-//!   the end loose); `sites S` prints each shape's connection sites and each
+//!   the end loose); `sites S|all` prints each shape's connection sites and each
 //!   connector's glue (numbers only, never text);
 //! - `reshape S N KIND`: change shape N into preset KIND (only its geometry;
 //!   connectors glued to it follow);
@@ -537,7 +537,7 @@ fn group_object(slide: &aster_slides::Slide, text: Option<&String>) -> Object {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | connect S C start|end N SITE | sites S | reshape S N KIND | presets S [GROUP]] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | connect S C start|end N SITE | sites S|all | reshape S N KIND | presets S [GROUP]] ..."
     );
     std::process::exit(2);
 }
@@ -1695,9 +1695,12 @@ fn main() {
                 };
                 let target = match rest.next().map(String::as_str) {
                     Some("none") => None,
-                    _ => {
-                        let t = own(&mut presentation, s, number(rest.clone().next()));
-                        rest.next();
+                    word => {
+                        let t = own(
+                            &mut presentation,
+                            s,
+                            number(word.map(str::to_owned).as_ref()),
+                        );
                         let site: u32 = rest
                             .next()
                             .and_then(|v| v.parse().ok())
@@ -1712,9 +1715,25 @@ fn main() {
                 println!("connect: {}", if done { "glued" } else { "refused" });
             }
             "sites" => {
-                let s = number(rest.next());
-                exists(&presentation, s);
-                print_sites(&presentation.slides[s], s);
+                // `all` for every slide; the totals follow the lists.
+                let word = rest.next().unwrap_or_else(|| usage());
+                let which: Vec<usize> = if word == "all" {
+                    (0..presentation.slides.len()).collect()
+                } else {
+                    let s = number(Some(word));
+                    exists(&presentation, s);
+                    vec![s]
+                };
+                let (mut connectors, mut glued) = (0, 0);
+                for s in which {
+                    let slide = &presentation.slides[s];
+                    print_sites(slide, s);
+                    for shape in slide.shapes.iter().filter(|x| x.can_connect()) {
+                        connectors += 1;
+                        glued += shape.connections.iter().flatten().count();
+                    }
+                }
+                println!("sites: {connectors} connectors, {glued} glued ends");
             }
             "reshape" => {
                 let (s, i) = locate_connected(&presentation, &mut rest);

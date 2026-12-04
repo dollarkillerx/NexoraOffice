@@ -309,16 +309,7 @@ fn build(name: &str, b: &mut B) {
             b.hx("adj1", w, -ss, 0.0);
             b.hx("adj2", w, -ss, h);
         }
-        "snip2DiagRect" | "round2DiagRect" => {
-            if name == "snip2DiagRect" {
-                b.hx("adj1", 0.0, ss, 0.0);
-                b.hx("adj2", w, -ss, 0.0);
-            } else {
-                b.hx("adj1", 0.0, ss, 0.0);
-                b.hx("adj2", w, -ss, 0.0);
-            }
-        }
-        "snipRoundRect" => {
+        "snip2DiagRect" | "round2DiagRect" | "snipRoundRect" => {
             b.hx("adj1", 0.0, ss, 0.0);
             b.hx("adj2", w, -ss, 0.0);
         }

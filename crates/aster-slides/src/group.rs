@@ -871,10 +871,8 @@ impl Slide {
             }
         }
         let mut renamed: Vec<(u32, u32)> = Vec::new();
-        let mut next = self.new_group_id();
-        for &g in &group_ids {
+        for (next, &g) in (self.new_group_id()..).zip(group_ids.iter()) {
             renamed.push((g, next));
-            next += 1;
         }
         let rename = |g: u32| {
             renamed

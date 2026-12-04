@@ -178,7 +178,7 @@ fn moving_scaling_and_turning_a_group_takes_its_shapes_along() {
     wide.frame.width *= 2;
     s.transform_group(id, wide);
     assert_eq!(s.shapes[0].frame.width, 1600);
-    assert_eq!(s.shapes[1].frame.x, 5000 + 2 * 1000 - 0);
+    assert_eq!(s.shapes[1].frame.x, 5000 + 2 * 1000);
     assert_eq!(s.group_at(id).unwrap().child_space, before.frame);
     // A quarter turn.
     let mut turned = wide;

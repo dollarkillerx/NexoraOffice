@@ -4,7 +4,9 @@
 //! shapes in drawing order: text shapes and their paragraphs (size, bold,
 //! italic, underline, alignment, level, bullets), the outline geometry of
 //! autoshapes and connectors, and the frames of pictures, tables, charts and
-//! other graphics. Groups are flattened with their transforms applied.
+//! other graphics. A group is read as a `Group` record of the slide (box, rotation, flips,
+//! child space) and its shapes carry where they are drawn; groups inside
+//! `mc:AlternateContent` are still flattened with their transforms applied.
 //!
 //! A slide inherits from its layout and the layout's master: placeholder
 //! positions, text sizes, bullets and body insets come from there when the

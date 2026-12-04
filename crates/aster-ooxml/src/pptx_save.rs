@@ -18,6 +18,14 @@
 //!   change (a chart that is shown as the picture of an `mc:AlternateContent`
 //!   moves in its chart element; the fallback picture, which only a program
 //!   that does not know the chart reads, keeps the frame it had);
+//! - a group is saved by `pptx_save/groups.rs`: an untouched group keeps its
+//!   bytes; a moved, scaled, turned or flipped one gets new `off`, `ext`,
+//!   `rot` and flip attributes in its own `a:xfrm` (`chOff` and `chExt`
+//!   stay); a shape moved inside a group is written in the group's child
+//!   space; a new group (`p:grpSp`, fresh id and name, child space equal to
+//!   its box) wraps the elements of its members, which keep their bytes;
+//!   a dissolved group's wrapper goes and each child's `a:xfrm` becomes a
+//!   slide transform;
 //! - new shapes, slides, notes and pictures become new elements and parts
 //!   with their relationships and content types; a copied slide is a copy
 //!   of its part with its own notes;

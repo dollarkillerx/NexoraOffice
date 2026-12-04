@@ -415,13 +415,11 @@ impl Writer<'_> {
         for (n, &place) in self.places.iter().enumerate() {
             match self.slide.object_in(container, place) {
                 Some(Object::Shape(_)) => out.push(Node::Item(n)),
-                Some(Object::Group(g)) => {
-                    if !seen.contains(&g) {
-                        seen.push(g);
-                        out.push(Node::Group(g));
-                    }
+                Some(Object::Group(g)) if !seen.contains(&g) => {
+                    seen.push(g);
+                    out.push(Node::Group(g));
                 }
-                None => {}
+                Some(Object::Group(_)) | None => {}
             }
         }
         out

@@ -132,9 +132,9 @@ pub(super) struct ShowState {
     started: u64,
     use_timings: bool,
     end_screen: bool,
-    steps: Vec<Step>,
+    pub(super) steps: Vec<Step>,
     /// Steps started on the current slide.
-    played: usize,
+    pub(super) played: usize,
     step_started: u64,
     /// No effect is in the middle of its time.
     settled: bool,
@@ -143,12 +143,15 @@ pub(super) struct ShowState {
     /// May go on by itself when its time is up.
     auto_ok: bool,
     blank: Option<Blank>,
-    ended: bool,
+    pub(super) ended: bool,
     transition: Option<Playing>,
     digits: String,
     /// Something was done in the show: a step, a slide, a jump.
     moved: bool,
     pub(super) look: Option<Arc<ShowLook>>,
+    /// The look a picture of a step to come is drawn with (see
+    /// `show_preview.rs`); only set while that picture is made.
+    pub(super) preview: Option<Arc<ShowLook>>,
 }
 
 impl Default for ShowState {
@@ -171,6 +174,7 @@ impl Default for ShowState {
             digits: String::new(),
             moved: false,
             look: None,
+            preview: None,
         }
     }
 }

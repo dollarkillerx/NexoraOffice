@@ -12,7 +12,8 @@
 //! The Slide menu's codes (`slide-command` in `app.slint`): 300 Background,
 //! 301 Slide Size, 302 Header and Footer; 303 to 310 and 320 to 353 are the
 //! show and the transitions (`slides_show.rs`); 305 and 306 remove
-//! animations; 311 to 313 are the links (`slides_links.rs`).
+//! animations; 311 to 313 are the links (`slides_links.rs`); 400 to 449 are
+//! the presenter view and the show's settings (`slides_presenter.rs`).
 //!
 //! # The dialogs
 //!

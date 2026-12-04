@@ -1,0 +1,481 @@
+import { Tokens } from "tokens.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// The presenter view: what the person presenting sees in the main window
+// while the audience has the slide on the other window (see
+// `src/slides_presenter.rs`). The picture of the slide on screen, the next
+// step or slide, the notes, the time, the position in the show, buttons for
+// the show and a strip of thumbnails to jump with.
+//
+// Everything the Rust side writes is a property of `PresenterForm`; a button
+// calls `act` with its number (see `slides_presenter::act`), a thumbnail
+// calls `jump` with its slide.
+
+export struct PvThumb {
+    image: image,
+    // Counted from 1.
+    number: int,
+    hidden: bool,
+    current: bool,
+}
+
+export global PresenterForm {
+    // The presenter view is up (instead of the plain show).
+    in-out property <bool> on;
+    in property <image> current;
+    in property <image> next;
+    // What `next` is: 0 the next step of this slide, 1 the next slide, 2
+    // nothing (the show ends).
+    in property <int> next-kind;
+    in property <string> notes;
+    in property <length> notes-size: 18px;
+    in property <string> clock;
+    in property <string> elapsed;
+    in property <bool> paused;
+    in property <string> slide-label;
+    in property <string> step-label;
+    // The digits being typed for a jump ("→ 12").
+    in property <string> digits;
+    // The screen is blanked: 0 not, 1 black, 2 white.
+    in property <int> blank;
+    in property <bool> can-swap;
+    in property <[PvThumb]> thumbs;
+    in property <int> current-index;
+    // The menu's check mark of "Use Presenter View".
+    in-out property <bool> mark-presenter;
+    // The Slide menu's items.
+    in property <bool> can-presenter: true;
+    in property <bool> can-settings: true;
+
+    // A button or a key command (see `slides_presenter::act`) and a jump
+    // to the slide with this index.
+    callback act(int);
+    callback jump(int);
+
+    in property <string> t-menu-presenter;
+    in property <string> t-menu-settings;
+    in property <string> t-current;
+    in property <string> t-next-step;
+    in property <string> t-next-slide;
+    in property <string> t-end-of-show;
+    in property <string> t-notes;
+    in property <string> t-no-notes;
+    in property <string> t-elapsed;
+    in property <string> t-pause;
+    in property <string> t-resume;
+    in property <string> t-reset;
+    in property <string> t-prev;
+    in property <string> t-next;
+    in property <string> t-black;
+    in property <string> t-white;
+    in property <string> t-black-on;
+    in property <string> t-white-on;
+    in property <string> t-end;
+    in property <string> t-bigger;
+    in property <string> t-smaller;
+    in property <string> t-swap;
+    in property <string> t-hidden;
+}
+
+component PvButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 30px;
+    width: max(label.preferred-width + 20px, 34px);
+    border-radius: 6px;
+    background: root.active ? #3b6fd4 : touch.pressed ? #4a4d52 : touch.has-hover ? #3a3d42 : #2b2d31;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    label := Text {
+        text: root.text;
+        font-size: Tokens.font-md;
+        color: #f2f2f2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component PvCaption inherits Text {
+    font-size: Tokens.font-sm;
+    font-weight: 600;
+    color: #9a9ea6;
+    overflow: elide;
+}
+
+// A slide's picture, fitted into its space on black.
+component PvPicture inherits Rectangle {
+    in property <image> source;
+    in property <string> note;
+    background: black;
+    border-radius: 4px;
+    clip: true;
+    Image {
+        source: root.source;
+        width: 100%;
+        height: 100%;
+        image-fit: contain;
+    }
+
+    if root.note != "": Text {
+        text: root.note;
+        font-size: Tokens.font-lg;
+        color: #dddddd;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+// The notes of the slide on screen, scrolled to the top when it changes.
+component PvNotes inherits Rectangle {
+    in property <int> slide;
+    background: #202225;
+    border-radius: 4px;
+    clip: true;
+    changed slide => {
+        sv.content-y = 0px;
+    }
+    sv := ScrollView {
+        Text {
+            x: 8px;
+            width: sv.visible-width - 16px;
+            text: PresenterForm.notes != "" ? PresenterForm.notes : PresenterForm.t-no-notes;
+            wrap: word-wrap;
+            font-size: PresenterForm.notes-size;
+            color: PresenterForm.notes != "" ? #f2f2f2 : #7d8088;
+        }
+    }
+}
+
+// The thumbnails of the slides, the one on screen kept in view.
+component PvStrip inherits Rectangle {
+    in property <int> slide;
+    changed slide => {
+        flick.content-x = -max(0px, min(root.slide * 136px - (flick.width - 128px) / 2, flick.content-width - flick.width));
+    }
+    flick := Flickable {
+        content-width: PresenterForm.thumbs.length * 136px;
+        for thumb[i] in PresenterForm.thumbs: Rectangle {
+            x: i * 136px;
+            width: 128px;
+            height: 80px;
+            border-radius: 4px;
+            border-width: thumb.current ? 2px : 1px;
+            border-color: thumb.current ? #3b6fd4 : #3a3d42;
+            background: black;
+            clip: true;
+            accessible-role: button;
+            accessible-label: "" + thumb.number;
+            accessible-action-default => {
+                PresenterForm.jump(i);
+            }
+            Image {
+                source: thumb.image;
+                width: 100%;
+                height: 100%;
+                image-fit: contain;
+                opacity: thumb.hidden ? 0.35 : 1;
+            }
+
+            Rectangle {
+                x: 0;
+                y: parent.height - self.height;
+                width: num.preferred-width + 10px;
+                height: 16px;
+                background: #000000a0;
+                num := Text {
+                    text: thumb.hidden ? thumb.number + " · " + PresenterForm.t-hidden : "" + thumb.number;
+                    font-size: Tokens.font-xs;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            TouchArea {
+                clicked => {
+                    PresenterForm.jump(i);
+                }
+            }
+        }
+    }
+}
+
+export component PresenterView inherits Rectangle {
+    // A key of the show (Slint's key text, shift): the show's own keys.
+    callback key(string, bool);
+    // The notes are scrolled to the top again when the slide changes.
+    property <bool> narrow: root.width < 760px;
+    property <bool> short: root.height < 520px;
+    property <int> cur: PresenterForm.current-index;
+    property <string> blank-text: PresenterForm.blank == 1 ? PresenterForm.t-black-on : PresenterForm.blank == 2 ? PresenterForm.t-white-on : "";
+    background: #17181a;
+
+    scope := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if ((event.modifiers.control || event.modifiers.meta) && (event.text == "+" || event.text == "=")) {
+                PresenterForm.act(7);
+                return accept;
+            }
+            if ((event.modifiers.control || event.modifiers.meta) && (event.text == "-" || event.text == "_")) {
+                PresenterForm.act(8);
+                return accept;
+            }
+            root.key(event.text, event.modifiers.shift);
+            return accept;
+        }
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            // The time and the position in the show.
+            HorizontalLayout {
+                height: 34px;
+                spacing: 10px;
+                Text {
+                    text: PresenterForm.clock;
+                    font-size: Tokens.font-xl;
+                    font-weight: 600;
+                    color: #f2f2f2;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    PvCaption {
+                        text: PresenterForm.t-elapsed;
+                    }
+                }
+
+                Text {
+                    text: PresenterForm.elapsed;
+                    font-size: Tokens.font-xl;
+                    font-weight: 600;
+                    color: PresenterForm.paused ? #e0a030 : #7fd18b;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    PvButton {
+                        text: PresenterForm.paused ? PresenterForm.t-resume : PresenterForm.t-pause;
+                        clicked => {
+                            PresenterForm.act(5);
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    PvButton {
+                        text: PresenterForm.t-reset;
+                        clicked => {
+                            PresenterForm.act(6);
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: PresenterForm.slide-label;
+                    font-size: Tokens.font-lg;
+                    color: #f2f2f2;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if PresenterForm.digits != "": Text {
+                    text: PresenterForm.digits;
+                    font-size: Tokens.font-lg;
+                    color: #e0a030;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: PresenterForm.step-label;
+                    font-size: Tokens.font-md;
+                    color: #9a9ea6;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            // The slide on screen, the next thing and the notes. At the
+            // smallest sizes the next thing and the notes go under the slide.
+            if !root.narrow: HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 3;
+                    spacing: 4px;
+                    PvCaption {
+                        text: PresenterForm.t-current;
+                    }
+
+                    PvPicture {
+                        source: PresenterForm.current;
+                        note: root.blank-text;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 2;
+                    spacing: 8px;
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 4px;
+                        PvCaption {
+                            text: PresenterForm.next-kind == 0 ? PresenterForm.t-next-step : PresenterForm.t-next-slide;
+                        }
+
+                        PvPicture {
+                            source: PresenterForm.next;
+                            note: PresenterForm.next-kind == 2 ? PresenterForm.t-end-of-show : "";
+                        }
+                    }
+
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 4px;
+                        PvCaption {
+                            text: PresenterForm.t-notes;
+                        }
+
+                        PvNotes {
+                            slide: root.cur;
+                        }
+                    }
+                }
+            }
+
+            if root.narrow: VerticalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    vertical-stretch: 3;
+                    spacing: 4px;
+                    PvCaption {
+                        text: PresenterForm.t-current;
+                    }
+
+                    PvPicture {
+                        source: PresenterForm.current;
+                        note: root.blank-text;
+                    }
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 2;
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        PvCaption {
+                            text: PresenterForm.next-kind == 0 ? PresenterForm.t-next-step : PresenterForm.t-next-slide;
+                        }
+
+                        PvPicture {
+                            source: PresenterForm.next;
+                            note: PresenterForm.next-kind == 2 ? PresenterForm.t-end-of-show : "";
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        PvCaption {
+                            text: PresenterForm.t-notes;
+                        }
+
+                        PvNotes {
+                            slide: root.cur;
+                        }
+                    }
+                }
+            }
+
+            // The buttons of the show.
+            HorizontalLayout {
+                height: 30px;
+                spacing: 8px;
+                PvButton {
+                    text: PresenterForm.t-prev;
+                    clicked => {
+                        PresenterForm.act(1);
+                    }
+                }
+
+                PvButton {
+                    text: PresenterForm.t-next;
+                    clicked => {
+                        PresenterForm.act(2);
+                    }
+                }
+
+                PvButton {
+                    text: PresenterForm.blank == 2 ? PresenterForm.t-white : PresenterForm.t-black;
+                    active: PresenterForm.blank != 0;
+                    clicked => {
+                        PresenterForm.act(3);
+                    }
+                }
+
+                if PresenterForm.can-swap: PvButton {
+                    text: PresenterForm.t-swap;
+                    clicked => {
+                        PresenterForm.act(9);
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                PvButton {
+                    text: "A−";
+                    accessible-label: PresenterForm.t-smaller;
+                    clicked => {
+                        PresenterForm.act(8);
+                    }
+                }
+
+                PvButton {
+                    text: "A+";
+                    accessible-label: PresenterForm.t-bigger;
+                    clicked => {
+                        PresenterForm.act(7);
+                    }
+                }
+
+                PvButton {
+                    text: PresenterForm.t-end;
+                    clicked => {
+                        PresenterForm.act(4);
+                    }
+                }
+            }
+
+            // The thumbnails; left out when the window is short.
+            if !root.short: PvStrip {
+                height: 84px;
+                slide: root.cur;
+            }
+        }
+    }
+}

@@ -23,7 +23,8 @@ use slint::ComponentHandle;
 use super::{
     AfterSave, AppWindow, Content, Shell, deliver, files, i18n, is_typed, present, refresh_chrome,
     refresh_find, refresh_sidebar, refresh_status, refresh_tabs, refresh_toolbar, refresh_viewer,
-    show_dialog, slides_deck, slides_links, slides_shapes, slides_show, slides_text, writer_ui,
+    show_dialog, slides_deck, slides_links, slides_presenter, slides_shapes, slides_show,
+    slides_text, writer_ui,
 };
 
 /// After anything changed on the slides: tab marks, toolbar, notes,
@@ -236,6 +237,11 @@ pub(crate) fn menu(ui: &AppWindow, shell: &mut Shell, item: i32) {
     // The deck, the links and the show (300 to 399).
     if (300..400).contains(&item) {
         slides_deck::menu(ui, shell, item);
+        return;
+    }
+    // The presenter view and the show's settings (400 to 449).
+    if (400..450).contains(&item) {
+        super::slides_presenter::menu(ui, shell, item);
         return;
     }
     if item == 9 {
@@ -710,9 +716,16 @@ pub(crate) fn start_show(ui: &AppWindow, shell: &mut Shell) {
 
 /// Draw the slide show if one is running. Returns whether it is.
 pub(crate) fn present_show(ui: &AppWindow, shell: &mut Shell) -> bool {
-    let scale = ui.window().scale_factor();
-    let width = aster_surface::host::to_px(ui.get_show_width(), scale);
-    let height = aster_surface::host::to_px(ui.get_show_height(), scale);
+    // The picture is made at the size of the window that shows it: the
+    // audience window's when the presenter view runs, else the main one's.
+    let (width, height, scale) = slides_presenter::show_size(shell).unwrap_or_else(|| {
+        let scale = ui.window().scale_factor();
+        (
+            aster_surface::host::to_px(ui.get_show_width(), scale),
+            aster_surface::host::to_px(ui.get_show_height(), scale),
+            scale,
+        )
+    });
     let Some(tab) = shell.active_slides() else {
         return false;
     };
@@ -720,10 +733,17 @@ pub(crate) fn present_show(ui: &AppWindow, shell: &mut Shell) -> bool {
         return false;
     }
     tab.view.resize(width.max(1), height.max(1), scale);
-    if let Some(frame) = aster_surface::host::render_frame(&mut tab.view) {
-        ui.set_show_frame(frame);
+    let frame = aster_surface::host::render_frame(&mut tab.view);
+    if let Some(frame) = frame {
+        if slides_presenter::active(shell) {
+            slides_presenter::sync_show(ui, shell, frame);
+        } else {
+            ui.set_show_frame(frame);
+        }
     }
-    slides_show::overlay(ui, &tab.view);
+    if let Some(tab) = shell.active_slides() {
+        slides_show::overlay(ui, &tab.view);
+    }
     true
 }
 

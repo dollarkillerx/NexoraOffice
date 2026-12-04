@@ -35,6 +35,9 @@ import { ParaBorderDialog } from "para_border_dialog.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { ColourDialog } from "colour_dialog.slint";
 import { DeckForm, DeckDialogs, ShowOverlay } from "deck_dialogs.slint";
+import { PresenterForm, PresenterView, PvThumb } from "presenter.slint";
+import { ShowSetForm, ShowSettingsDialog } from "show_settings.slint";
+export { AudienceWindow } from "audience.slint";
 import { SpacingDialog } from "spacing_dialog.slint";
 import { GradientDialog, GradRow } from "gradient_dialog.slint";
 import { AlphaDialog } from "alpha_dialog.slint";
@@ -50,6 +53,7 @@ import { NotesPanel } from "notes.slint";
 
 export { Tokens, Icons, Strings, ChatItem, ApprovalItem, DeckForm }
 export { FormRow, SlideForm, SlideMenu }
+export { PresenterForm, PvThumb, ShowSetForm }
 
 export component AppWindow inherits Window {
     title: root.active-title == "" ? "Aster Office" : root.active-title + " — Aster Office";
@@ -800,7 +804,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0;
+    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -7560,6 +7564,28 @@ export component AppWindow inherits Window {
                     root.slide-command(313);
                 }
             }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: PresenterForm.t-menu-presenter;
+                checkable: true;
+                checked <=> PresenterForm.mark-presenter;
+                icon: root.menu-epoch;
+                enabled: root.viewer == 2 && PresenterForm.can-presenter;
+                activated => {
+                    root.slide-command(400);
+                    root.menu-marks();
+                }
+            }
+
+            MenuItem {
+                title: PresenterForm.t-menu-settings;
+                enabled: root.viewer == 2 && PresenterForm.can-settings;
+                activated => {
+                    root.slide-command(401);
+                }
+            }
         }
     }
 
@@ -8708,6 +8734,7 @@ export component AppWindow inherits Window {
     }
     if SlideForm.open: SlideFormDialog { }
     if DeckForm.open != 0: DeckDialogs { }
+    if ShowSetForm.open: ShowSettingsDialog { }
 
     if root.colour-open: ColourDialog {
         hex <=> root.colour-hex;
@@ -9006,7 +9033,7 @@ export component AppWindow inherits Window {
 
     // The slide show: the slide on black over the whole window. Keys and
     // clicks move through it; Esc leaves.
-    if root.presenting: Rectangle {
+    if root.presenting && !PresenterForm.on: Rectangle {
         background: black;
         show-scope := FocusScope {
             init => {
@@ -9036,6 +9063,14 @@ export component AppWindow inherits Window {
                 width: 100%;
                 height: 100%;
             }
+        }
+    }
+
+    // The presenter view: the same show, for the person presenting (the
+    // audience has its own window).
+    if root.presenting && PresenterForm.on: PresenterView {
+        key(text, shift) => {
+            root.show-key(text, shift);
         }
     }
 

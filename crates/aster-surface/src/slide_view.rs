@@ -31,6 +31,7 @@ mod shapes;
 mod show;
 mod show_commands;
 mod show_links;
+mod show_preview;
 mod show_transition;
 mod styling;
 
@@ -59,6 +60,7 @@ pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTar
 pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};
 pub use show::{Blank, ShowClick, ShowMove, ShowStatus};
 pub use show_commands::AnimationScope;
+pub use show_preview::{Picture, ShowNext};
 pub use show_transition::is_real as transition_is_drawn;
 pub use styling::{FillState, LineEnds, LineStyle, MAX_LINE_POINTS, MIN_LINE_POINTS};
 use vello_cpu::kurbo::{Affine, BezPath, Line, Rect, Shape as _, Stroke};
@@ -774,7 +776,7 @@ impl SlideView {
         let show_look = if main && self.presenting {
             self.show.look.clone()
         } else {
-            None
+            self.show.preview.clone()
         };
         if main
             && !self.presenting

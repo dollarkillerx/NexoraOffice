@@ -29,6 +29,13 @@
 //! show as "→ 12" in a corner. The show never changes the presentation and
 //! never marks it as changed.
 //!
+//! # The presenter view
+//!
+//! With the presenter view (`slides_presenter.rs`) the audience gets a
+//! window of its own and the main window shows the presenter's layer; the
+//! keys, clicks, clock and timer here drive both, and `key`, `click`,
+//! `redraw` and `abort` are what the second window and the layer call.
+//!
 //! # The Slide menu's codes
 //!
 //! 303 plays from the first slide, 304 switches the use of timings, 305 and
@@ -47,7 +54,7 @@ use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 
 use super::slides_deck::close;
 use super::slides_ui::after_change;
-use super::{AppWindow, DeckForm, Shell, deliver, slides_links};
+use super::{AppWindow, DeckForm, Shell, deliver, slides_links, slides_presenter};
 
 /// The longest a transition lasts, and the longest an automatic advance is
 /// asked for, seconds.
@@ -113,6 +120,8 @@ pub(crate) struct ShowDriver {
     /// What the question showed, to keep the exact value when it was not
     /// changed.
     shown: String,
+    /// The presenter view and its second window (see `slides_presenter`).
+    pub(crate) presenter: slides_presenter::Presenter,
 }
 
 impl ShowDriver {
@@ -124,7 +133,7 @@ impl ShowDriver {
 }
 
 /// The time of the show, milliseconds.
-fn now_ms(shell: &mut Shell) -> u64 {
+pub(crate) fn now(shell: &mut Shell) -> u64 {
     let driver = &mut shell.slide_show;
     match driver.fake_now {
         Some(ms) => ms,
@@ -488,8 +497,15 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell, from_first: bool) {
         tab.view.start_show();
     }
     shell.slide_show.started = Some(Instant::now());
+    // With the presenter view the audience gets a window of its own and the
+    // main window shows the presenter's layer (`slides_presenter::begin`).
+    let presenter = slides_presenter::wanted(ui, shell);
     ui.set_presenting(true);
-    ui.window().set_fullscreen(true);
+    if presenter {
+        slides_presenter::begin(ui, shell);
+    } else {
+        ui.window().set_fullscreen(true);
+    }
     // The letters of the show (B, W, N) must reach it, not start a
     // composition: the input method is off until the show ends (`present`
     // is what switches it on again, once the editor is drawn).
@@ -498,7 +514,7 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell, from_first: bool) {
     // The view takes the window's size before its first tick, so that the
     // first picture is drawn at it.
     super::slides_ui::present_show(ui, shell);
-    let now = now_ms(shell);
+    let now = now(shell);
     if let Some(tab) = shell.active_slides() {
         tab.view.show_tick(now);
     }
@@ -525,7 +541,9 @@ fn finish(ui: &AppWindow, shell: &mut Shell) {
     shell.slide_show.interval = None;
     ui.set_presenting(false);
     shell.ime_off_for_show = false;
-    ui.window().set_fullscreen(false);
+    if !slides_presenter::end(ui, shell) {
+        ui.window().set_fullscreen(false);
+    }
     let form = ui.global::<DeckForm>();
     form.set_show_digits(SharedString::new());
     form.set_show_ended(false);
@@ -548,7 +566,10 @@ pub(crate) fn overlay(ui: &AppWindow, view: &SlideView) {
 
 /// A key in the show (Slint's key text).
 pub(crate) fn key(ui: &AppWindow, shell: &mut Shell, text: &str, shift: bool) {
-    let now = now_ms(shell);
+    if slides_presenter::key(ui, shell, text) {
+        return;
+    }
+    let now = now(shell);
     let Some(tab) = shell.active_slides() else {
         finish(ui, shell);
         return;
@@ -560,8 +581,8 @@ pub(crate) fn key(ui: &AppWindow, shell: &mut Shell, text: &str, shift: bool) {
 
 /// A click at a point of the window (logical pixels).
 pub(crate) fn click(ui: &AppWindow, shell: &mut Shell, x: f32, y: f32) {
-    let now = now_ms(shell);
-    let scale = f64::from(ui.window().scale_factor());
+    let now = now(shell);
+    let scale = slides_presenter::show_scale(ui, shell);
     let Some(tab) = shell.active_slides() else {
         finish(ui, shell);
         return;
@@ -580,7 +601,7 @@ pub(crate) fn click(ui: &AppWindow, shell: &mut Shell, x: f32, y: f32) {
 
 /// The timer fired: tell the view the time.
 pub(crate) fn tick(ui: &AppWindow, shell: &mut Shell) {
-    let now = now_ms(shell);
+    let now = now(shell);
     let Some(tab) = shell.active_slides() else {
         finish(ui, shell);
         return;
@@ -626,5 +647,30 @@ fn reschedule(ui: &AppWindow, shell: &mut Shell) {
                 }
             });
         }
+    }
+}
+
+/// Draw the show again after something changed outside a key or a click (a
+/// button of the presenter view, a window that was resized): the view is
+/// told the time first.
+pub(crate) fn redraw(ui: &AppWindow, shell: &mut Shell) {
+    let now = now(shell);
+    if let Some(tab) = shell.active_slides() {
+        tab.view.show_tick(now);
+    }
+    refresh(ui, shell);
+}
+
+/// End the show now, from outside the show's keys: the presenter's button,
+/// the audience window's close button, the program closing.
+pub(crate) fn abort(ui: &AppWindow, shell: &mut Shell) {
+    let running = shell
+        .active_slides()
+        .is_some_and(|tab| tab.view.is_presenting());
+    if running && let Some(tab) = shell.active_slides() {
+        tab.view.end_show();
+    }
+    if running || shell.slide_show.presenter.on {
+        finish(ui, shell);
     }
 }

@@ -1946,7 +1946,7 @@ pub(crate) fn draw_text(
 }
 
 /// An underline or strikethrough: solid, dotted, dashed or wavy.
-fn draw_decoration(ctx: &mut RenderContext, line: &aster_text::Decoration) {
+pub(crate) fn draw_decoration(ctx: &mut RenderContext, line: &aster_text::Decoration) {
     use aster_text::LineKind;
     ctx.set_paint(color(line.color));
     let (x0, x1) = (f64::from(line.x0), f64::from(line.x1));

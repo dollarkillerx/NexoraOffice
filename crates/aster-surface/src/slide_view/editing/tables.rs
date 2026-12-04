@@ -692,12 +692,22 @@ impl SlideView {
                 caret,
             } => {
                 let body = self.body(shape)?.clone();
-                let at_edge = match step {
-                    (0, -1) => caret == TextPos::default() && (extend || anchor == caret),
-                    (0, 1) => caret == body.end() && (extend || anchor == caret),
-                    (dr, _) => {
+                // The key follows the screen: in a cell whose text runs down
+                // the page the end of the text is reached by other keys.
+                let logical =
+                    Self::arrow_for_screen(self.text_direction_of(shape, Some(cell)), direction);
+                let at_edge = match logical {
+                    CaretMove::Left | CaretMove::WordLeft => {
+                        caret == TextPos::default() && (extend || anchor == caret)
+                    }
+                    CaretMove::Right | CaretMove::WordRight => {
+                        caret == body.end() && (extend || anchor == caret)
+                    }
+                    _ => {
                         (extend || anchor == caret)
-                            && self.vertical(shape, Some(cell), caret, dr > 0).is_none()
+                            && self
+                                .vertical(shape, Some(cell), caret, logical == CaretMove::Down)
+                                .is_none()
                     }
                 };
                 if !at_edge {

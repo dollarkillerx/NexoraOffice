@@ -925,16 +925,27 @@ fn step_end(steps: &[Step], played: usize) -> u64 {
         .map_or(0, |step| u64::from(step.end_ms()))
 }
 
-/// What the paragraph at `text_y` (physical pixels from the shape's top)
-/// of a laid-out shape is in, if an effect has it.
-pub(super) fn paragraph_part(look: &ShapeLook, paras: &[LaidPara], text_y: f64) -> Option<Part> {
+/// What the paragraph whose text is drawn at (`text_x`, `text_y`) (physical
+/// pixels from the shape's top left, in text space) of a laid-out shape is
+/// in, if an effect has it. A paragraph in columns is several pieces: the
+/// one in the column of `text_x` that starts last above `text_y`.
+pub(super) fn paragraph_part(
+    look: &ShapeLook,
+    paras: &[LaidPara],
+    text_x: f64,
+    text_y: f64,
+) -> Option<Part> {
     if look.paragraphs.is_empty() {
         return None;
     }
+    let in_column = |para: &LaidPara| {
+        paras.iter().all(|other| other.column == 0)
+            || (para.col_x - 0.5..=para.col_x + para.col_width + 0.5).contains(&text_x)
+    };
     let index = paras
         .iter()
-        .rposition(|para| para.y <= text_y + 0.5)
-        .unwrap_or(0) as u32;
+        .rposition(|para| in_column(para) && para.y <= text_y + 0.5)
+        .map_or(0, |at| paras[at].index) as u32;
     look.paragraphs
         .iter()
         .find(|((first, last), _)| (*first..=*last).contains(&index))

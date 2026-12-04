@@ -300,7 +300,7 @@ fn a_turned_shape_aligns_by_the_box_it_is_drawn_in() {
 }
 
 #[test]
-fn distribute_spaces_three_evenly_and_fewer_against_the_slide() {
+fn distribute_spaces_three_evenly_and_refuses_fewer() {
     let (mut view, first) = with_boxes();
     view.select_shapes(&[first, first + 1, first + 2]);
     assert!(view.can_distribute());
@@ -319,16 +319,13 @@ fn distribute_spaces_three_evenly_and_fewer_against_the_slide() {
     let gap2 = f[first + 2].y - (f[first + 1].y + f[first + 1].height);
     assert!((gap1 - gap2).abs() <= 1);
 
-    // Two: equal gaps to the slide's edges and between them.
+    // Fewer than three: refused, for both axes.
     view.select_shapes(&[first, first + 1]);
-    assert!(view.distribute(true));
-    let f = frames(&view);
-    let w = view.presentation().size.0;
-    let (a, b) = (f[first], f[first + 1]);
-    let left = a.x;
-    let between = b.x - (a.x + a.width);
-    let right = w - (b.x + b.width);
-    assert!((left - between).abs() <= 1 && (between - right).abs() <= 1);
+    assert!(!view.can_distribute());
+    assert!(!view.distribute(true));
+    assert!(!view.distribute(false));
+    view.select_shapes(&[first]);
+    assert!(!view.can_distribute());
 }
 
 fn picture() -> Shape {
@@ -380,6 +377,54 @@ fn copied_shapes_paste_shifted_on_their_slide_and_in_place_on_another() {
     let f = frames(&view);
     assert_eq!(f[first], original[first]);
     assert_eq!(f[first + 1], original[first + 1]);
+}
+
+#[test]
+fn a_paste_on_another_slide_steps_aside_from_a_shape_at_its_corner() {
+    use aster_slides::place::STEP;
+    let (mut view, first) = with_boxes();
+    view.select_shapes(&[first, first + 1]);
+    let clip = view.copy_shapes(false).unwrap();
+    let original = frames(&view);
+    assert!(view.add_slide(4));
+    // A free slide: the same place; the second paste finds its corners taken
+    // and both copies step together, their places to each other kept.
+    view.paste_shapes(&clip);
+    view.paste_shapes(&clip);
+    let f = frames(&view);
+    assert_eq!(f[first], original[first]);
+    assert_eq!(f[first + 1], original[first + 1]);
+    assert_eq!(f[first + 2].x, original[first].x + STEP);
+    assert_eq!(f[first + 2].y, original[first].y + STEP);
+    assert_eq!(
+        f[first + 3].x - f[first + 2].x,
+        original[first + 1].x - original[first].x
+    );
+    assert_eq!(
+        f[first + 3].y - f[first + 2].y,
+        original[first + 1].y - original[first].y
+    );
+    // One undo takes both away.
+    assert!(view.undo());
+    assert_eq!(frames(&view).len(), first + 2);
+}
+
+#[test]
+fn a_grouped_paste_on_another_slide_steps_aside_too() {
+    use aster_slides::place::STEP;
+    let (mut view, first) = with_boxes();
+    view.select_shapes(&[first, first + 1]);
+    assert!(view.group());
+    let clip = view.copy_shapes(false).unwrap();
+    assert!(!clip.groups.is_empty());
+    assert!(view.add_slide(4));
+    view.paste_shapes(&clip);
+    let before = frames(&view);
+    view.paste_shapes(&clip);
+    let after = frames(&view);
+    assert_eq!(after.len(), before.len() * 2 - first);
+    assert_eq!(after[before.len()].x, before[first].x + STEP);
+    assert_eq!(after[before.len()].y, before[first].y + STEP);
 }
 
 #[test]

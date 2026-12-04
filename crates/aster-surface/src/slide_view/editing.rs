@@ -28,12 +28,22 @@ mod bullets;
 mod charfmt;
 mod connector_hit;
 mod deck;
+mod fresh_box;
+mod guides;
 mod looks;
 mod multi;
 mod picture;
+mod pending;
 mod place;
 mod slide_commands;
 mod targets;
+pub use guides::GuideDrag;
+mod snap;
+mod snapping;
+pub(crate) use fresh_box::FreshBox;
+pub(crate) use pending::PendingFormat;
+pub(crate) use snapping::SnapState;
+pub use snapping::{REACH as SNAP_REACH, SNAP_LINE_COLOR};
 #[cfg(test)]
 mod tests_assist;
 #[cfg(test)]
@@ -47,13 +57,19 @@ mod tests_fields;
 #[cfg(test)]
 mod tests_fills_more;
 #[cfg(test)]
+mod tests_fresh_box;
+#[cfg(test)]
 mod tests_glue;
 #[cfg(test)]
 mod tests_group_resize;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
+mod tests_guides;
+#[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_pending;
 #[cfg(test)]
 mod tests_picture;
 #[cfg(test)]
@@ -70,6 +86,8 @@ mod tests_seams_tables;
 mod tests_show_links;
 #[cfg(test)]
 mod tests_size_text;
+#[cfg(test)]
+mod tests_snap;
 #[cfg(test)]
 mod tests_text_clip;
 #[cfg(test)]
@@ -211,6 +229,10 @@ pub enum Cursor {
     Adjust,
     /// Over an end of a connector (it can be glued to a shape).
     Connector,
+    /// Over a drawing guide: a vertical line moves left and right, a
+    /// horizontal one up and down.
+    GuideVertical,
+    GuideHorizontal,
 }
 
 /// Shapes the toolbar inserts.
@@ -458,6 +480,8 @@ enum Change {
     Deck(Vec<Slide>, Vec<Slide>),
     /// The whole presentation: its size, layouts and slides.
     Whole(Box<Presentation>, Box<Presentation>),
+    /// The drawing guides, before and after.
+    Guides(Vec<aster_slides::Guide>, Vec<aster_slides::Guide>),
 }
 
 #[derive(Clone, Debug)]
@@ -481,6 +505,10 @@ pub(crate) struct History {
     /// Counts every change of the presentation: a recovery record notes the
     /// one it holds.
     version: u64,
+    /// For steps that changed the list of slides: where in `undo` the step
+    /// is and which slides the strip had selected when it began, which an
+    /// undo of it brings back.
+    strips: Vec<(usize, std::collections::BTreeSet<usize>)>,
 }
 
 impl Default for History {
@@ -490,6 +518,7 @@ impl Default for History {
             redo: Vec::new(),
             saved: Some(0),
             version: 0,
+            strips: Vec::new(),
         }
     }
 }
@@ -520,6 +549,7 @@ impl SlideView {
         self.leave_crop();
         self.leave_text();
         self.selection = self.valid(Selection::Shape(index));
+        self.prune_fresh_box(false);
         self.touch();
     }
 
@@ -592,6 +622,7 @@ impl SlideView {
         self.selection = self.valid(step.before.1.clone());
         self.history.redo.push(step);
         self.after_history();
+        self.restore_strip(self.history.undo.len());
         true
     }
 
@@ -639,6 +670,9 @@ impl SlideView {
                 } else {
                     (**after).clone()
                 };
+            }
+            Change::Guides(before, after) => {
+                presentation.guides = if undo { before.clone() } else { after.clone() };
             }
         }
     }
@@ -706,6 +740,8 @@ impl SlideView {
             history.saved = None;
         }
         history.redo.clear();
+        let at = history.undo.len();
+        history.strips.retain(|(k, _)| *k < at);
         history.undo.push(step);
         history.version += 1;
     }
@@ -719,6 +755,7 @@ impl SlideView {
         f: impl FnOnce(&mut Slide, &mut Selection, (i64, i64)) -> bool,
     ) -> bool {
         self.leave_crop();
+        self.drop_pending();
         let index = self.current;
         let Some(before) = self.presentation.slides.get(index).cloned() else {
             return false;
@@ -810,6 +847,7 @@ impl SlideView {
             }
         }
         let from = (self.current, self.selection.clone());
+        let strip = self.slides_selected.clone();
         Arc::make_mut(&mut self.presentation).slides = slides.clone();
         self.current = current.min(slides.len().saturating_sub(1));
         self.selection = Selection::None;
@@ -819,6 +857,9 @@ impl SlideView {
             after: (self.current, Selection::None),
             typing: None,
         });
+        // An undo of this brings back the slides the strip had selected.
+        let at = self.history.undo.len() - 1;
+        self.history.strips.push((at, strip));
         self.after_history();
         // Keep the current thumbnail in view.
         let current = self.current;
@@ -1110,6 +1151,13 @@ impl SlideView {
     /// [`SlideView::press`] with `toggle`: Cmd (or Ctrl) is held, which adds
     /// the shape under the pointer to the selection or takes it out.
     pub fn press_with(&mut self, x: f64, y: f64, shift: bool, toggle: bool, clicks: u32) -> bool {
+        let pressed = self.press_inner(x, y, shift, toggle, clicks);
+        self.prune_fresh_box(false);
+        pressed
+    }
+
+    fn press_inner(&mut self, x: f64, y: f64, shift: bool, toggle: bool, clicks: u32) -> bool {
+        self.drop_pending();
         if self.presenting {
             return self.show_step(true).is_some();
         }
@@ -1173,6 +1221,10 @@ impl SlideView {
             return true;
         }
         if !toggle && let Some(done) = self.box_press(point) {
+            return done;
+        }
+        self.snap.end();
+        if let Some(done) = self.guide_press(point) {
             return done;
         }
         if let Some(done) = self.group_press(point, shift, toggle, was_strip, clicks) {
@@ -1305,6 +1357,9 @@ impl SlideView {
 
     fn drag_step(&mut self, x: f64, y: f64, shift: bool) -> bool {
         let point = Point::new(x, y);
+        if let Some(done) = self.guide_drag_to(point) {
+            return done;
+        }
         let s = self.s();
         if let Some(done) = self.crop_drag(x, y, shift) {
             return done;
@@ -1348,6 +1403,7 @@ impl SlideView {
                         delta.x = 0.0;
                     }
                 }
+                let delta = self.snap_delta(&[(shape, frame)], &[], delta, shift);
                 let moved = Frame {
                     x: frame.x + delta.x.round() as i64,
                     y: frame.y + delta.y.round() as i64,
@@ -1375,22 +1431,19 @@ impl SlideView {
                 let delta = linear.inverse() * Point::new(point.x - from.x, point.y - from.y);
                 let delta = Vec2::new(delta.x / per, delta.y / per);
                 let line = found.geometry == Geometry::Line;
+                let (rotation, flips) = (found.rotation, (found.flip_h, found.flip_v));
                 // A picture whose ratio is locked keeps it unless Shift is
                 // held (which then frees it); at its edges too.
                 let locked = found.picture.as_ref().is_some_and(|p| p.lock_aspect);
-                let resized = resize(frame, handle, delta, shift != locked, line);
+                let keep = shift != locked;
+                let resized = resize(frame, handle, delta, keep, line);
+                let resized = self.snap_resize(shape, frame, handle, delta, keep, line, resized);
                 let resized = if locked && !shift {
                     picture::proportional_edge(frame, resized, handle)
                 } else {
                     resized
                 };
-                let resized = keep_anchor(
-                    frame,
-                    resized,
-                    handle,
-                    found.rotation,
-                    (found.flip_h, found.flip_v),
-                );
+                let resized = keep_anchor(frame, resized, handle, rotation, flips);
                 // A table is scaled from the table the drag began with, not
                 // from the last step, so that going small and back is exact.
                 self.set_frame(shape, resized, Some(&before))
@@ -1499,7 +1552,14 @@ impl SlideView {
         if let Some(done) = self.crop_release() {
             return done;
         }
+        if let Some(done) = self.guide_release() {
+            return done;
+        }
+        let snapped = self.snap.end();
         let Some(drag) = self.drag.take() else {
+            if snapped {
+                self.touch();
+            }
             return false;
         };
         // The connector whose end was dragged keeps its other glue.
@@ -1507,6 +1567,9 @@ impl SlideView {
             Drag::End { shape, .. } => Some(*shape),
             _ => None,
         };
+        if snapped {
+            self.touch();
+        }
         if let Some(done) = self.table_release(&drag) {
             return done;
         }
@@ -1629,6 +1692,9 @@ impl SlideView {
                 None => handle.cursor(),
             };
         }
+        if let Some(cursor) = self.guide_cursor(point) {
+            return cursor;
+        }
         if let Some(cursor) = self.table_cursor(x, y) {
             return cursor;
         }
@@ -1667,6 +1733,7 @@ impl SlideView {
         };
         let ends_a_word = text.ends_with(char::is_whitespace);
         let text = text.to_owned();
+        let pending = self.take_pending();
         self.goal_x = None;
         let changed = self.edit(
             Some(tables::typing_key(shape, cell)),
@@ -1677,8 +1744,11 @@ impl SlideView {
                 let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                     return false;
                 };
-                let at = body.delete(anchor, caret);
-                let at = body.insert(at, &text);
+                let from = body.delete(anchor, caret);
+                let at = body.insert(from, &text);
+                if let Some(run) = &pending {
+                    pending::restyle(body, from, at, run);
+                }
                 *selection = Selection::Text {
                     shape,
                     cell,
@@ -1952,6 +2022,7 @@ impl SlideView {
                 if !self.select_parent() {
                     self.selection = Selection::None;
                 }
+                self.prune_fresh_box(false);
                 self.touch();
                 true
             }
@@ -2001,6 +2072,7 @@ impl SlideView {
     /// Move the caret; with `extend` the selection grows. `word` moves by
     /// words left and right.
     pub fn move_caret(&mut self, direction: CaretMove, extend: bool) -> bool {
+        self.drop_pending();
         if let Some(done) = self.table_arrow(direction, extend) {
             return done;
         }
@@ -2197,7 +2269,14 @@ impl SlideView {
         if let Some(done) = self.paste_into_cells(&text) {
             return done;
         }
-        self.type_text(&text)
+        // Text pasted into the text box just made for it is one step with
+        // the box.
+        let joined_at = self.fresh_box_to_fill();
+        let done = self.type_text(&text);
+        if let (true, Some(depth)) = (done, joined_at) {
+            self.join_fresh_box_steps(depth);
+        }
+        done
     }
 
     // --- Formatting ---
@@ -2231,6 +2310,9 @@ impl SlideView {
         if let Selection::Shapes(list) | Selection::Objects { shapes: list, .. } = &self.selection {
             return self.shapes_look(list);
         }
+        if let Some(look) = self.pending_look() {
+            return look;
+        }
         let (shape, start, end) = self.format_range()?;
         let body = self.body(shape)?;
         look_of_range(body, start, end)
@@ -2247,6 +2329,9 @@ impl SlideView {
         if let Some(done) = self.format_cells(&format) {
             return done;
         }
+        if let Some(done) = self.format_pending(&format) {
+            return done;
+        }
         let Some((shape, start, end)) = self.format_range() else {
             return false;
         };
@@ -2261,142 +2346,7 @@ impl SlideView {
             let Some(body) = tables::text_of_mut(slide, shape, cell) else {
                 return false;
             };
-            let before = body.clone();
-            let levels = body.level_looks();
-            match &format {
-                TextFormat::Bold => body.format(start, end, |r| r.bold = !look.bold),
-                TextFormat::Italic => body.format(start, end, |r| r.italic = !look.italic),
-                TextFormat::Underline => body.format(start, end, |r| {
-                    r.underline = !look.underline;
-                    r.underline_kind = aster_slides::UnderlineKind::Single;
-                }),
-                TextFormat::Strike => body.format(start, end, |r| {
-                    r.strike = !look.strike;
-                    r.strike_double = false;
-                }),
-                TextFormat::Size(size) => {
-                    let size = size.clamp(1.0, 4000.0);
-                    body.format(start, end, |r| r.size = size)
-                }
-                TextFormat::SizeStep(up) => {
-                    body.format(start, end, |r| r.size = size_step(r.size, *up))
-                }
-                TextFormat::Color(color) => {
-                    let paragraphs = body.paragraphs.clone();
-                    let mut para = start.para;
-                    body.format(start, end, |r| {
-                        let level = paragraphs
-                            .get(para)
-                            .map_or(0, |p| usize::from(p.level.min(8)));
-                        r.color = color.or(levels[level].color);
-                        let _ = &mut para;
-                    })
-                }
-                TextFormat::Align(align) => {
-                    for i in body.paragraphs_in(start, end) {
-                        body.paragraphs[i].align = *align;
-                    }
-                }
-                TextFormat::Bullets | TextFormat::Numbering => {
-                    let numbers = format == TextFormat::Numbering;
-                    let on = if numbers {
-                        !look.numbered
-                    } else {
-                        !look.bullets
-                    };
-                    for i in body.paragraphs_in(start, end) {
-                        let paragraph = &mut body.paragraphs[i];
-                        let level_list = levels[usize::from(paragraph.level.min(8))].list.clone();
-                        paragraph.list = match (on, numbers) {
-                            (false, _) => None,
-                            (true, true) => Some(List::Number("arabicPeriod".into(), 1)),
-                            (true, false) => match level_list {
-                                Some(list @ List::Char(_)) => Some(list),
-                                _ => Some(List::Char("•".into())),
-                            },
-                        };
-                        // The bullet character is drawn in Arial unless the
-                        // level says another typeface.
-                        if on && !numbers && paragraph.bullet_look.font.is_none() {
-                            paragraph.bullet_look.font = Some("Arial".into());
-                        }
-                        // A bulleted line hangs its bullet in a margin.
-                        if on && paragraph.margin == 0 {
-                            paragraph.margin = 342_900;
-                            paragraph.indent = -342_900;
-                        } else if !on
-                            && paragraph.indent < 0
-                            && levels[usize::from(paragraph.level.min(8))].list.is_none()
-                        {
-                            paragraph.margin = levels[usize::from(paragraph.level.min(8))].margin;
-                            paragraph.indent = levels[usize::from(paragraph.level.min(8))].indent;
-                        }
-                    }
-                    body.renumber();
-                }
-                TextFormat::LineSpacing(spacing) => {
-                    let spacing = match *spacing {
-                        LineSpacing::Percent(p) if p.is_finite() => {
-                            LineSpacing::Percent(p.clamp(0.1, 9.99))
-                        }
-                        LineSpacing::Points(p) if p.is_finite() => {
-                            LineSpacing::Points(p.clamp(0.0, 1584.0))
-                        }
-                        _ => return false,
-                    };
-                    for i in body.paragraphs_in(start, end) {
-                        body.paragraphs[i].line_spacing = spacing;
-                    }
-                }
-                TextFormat::SpaceBefore(points) | TextFormat::SpaceAfter(points) => {
-                    if !points.is_finite() {
-                        return false;
-                    }
-                    let space = ParaSpace::Points(points.clamp(0.0, 1584.0));
-                    for i in body.paragraphs_in(start, end) {
-                        match format {
-                            TextFormat::SpaceBefore(_) => body.paragraphs[i].space_before = space,
-                            _ => body.paragraphs[i].space_after = space,
-                        }
-                    }
-                }
-                TextFormat::Font(name) => {
-                    let name: String = name.chars().filter(|c| !c.is_control()).collect();
-                    let name = name.trim();
-                    if name.is_empty() || name.len() > 200 {
-                        return false;
-                    }
-                    body.format(start, end, |r| {
-                        r.font = Some(name.to_owned());
-                        r.east_asian_font = Some(name.to_owned());
-                    })
-                }
-                TextFormat::Superscript | TextFormat::Subscript => {
-                    let up = format == TextFormat::Superscript;
-                    let on = if up { look.superscript } else { look.subscript };
-                    let value = match (on, up) {
-                        (true, _) => 0.0,
-                        (false, true) => 30.0,
-                        (false, false) => -25.0,
-                    };
-                    body.format(start, end, |r| r.baseline = value)
-                }
-                TextFormat::Indent(deeper) => {
-                    for i in body.paragraphs_in(start, end) {
-                        let paragraph = &mut body.paragraphs[i];
-                        let level = if *deeper {
-                            (paragraph.level + 1).min(8)
-                        } else {
-                            paragraph.level.saturating_sub(1)
-                        };
-                        if level != paragraph.level {
-                            paragraph.move_to_level(level, &levels);
-                        }
-                    }
-                    body.renumber();
-                }
-            }
-            *body != before
+            apply_text_format(body, start, end, &format, &look)
         })
     }
 
@@ -2414,7 +2364,9 @@ impl SlideView {
         {
             return false;
         }
-        self.edit(None, |slide, selection, (w, h)| {
+        // A new shape leaves the box before it.
+        self.prune_fresh_box(true);
+        let made = self.edit(None, |slide, selection, (w, h)| {
             let look = slide.look.clone();
             let (width, height) = match kind {
                 NewShape::TextBox => (4.0 * INCH, 0.5 * INCH),
@@ -2481,7 +2433,11 @@ impl SlideView {
                 _ => Selection::Shape(index),
             };
             true
-        })
+        });
+        if made && kind == NewShape::TextBox {
+            self.note_fresh_box();
+        }
+        made
     }
 
     /// Insert a picture (PNG or JPEG bytes, `pixels` its size) in the middle
@@ -2891,6 +2847,8 @@ impl SlideView {
             self.draw_crop(page);
             return;
         }
+        self.draw_guides(page);
+        self.draw_snap(page);
         self.draw_multi(page);
         self.draw_objects(page);
         let Some(shape_index) = self.selection.shape() else {
@@ -3040,6 +2998,151 @@ fn shape_body(look: &aster_slides::SlideLook, with_paragraph: bool) -> TextBody 
         body.ensure_paragraph();
     }
     body
+}
+
+/// Apply `format` to the text between `start` and `end` of `body`; whether
+/// anything changed. `look` is how the text looks now (for the toggles).
+pub(super) fn apply_text_format(
+    body: &mut TextBody,
+    start: TextPos,
+    end: TextPos,
+    format: &TextFormat,
+    look: &TextLook,
+) -> bool {
+    let before = body.clone();
+    let levels = body.level_looks();
+    match format {
+        TextFormat::Bold => body.format(start, end, |r| r.bold = !look.bold),
+        TextFormat::Italic => body.format(start, end, |r| r.italic = !look.italic),
+        TextFormat::Underline => body.format(start, end, |r| {
+            r.underline = !look.underline;
+            r.underline_kind = aster_slides::UnderlineKind::Single;
+        }),
+        TextFormat::Strike => body.format(start, end, |r| {
+            r.strike = !look.strike;
+            r.strike_double = false;
+        }),
+        TextFormat::Size(size) => {
+            let size = size.clamp(1.0, 4000.0);
+            body.format(start, end, |r| r.size = size)
+        }
+        TextFormat::SizeStep(up) => body.format(start, end, |r| r.size = size_step(r.size, *up)),
+        TextFormat::Color(color) => {
+            let paragraphs = body.paragraphs.clone();
+            let mut para = start.para;
+            body.format(start, end, |r| {
+                let level = paragraphs
+                    .get(para)
+                    .map_or(0, |p| usize::from(p.level.min(8)));
+                r.color = color.or(levels[level].color);
+                let _ = &mut para;
+            })
+        }
+        TextFormat::Align(align) => {
+            for i in body.paragraphs_in(start, end) {
+                body.paragraphs[i].align = *align;
+            }
+        }
+        TextFormat::Bullets | TextFormat::Numbering => {
+            let numbers = *format == TextFormat::Numbering;
+            let on = if numbers {
+                !look.numbered
+            } else {
+                !look.bullets
+            };
+            for i in body.paragraphs_in(start, end) {
+                let paragraph = &mut body.paragraphs[i];
+                let level_list = levels[usize::from(paragraph.level.min(8))].list.clone();
+                paragraph.list = match (on, numbers) {
+                    (false, _) => None,
+                    (true, true) => Some(List::Number("arabicPeriod".into(), 1)),
+                    (true, false) => match level_list {
+                        Some(list @ List::Char(_)) => Some(list),
+                        _ => Some(List::Char("•".into())),
+                    },
+                };
+                // The bullet character is drawn in Arial unless the
+                // level says another typeface.
+                if on && !numbers && paragraph.bullet_look.font.is_none() {
+                    paragraph.bullet_look.font = Some("Arial".into());
+                }
+                // A bulleted line hangs its bullet in a margin.
+                if on && paragraph.margin == 0 {
+                    paragraph.margin = 342_900;
+                    paragraph.indent = -342_900;
+                } else if !on
+                    && paragraph.indent < 0
+                    && levels[usize::from(paragraph.level.min(8))].list.is_none()
+                {
+                    paragraph.margin = levels[usize::from(paragraph.level.min(8))].margin;
+                    paragraph.indent = levels[usize::from(paragraph.level.min(8))].indent;
+                }
+            }
+            body.renumber();
+        }
+        TextFormat::LineSpacing(spacing) => {
+            let spacing = match *spacing {
+                LineSpacing::Percent(p) if p.is_finite() => {
+                    LineSpacing::Percent(p.clamp(0.1, 9.99))
+                }
+                LineSpacing::Points(p) if p.is_finite() => {
+                    LineSpacing::Points(p.clamp(0.0, 1584.0))
+                }
+                _ => return false,
+            };
+            for i in body.paragraphs_in(start, end) {
+                body.paragraphs[i].line_spacing = spacing;
+            }
+        }
+        TextFormat::SpaceBefore(points) | TextFormat::SpaceAfter(points) => {
+            if !points.is_finite() {
+                return false;
+            }
+            let space = ParaSpace::Points(points.clamp(0.0, 1584.0));
+            for i in body.paragraphs_in(start, end) {
+                match format {
+                    TextFormat::SpaceBefore(_) => body.paragraphs[i].space_before = space,
+                    _ => body.paragraphs[i].space_after = space,
+                }
+            }
+        }
+        TextFormat::Font(name) => {
+            let name: String = name.chars().filter(|c| !c.is_control()).collect();
+            let name = name.trim();
+            if name.is_empty() || name.len() > 200 {
+                return false;
+            }
+            body.format(start, end, |r| {
+                r.font = Some(name.to_owned());
+                r.east_asian_font = Some(name.to_owned());
+            })
+        }
+        TextFormat::Superscript | TextFormat::Subscript => {
+            let up = *format == TextFormat::Superscript;
+            let on = if up { look.superscript } else { look.subscript };
+            let value = match (on, up) {
+                (true, _) => 0.0,
+                (false, true) => 30.0,
+                (false, false) => -25.0,
+            };
+            body.format(start, end, |r| r.baseline = value)
+        }
+        TextFormat::Indent(deeper) => {
+            for i in body.paragraphs_in(start, end) {
+                let paragraph = &mut body.paragraphs[i];
+                let level = if *deeper {
+                    (paragraph.level + 1).min(8)
+                } else {
+                    paragraph.level.saturating_sub(1)
+                };
+                if level != paragraph.level {
+                    paragraph.move_to_level(level, &levels);
+                }
+            }
+            body.renumber();
+        }
+    }
+    *body != before
 }
 
 /// How the text from `start` to `end` of a body looks (the first character

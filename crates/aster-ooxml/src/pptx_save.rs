@@ -65,6 +65,7 @@ mod deck;
 mod edits;
 mod fills;
 mod groups;
+mod guides;
 mod links;
 mod look;
 mod notes;
@@ -745,6 +746,12 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
     }
     if let Some(new) = deck::with_special_on_title(&pres, presentation.show_special_on_title) {
         pres = new;
+    }
+    {
+        let older = guides::older_guides(&mut parts, &main_rels);
+        if let Some(new) = guides::with_guides(&pres, &older, &presentation.guides) {
+            pres = new;
+        }
     }
     let pres_bytes = [pres_bom.as_slice(), pres.as_bytes()].concat();
     if pres_bytes != parts.package.read(&main)? {

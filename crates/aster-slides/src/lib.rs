@@ -194,6 +194,8 @@ pub struct Presentation {
     /// title layout (`showSpecialPlsOnTitleSld`, true unless the file says
     /// otherwise).
     pub show_special_on_title: bool,
+    /// The drawing guides of the file (see [`guides`]).
+    pub guides: Vec<guides::Guide>,
 }
 
 impl Default for Presentation {
@@ -206,6 +208,7 @@ impl Default for Presentation {
             size_map: deck::SizeMap::default(),
             first_slide_number: 1,
             show_special_on_title: true,
+            guides: Vec::new(),
         }
     }
 }
@@ -1563,6 +1566,10 @@ impl Run {
             }
     }
 }
+
+pub mod guides;
+pub mod place;
+pub use guides::{Guide, GuideOrientation, GuideOrigin};
 
 #[cfg(test)]
 mod word_caret_tests;

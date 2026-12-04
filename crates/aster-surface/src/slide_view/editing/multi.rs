@@ -216,6 +216,8 @@ impl SlideView {
                         delta.x = 0.0;
                     }
                 }
+                let moving_groups: Vec<u32> = groups.iter().map(|(id, _)| *id).collect();
+                let delta = self.snap_delta(&frames, &moving_groups, delta, shift);
                 let (dx, dy) = (delta.x.round() as i64, delta.y.round() as i64);
                 let index = self.current;
                 let slide = &mut std::sync::Arc::make_mut(&mut self.presentation).slides[index];
@@ -420,9 +422,18 @@ impl SlideView {
         !self.strip_focus && !self.arrangeable().is_empty()
     }
 
-    /// Whether [`SlideView::distribute`] has something to act on.
+    /// Whether [`SlideView::distribute`] has something to act on: three
+    /// objects or more (a group counts as one), as in PowerPoint; the same
+    /// for both axes.
     pub fn can_distribute(&self) -> bool {
-        self.can_align()
+        if self.strip_focus {
+            return false;
+        }
+        let count = match &self.selection {
+            Selection::Objects { .. } => self.selected_objects().len(),
+            _ => self.arrangeable().len(),
+        };
+        count >= 3
     }
 
     /// Align the selected shapes to `edge`: one shape to the slide, several
@@ -473,15 +484,15 @@ impl SlideView {
     }
 
     /// Space the selected shapes evenly, left to right (`horizontal`) or top
-    /// to bottom, with equal gaps between their drawn boxes. Three or more
-    /// keep the outer two where they are; one or two are spaced against
-    /// the slide's edges. One step of the history.
+    /// to bottom, with equal gaps between their drawn boxes. The outer two
+    /// stay where they are; fewer than three are refused (see
+    /// [`SlideView::can_distribute`]). One step of the history.
     pub fn distribute(&mut self, horizontal: bool) -> bool {
         self.commit_preedit();
-        let shapes = self.arrangeable();
-        if shapes.is_empty() {
+        if !self.can_distribute() {
             return false;
         }
+        let shapes = self.arrangeable();
         if matches!(self.selection, Selection::Objects { .. }) {
             return self.distribute_objects(horizontal);
         }

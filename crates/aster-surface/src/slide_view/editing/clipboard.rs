@@ -14,6 +14,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use aster_slides::Frame;
 use aster_slides::clip::{PasteOutcome, ShapeClip, as_new_shape, can_write_as_new, slide_key};
 
 use super::Selection;
@@ -181,6 +182,16 @@ impl SlideView {
         let pasted = shapes.len();
         if pasted == 0 {
             return PasteOutcome { pasted, left_out };
+        }
+        if !own_slide {
+            // On another slide the copies step aside from a shape that has
+            // its corner where theirs is, all together.
+            let frames: Vec<Frame> = shapes.iter().map(|s| s.frame).collect();
+            let (dx, dy) = aster_slides::place::step_aside(slide, &frames, (width, height));
+            for shape in &mut shapes {
+                shape.frame.x += dx;
+                shape.frame.y += dy;
+            }
         }
         let changed = self.edit(None, |slide, selection, _| {
             let first = slide.shapes.len();

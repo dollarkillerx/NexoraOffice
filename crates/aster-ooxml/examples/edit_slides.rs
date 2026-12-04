@@ -199,6 +199,21 @@
 //! - `picinfo`: print each picture's crop and colour adjustments (counts
 //!   only, no content).
 //!
+//! - `shapes S`: print what the reader made of slide S of the saved file:
+//!   for each shape its role, geometry, frame, group, and how many characters
+//!   of text, picture, table or chart it has (never the text itself);
+//! - `guides`: print the drawing guides of the saved file (orientation,
+//!   position in EMU, where the file keeps it, never a colour or a name);
+//! - `guide add h|v POS`: add a guide (`h` a horizontal line, `v` a vertical
+//!   one) at POS EMU from the top or left (`c` for the centre of the slide);
+//! - `guide move N POS`: move guide N (from 1) to POS EMU;
+//! - `guide del N`: delete guide N (from 1);
+//! - `pasteshapes S T`: paste the shapes of slide S onto slide T as the
+//!   window pastes a clip onto another slide: where they were, stepping down
+//!   and right by half a centimetre while a shape of T has its top-left
+//!   corner at one of theirs (everything the saver can write as new is
+//!   pasted; it prints how many shapes).
+//!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
 
@@ -625,7 +640,7 @@ fn picture_target(
 
 fn usage() -> ! {
     eprintln!(
-        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | anim S add N PRESET [SUB] [click|with|after] [MS] | anim S del N | anim S move N M | anim S set N start|dur|delay|dir V | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | gradient S N linear|circle|rect|shape STOP.. [angle=D] [focus=F] [scaled] [fixed] | picfill S N FILE [tile] [alpha=P] | picfillall S FILE [tile] | shadow S N none|RRGGBB BLUR DIST ANGLE [OPAQUE] | shadowpreset S N br|b|bl|r|c|l|tr|t|tl | vert S N KIND | columns S N COUNT [GAP] [rtl] | cellvert S N R C KIND | crop S N L T R B | cropratio S N W H | replacepic S N FILE | pictrans|picbright|piccontrast S N PERCENT | recolour S N none|gray|bw:T|duo:RRGGBB:RRGGBB | picinfo | connect S C start|end N SITE | sites S|all | reshape S N KIND] ..."
+        "usage: edit_slides <in.pptx> <out.pptx> [type S N TEXT | bold S N | move S N DX DY | rect S | add L | copy S | delete S | notes S TEXT | spacing S N LINE [BEFORE AFTER] | font S N NAME | super S N | anchor S N top|middle|bottom | replace OLD NEW | fill S N RRGGBB|none | line S N RRGGBB|none [PT] [DASH] | ends S N HEAD TAIL | rotate S N DEG | flip S N h|v | shape S KIND | cell S N R C TEXT | row|col|delrow|delcol S N AT | merge S N R1 C1 R2 C2 | cellfill S N R C RRGGBB|none | table S ROWS COLS | border S N R1 C1 R2 C2 EDGES RRGGBB|none [PT] [DASH] | cellmargin S N R C L R T B | tableopt S N OPTION on|off | tablestyle S N ID | pastecells S N R C TEXT | copycells S N R1 C1 R2 C2 R C | transition S|all KIND|none [MS] [after MS] [noclick] [dir WORD] | noanim S|all | anim S add N PRESET [SUB] [click|with|after] [MS] | anim S del N | anim S move N M | anim S set N start|dur|delay|dir V | delanim | timing | bullet S N none|char:X|num:SCHEME[:START] | indent S N L F | strike S N | spacing-ch S N PT | highlight S N RRGGBB|none | case S N upper|lower|title|sentence|toggle | clearfmt S N | autofit S N none|shrink|grow | insets S N L T R B | copylook S N M | fonts | bg S RRGGBB|none | bggrad S RRGGBB RRGGBB [DEG] | bgpic S FILE | bgall RRGGBB | hidegfx S 1|0 | hide S | delmany S S ... | size W H fit|keep | footer all|S ITEMS | pasteinto OTHER.pptx S | link|shapelink S N URL|slide:K|next|prev|first|last|end|none | links | group S N M ... | ungroup S N | order S N front|back|forward|backward | scale S FACTOR N M ... | gradient S N RRGGBB RRGGBB ANGLE | arrowsize S N HW HL TW TL | adjust S N NAME VALUE | presets S [GROUP] | gradient S N linear|circle|rect|shape STOP.. [angle=D] [focus=F] [scaled] [fixed] | picfill S N FILE [tile] [alpha=P] | picfillall S FILE [tile] | shadow S N none|RRGGBB BLUR DIST ANGLE [OPAQUE] | shadowpreset S N br|b|bl|r|c|l|tr|t|tl | vert S N KIND | columns S N COUNT [GAP] [rtl] | cellvert S N R C KIND | crop S N L T R B | cropratio S N W H | replacepic S N FILE | pictrans|picbright|piccontrast S N PERCENT | recolour S N none|gray|bw:T|duo:RRGGBB:RRGGBB | picinfo | connect S C start|end N SITE | sites S|all | reshape S N KIND | guides | shapes S | guide add h|v POS|c | guide move N POS | guide del N | pasteshapes S T] ..."
     );
     std::process::exit(2);
 }
@@ -650,6 +665,8 @@ fn main() {
     let mut rest = args[2..].iter();
     let mut timing = false;
     let mut behaviours = false;
+    let mut print_guides = false;
+    let mut print_shapes: Vec<usize> = Vec::new();
     while let Some(command) = rest.next() {
         // What the window does after an edit: connectors follow their shapes
         // and groups their members.
@@ -2188,6 +2205,69 @@ fn main() {
                 }
                 println!("reshape: {changed} changed");
             }
+            "guides" => print_guides = true,
+            "shapes" => print_shapes.push(number(rest.next())),
+            "guide" => {
+                let what = rest.next().unwrap_or_else(|| usage()).clone();
+                let (w, h) = presentation.size;
+                match what.as_str() {
+                    "add" => {
+                        let orientation = match rest.next().map(String::as_str) {
+                            Some("h") => aster_slides::GuideOrientation::Horizontal,
+                            Some("v") => aster_slides::GuideOrientation::Vertical,
+                            _ => usage(),
+                        };
+                        let at = match rest.next().map(String::as_str) {
+                            Some("c") => match orientation {
+                                aster_slides::GuideOrientation::Horizontal => h / 2,
+                                aster_slides::GuideOrientation::Vertical => w / 2,
+                            },
+                            Some(v) => v.parse().unwrap_or_else(|_| usage()),
+                            None => usage(),
+                        };
+                        presentation.add_guide(orientation, at);
+                    }
+                    "move" => {
+                        let n = number(rest.next());
+                        let at: i64 = rest
+                            .next()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or_else(|| usage());
+                        presentation
+                            .guides
+                            .get_mut(n)
+                            .expect("no such guide")
+                            .position = at;
+                    }
+                    "del" => {
+                        let n = number(rest.next());
+                        assert!(presentation.remove_guide(n), "no such guide");
+                    }
+                    _ => usage(),
+                }
+            }
+            "pasteshapes" => {
+                let (s, t) = (number(rest.next()), number(rest.next()));
+                exists(&presentation, s);
+                exists(&presentation, t);
+                let size = presentation.size;
+                let from: Vec<Shape> = presentation.slides[s]
+                    .shapes
+                    .iter()
+                    .filter(|shape| !shape.inherited && shape.group.is_none())
+                    .filter(|shape| aster_slides::clip::can_write_as_new(shape))
+                    .map(aster_slides::clip::as_new_shape)
+                    .collect();
+                let frames: Vec<Frame> = from.iter().map(|shape| shape.frame).collect();
+                let (dx, dy) =
+                    aster_slides::place::step_aside(&presentation.slides[t], &frames, size);
+                println!("pasted {} shapes, stepped by {dx} {dy}", from.len());
+                for mut shape in from {
+                    shape.frame.x += dx;
+                    shape.frame.y += dy;
+                    presentation.slides[t].shapes.push(shape);
+                }
+            }
             _ => usage(),
         }
         if slides_before.len() == presentation.slides.len() {
@@ -2224,6 +2304,53 @@ fn main() {
                 println!("{}", describe_effect(effect));
             }
         }
+    }
+    for s in &print_shapes {
+        let Some(slide) = again.slides.get(*s) else {
+            println!("no slide {}", s + 1);
+            continue;
+        };
+        for (i, shape) in slide.shapes.iter().enumerate() {
+            let chars: usize = shape.text.as_ref().map_or(0, |t| {
+                t.paragraphs
+                    .iter()
+                    .flat_map(|p| p.runs.iter())
+                    .map(|r| r.text.chars().count())
+                    .sum()
+            });
+            println!(
+                "slide {} shape {}: {:?} {:?} frame {:?} group {:?} inherited {} text {} chars, picture {}, table {}, chart {}",
+                s + 1,
+                i + 1,
+                shape.role,
+                shape.geometry,
+                shape.frame,
+                shape.group,
+                shape.inherited,
+                chars,
+                shape.picture.is_some(),
+                shape.table.is_some(),
+                shape.chart.is_some()
+            );
+        }
+    }
+    if print_guides {
+        for (i, g) in again.guides().iter().enumerate() {
+            println!(
+                "guide {}: {} at {} ({})",
+                i + 1,
+                match g.orientation {
+                    aster_slides::GuideOrientation::Horizontal => "horizontal",
+                    aster_slides::GuideOrientation::Vertical => "vertical",
+                },
+                g.position,
+                match g.origin {
+                    aster_slides::GuideOrigin::Presentation => "presentation",
+                    aster_slides::GuideOrigin::ViewProps => "view properties",
+                }
+            );
+        }
+        println!("{} guides", again.guides().len());
     }
     if timing {
         // What was read back is what the model had (an effect's shape is

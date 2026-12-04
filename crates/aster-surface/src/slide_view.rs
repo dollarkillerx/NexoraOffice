@@ -18,6 +18,7 @@ mod adjust_tests;
 mod animate;
 #[cfg(test)]
 mod animate_tests;
+mod cell_links;
 mod editing;
 mod export;
 mod export_turned;
@@ -70,6 +71,7 @@ pub use editing::{
 };
 pub use editing::{CropHandle, CropHandleKind, PictureBytes, PictureError};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
+pub use editing::{GuideDrag, SNAP_LINE_COLOR, SNAP_REACH};
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
 pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};
@@ -287,6 +289,13 @@ pub struct SlideView {
     exporting: bool,
     /// Crop mode (see `editing::crop`).
     cropping: Option<editing::CropMode>,
+    /// Smart guides and drawing guides (see `editing/snapping.rs` and
+    /// `editing/guides.rs`).
+    snap: editing::SnapState,
+    /// A character format waiting for typed text (see `editing/pending.rs`).
+    pending: editing::PendingFormat,
+    /// The text box just made from the menu (see `editing/fresh_box.rs`).
+    fresh_box: editing::FreshBox,
 }
 
 impl SlideView {
@@ -339,6 +348,9 @@ impl SlideView {
                 .map_or(1, |d| d.as_nanos() as u64),
             exporting: false,
             cropping: None,
+            snap: Default::default(),
+            pending: Default::default(),
+            fresh_box: Default::default(),
         }
     }
 
@@ -465,6 +477,7 @@ impl SlideView {
         self.leave_crop();
         self.leave_text();
         self.selection = Selection::None;
+        self.prune_fresh_box(true);
         self.current = index;
         self.wheel = 0.0;
         self.touch();

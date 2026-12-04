@@ -137,6 +137,59 @@ fn links_become_annotations() {
 }
 
 #[test]
+fn a_link_in_a_table_cell_becomes_an_annotation() {
+    use aster_slides::{Table, TableCell, TableRow};
+    let mut run = Run::new("cell link", 20.0);
+    run.link = Some(Link::new(LinkKind::Address("https://cell.example/".into())));
+    let linked = TableCell {
+        text: Some(TextBody {
+            paragraphs: vec![Paragraph {
+                runs: vec![run],
+                ..Paragraph::default()
+            }],
+            ..TextBody::default()
+        }),
+        ..TableCell::default()
+    };
+    let plain = TableCell {
+        text: Some(TextBody {
+            paragraphs: vec![Paragraph {
+                runs: vec![Run::new("no link", 20.0)],
+                ..Paragraph::default()
+            }],
+            ..TextBody::default()
+        }),
+        ..TableCell::default()
+    };
+    let mut table = Shape::new(
+        Frame::new(500_000, 500_000, 6_000_000, 1_000_000),
+        Geometry::Rect,
+        Role::Table,
+    );
+    table.table = Some(Table {
+        columns: vec![3_000_000, 3_000_000],
+        rows: vec![TableRow {
+            height: 1_000_000,
+            cells: vec![plain, linked],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let slide = Slide {
+        shapes: vec![table],
+        ..Slide::default()
+    };
+    let deck = Arc::new(Presentation {
+        size: (9_144_000, 6_858_000),
+        slides: vec![slide],
+        ..Presentation::default()
+    });
+    let bytes = export_slides_pdf(&deck, &SlidesPdfOptions::default(), &mut |_, _| true).unwrap();
+    assert_eq!(count(&bytes, b"/Subtype/Link"), 1);
+    assert!(contains(&bytes, b"https://cell.example/"));
+}
+
+#[test]
 fn notes_follow_their_slide_on_pages_of_their_own() {
     let bytes = pdf(&SlidesPdfOptions {
         notes: true,

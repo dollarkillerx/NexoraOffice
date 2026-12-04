@@ -200,7 +200,7 @@ fn language_of(run: &Run) -> String {
     run.source
         .as_ref()
         .and_then(|s| {
-            let at = s.props.find('>').map_or(s.props.len(), |i| i);
+            let at = s.props.find('>').unwrap_or(s.props.len());
             attribute(&s.props[..at], "lang")
         })
         .unwrap_or_else(|| "en-US".to_owned())

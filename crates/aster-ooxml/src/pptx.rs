@@ -29,6 +29,8 @@ use aster_slides::{
     ShapeSource, Slide, SlideLook, SlideSource, Table, TableCell, TableRow, TextBody,
 };
 
+use aster_slides::footers::HeaderFooter;
+
 use crate::drawingml::{
     ColorContext, ColorMap, ColorSpec, FillSpec, LineSpec, Theme, is_color, is_fill, read_color,
     read_color_in, read_fill, read_line, read_theme,
@@ -173,10 +175,23 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         let master = master_part.as_ref().and_then(|p| masters.get(p)?.as_ref());
         let mut slide = resolve_slide(&blank_on(layout), Some(layout), &context_for(master));
         slide.layout = Some(out_layouts.len());
+        let mut footers =
+            resolve_slide(&blank_footers(layout), Some(layout), &context_for(master)).shapes;
+        footers.retain(|s| !s.inherited);
+        for footer in &mut footers {
+            footer.source = None;
+        }
+        let hf = layout
+            .hf
+            .or_else(|| master.and_then(|m| m.template.hf))
+            .unwrap_or_default();
         out_layouts.push(Layout {
             name: layout.name.clone(),
             part: part.clone(),
             slide,
+            kind: layout.layout_type.clone(),
+            footers,
+            hf,
         });
     }
     let mut slides = Vec::with_capacity(read_slides.len());
@@ -193,11 +208,17 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
             .iter()
             .filter_map(|shape| Some(shape.source.as_ref()?.index))
             .collect();
+        resolved.background_own = slide.background.is_some();
+        resolved.hide_background_graphics = !slide.show_master_shapes;
         resolved.source = Some(Arc::new(SlideSource {
             part,
             shapes,
             notes,
             copy: false,
+            own_background: slide
+                .background
+                .is_some()
+                .then(|| resolved.background.clone()),
         }));
         slides.push(resolved);
     }
@@ -206,6 +227,9 @@ pub fn read_package(package: &mut Package) -> Result<Presentation> {
         slides,
         layouts: out_layouts,
         east_asian_language: language,
+        first_slide_number: head.first_slide_number.max(1),
+        show_special_on_title: head.show_special_on_title,
+        ..Presentation::default()
     })
 }
 
@@ -246,6 +270,34 @@ fn blank_on(layout: &Template) -> Template {
                 return None;
             }
             let mut raw = RawShape::new(Role::Shape);
+            raw.placeholder = Some(ph);
+            raw.body = Some(RawBody {
+                paragraphs: vec![RawParagraph::default()],
+                ..RawBody::default()
+            });
+            Some(raw)
+        })
+        .collect();
+    Template {
+        shapes,
+        show_master_shapes: true,
+        ..Template::default()
+    }
+}
+
+/// A slide with an empty placeholder for each date, footer and slide number
+/// of `layout`: resolved against it, these are the placeholders a slide gets
+/// when it shows them.
+fn blank_footers(layout: &Template) -> Template {
+    let shapes = layout
+        .shapes
+        .iter()
+        .filter_map(|shape| {
+            let ph = shape.placeholder.clone()?;
+            if !matches!(ph.kind.as_str(), "dt" | "ftr" | "sldNum") {
+                return None;
+            }
+            let mut raw = RawShape::new(Role::Footer);
             raw.placeholder = Some(ph);
             raw.body = Some(RawBody {
                 paragraphs: vec![RawParagraph::default()],
@@ -430,6 +482,8 @@ fn linked(package: &mut Package, source: &str, kind: &str) -> Result<Option<Stri
 
 struct Head {
     size: (i64, i64),
+    first_slide_number: u32,
+    show_special_on_title: bool,
     slide_ids: Vec<String>,
     master_ids: Vec<String>,
     default_style: Levels,
@@ -439,12 +493,22 @@ fn presentation(bytes: &[u8], part: &str) -> Result<Head> {
     let mut reader = XmlReader::new(bytes, part);
     let mut head = Head {
         size: aster_slides::DEFAULT_SIZE,
+        first_slide_number: 1,
+        show_special_on_title: true,
         slide_ids: Vec::new(),
         master_ids: Vec::new(),
         default_style: Levels::default(),
     };
     loop {
         match reader.next()? {
+            Ev::Open(tag) if tag.is("presentation") => {
+                head.first_slide_number = tag
+                    .attr_i64("firstSlideNum")
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(1);
+                head.show_special_on_title =
+                    tag.attr_bool("showSpecialPlsOnTitleSld").unwrap_or(true);
+            }
             Ev::Open(tag) if tag.is("sldSz") => {
                 let (cx, cy) = (tag.attr_i64("cx"), tag.attr_i64("cy"));
                 if let (Some(cx), Some(cy)) = (cx, cy)
@@ -695,6 +759,11 @@ struct Template {
     background_image: Option<Arc<[u8]>>,
     /// A master's `clrMap`, or a layout's or slide's override of it.
     color_map: Option<ColorMap>,
+    /// A layout's `type`.
+    layout_type: Option<String>,
+    /// The `hf` element: which of the date, footer and slide number show
+    /// (header, footer, date, slide number as written).
+    hf: Option<HeaderFooter>,
 }
 
 impl Template {
@@ -728,6 +797,16 @@ fn template(bytes: &[u8], part: &str) -> Result<Template> {
             Ev::Open(tag) if tag.is("sld") || tag.is("sldLayout") || tag.is("sldMaster") => {
                 out.show_master_shapes = tag.attr_bool("showMasterSp").unwrap_or(true);
                 out.hidden = tag.attr_bool("show") == Some(false);
+                if tag.is("sldLayout") {
+                    out.layout_type = tag.attr("type");
+                }
+            }
+            Ev::Open(tag) if tag.is("hf") => {
+                out.hf = Some(HeaderFooter {
+                    date: tag.attr_bool("dt").unwrap_or(true),
+                    footer: tag.attr_bool("ftr").unwrap_or(true),
+                    number: tag.attr_bool("sldNum").unwrap_or(true),
+                });
             }
             Ev::Open(tag) if tag.is("cSld") => {
                 out.name = tag.attr("name").unwrap_or_default();
@@ -1949,6 +2028,7 @@ fn resolve_slide(slide: &Template, layout: Option<&Template>, context: &Context<
         source: None,
         layout: None,
         look: Arc::new(look),
+        ..Slide::default()
     }
 }
 

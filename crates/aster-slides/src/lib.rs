@@ -27,7 +27,11 @@
 //! model. Nothing here knows about the GUI toolkit either.
 
 pub mod clip;
+pub mod deck;
 pub mod edit;
+pub mod fields;
+pub mod footers;
+pub mod import;
 pub mod layout;
 pub mod table;
 
@@ -127,6 +131,17 @@ pub struct Presentation {
     /// The East Asian language the file's text is marked with (`ja-JP`,
     /// `zh-CN` ...), for text typed here.
     pub east_asian_language: Option<String>,
+    /// How the slides, layouts and masters of the file were moved and
+    /// scaled by changes of the slide size since it was read (see
+    /// [`deck`]): the saver applies it to the parts it keeps.
+    pub size_map: deck::SizeMap,
+    /// The number of the first slide (`firstSlideNum`), 1 unless the file
+    /// says otherwise.
+    pub first_slide_number: u32,
+    /// Whether the date, footer and slide number show on slides that use a
+    /// title layout (`showSpecialPlsOnTitleSld`, true unless the file says
+    /// otherwise).
+    pub show_special_on_title: bool,
 }
 
 impl Default for Presentation {
@@ -136,6 +151,9 @@ impl Default for Presentation {
             slides: Vec::new(),
             layouts: Vec::new(),
             east_asian_language: None,
+            size_map: deck::SizeMap::default(),
+            first_slide_number: 1,
+            show_special_on_title: true,
         }
     }
 }
@@ -196,6 +214,14 @@ pub struct Layout {
     /// A new slide on this layout: its placeholders empty, the layout's and
     /// master's shapes behind them.
     pub slide: Slide,
+    /// The layout's `type` (`title`, `obj`, `twoObj` ...), if it has one.
+    pub kind: Option<String>,
+    /// The layout's date, footer and slide number placeholders as a slide
+    /// on it gets them: frame, look and what they say. They are not among
+    /// the placeholders of [`Layout::slide`], since a new slide has none.
+    pub footers: Vec<Shape>,
+    /// What the layout's `hf` element (or else its master's) lets show.
+    pub hf: footers::HeaderFooter,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -214,10 +240,16 @@ pub struct Slide {
     pub layout: Option<usize>,
     /// How shapes and text boxes inserted on this slide look.
     pub look: Arc<SlideLook>,
+    /// `background` is the slide's own (`p:bg`), not its layout's or
+    /// master's.
+    pub background_own: bool,
+    /// "Hide background graphics" (`showMasterSp="0"`): the shapes of the
+    /// layout and master are not drawn, and `shapes` has none of them.
+    pub hide_background_graphics: bool,
 }
 
 /// A slide as read from its part.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct SlideSource {
     /// The part, `ppt/slides/slide3.xml`.
     pub part: String,
@@ -227,6 +259,9 @@ pub struct SlideSource {
     pub notes: Option<String>,
     /// A copy of that slide, to be written as a new part.
     pub copy: bool,
+    /// Its own background as read: `None` when the part has no `p:bg`,
+    /// `Some(None)` for one that draws nothing.
+    pub own_background: Option<Option<Fill>>,
 }
 
 /// The theme colours and text styles a slide gives new shapes.

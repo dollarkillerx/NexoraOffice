@@ -45,6 +45,7 @@ use crate::xml_edit::{
 
 mod app;
 pub mod blank;
+mod deck;
 mod edits;
 mod look;
 mod notes;
@@ -401,6 +402,10 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     .find(|e| e.1.as_deref() == Some(part.as_str()))
                     .map(|e| e.0.clone());
                 let original = text_of(&parts.get(&part)?);
+                // A change of the slide size moved every frame: the part is
+                // taken as scaled, and what the model says is written on it.
+                let scaled = deck::scaled_part(&original.1, &presentation.size_map);
+                let base_text: &str = scaled.as_deref().unwrap_or(&original.1);
                 let mut rels = Rels::load(&mut parts, &part)?;
                 let mut context = Context {
                     presentation,
@@ -413,11 +418,22 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                     part: &part,
                     ea: ea.as_deref(),
                 };
-                let mut written = write_slide(&original.1, slide, false, &mut context)?;
+                let mut written = write_slide(base_text, slide, false, &mut context)?;
+                if written.is_none() && scaled.is_some() {
+                    written = scaled.clone();
+                }
                 if let Some(shown) =
-                    edits::with_show(written.as_deref().unwrap_or(&original.1), slide.hidden)
+                    edits::with_show(written.as_deref().unwrap_or(base_text), slide.hidden)
                 {
                     written = Some(shown);
+                }
+                if let Some(deck) = deck::with_slide_deck(
+                    written.as_deref().unwrap_or(base_text),
+                    slide,
+                    source.own_background.as_ref(),
+                    &mut context,
+                )? {
+                    written = Some(deck);
                 }
                 if let Some(written) = written {
                     let mut bytes = original.0;
@@ -486,7 +502,7 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                         rels.remove_kind("notesSlide");
                         let current = layout_of(&mut parts.package, &source.part);
                         sync_layout(&mut rels, &part, current.as_deref(), slide, presentation);
-                        text
+                        deck::scaled_part(&text, &presentation.size_map).unwrap_or(text)
                     }
                     None => {
                         rels.text = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>".to_owned();
@@ -517,6 +533,13 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
                 let written =
                     write_slide(&base, slide, true, &mut context)?.unwrap_or(base.clone());
                 let written = edits::with_show(&written, slide.hidden).unwrap_or(written);
+                let written = deck::with_slide_deck(
+                    &written,
+                    slide,
+                    source.and_then(|s| s.own_background.as_ref()),
+                    &mut context,
+                )?
+                .unwrap_or(written);
                 let mut bytes = XML_DECLARATION.as_bytes().to_vec();
                 bytes.extend_from_slice(strip_declaration(&written).as_bytes());
                 parts.put(&part, bytes);
@@ -628,6 +651,13 @@ pub fn save(source: Vec<u8>, presentation: &Presentation) -> Result<Vec<u8>> {
             None => {}
         }
         follow_in_sections(&mut pres, &order);
+    }
+    deck::scale_templates(&mut parts, &main_rels, &presentation.size_map)?;
+    if let Some(new) = deck::with_slide_size(&pres, presentation.size) {
+        pres = new;
+    }
+    if let Some(new) = deck::with_special_on_title(&pres, presentation.show_special_on_title) {
+        pres = new;
     }
     let pres_bytes = [pres_bom.as_slice(), pres.as_bytes()].concat();
     if pres_bytes != parts.package.read(&main)? {
@@ -1868,6 +1898,7 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
                     .slide
                     .shapes
                     .iter()
+                    .chain(&layout.footers)
                     .find(|s| s.placeholder.as_ref() == Some(placeholder))
             });
         // Only what differs from the layout's shape is written.
@@ -1902,6 +1933,9 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
             "subTitle" => "Subtitle",
             "body" | "obj" => "Content Placeholder",
             "pic" => "Picture Placeholder",
+            "dt" => "Date Placeholder",
+            "ftr" => "Footer Placeholder",
+            "sldNum" => "Slide Number Placeholder",
             _ => "Placeholder",
         };
         let baseline = body.level_looks();

@@ -221,17 +221,49 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
             slide.shapes.push((*shape).clone());
         }
     }
-    // What is inherited follows the new layout.
-    let inherited: Vec<Shape> = new
-        .slide
-        .shapes
-        .iter()
-        .filter(|s| s.inherited)
-        .cloned()
-        .collect();
+    // The date, footer and slide number follow the new layout's: the same
+    // kind of placeholder, at the place it is there unless it was moved.
+    for shape in slide.shapes.iter_mut().filter(|s| !s.inherited) {
+        let Some(kind) = shape.placeholder.as_ref().map(|p| p.kind.clone()) else {
+            continue;
+        };
+        if !matches!(kind.as_str(), "dt" | "ftr" | "sldNum") {
+            continue;
+        }
+        let Some(target) = new
+            .footers
+            .iter()
+            .find(|f| f.placeholder.as_ref().is_some_and(|p| p.kind == kind))
+        else {
+            continue;
+        };
+        let old_frame = old
+            .and_then(|o| {
+                o.footers
+                    .iter()
+                    .find(|f| f.placeholder.as_ref().is_some_and(|p| p.kind == kind))
+            })
+            .map(|f| f.frame);
+        if old_frame.is_none_or(|f| f == shape.frame) {
+            shape.frame = target.frame;
+        }
+        shape.placeholder = target.placeholder.clone();
+    }
+    // What is inherited follows the new layout (unless the slide hides
+    // the background graphics).
+    let inherited: Vec<Shape> = if slide.hide_background_graphics {
+        Vec::new()
+    } else {
+        new.slide
+            .shapes
+            .iter()
+            .filter(|s| s.inherited)
+            .cloned()
+            .collect()
+    };
     slide.shapes.retain(|s| !s.inherited);
     slide.shapes.splice(0..0, inherited);
-    if old.is_none_or(|o| o.slide.background == slide.background) {
+    if !slide.background_own {
         slide.background = new.slide.background.clone();
     }
     slide.look = new.slide.look.clone();
@@ -377,6 +409,9 @@ mod tests {
                 shapes: vec![shape],
                 ..Default::default()
             },
+            kind: None,
+            footers: Vec::new(),
+            hf: Default::default(),
         }
     }
 

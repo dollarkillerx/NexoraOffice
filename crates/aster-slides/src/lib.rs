@@ -29,8 +29,12 @@
 pub mod clip;
 pub mod edit;
 pub mod layout;
+pub mod show;
 pub mod table;
 
+pub use show::{
+    AnimationCount, Direction, Effect, EffectClass, Scope, Start, Step, Transition, TransitionKind,
+};
 pub use table::{CellRange, CellStyle, PartLook, StylePart, TableFlags, TableSource, TableStyle};
 
 use std::sync::Arc;
@@ -214,6 +218,11 @@ pub struct Slide {
     pub layout: Option<usize>,
     /// How shapes and text boxes inserted on this slide look.
     pub look: Arc<SlideLook>,
+    /// How the show changes to this slide (`p:transition`).
+    pub transition: Option<Transition>,
+    /// The click steps of its main animation sequence (`p:timing`), as
+    /// read; edited only by taking animations away. See [`show`].
+    pub animation: Vec<Step>,
 }
 
 /// A slide as read from its part.
@@ -547,6 +556,9 @@ pub struct ShapeSource {
     pub copy: bool,
     /// The frame as read.
     pub frame: Frame,
+    /// The id the file gives the shape (`p:cNvPr id`), which animations name
+    /// it by; 0 when unknown.
+    pub id: u32,
     /// For a shape in a group: how the group's child coordinates map to
     /// the slide's, `slide = offset + child × scale`, as x scale, y scale,
     /// x offset, y offset.

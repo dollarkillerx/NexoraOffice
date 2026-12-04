@@ -72,6 +72,7 @@ pub use editing::{
 pub use editing::{CropHandle, CropHandleKind, PictureBytes, PictureError};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use editing::{GuideDrag, SNAP_LINE_COLOR, SNAP_REACH};
+pub use editing::{ContextHit, GroupRefusal};
 pub use editing::{LinkFollow, LinkHint, LinkState, LinkTarget};
 pub(crate) use export::{MAX_PICTURE_WIDTH, NotesPages, PdfLink, PdfState, PdfTarget};
 pub use fill_commands::{ArrowEnd, MAX_GRADIENT_STOPS};

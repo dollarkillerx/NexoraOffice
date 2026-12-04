@@ -19,6 +19,8 @@ pub(crate) use crop::CropMode;
 pub use crop::{CropHandle, CropHandleKind};
 pub use picture::{PictureBytes, PictureError};
 mod links;
+mod context;
+pub use context::{ContextHit, GroupRefusal};
 pub use deck::{BackgroundState, SlideSelect};
 mod text_clip;
 pub use links::{LinkFollow, LinkHint, LinkState, LinkTarget};

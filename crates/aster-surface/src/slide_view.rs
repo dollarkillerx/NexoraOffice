@@ -261,6 +261,8 @@ pub struct SlideView {
     snap: editing::SnapState,
     /// A character format waiting for typed text (see `editing/pending.rs`).
     pending: editing::PendingFormat,
+    /// The text box just made from the menu (see `editing/fresh_box.rs`).
+    fresh_box: editing::FreshBox,
 }
 
 impl SlideView {
@@ -314,6 +316,7 @@ impl SlideView {
             exporting: false,
             snap: Default::default(),
             pending: Default::default(),
+            fresh_box: Default::default(),
         }
     }
 
@@ -439,6 +442,7 @@ impl SlideView {
         }
         self.leave_text();
         self.selection = Selection::None;
+        self.prune_fresh_box(true);
         self.current = index;
         self.wheel = 0.0;
         self.touch();

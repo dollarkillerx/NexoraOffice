@@ -27,6 +27,7 @@ mod deck;
 mod guides;
 mod looks;
 mod multi;
+mod fresh_box;
 mod pending;
 mod place;
 mod slide_commands;
@@ -34,6 +35,7 @@ mod targets;
 pub use guides::GuideDrag;
 mod snap;
 mod snapping;
+pub(crate) use fresh_box::FreshBox;
 pub(crate) use pending::PendingFormat;
 pub(crate) use snapping::SnapState;
 pub use snapping::{REACH as SNAP_REACH, SNAP_LINE_COLOR};
@@ -53,6 +55,8 @@ mod tests_groups;
 mod tests_guides;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_fresh_box;
 #[cfg(test)]
 mod tests_pending;
 #[cfg(test)]
@@ -500,6 +504,7 @@ impl SlideView {
     pub fn select_shape(&mut self, index: usize) {
         self.leave_text();
         self.selection = self.valid(Selection::Shape(index));
+        self.prune_fresh_box(false);
         self.touch();
     }
 
@@ -1099,6 +1104,12 @@ impl SlideView {
     /// [`SlideView::press`] with `toggle`: Cmd (or Ctrl) is held, which adds
     /// the shape under the pointer to the selection or takes it out.
     pub fn press_with(&mut self, x: f64, y: f64, shift: bool, toggle: bool, clicks: u32) -> bool {
+        let pressed = self.press_inner(x, y, shift, toggle, clicks);
+        self.prune_fresh_box(false);
+        pressed
+    }
+
+    fn press_inner(&mut self, x: f64, y: f64, shift: bool, toggle: bool, clicks: u32) -> bool {
         self.drop_pending();
         if self.presenting {
             return self.show_step(true).is_some();
@@ -1910,6 +1921,7 @@ impl SlideView {
                 if !self.select_parent() {
                     self.selection = Selection::None;
                 }
+                self.prune_fresh_box(false);
                 self.touch();
                 true
             }
@@ -2234,7 +2246,9 @@ impl SlideView {
         {
             return false;
         }
-        self.edit(None, |slide, selection, (w, h)| {
+        // A new shape leaves the box before it.
+        self.prune_fresh_box(true);
+        let made = self.edit(None, |slide, selection, (w, h)| {
             let look = slide.look.clone();
             let (width, height) = match kind {
                 NewShape::TextBox => (4.0 * INCH, 0.5 * INCH),
@@ -2301,7 +2315,11 @@ impl SlideView {
                 _ => Selection::Shape(index),
             };
             true
-        })
+        });
+        if made && kind == NewShape::TextBox {
+            self.note_fresh_box();
+        }
+        made
     }
 
     /// Insert a picture (PNG or JPEG bytes, `pixels` its size) in the middle

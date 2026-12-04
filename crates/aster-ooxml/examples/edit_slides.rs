@@ -132,6 +132,11 @@
 //!   those of one group: `basic`, `arrows`, `stars`, `callouts`,
 //!   `flowchart`, `brackets`, `math`, `connectors`) in a grid on slide S.
 //!   `shape S KIND` takes any of these names too.
+//! - `behaviours`: print one line for every effect of the saved file:
+//!   `effect CLASS preset ID playable BOOL endless BOOL kinds K1,K2 ...`
+//!   (`K` is `set`, `anim:ATTR`, `filter:NAME`, `scale`, `rotate`,
+//!   `motion`, `colour:ATTR` or `other`; an unplayable one has `!`), to
+//!   count what the show can play.
 //!
 //! With no edits the file is saved as read, which must change no part.
 //! `blank` as the input starts from a new presentation.
@@ -460,6 +465,7 @@ fn main() {
     let mut presentation = aster_ooxml::pptx::read(source.clone()).expect("decode");
     let mut rest = args[2..].iter();
     let mut timing = false;
+    let mut behaviours = false;
     while let Some(command) = rest.next() {
         let own = |presentation: &mut aster_slides::Presentation, s: usize, n: usize| -> usize {
             presentation.slides[s]
@@ -1521,6 +1527,7 @@ fn main() {
                 shape.adjust.retain(|(k, _)| *k != name);
                 shape.adjust.push((name, value));
             }
+            "behaviours" => behaviours = true,
             "presets" => {
                 // Every preset the shapes crate draws (or those of one
                 // group), in a grid on slide S: to look at them.
@@ -1593,6 +1600,13 @@ fn main() {
     if dangling > 0 {
         println!("{dangling} shape ids in timings name no shape");
     }
+    if behaviours {
+        for slide in &again.slides {
+            for effect in slide.animation.iter().flat_map(|step| &step.effects) {
+                println!("{}", describe_effect(effect));
+            }
+        }
+    }
     if timing {
         for (i, slide) in again.slides.iter().enumerate() {
             let t = slide.transition.as_ref().map_or("none".to_owned(), |t| {
@@ -1633,4 +1647,45 @@ fn main() {
             slide.title().unwrap_or_default()
         );
     }
+}
+
+/// One line for `behaviours`: what an effect is made of.
+fn describe_effect(effect: &aster_slides::Effect) -> String {
+    use aster_slides::behave::{Attr, BehaviourKind};
+    let attr = |a: &Attr| match a {
+        Attr::Other(name) => format!("?{name}"),
+        other => format!("{other:?}"),
+    };
+    let kinds: Vec<String> = effect
+        .behaviours
+        .iter()
+        .map(|b| {
+            let name = match &b.kind {
+                BehaviourKind::Set { attr: a, .. } => format!("set:{}", attr(a)),
+                BehaviourKind::Anim { attr: a, .. } => format!("anim:{}", attr(a)),
+                BehaviourKind::Filter { filter, .. } => {
+                    let text = format!("{filter:?}");
+                    format!("filter:{}", text.split('(').next().unwrap_or(""))
+                }
+                BehaviourKind::Scale { .. } => "scale".to_owned(),
+                BehaviourKind::Rotate { .. } => "rotate".to_owned(),
+                BehaviourKind::Motion { .. } => "motion".to_owned(),
+                BehaviourKind::Colour { attr: a, .. } => format!("colour:{}", attr(a)),
+                BehaviourKind::Other => "other".to_owned(),
+            };
+            if b.is_playable() {
+                name
+            } else {
+                format!("!{name}")
+            }
+        })
+        .collect();
+    format!(
+        "effect {:?} preset {} playable {} endless {} kinds {}",
+        effect.class,
+        effect.preset,
+        effect.is_playable(),
+        effect.is_endless(),
+        kinds.join(",")
+    )
 }

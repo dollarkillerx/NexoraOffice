@@ -10,7 +10,10 @@
 //! frame, and a text that inherited its look from the old layout inherits
 //! the new layout's levels instead (sizes, bullets, margins, fonts, where the
 //! text itself does not set them). Placeholders left over are kept as they
-//! are; placeholders of the new layout the slide lacks are added empty. The
+//! are, unless they are empty and have no counterpart in the new layout
+//! (no text, not a picture, table or chart, not a date, footer or slide
+//! number): those are removed, as PowerPoint does; placeholders of the new
+//! layout the slide lacks are added empty. The
 //! shapes the slide inherits (the layout's and master's) and its inherited
 //! background follow the new layout.
 //!
@@ -201,6 +204,17 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
             }
         }
     }
+    // Empty placeholders without a counterpart in the new layout go.
+    let mut gone: Vec<usize> = own
+        .iter()
+        .zip(&matched)
+        .filter(|&(&i, found)| found.is_none() && removable_when_unmatched(&slide.shapes[i]))
+        .map(|(&i, _)| i)
+        .collect();
+    gone.sort_unstable();
+    for &i in gone.iter().rev() {
+        slide.shapes.remove(i);
+    }
     // Placeholders the slide lacks.
     for (shape, taken) in new_placeholders.iter().zip(&taken) {
         if !taken {
@@ -223,6 +237,23 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
     slide.look = new.slide.look.clone();
     slide.layout = Some(new_index);
     true
+}
+
+/// Whether a placeholder that has no counterpart in the new layout is
+/// dropped: it is a title or text placeholder with no text in it.
+fn removable_when_unmatched(shape: &Shape) -> bool {
+    let Some(placeholder) = shape.placeholder.as_ref() else {
+        return false;
+    };
+    matches!(family(placeholder), Family::Title | Family::Body)
+        && shape.picture.is_none()
+        && shape.table.is_none()
+        && shape.chart.is_none()
+        && shape.text.as_ref().is_none_or(|t| {
+            t.paragraphs
+                .iter()
+                .all(|p| p.runs.iter().all(|r| r.text.is_empty()))
+        })
 }
 
 /// A text that inherited its look from `old_body` takes `new_body`'s.

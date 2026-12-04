@@ -87,6 +87,7 @@ mod slides_cells;
 mod slides_chars;
 mod slides_clip;
 mod slides_clock;
+mod slides_context;
 mod slides_deck;
 mod slides_dialogs;
 mod slides_export;
@@ -105,6 +106,7 @@ mod slides_show;
 mod slides_table;
 mod slides_text;
 mod slides_ui;
+mod tab_dialogs;
 mod writer_borders;
 mod writer_dialogs;
 mod writer_lists;
@@ -2288,6 +2290,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     slides_presenter::install_text(ui, strings);
     slides_fill_text::install_text(ui, language);
     slides_anim::install_text(ui, language);
+    slides_context::install_text(ui, strings);
     s.set_menu_export_pictures(strings.menu_export_pictures.into());
     s.set_export_dialog_pdf(strings.export_dialog_pdf.into());
     s.set_export_dialog_pictures(strings.export_dialog_pictures.into());
@@ -2913,6 +2916,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         }
         ui.set_status_words(position.into());
         let selected = slides_shapes::selection_name(strings, &tab.view);
+        let selected = slides_context::with_group_hint(strings, &tab.view, selected);
         ui.set_status_note(selected.unwrap_or_default().into());
         ui.set_status_chars(SharedString::new());
         ui.set_status_ime(SharedString::new());
@@ -3197,6 +3201,8 @@ fn after_tab_change(ui: &AppWindow, shell: &mut Shell) {
     if front != shell.dialog_tab {
         shell.dialog_tab = front;
         slides_dialogs::close_all(ui, shell);
+        // The Markdown, Word and Sheets dialogs go the same way.
+        tab_dialogs::close_all(ui, shell);
     }
     // What a PDF tab showed in the toolbar was another tab's.
     shell.shown_pdf = None;
@@ -8072,6 +8078,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_show_click(handler!(|ui, shell, x, y| {
         slides_show::click(&ui, shell, x, y);
+    }));
+    ui.on_show_hover(handler!(|ui, shell, x, y| {
+        slides_context::show_hover(&ui, shell, x, y);
+    }));
+    ui.on_context_requested(handler!(|ui, shell, x, y| {
+        slides_context::requested(&ui, shell, x, y);
     }));
     slides_deck::connect(&ui, &shell);
     slides_fill::connect(&ui, &shell);
@@ -14335,6 +14347,7 @@ mod ui_tests {
     mod slides_clip_text_tests;
     mod slides_clock_tests;
     mod slides_composing_tests;
+    mod slides_context_tests;
     mod slides_deck_tests;
     mod slides_dialog_tests;
     mod slides_export_tests;

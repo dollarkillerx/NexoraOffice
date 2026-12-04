@@ -299,6 +299,15 @@ impl Presenter {
             .and_then(|window| window.as_weak().upgrade())
     }
 
+    /// The pointing hand over a link in the audience window (`slides_context`).
+    pub(crate) fn set_hand(&self, hand: bool) {
+        if let Some(window) = &self.audience
+            && window.get_hand() != hand
+        {
+            window.set_hand(hand);
+        }
+    }
+
     /// The notes' size, points.
     pub(crate) fn notes_size(&self) -> f32 {
         if self.notes_size == 0.0 {
@@ -584,6 +593,17 @@ fn ensure_audience(ui: &AppWindow, shell: &mut Shell) {
                 deliver(
                     ui,
                     Box::new(move |ui, shell| slides_show::click(ui, shell, x, y)),
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        aud.on_moved(move |x, y| {
+            if let Some(ui) = weak.upgrade() {
+                deliver(
+                    ui,
+                    Box::new(move |ui, shell| super::slides_context::show_hover(ui, shell, x, y)),
                 );
             }
         });

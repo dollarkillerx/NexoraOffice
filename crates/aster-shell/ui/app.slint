@@ -45,6 +45,7 @@ import { FillText } from "fill_text.slint";
 import { ShadowDialog } from "shadow_dialog.slint";
 import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
 import { FormRow, SlideForm, SlideFormDialog, SlideMenu } from "slide_form.slint";
+import { ContextEntry, ContextForm, ContextMenu } from "context_menu.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
 import { RecoveryDialog } from "recovery.slint";
@@ -59,6 +60,7 @@ export { FormRow, SlideForm, SlideMenu }
 export { PresenterForm, PvThumb, ShowSetForm }
 export { FillText }
 export { AnimForm, AnimRow, AnimChoice }
+export { ContextEntry, ContextForm }
 
 export component AppWindow inherits Window {
     title: root.active-title == "" ? "Aster Office" : root.active-title + " — Aster Office";
@@ -1067,6 +1069,10 @@ export component AppWindow inherits Window {
     // links and the show (`slides_deck.rs`, `slides_links.rs`,
     // `slides_show.rs`).
     callback slide-command(int);
+    // The right button went down on the slide or the thumbnails (logical
+    // pixels of the document pane): the Rust side selects what is there,
+    // fills `ContextForm.entries` and calls `show-context`.
+    callback context-requested(length, length);
     // The shapes of a presentation (windows of `slides_arrange`,
     // `slides_fill`, `slides_insert`): the Slide menu's 100 to 103 group,
     // ungroup, bring forward, send backward; 110 the gradient dialog; 111 to
@@ -1163,6 +1169,10 @@ export component AppWindow inherits Window {
     callback show-key(string, bool);
     // A click in the show, where (logical pixels of the window).
     callback show-click(length, length);
+    // The pointer moved in the show, and whether it is over a link a click
+    // would follow (the pointing hand instead of no pointer).
+    callback show-hover(length, length);
+    in-out property <bool> show-hand;
     in-out property <bool> notes-expanded: true;
 
     // Writer and Markdown tabs and the viewers show the custom-drawn surface.
@@ -1353,6 +1363,31 @@ export component AppWindow inherits Window {
 
     public function show-filter-list() {
         filter-popup.show();
+    }
+
+    public function show-context() {
+        context-menu.show();
+    }
+
+    // A row of the context menu of a presentation: the same callbacks the
+    // menu bar's items call. 1 to 3 are Cut, Copy and Paste of the Edit
+    // menu; 1000 + n is `slide-command(n)`, 2000 + n is `format(n)`.
+    public function context-run(action: int) {
+        context-menu.hide();
+        scope.focus();
+        if (action == 1) {
+            root.edit-cut();
+        } else if (action == 2) {
+            root.edit-copy();
+        } else if (action == 3) {
+            root.edit-paste();
+        } else if (action >= 2000) {
+            root.format(action - 2000);
+            root.menu-marks();
+        } else if (action >= 1000) {
+            root.slide-command(action - 1000);
+            root.menu-marks();
+        }
     }
 
     public function focus-document() {
@@ -2966,6 +3001,97 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // The direction the lines of the selected boxes run: codes 600
+            // to 606 of the Slide menu's channel (`slides_context.rs`).
+            if root.viewer == 2: Menu {
+                title: ContextForm.td-menu;
+                enabled: ContextForm.can-direction;
+
+                MenuItem {
+                    title: ContextForm.td-0;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-0;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(600);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-1;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-1;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(601);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-2;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-2;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(602);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-3;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-3;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(603);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-4;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-4;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(604);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-5;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-5;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(605);
+                        root.menu-marks();
+                    }
+                }
+
+                MenuItem {
+                    title: ContextForm.td-6;
+                    checkable: true;
+                    checked <=> ContextForm.mk-td-6;
+                    icon: root.menu-epoch;
+                    enabled: ContextForm.can-direction;
+                    activated => {
+                        root.slide-command(606);
+                        root.menu-marks();
+                    }
+                }
+            }
+
             if root.viewer == 2: MenuItem {
                 title: Strings.sx-more-fonts;
                 enabled: SlideMenu.can-fonts;
@@ -4426,6 +4552,42 @@ export component AppWindow inherits Window {
                         enabled: SlideMenu.can-direction;
                         activated => {
                             root.format(277);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: ContextForm.td-4;
+                        checkable: true;
+                        checked <=> ContextForm.mk-cd-0;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.slide-command(610);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: ContextForm.td-5;
+                        checkable: true;
+                        checked <=> ContextForm.mk-cd-1;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.slide-command(611);
+                            root.menu-marks();
+                        }
+                    }
+
+                    MenuItem {
+                        title: ContextForm.td-6;
+                        checkable: true;
+                        checked <=> ContextForm.mk-cd-2;
+                        icon: root.menu-epoch;
+                        enabled: SlideMenu.can-direction;
+                        activated => {
+                            root.slide-command(612);
                             root.menu-marks();
                         }
                     }
@@ -8667,7 +8829,7 @@ export component AppWindow inherits Window {
 
                                 TouchArea {
                                     enabled: root.surface-active && root.view-mode != 2;
-                                    mouse-cursor: root.viewer == 2 ? (root.slide-cursor == 1 ? MouseCursor.text : root.slide-cursor == 2 ? MouseCursor.move : root.slide-cursor == 3 ? MouseCursor.ew-resize : root.slide-cursor == 4 ? MouseCursor.ns-resize : root.slide-cursor == 5 ? MouseCursor.nwse-resize : root.slide-cursor == 6 ? MouseCursor.nesw-resize : root.slide-cursor == 7 ? MouseCursor.grab : MouseCursor.default) : root.resize-cursor == 1 ? MouseCursor.col-resize : root.resize-cursor == 2 ? MouseCursor.row-resize : root.resize-cursor == 3 ? MouseCursor.crosshair : root.resize-cursor == 4 ? MouseCursor.text : root.resize-cursor == 5 ? MouseCursor.pointer : root.resize-cursor == 6 ? MouseCursor.nwse-resize : root.resize-cursor == 7 ? MouseCursor.nesw-resize : root.resize-cursor == 8 ? MouseCursor.move : root.viewer > 0 ? MouseCursor.default : MouseCursor.text;
+                                    mouse-cursor: root.viewer == 2 ? (root.slide-cursor == 1 ? MouseCursor.text : root.slide-cursor == 2 ? MouseCursor.move : root.slide-cursor == 3 ? MouseCursor.ew-resize : root.slide-cursor == 4 ? MouseCursor.ns-resize : root.slide-cursor == 5 ? MouseCursor.nwse-resize : root.slide-cursor == 6 ? MouseCursor.nesw-resize : root.slide-cursor == 7 ? MouseCursor.grab : root.slide-cursor == 8 ? MouseCursor.pointer : MouseCursor.default) : root.resize-cursor == 1 ? MouseCursor.col-resize : root.resize-cursor == 2 ? MouseCursor.row-resize : root.resize-cursor == 3 ? MouseCursor.crosshair : root.resize-cursor == 4 ? MouseCursor.text : root.resize-cursor == 5 ? MouseCursor.pointer : root.resize-cursor == 6 ? MouseCursor.nwse-resize : root.resize-cursor == 7 ? MouseCursor.nesw-resize : root.resize-cursor == 8 ? MouseCursor.move : root.viewer > 0 ? MouseCursor.default : MouseCursor.text;
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                                             scope.focus();
@@ -8677,6 +8839,10 @@ export component AppWindow inherits Window {
                                         }
                                         if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
                                             root.pointer-up();
+                                        }
+                                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && root.viewer == 2) {
+                                            scope.focus();
+                                            root.context-requested(self.mouse-x, self.mouse-y);
                                         }
                                         if (event.kind == PointerEventKind.move) {
                                             root.drag-shift = event.modifiers.shift;
@@ -8706,6 +8872,14 @@ export component AppWindow inherits Window {
                                         root.scrolled(event.delta-x, event.delta-y, self.mouse-x);
                                         return accept;
                                     }
+                                }
+                            }
+
+                            context-menu := ContextMenu {
+                                bound-width: parent.width;
+                                bound-height: parent.height;
+                                run(action) => {
+                                    root.context-run(action);
                                 }
                             }
 
@@ -9868,10 +10042,16 @@ export component AppWindow inherits Window {
                 image-fit: fill;
             }
             TouchArea {
-                mouse-cursor: MouseCursor.none;
+                mouse-cursor: root.show-hand ? MouseCursor.pointer : MouseCursor.none;
                 clicked => {
                     show-scope.focus();
                     root.show-click(self.mouse-x, self.mouse-y);
+                }
+                changed mouse-x => {
+                    root.show-hover(self.mouse-x, self.mouse-y);
+                }
+                changed mouse-y => {
+                    root.show-hover(self.mouse-x, self.mouse-y);
                 }
             }
 

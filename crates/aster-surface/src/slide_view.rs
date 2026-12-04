@@ -69,6 +69,7 @@ pub use editing::{BackgroundState, SlideSelect};
 pub use editing::{
     BoxOptions, BulletChoice, BulletState, CharState, IndentState, NUMBER_SCHEMES, Strike,
 };
+pub use editing::{ContextHit, GroupRefusal};
 pub use editing::{CropHandle, CropHandleKind, PictureBytes, PictureError};
 pub use editing::{FindOptions, Match, MatchPlace, SlideText, TextAddress, slide_texts};
 pub use editing::{GuideDrag, SNAP_LINE_COLOR, SNAP_REACH};

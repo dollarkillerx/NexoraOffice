@@ -581,6 +581,7 @@ pub(crate) fn refresh(ui: &AppWindow, shell: &mut Shell) {
 
 /// The show is over: the window is the editor again.
 fn finish(ui: &AppWindow, shell: &mut Shell) {
+    super::slides_context::set_show_hand(ui, shell, false);
     shell.slide_show.timer.stop();
     shell.slide_show.interval = None;
     ui.set_presenting(false);

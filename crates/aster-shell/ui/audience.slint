@@ -26,6 +26,10 @@ export component AudienceWindow inherits Window {
     // A key (Slint's key text, shift) and a click (logical pixels).
     callback key(string, bool);
     callback click(length, length);
+    // The pointer moved (logical pixels), and the hand it shows over a link a
+    // click would follow (else the pointer is hidden).
+    callback moved(length, length);
+    in-out property <bool> hand;
     // The window changed its size.
     callback resized();
     changed width => {
@@ -53,10 +57,16 @@ export component AudienceWindow inherits Window {
         }
 
         TouchArea {
-            mouse-cursor: MouseCursor.none;
+            mouse-cursor: root.hand ? MouseCursor.pointer : MouseCursor.none;
             clicked => {
                 scope.focus();
                 root.click(self.mouse-x, self.mouse-y);
+            }
+            changed mouse-x => {
+                root.moved(self.mouse-x, self.mouse-y);
+            }
+            changed mouse-y => {
+                root.moved(self.mouse-x, self.mouse-y);
             }
         }
 

@@ -19,7 +19,9 @@ mod crop;
 pub(crate) use crop::CropMode;
 pub use crop::{CropHandle, CropHandleKind};
 pub use picture::{PictureBytes, PictureError};
+mod context;
 mod links;
+pub use context::{ContextHit, GroupRefusal};
 pub use deck::{BackgroundState, SlideSelect};
 mod text_clip;
 pub use links::{LinkFollow, LinkHint, LinkState, LinkTarget};
@@ -49,6 +51,8 @@ pub use snapping::{REACH as SNAP_REACH, SNAP_LINE_COLOR};
 mod tests_assist;
 #[cfg(test)]
 mod tests_batch2;
+#[cfg(test)]
+mod tests_context;
 #[cfg(test)]
 mod tests_crop;
 #[cfg(test)]

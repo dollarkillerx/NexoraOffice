@@ -300,6 +300,11 @@ impl SheetTab {
     }
 
     /// The width, in pixels, of a column that many characters wide.
+    /// What `chars_to_px` made: a width in pixels as characters.
+    pub fn px_to_chars(&self, px: f64) -> f64 {
+        ((px - COLUMN_PADDING) / self.digit()).max(0.0)
+    }
+
     pub fn chars_to_px(&self, chars: f64) -> f64 {
         (chars * self.digit() + COLUMN_PADDING).round()
     }

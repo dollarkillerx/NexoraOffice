@@ -539,3 +539,74 @@ fn the_words_the_catalogue_lists_are_the_words_the_tools_take() {
         call(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "copy_range", "range": "A1:B2", "to": "K1", "paste": paste})).unwrap();
     }
 }
+
+#[test]
+fn read_sheet_includes_what_the_cells_do_not_hold() {
+    let mut tab = table();
+    edit(&mut tab, "format_cells", json!({"sheet": "Sheet1", "range": "A1:C1", "bold": true, "fill": "#FFFF00", "number_format": "@"}));
+    edit(&mut tab, "format_cells", json!({"sheet": "Sheet1", "range": "B2:B6", "number_format": "0.00", "font_color": "red", "border": "all"}));
+    edit(&mut tab, "format_cells", json!({"sheet": "Sheet1", "range": "A8:C8", "merge": "merge"}));
+    edit(&mut tab, "format_cells", json!({"sheet": "Sheet1", "range": "C", "column_width": 20}));
+    edit(&mut tab, "format_cells", json!({"sheet": "Sheet1", "range": "5", "row_height": 30}));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "hide_rows", "range": "3"}));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "freeze", "rows": 1, "columns": 0}));
+    edit(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "insert", "type": "line", "data": "A1:B6", "title": "Sales"}));
+    edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "add", "range": "B2:B6", "kind": "compare", "test": "greater", "value": "5", "fill": "#00FF00"}));
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_validation", "range": "A2:A6", "validation": {"allow": "list", "items": ["Tea", "Jam"]}}));
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_on", "range": "A1:C6"}));
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set", "conditions": [{"column": "Amount", "test": "greater", "value": "4"}]}));
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_comment", "range": "A2", "text": "Loose leaf"}));
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_link", "range": "A3", "url": "https://example.org"}));
+    let all = ["formats", "merges", "objects", "rules", "filter", "layout", "comments", "links"];
+    let read = call(&mut tab, "read_sheet", json!({"sheet": "Sheet1", "include": all})).unwrap();
+    let formats = read["formats"].as_array().unwrap();
+    assert!(formats.iter().any(|f| f["bold"] == true && f["fill"] == "#FFFF00" && f["ranges"] == json!(["A1:C1"])), "{formats:?}");
+    assert!(formats.iter().any(|f| f["number_format"] == "0.00" && f["ranges"] == json!(["B2:B6"]) && f["borders"]["left"] == "thin"), "{formats:?}");
+    assert_eq!(read["merges"], json!(["A8:C8"]));
+    assert_eq!(read["objects"][0]["name"], "Chart 1");
+    assert_eq!(read["objects"][0]["type"], "line");
+    assert_eq!(read["objects"][0]["title"], "Sales");
+    assert_eq!(read["objects"][0]["data"].as_str().unwrap().replace('$', ""), "Sheet1!A1:B6");
+    assert_eq!(read["rules"][0]["index"], 1);
+    assert_eq!(read["rules"][0]["kind"], "compare");
+    assert_eq!(read["rules"][0]["test"], "greater");
+    assert_eq!(read["rules"][0]["fill"], "#00FF00");
+    assert_eq!(read["validation"][0]["items"], json!(["Tea", "Jam"]));
+    assert_eq!(read["filter"]["range"], "A1:C6");
+    assert_eq!(read["filter"]["columns"][0]["test"], "greater");
+    assert_eq!(read["layout"]["frozen_rows"], 1);
+    // The hidden row 3, and row 2 the filter hides.
+    assert_eq!(read["layout"]["hidden_rows"], json!(["2", "3"]));
+    assert_eq!(read["layout"]["column_widths"][0]["columns"], "C");
+    assert_eq!(read["layout"]["column_widths"][0]["chars"], 20.0);
+    assert_eq!(read["layout"]["row_heights"][0]["points"], 30.0);
+    assert_eq!(read["comments"][0]["cell"], "A2");
+    assert_eq!(read["links"][0]["url"], "https://example.org");
+    // Without `include` there is none of it, and a bad word is refused.
+    let plain = call(&mut tab, "read_sheet", json!({"sheet": "Sheet1"})).unwrap();
+    for key in all {
+        assert!(plain.get(key).is_none(), "{key}");
+    }
+    assert!(call(&mut tab, "read_sheet", json!({"sheet": "Sheet1", "include": ["colours"]})).unwrap_err().contains("`include`"));
+    // A deleted rule's number comes from this list.
+    edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "delete", "indexes": [read["rules"][0]["index"]]}));
+    let read = call(&mut tab, "read_sheet", json!({"include": ["rules"]})).unwrap();
+    assert_eq!(read["rules"], json!([]));
+}
+
+#[test]
+fn search_document_finds_text_in_every_sheet() {
+    let mut tab = table();
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "add_sheet", "new_name": "Other"}));
+    call(&mut tab, "write_cells", json!({"sheet": "Other", "start": "B2", "rows": [["a tea break", "=CONCAT(\"Tea\",\"pot\")"]]})).unwrap();
+    let found = call(&mut tab, "search_document", json!({"query": "TEA"})).unwrap();
+    assert_eq!(found["matches"], 4);
+    assert_eq!(found["found"][0]["sheet"], "Sheet1");
+    assert!(found["found"].as_array().unwrap().iter().any(|f| f["sheet"] == "Other" && f["cell"] == "B2" && f["value"] == "a tea break"));
+    let found = call(&mut tab, "search_document", json!({"query": "Tea", "case_sensitive": true})).unwrap();
+    // Two cells and the formula that spells it.
+    assert_eq!(found["matches"], 3);
+    let err = call(&mut tab, "search_document", json!({"query": "T.a", "regex": true})).unwrap_err();
+    assert!(err.contains("literally"), "{err}");
+    assert_eq!(call(&mut tab, "search_document", json!({"query": "zzz"})).unwrap()["matches"], 0);
+}

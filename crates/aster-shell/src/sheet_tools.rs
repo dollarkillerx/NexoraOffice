@@ -17,6 +17,7 @@ mod args;
 mod chart;
 mod data;
 mod format;
+mod read;
 mod rules;
 mod scene;
 mod structure;
@@ -43,13 +44,14 @@ pub fn run(
         "read_sheet" => read(tab, args).map(|text| (text, Vec::new())),
         "get_selection" => Ok((selection(tab), Vec::new())),
         "write_cells" => write(tab, args, language),
+        "search_document" => read::search(tab, args).map(|text| (text, Vec::new())),
         "format_cells" => format::run(tab, args),
         "conditional_format" => rules::run(tab, args),
         "edit_chart" => chart::run(tab, args),
         "edit_data" => data::run(tab, args),
         "edit_sheet" => structure::run(tab, args, language),
         other => Err(format!(
-            "`{other}` works on Markdown documents; on a spreadsheet use read_sheet and write_cells"
+            "`{other}` does not work on a spreadsheet; use read_sheet, write_cells, format_cells, edit_sheet, edit_data, edit_chart, conditional_format or search_document"
         )),
     }
 }
@@ -110,6 +112,7 @@ fn parse_range(text: &str) -> Option<CellRange> {
 
 fn read(tab: &SheetTab, args: &Value) -> Result<String, String> {
     let index = sheet_named(tab, args, true)?;
+    let parts = read::parts(args)?;
     let workbook = tab.view.workbook();
     let sheet = &workbook.sheets[index];
     let used = sheet.used_range();
@@ -140,6 +143,7 @@ fn read(tab: &SheetTab, args: &Value) -> Result<String, String> {
     }) else {
         result.insert("rows".into(), json!([]));
         result.insert("note".into(), json!("the sheet is empty"));
+        read::add(tab, index, None, &parts, &mut result);
         return Ok(Value::Object(result).to_string());
     };
     // Keep a read to its budget by cutting rows off the bottom.
@@ -198,6 +202,7 @@ fn read(tab: &SheetTab, args: &Value) -> Result<String, String> {
             )),
         );
     }
+    read::add(tab, index, asked, &parts, &mut result);
     Ok(Value::Object(result).to_string())
 }
 

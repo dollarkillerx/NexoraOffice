@@ -17,8 +17,8 @@
 //! recent-file menus) are not listed.
 
 use super::{
-    AppWindow, Shell, hide_prompt, sheet_files, writer_borders, writer_dialogs, writer_lists,
-    writer_marginal, writer_nav, writer_styles,
+    AppWindow, Shell, hide_prompt, sheet_files, sheet_pdf_ui, writer_borders, writer_dialogs,
+    writer_lists, writer_marginal, writer_nav, writer_styles,
 };
 
 /// Whether a dialog of a Markdown, Word or Sheets tab is open.
@@ -43,6 +43,7 @@ pub(crate) fn any_open(ui: &AppWindow) -> bool {
         || ui.get_encoding_open()
         || ui.get_copy_open()
         || ui.get_csv_import_open()
+        || ui.get_sheet_pdf_open()
 }
 
 /// Close every dialog of a Markdown, Word or Sheets tab without applying
@@ -53,6 +54,9 @@ pub(crate) fn close_all(ui: &AppWindow, shell: &mut Shell) {
     }
     if ui.get_csv_import_open() {
         sheet_files::cancel_import(ui, shell);
+    }
+    if ui.get_sheet_pdf_open() {
+        sheet_pdf_ui::cancel(ui, shell);
     }
     if ui.get_prompt_open() {
         hide_prompt(ui, shell);

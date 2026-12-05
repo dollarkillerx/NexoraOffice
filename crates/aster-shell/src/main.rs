@@ -90,6 +90,7 @@ mod sheet_data;
 mod sheet_objects_ui;
 mod sheet_files;
 mod sheet_files_text;
+mod sheet_pdf_ui;
 mod slides_anim;
 mod slides_arrange;
 mod slides_cells;
@@ -384,6 +385,7 @@ struct Shell {
     slides_export_target: Option<PathBuf>,
     /// The import settings of a CSV tab, while their dialog is open.
     csv_import: Option<sheet_files::Import>,
+    sheet_pdf: Option<sheet_pdf_ui::Open>,
     /// A test's answer to where a CSV export or a save as workbook goes.
     #[cfg(test)]
     sheet_export_target: Option<PathBuf>,
@@ -527,6 +529,7 @@ impl Shell {
             #[cfg(test)]
             slides_export_target: None,
             csv_import: None,
+            sheet_pdf: None,
             #[cfg(test)]
             sheet_export_target: None,
             doc_drag_at: None,
@@ -7779,6 +7782,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_csv_import_cancel(handler!(|ui, shell| {
         sheet_files::cancel_import(&ui, shell);
     }));
+    ui.on_sheet_pdf_accept(handler!(|ui, shell| {
+        sheet_pdf_ui::accept(&ui, shell);
+    }));
+    ui.on_sheet_pdf_cancel(handler!(|ui, shell| {
+        sheet_pdf_ui::cancel(&ui, shell);
+    }));
     ui.on_export_cancel(handler!(|ui, shell| {
         slides_export::cancel(&ui, shell);
     }));
@@ -8707,6 +8716,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 if !slides_composing(&mut borrowed) {
                     slides_export::open(&ui, &mut borrowed, false);
                 }
+                return;
+            }
+            if borrowed.active_sheet().is_some() {
+                sheet_pdf_ui::open(&ui, &mut borrowed);
                 return;
             }
             let strings = borrowed.language.strings();
@@ -14880,6 +14893,7 @@ mod ui_tests {
     mod sheet_data_tests;
     mod sheet_object_tests;
     mod sheet_csv_tests;
+    mod sheet_pdf_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;

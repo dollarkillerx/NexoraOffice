@@ -19,7 +19,7 @@ fn encoded(text: &str, encoding: Encoding, bom: bool) -> Vec<u8> {
 
 /// A CSV file with `bytes` in a folder of its own, opened in the app as
 /// the command line or the open dialog would.
-fn open_csv(app: &App, name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf, TabId) {
+pub(super) fn open_csv(app: &App, name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf, TabId) {
     open_csv_as(
         app,
         name,
@@ -55,7 +55,7 @@ fn value(app: &App, at: &str) -> Option<Value> {
     })
 }
 
-fn type_into(app: &App, at: &str, text: &str) {
+pub(super) fn type_into(app: &App, at: &str, text: &str) {
     with_sheet(app, |tab| {
         tab.view.select(CellRef::parse(at).unwrap());
         tab.view.begin_edit(EditMode::Enter, Some(text.into()));

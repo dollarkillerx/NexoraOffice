@@ -61,12 +61,17 @@ impl Anthropic {
         }
     }
 
-    fn headers(&self) -> Vec<(&'static str, String)> {
-        let mut headers = vec![("anthropic-version", API_VERSION.to_string())];
+    fn headers(&self) -> Result<Vec<(String, String)>, AiError> {
+        let mut headers = vec![("anthropic-version".to_owned(), API_VERSION.to_string())];
         if let Some(key) = &self.api_key {
-            headers.push(("x-api-key", key.clone()));
+            headers.push(("x-api-key".to_owned(), key.clone()));
         }
-        headers
+        headers.extend(self.config.extra_header_pairs()?);
+        Ok(headers)
+    }
+
+    fn secret_sent(&self) -> bool {
+        self.api_key.is_some() || self.config.has_secret_headers()
     }
 }
 
@@ -86,11 +91,11 @@ impl Provider for Anthropic {
         }
         let official = self.config.base() == DEFAULT_BASE_URL;
         let body = body(&self.config, request, official);
-        let mut headers = self.headers();
-        headers.push(("content-type", "application/json".into()));
-        headers.push(("accept", "text/event-stream".into()));
+        let mut headers = self.headers()?;
+        headers.push(("content-type".into(), "application/json".into()));
+        headers.push(("accept".into(), "text/event-stream".into()));
         if body.get("fallbacks").is_some() {
-            headers.push(("anthropic-beta", FALLBACK_BETA.into()));
+            headers.push(("anthropic-beta".into(), FALLBACK_BETA.into()));
         }
         let http_request = HttpRequest {
             method: Method::Post,
@@ -99,7 +104,7 @@ impl Provider for Anthropic {
             body: Some(body.to_string()),
         };
         self.config
-            .check_request(&http_request.url, self.api_key.is_some())?;
+            .check_request(&http_request.url, self.secret_sent())?;
         let response = http::send(&self.agent, http_request);
         decode(response, Stream::default(), on_piece, cancel)
     }
@@ -108,11 +113,11 @@ impl Provider for Anthropic {
         let request = HttpRequest {
             method: Method::Get,
             url: format!("{}/v1/models?limit=1000", self.config.base()),
-            headers: self.headers(),
+            headers: self.headers()?,
             body: None,
         };
         self.config
-            .check_request(&request.url, self.api_key.is_some())?;
+            .check_request(&request.url, self.secret_sent())?;
         let list = fetch_json(&self.agent, request, cancel)?;
         models_from(&list, Some("display_name"))
     }

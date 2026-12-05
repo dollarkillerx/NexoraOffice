@@ -164,6 +164,157 @@ pub struct ProviderConfig {
     /// How hard a Claude model thinks before it answers (Anthropic
     /// protocol only; the other servers think by their own rules).
     pub thinking: Thinking,
+    /// Extra request headers for a gateway in front of the provider. The
+    /// settings file keeps only their names; the values are secrets and
+    /// live in the key store, filled in by the shell before a request (see
+    /// [`ExtraHeader`]). They go to the provider's own address only.
+    pub extra_headers: Vec<ExtraHeader>,
+    /// OpenAI protocol only: the name of the header the API key is sent in
+    /// as it is (`api-key`, `x-gateway-key`). `None`: `Authorization:
+    /// Bearer <key>`, as OpenAI and most servers take it.
+    pub key_header: Option<String>,
+}
+
+/// One extra request header. Its value is a secret like the API key, so
+/// `Debug` does not show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExtraHeader {
+    pub name: String,
+    pub value: String,
+}
+
+impl ExtraHeader {
+    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ExtraHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtraHeader")
+            .field("name", &self.name)
+            .field("value", &"[hidden]")
+            .finish()
+    }
+}
+
+/// The most extra headers a provider may have.
+pub const MAX_EXTRA_HEADERS: usize = 8;
+/// The longest header name and value, in bytes.
+pub const MAX_HEADER_NAME: usize = 64;
+pub const MAX_HEADER_VALUE: usize = 2048;
+
+/// Why a header is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderProblem {
+    /// No name.
+    EmptyName,
+    /// The name has a character a header name cannot have (a space, a
+    /// colon, a line break, anything but letters, digits and `-_.`), or is
+    /// too long.
+    BadName,
+    /// The name is one the program sets itself or one that would change
+    /// how the request is framed or where it goes (`Host`,
+    /// `Content-Length`, `Transfer-Encoding`, `Connection`, ...).
+    Reserved,
+    /// The value is empty, has a line break or another control character,
+    /// or is too long.
+    BadValue,
+    /// The name is there twice (names are compared without case).
+    Duplicate,
+    /// More than [`MAX_EXTRA_HEADERS`].
+    TooMany,
+}
+
+/// Names that are never taken as extra headers: the ones this program sets
+/// itself, and those that frame the request or name its destination.
+fn reserved_name(lower: &str) -> bool {
+    lower.starts_with("proxy-")
+        || matches!(
+            lower,
+            "host"
+                | "content-length"
+                | "content-type"
+                | "content-encoding"
+                | "transfer-encoding"
+                | "connection"
+                | "keep-alive"
+                | "upgrade"
+                | "te"
+                | "trailer"
+                | "expect"
+                | "accept"
+                | "accept-encoding"
+                | "user-agent"
+                | "anthropic-version"
+                | "authorization"
+                | "x-api-key"
+                | "forwarded"
+                | "x-forwarded-for"
+                | "x-forwarded-host"
+                | "x-forwarded-proto"
+        )
+}
+
+/// Whether `name` can be the name of an extra header: letters, digits and
+/// `-_.`, 1 to 64 of them, not one of the reserved names.
+pub fn check_header_name(name: &str) -> Result<(), HeaderProblem> {
+    if name.is_empty() {
+        return Err(HeaderProblem::EmptyName);
+    }
+    if name.len() > MAX_HEADER_NAME
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(HeaderProblem::BadName);
+    }
+    if reserved_name(&name.to_ascii_lowercase()) {
+        return Err(HeaderProblem::Reserved);
+    }
+    Ok(())
+}
+
+/// Whether a header can be sent: a good name (see [`check_header_name`])
+/// and a value of printable text (tab and space inside are fine, no line
+/// break or other control character, none at the ends), not empty, at most
+/// 2048 bytes.
+pub fn check_header(name: &str, value: &str) -> Result<(), HeaderProblem> {
+    check_header_name(name)?;
+    if value.is_empty()
+        || value.len() > MAX_HEADER_VALUE
+        || value.chars().any(|c| c.is_control() && c != '\t')
+        || value != value.trim()
+    {
+        return Err(HeaderProblem::BadValue);
+    }
+    Ok(())
+}
+
+/// Check a whole list: each header, no name twice, not too many. A custom
+/// key header counts as one of the names.
+pub fn check_headers(
+    headers: &[ExtraHeader],
+    key_header: Option<&str>,
+) -> Result<(), HeaderProblem> {
+    if headers.len() > MAX_EXTRA_HEADERS {
+        return Err(HeaderProblem::TooMany);
+    }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(name) = key_header {
+        check_header_name(name)?;
+        seen.insert(name.to_ascii_lowercase());
+    }
+    for header in headers {
+        check_header(&header.name, &header.value)?;
+        if !seen.insert(header.name.to_ascii_lowercase()) {
+            return Err(HeaderProblem::Duplicate);
+        }
+    }
+    Ok(())
 }
 
 /// The setting "思考" of an Anthropic provider: whether the request asks
@@ -262,6 +413,8 @@ impl ProviderConfig {
             max_output_tokens: None,
             context: ContextBudget::Auto,
             thinking: Thinking::Off,
+            extra_headers: Vec::new(),
+            key_header: None,
         }
     }
 
@@ -381,6 +534,32 @@ impl ProviderConfig {
             ));
         }
         Ok(())
+    }
+
+    /// Whether a request carries a secret besides the key: extra headers.
+    /// Like the key, they go only to the address they were saved for.
+    pub fn has_secret_headers(&self) -> bool {
+        !self.extra_headers.is_empty()
+    }
+
+    /// The headers a request carries beyond the fixed ones, checked again
+    /// here: a settings file written by hand cannot smuggle a line break
+    /// or a `Host` in. Names are sent as written.
+    pub(crate) fn extra_header_pairs(&self) -> Result<Vec<(String, String)>, AiError> {
+        let key_header = self
+            .key_header
+            .as_deref()
+            .filter(|_| self.kind == ProviderKind::OpenAiCompatible);
+        check_headers(&self.extra_headers, key_header).map_err(|problem| {
+            AiError::NotConfigured(format!(
+                "an extra request header is not valid ({problem:?})"
+            ))
+        })?;
+        Ok(self
+            .extra_headers
+            .iter()
+            .map(|header| (header.name.clone(), header.value.clone()))
+            .collect())
     }
 
     /// The caller name for tool calls and the audit log:
@@ -1219,5 +1398,69 @@ mod tests {
         assert!(check_tool_count(MAX_TOOL_CALLS + 1).is_err());
         assert!(check_tool_input(MAX_TOOL_INPUT_BYTES).is_ok());
         assert!(check_tool_input(MAX_TOOL_INPUT_BYTES + 1).is_err());
+    }
+
+    #[test]
+    fn header_names_and_values_are_checked() {
+        assert_eq!(check_header("X-Team", "blue"), Ok(()));
+        assert_eq!(check_header("x-a.b_c", "a b\tc"), Ok(()));
+        for reserved in [
+            "Host",
+            "content-length",
+            "Content-Type",
+            "TRANSFER-ENCODING",
+            "Connection",
+            "Upgrade",
+            "Proxy-Authorization",
+            "te",
+            "expect",
+            "x-api-key",
+            "authorization",
+        ] {
+            assert_eq!(
+                check_header(reserved, "x"),
+                Err(HeaderProblem::Reserved),
+                "{reserved}"
+            );
+        }
+        assert_eq!(check_header("", "x"), Err(HeaderProblem::EmptyName));
+        for name in ["a b", "a:b", "a\r\nb", "é", &"n".repeat(65)] {
+            assert_eq!(
+                check_header(name, "x"),
+                Err(HeaderProblem::BadName),
+                "{name}"
+            );
+        }
+        for value in [
+            "",
+            "a\r\nb: c",
+            "a\nb",
+            "a\0b",
+            " padded",
+            &"v".repeat(2049),
+        ] {
+            assert_eq!(
+                check_header("x-a", value),
+                Err(HeaderProblem::BadValue),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_of_headers_has_no_repeats_and_a_limit() {
+        let one = |name: &str| ExtraHeader::new(name, "v");
+        assert_eq!(check_headers(&[one("x-a"), one("x-b")], None), Ok(()));
+        assert_eq!(
+            check_headers(&[one("x-a"), one("X-A")], None),
+            Err(HeaderProblem::Duplicate)
+        );
+        // The key's own header counts as a name too.
+        assert_eq!(
+            check_headers(&[one("api-key")], Some("API-Key")),
+            Err(HeaderProblem::Duplicate)
+        );
+        let many: Vec<ExtraHeader> = (0..9).map(|n| one(&format!("x-{n}"))).collect();
+        assert_eq!(check_headers(&many, None), Err(HeaderProblem::TooMany));
     }
 }

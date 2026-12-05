@@ -51,10 +51,15 @@ pub use error::AiError;
 pub use offer::{Scope, ToolOffer, offer};
 pub use prompt::SYSTEM_PROMPT;
 pub use provider::{
-    Capabilities, ContextBudget, ModelInfo, ModelResponse, Piece, Preset, ProbeResult, Provider,
-    ProviderConfig, ProviderKind, StopReason, Thinking, ToolDef, Usage, connect, is_loopback_url,
-    probe, tool_defs, url_host, url_origin, with_scheme,
+    Capabilities, ContextBudget, ExtraHeader, HeaderProblem, MAX_EXTRA_HEADERS, MAX_HEADER_NAME,
+    MAX_HEADER_VALUE, ModelInfo, ModelResponse, Piece, Preset, ProbeResult, Provider,
+    ProviderConfig, ProviderKind, StopReason, Thinking, ToolDef, Usage, check_header,
+    check_header_name, check_headers, connect, is_loopback_url, probe, tool_defs, url_host,
+    url_origin, with_scheme,
 };
-pub use redact::{Redacted, redact};
+pub use redact::{Redacted, redact, redact_secrets};
 pub use retry::RetryPolicy;
-pub use settings::{AiSettings, KeyStore, KeyStoreError, MemoryKeyStore, SystemKeyStore};
+pub use settings::{
+    AiSettings, KeyStore, KeyStoreError, MAX_STEPS_LIMIT, MemoryKeyStore, SystemKeyStore,
+    forget_header_values, header_values_id, save_header_values, with_header_values,
+};

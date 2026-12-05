@@ -83,7 +83,7 @@ pub(crate) enum Method {
 pub(crate) struct HttpRequest {
     pub method: Method,
     pub url: String,
-    pub headers: Vec<(&'static str, String)>,
+    pub headers: Vec<(String, String)>,
     pub body: Option<String>,
 }
 
@@ -130,14 +130,14 @@ fn transfer(agent: &Agent, request: HttpRequest, tx: &Sender<Chunk>) {
         Method::Get => {
             let mut builder = agent.get(request.url.as_str());
             for (name, value) in &request.headers {
-                builder = builder.header(*name, value.as_str());
+                builder = builder.header(name.as_str(), value.as_str());
             }
             builder.call()
         }
         Method::Post => {
             let mut builder = agent.post(request.url.as_str());
             for (name, value) in &request.headers {
-                builder = builder.header(*name, value.as_str());
+                builder = builder.header(name.as_str(), value.as_str());
             }
             builder.send(request.body.unwrap_or_default())
         }

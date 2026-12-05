@@ -22,6 +22,23 @@ pub struct Redacted {
     pub count: usize,
 }
 
+/// Mask each of `secrets` wherever it appears in `text`, besides the
+/// likely secrets [`redact`] finds: for values the program knows are
+/// secret (an API key, the values of extra request headers) and that a
+/// server's error message may repeat. Secrets shorter than 4 bytes are
+/// left alone (they would mask ordinary words).
+pub fn redact_secrets(text: &str, secrets: &[&str]) -> Redacted {
+    let mut found = redact(text);
+    for secret in secrets.iter().filter(|secret| secret.len() >= 4) {
+        let hits = found.text.matches(secret).count();
+        if hits > 0 {
+            found.text = found.text.replace(secret, MASK);
+            found.count += hits;
+        }
+    }
+    found
+}
+
 /// Mask the likely secrets in `text`. Running it again on its own output
 /// changes nothing.
 pub fn redact(text: &str) -> Redacted {
@@ -404,5 +421,17 @@ mod tests {
             masked("鍵は sk-abcdefghij0123456789XYZ です。password=秘密の値 終わり"),
             ("鍵は [REDACTED] です。password=[REDACTED] 終わり".into(), 2)
         );
+    }
+
+    #[test]
+    fn known_secrets_are_masked_wherever_a_message_repeats_them() {
+        let out = redact_secrets(
+            "denied: value hunter-2222 for hunter-2222!",
+            &["hunter-2222"],
+        );
+        assert_eq!(out.text, "denied: value [REDACTED] for [REDACTED]!");
+        assert_eq!(out.count, 2);
+        // A very short secret would mask ordinary words, so it is left.
+        assert_eq!(redact_secrets("a b c", &["b"]).text, "a b c");
     }
 }

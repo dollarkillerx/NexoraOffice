@@ -18,7 +18,8 @@ use serde_json::{Map, Value, json};
 
 use crate::agent::{AgentOptions, DEFAULT_MAX_STEPS};
 use crate::provider::{
-    Capabilities, ContextBudget, Preset, ProviderConfig, ProviderKind, Thinking,
+    Capabilities, ContextBudget, ExtraHeader, MAX_EXTRA_HEADERS, Preset, ProviderConfig,
+    ProviderKind, Thinking, check_header, check_header_name,
 };
 
 /// The most steps the settings allow per turn.
@@ -103,6 +104,14 @@ impl AiSettings {
                         ContextBudget::Tokens(tokens) => json!(tokens),
                     },
                     "thinking": provider.thinking.key(),
+                    // Names only: the values are secrets, kept in the key
+                    // store (see `save_header_values`).
+                    "extra_header_names": provider
+                        .extra_headers
+                        .iter()
+                        .map(|header| header.name.as_str())
+                        .collect::<Vec<_>>(),
+                    "key_header": provider.key_header,
                 })
             })
             .collect();
@@ -290,6 +299,23 @@ fn provider_from(entry: &Map<String, Value>) -> Option<ProviderConfig> {
     provider.key_host = text("key_host")
         .map(|host| host.trim().to_ascii_lowercase())
         .filter(|host| !host.is_empty());
+    provider.key_header = text("key_header")
+        .map(str::trim)
+        .filter(|name| check_header_name(name).is_ok())
+        .map(str::to_owned);
+    let mut seen = HashSet::new();
+    provider.extra_headers = entry
+        .get("extra_header_names")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|name| check_header_name(name).is_ok())
+        .filter(|name| seen.insert(name.to_ascii_lowercase()))
+        .take(MAX_EXTRA_HEADERS)
+        .map(|name| ExtraHeader::new(name, ""))
+        .collect();
     provider.upgrade_key_binding();
     Some(provider)
 }
@@ -313,6 +339,64 @@ impl fmt::Display for KeyStoreError {
 }
 
 impl std::error::Error for KeyStoreError {}
+
+/// The id under which a provider's extra header values are kept in the key
+/// store: not a provider's own id, so that the two never meet (provider ids
+/// are plain words without a dot).
+pub fn header_values_id(provider_id: &str) -> String {
+    format!("{provider_id}.headers")
+}
+
+/// Keep the values of a provider's extra headers in the key store, as one
+/// JSON object by name. An empty list removes them.
+pub fn save_header_values(
+    keys: &dyn KeyStore,
+    provider_id: &str,
+    headers: &[ExtraHeader],
+) -> Result<(), KeyStoreError> {
+    if headers.is_empty() {
+        return keys.delete(&header_values_id(provider_id));
+    }
+    let mut object = Map::new();
+    for header in headers {
+        object.insert(header.name.clone(), Value::String(header.value.clone()));
+    }
+    keys.set(
+        &header_values_id(provider_id),
+        &Value::Object(object).to_string(),
+    )
+}
+
+/// Remove the stored values of a provider's extra headers.
+pub fn forget_header_values(keys: &dyn KeyStore, provider_id: &str) {
+    let _ = keys.delete(&header_values_id(provider_id));
+}
+
+/// A copy of `config` with the values of its extra headers filled in from
+/// the key store, for a request. A header without a stored value, or whose
+/// name or value is not valid, is left out: nothing half-filled is sent.
+pub fn with_header_values(config: &ProviderConfig, keys: &dyn KeyStore) -> ProviderConfig {
+    let mut filled = config.clone();
+    if config.extra_headers.is_empty() {
+        return filled;
+    }
+    let stored = keys
+        .get(&header_values_id(&config.id))
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
+        .unwrap_or_default();
+    filled.extra_headers = config
+        .extra_headers
+        .iter()
+        .filter_map(|header| {
+            let value = stored.get(&header.name)?.as_str()?;
+            check_header(&header.name, value).ok()?;
+            Some(ExtraHeader::new(&header.name, value))
+        })
+        .collect();
+    filled
+}
 
 /// Where API keys are kept, by provider id.
 pub trait KeyStore: Send + Sync {
@@ -435,7 +519,9 @@ mod tests {
                         "verified",
                         "max_output_tokens",
                         "context_tokens",
-                        "thinking"
+                        "thinking",
+                        "extra_header_names",
+                        "key_header"
                     ]
                     .contains(field),
                     "no keys in the settings file: {field}"
@@ -611,5 +697,51 @@ mod tests {
         store.delete("a").unwrap();
         store.delete("a").unwrap();
         assert_eq!(store.get("a").unwrap(), None);
+    }
+
+    #[test]
+    fn header_names_are_kept_in_the_file_and_values_in_the_key_store() {
+        let mut settings = AiSettings::default();
+        let mut gateway = ProviderConfig::from_preset("gw", Preset::Custom);
+        gateway.extra_headers = vec![
+            ExtraHeader::new("x-team", "blue-secret"),
+            ExtraHeader::new("x-other", "green-secret"),
+        ];
+        gateway.key_header = Some("api-key".into());
+        settings.providers.push(gateway.clone());
+        let text = settings.to_json().to_string();
+        assert!(text.contains("x-team") && text.contains("api-key"));
+        assert!(!text.contains("blue-secret") && !text.contains("green-secret"));
+        let back = AiSettings::from_json(&settings.to_json());
+        let loaded = back.provider("gw").unwrap();
+        assert_eq!(loaded.key_header.as_deref(), Some("api-key"));
+        let names: Vec<&str> = loaded
+            .extra_headers
+            .iter()
+            .map(|h| h.name.as_str())
+            .collect();
+        assert_eq!(names, ["x-team", "x-other"]);
+        assert!(loaded.extra_headers.iter().all(|h| h.value.is_empty()));
+
+        let keys = MemoryKeyStore::default();
+        save_header_values(&keys, "gw", &gateway.extra_headers).unwrap();
+        let filled = with_header_values(loaded, &keys);
+        assert_eq!(filled.extra_headers, gateway.extra_headers);
+        forget_header_values(&keys, "gw");
+        assert!(with_header_values(loaded, &keys).extra_headers.is_empty());
+    }
+
+    #[test]
+    fn a_settings_file_cannot_bring_in_a_bad_header_name() {
+        let value = json!({"providers": [{
+            "id": "gw", "preset": "custom", "kind": "openai_compatible",
+            "extra_header_names": ["Host", "x ok", "x-ok", "X-OK", "content-length", "x-two"],
+            "key_header": "bad name"
+        }]});
+        let settings = AiSettings::from_json(&value);
+        let gw = settings.provider("gw").unwrap();
+        let names: Vec<&str> = gw.extra_headers.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["x-ok", "x-two"]);
+        assert_eq!(gw.key_header, None);
     }
 }

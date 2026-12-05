@@ -71,12 +71,26 @@ impl OpenAi {
         }
     }
 
-    fn headers(&self) -> Vec<(&'static str, String)> {
+    fn headers(&self) -> Result<Vec<(String, String)>, AiError> {
         let mut headers = Vec::new();
         if let Some(key) = &self.api_key {
-            headers.push(("authorization", format!("Bearer {key}")));
+            match self.config.key_header.as_deref() {
+                // The key as it is, in the header the gateway wants.
+                Some(name) => {
+                    super::check_header_name(name).map_err(|_| {
+                        AiError::NotConfigured("the name of the key header is not valid".into())
+                    })?;
+                    headers.push((name.to_owned(), key.clone()));
+                }
+                None => headers.push(("authorization".to_owned(), format!("Bearer {key}"))),
+            }
         }
-        headers
+        headers.extend(self.config.extra_header_pairs()?);
+        Ok(headers)
+    }
+
+    fn secret_sent(&self) -> bool {
+        self.api_key.is_some() || self.config.has_secret_headers()
     }
 }
 
@@ -95,10 +109,10 @@ impl Provider for OpenAi {
             return Err(AiError::NotConfigured("no model is chosen".into()));
         }
         let streaming = self.config.capabilities.streaming;
-        let mut headers = self.headers();
-        headers.push(("content-type", "application/json".into()));
+        let mut headers = self.headers()?;
+        headers.push(("content-type".into(), "application/json".into()));
         if streaming {
-            headers.push(("accept", "text/event-stream".into()));
+            headers.push(("accept".into(), "text/event-stream".into()));
         }
         let http_request = HttpRequest {
             method: Method::Post,
@@ -107,7 +121,7 @@ impl Provider for OpenAi {
             body: Some(body(&self.config, request).to_string()),
         };
         self.config
-            .check_request(&http_request.url, self.api_key.is_some())?;
+            .check_request(&http_request.url, self.secret_sent())?;
         let response = http::send(&self.agent, http_request);
         if streaming {
             return decode(response, Stream::default(), on_piece, cancel);
@@ -125,11 +139,11 @@ impl Provider for OpenAi {
         let request = HttpRequest {
             method: Method::Get,
             url: format!("{}/models", self.config.base()),
-            headers: self.headers(),
+            headers: self.headers()?,
             body: None,
         };
         self.config
-            .check_request(&request.url, self.api_key.is_some())?;
+            .check_request(&request.url, self.secret_sent())?;
         let list = fetch_json(&self.agent, request, cancel)?;
         models_from(&list, None)
     }

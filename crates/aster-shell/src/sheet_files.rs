@@ -505,6 +505,18 @@ pub(crate) fn open_import(ui: &AppWindow, shell: &mut Shell) {
         );
         return;
     }
+    #[cfg(test)]
+    {
+        let sample = read_sample(&path).unwrap_or_default();
+        show_import(ui, shell, id, path, sample);
+        return;
+    }
+    #[cfg(not(test))]
+    open_import_later(ui, id, path);
+}
+
+#[cfg(not(test))]
+fn open_import_later(ui: &AppWindow, id: TabId, path: PathBuf) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let sample = read_sample(&path);
@@ -622,29 +634,29 @@ pub(crate) fn accept_import(ui: &AppWindow, shell: &mut Shell) {
         .copied();
     let language = shell.language.tag();
     let Import { id, path, .. } = import;
-    let weak = ui.as_weak();
     let settings = Settings {
         delimiter,
         encoding,
     };
-    let read_path = path.clone();
-    let work = move || {
-        let loaded = office::load_table(&read_path, settings, language);
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            deliver(
-                ui,
-                Box::new(move |ui, shell| replace_tab(ui, shell, id, path, loaded)),
-            );
-        });
-    };
+    // A test reads on this thread: it has no event loop to hand the result
+    // back through.
     #[cfg(test)]
     {
-        work();
-        return;
+        let loaded = office::load_table(&path, settings, language);
+        replace_tab(ui, shell, id, path, loaded);
     }
     #[cfg(not(test))]
     {
-        std::thread::spawn(work);
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let loaded = office::load_table(&path, settings, language);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                deliver(
+                    ui,
+                    Box::new(move |ui, shell| replace_tab(ui, shell, id, path, loaded)),
+                );
+            });
+        });
     }
 }
 

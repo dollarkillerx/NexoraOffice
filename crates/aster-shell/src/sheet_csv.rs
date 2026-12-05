@@ -222,19 +222,27 @@ pub fn sheet_name(path: &Path) -> String {
     }
 }
 
+/// Bytes read as text. The decoder turns every line ending into `\n` and
+/// says which was the commonest; the writer puts that one back.
+struct Decoded {
+    text: String,
+    encoding: Encoding,
+    bom: bool,
+    guessed: bool,
+    line_ending: LineEnding,
+    mixed: bool,
+}
+
 /// Turn bytes into text: the encoding asked for, or UTF-8 / UTF-16 by the
 /// file's own marks, or else the first legacy encoding that reads it.
-fn decode(
-    bytes: &[u8],
-    asked: Option<Encoding>,
-) -> Result<(String, Encoding, bool, bool), Problem> {
-    let done = |decoded: aster_markdown::Decoded, guessed: bool| {
-        (
-            decoded.text,
-            decoded.format.encoding,
-            decoded.format.bom,
-            guessed,
-        )
+fn decode(bytes: &[u8], asked: Option<Encoding>) -> Result<Decoded, Problem> {
+    let done = |decoded: aster_markdown::Decoded, guessed: bool| Decoded {
+        text: decoded.text,
+        encoding: decoded.format.encoding,
+        bom: decoded.format.bom,
+        guessed,
+        line_ending: decoded.format.line_ending,
+        mixed: decoded.format.mixed_line_endings,
     };
     match asked {
         Some(Encoding::Utf8) | None => match aster_markdown::decode(bytes) {
@@ -265,7 +273,14 @@ pub fn read(path: &Path, settings: Settings, language: &str) -> Result<Opened, P
     } else {
         aster_storage::Fingerprint::read(path).ok()
     };
-    let (text, encoding, bom, guessed) = decode(&bytes, settings.encoding)?;
+    let Decoded {
+        text,
+        encoding,
+        bom,
+        guessed,
+        line_ending,
+        mixed,
+    } = decode(&bytes, settings.encoding)?;
     drop(bytes);
     let delimiter = settings.delimiter.unwrap_or_else(|| {
         if is_tsv_path(path) {
@@ -287,8 +302,16 @@ pub fn read(path: &Path, settings: Settings, language: &str) -> Result<Opened, P
         *first = parsed.sheet;
     }
     let mut layout = parsed.layout;
-    // A file read without a line break: Windows habits, as Excel writes.
-    if layout.eol == Eol::Lf && !layout.final_eol && parsed.report.rows <= 1 {
+    // The records end as the file's line breaks did (a break inside a field
+    // is a plain line feed in the cell). A file without any: as Excel writes.
+    if layout.final_eol || parsed.report.rows > 1 {
+        layout.eol = match line_ending {
+            LineEnding::Lf => Eol::Lf,
+            LineEnding::CrLf => Eol::CrLf,
+            LineEnding::Cr => Eol::Cr,
+        };
+        layout.mixed_eol = mixed;
+    } else {
         layout.eol = Eol::CrLf;
     }
     Ok(Opened {
@@ -400,4 +423,244 @@ pub fn full_changes(workbook: &Workbook) -> Changes {
         }
     }
     changes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aster_sheets::Value;
+
+    fn bytes_of(text: &str, encoding: Encoding, bom: bool) -> Vec<u8> {
+        aster_markdown::encode(
+            text,
+            &TextFormat {
+                line_ending: LineEnding::Lf,
+                encoding,
+                bom,
+                mixed_line_endings: false,
+            },
+        )
+        .expect("the text is in the encoding")
+    }
+
+    fn file(bytes: &[u8], name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        (dir, path)
+    }
+
+    /// Text each legacy encoding holds, long enough to be told from others.
+    fn sample(encoding: Encoding) -> String {
+        let (head, rows) = match encoding {
+            Encoding::Gb18030 => (
+                "名称;数量;备注",
+                "苹果;3;新鲜的水果\r\n香蕉;12;从海南运来\r\n",
+            ),
+            Encoding::Big5 => (
+                "名稱;數量;備註",
+                "蘋果;3;新鮮的水果\r\n香蕉;12;從海南運來\r\n",
+            ),
+            Encoding::ShiftJis => (
+                "名前;数量;備考",
+                "りんご;3;新鮮な果物\r\nバナナ;12;沖縄から\r\n",
+            ),
+            Encoding::EucJp => (
+                "名前;数量;備考",
+                "りんご;3;新鮮な果物\r\nバナナ;12;沖縄から\r\n",
+            ),
+            Encoding::EucKr => (
+                "이름;수량;비고",
+                "사과;3;신선한 과일\r\n바나나;12;제주에서 온\r\n",
+            ),
+            Encoding::Windows1252 => (
+                "Nom;Quantité;Remarque",
+                "Pomme;3;Fruit frais à croquer\r\nBanane;12;Arrivée de Guadeloupe\r\n",
+            ),
+            _ => (
+                "name;count;note",
+                "apple;3;fresh fruit\r\nbanana;12;from Spain\r\n",
+            ),
+        };
+        format!("{head}\r\n{rows}")
+    }
+
+    #[test]
+    fn every_encoding_reads_and_writes_back_the_same_bytes() {
+        let all = [
+            (Encoding::Utf8, false),
+            (Encoding::Utf8, true),
+            (Encoding::Utf16Le, true),
+            (Encoding::Utf16Be, true),
+            (Encoding::Gb18030, false),
+            (Encoding::Big5, false),
+            (Encoding::ShiftJis, false),
+            (Encoding::EucJp, false),
+            (Encoding::EucKr, false),
+            (Encoding::Windows1252, false),
+        ];
+        for (encoding, bom) in all {
+            let text = sample(encoding);
+            let original = bytes_of(&text, encoding, bom);
+            let (_dir, path) = file(&original, "t.csv");
+            // Asked for by name: always read so.
+            let asked = Settings {
+                delimiter: None,
+                encoding: Some(encoding),
+            };
+            let opened = read(&path, asked, "en").unwrap_or_else(|_| panic!("{encoding:?} reads"));
+            assert_eq!(opened.state.encoding, encoding);
+            assert_eq!(opened.state.bom, bom, "{encoding:?}");
+            assert_eq!(opened.state.layout.delimiter, ';');
+            assert_eq!(opened.state.layout.eol, Eol::CrLf);
+            let written = encode(&opened.workbook, 0, &opened.state).unwrap();
+            assert_eq!(written, original, "{encoding:?} bom {bom}");
+            // Detected: the Unicode ones always; a legacy one when nothing
+            // else reads it first.
+            let found = read(&path, Settings::default(), "en").unwrap();
+            if matches!(
+                encoding,
+                Encoding::Utf8 | Encoding::Utf16Le | Encoding::Utf16Be
+            ) {
+                assert_eq!(found.state.encoding, encoding);
+                assert!(!found.state.guessed);
+            } else {
+                assert!(found.state.guessed, "{encoding:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_enough_legacy_file_is_detected_as_itself() {
+        // What the detection gets right on realistic text, for the report:
+        // the ones that are not are told apart by the import settings.
+        let mut right = 0;
+        for encoding in [
+            Encoding::Gb18030,
+            Encoding::Big5,
+            Encoding::ShiftJis,
+            Encoding::EucJp,
+            Encoding::EucKr,
+            Encoding::Windows1252,
+        ] {
+            let (_dir, path) = file(&bytes_of(&sample(encoding), encoding, false), "t.csv");
+            let found = read(&path, Settings::default(), "en").unwrap();
+            if found.state.encoding == encoding {
+                right += 1;
+            } else {
+                eprintln!("{encoding:?} was read as {:?}", found.state.encoding);
+            }
+        }
+        assert!(right >= 3, "only {right} of 6 detected");
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_is_refused() {
+        let (_dir, path) = file(&[0x81, 0xFF, 0xFE, 0x00, 0x80], "t.csv");
+        // UTF-16 asked for, odd length: not text in it.
+        let asked = Settings {
+            delimiter: None,
+            encoding: Some(Encoding::Utf16Le),
+        };
+        assert!(matches!(read(&path, asked, "en"), Err(Problem::NotText)));
+    }
+
+    #[test]
+    fn a_tsv_file_is_tab_separated_whatever_the_text_looks_like() {
+        let (_dir, path) = file(b"a,b\tc\n1,5\t2\n", "t.tsv");
+        let opened = read(&path, Settings::default(), "en").unwrap();
+        assert_eq!(opened.state.layout.delimiter, '\t');
+        let sheet = &opened.workbook.sheets[0];
+        let at = |c: &str| {
+            sheet
+                .cell(aster_sheets::CellRef::parse(c).unwrap())
+                .map(|cell| cell.value.clone())
+        };
+        assert_eq!(at("A1"), Some(Value::Text("a,b".into())));
+        assert_eq!(at("B1"), Some(Value::Text("c".into())));
+    }
+
+    #[test]
+    fn the_sheet_is_named_after_the_file_within_excels_rules() {
+        assert_eq!(sheet_name(Path::new("/x/销售.csv")), "销售");
+        assert_eq!(sheet_name(Path::new("/x/a:b*c?.csv")), "a_b_c_");
+        let long = format!("/x/{}.csv", "n".repeat(50));
+        assert_eq!(sheet_name(Path::new(&long)).chars().count(), 31);
+        assert_eq!(sheet_name(Path::new("/x/ ?.csv")), "_");
+    }
+
+    #[test]
+    fn the_layout_goes_through_a_recovery_record() {
+        let (_dir, path) = file(b"\xEF\xBB\xBFa;b\r\n1;2\r\n", "t.csv");
+        let state = read(&path, Settings::default(), "en").unwrap().state;
+        let text = state.to_record();
+        let back = CsvState::from_record(&text, &state.format()).unwrap();
+        assert_eq!(back.layout, state.layout);
+        assert_eq!(back.encoding, state.encoding);
+        assert_eq!(back.bom, state.bom);
+        assert!(!back.partial());
+        assert!(CsvState::from_record("garbage", &state.format()).is_none());
+    }
+
+    #[test]
+    fn a_workbook_written_whole_reads_back_with_every_value() {
+        let (_dir, path) = file("名称,数量\n苹果,3\n香蕉,0012\n".as_bytes(), "t.csv");
+        let opened = read(&path, Settings::default(), "en").unwrap();
+        let changes = full_changes(&opened.workbook);
+        let bytes = aster_ooxml::xlsx_save::save(opened.source.clone(), &opened.workbook, &changes)
+            .unwrap();
+        let again = aster_ooxml::xlsx::read(bytes).unwrap();
+        let cell = |sheet: &aster_sheets::Sheet, c: &str| {
+            sheet
+                .cell(aster_sheets::CellRef::parse(c).unwrap())
+                .map(|cell| cell.value.clone())
+        };
+        let (a, b) = (&opened.workbook.sheets[0], &again.sheets[0]);
+        for at in ["A1", "B1", "A2", "B2", "A3", "B3"] {
+            assert_eq!(cell(a, at), cell(b, at), "{at}");
+        }
+        assert_eq!(b.name, "t");
+        // Back to text: the same file.
+        let state = &opened.state;
+        assert_eq!(
+            encode(&again, 0, state).unwrap(),
+            "名称,数量\n苹果,3\n香蕉,0012\n".as_bytes()
+        );
+    }
+
+    #[test]
+    fn the_export_writes_utf8_with_or_without_a_mark() {
+        let (_dir, path) = file(b"a,b\n1,2\n", "t.csv");
+        let opened = read(&path, Settings::default(), "en").unwrap();
+        assert_eq!(
+            export(&opened.workbook, 0, Export::Csv),
+            b"a,b\r\n1,2\r\n".to_vec()
+        );
+        assert_eq!(
+            export(&opened.workbook, 0, Export::CsvBom),
+            b"\xEF\xBB\xBFa,b\r\n1,2\r\n".to_vec()
+        );
+        assert_eq!(
+            export(&opened.workbook, 0, Export::Tab),
+            b"a\tb\r\n1\t2\r\n".to_vec()
+        );
+    }
+
+    #[test]
+    fn a_character_the_encoding_cannot_hold_is_an_error_not_a_loss() {
+        let (_dir, path) = file(
+            &bytes_of("a;b\r\n1;2\r\n", Encoding::Windows1252, false),
+            "t.csv",
+        );
+        let asked = Settings {
+            delimiter: None,
+            encoding: Some(Encoding::Windows1252),
+        };
+        let mut opened = read(&path, asked, "en").unwrap();
+        let at = aster_sheets::CellRef::parse("A2").unwrap();
+        let cell = aster_sheets::Cell::new(at.col, Value::Text("日本".into()));
+        opened.workbook.set_cells(0, vec![(at, Some(cell))]);
+        let err = encode(&opened.workbook, 0, &opened.state).unwrap_err();
+        assert_eq!(err.ch, '日');
+    }
 }

@@ -10102,6 +10102,56 @@ mod tests {
     }
 
     #[test]
+    fn a_csv_tab_with_unsaved_changes_comes_back_from_its_record_in_its_layout() {
+        use aster_sheets::CellRef;
+        use aster_surface::cell_editor::EditMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("销售.csv");
+        let original = "名称;数量\r\n苹果;3\r\n";
+        std::fs::write(&file, original).unwrap();
+        let root = RecoveryRoot::new(dir.path().join("records"));
+        let mut shell = shell();
+        shell.writer = Some(RecordWriter::spawn(root.clone(), |_| {}));
+        let loaded = office::load(&file).expect("the file reads");
+        let id = shell.open_office(file.clone(), loaded);
+        let Some(Content::Sheet(tab)) = shell.contents.get_mut(&id) else {
+            panic!("a sheet tab");
+        };
+        tab.view.select(CellRef::parse("B2").unwrap());
+        tab.view.begin_edit(EditMode::Enter, Some("7".into()));
+        tab.commit("en");
+        shell.sync_sheet_records();
+        if let Some(writer) = &shell.writer {
+            writer.flush();
+        }
+
+        // As after a crash: a new run finds the record and restores it.
+        drop(shell);
+        let mut candidates = recovery::find(&root).unwrap();
+        assert_eq!(candidates.len(), 1);
+        let candidate = candidates.remove(0);
+        assert!(candidate.is_readable());
+        let mut again = self::shell();
+        again.writer = Some(RecordWriter::spawn(root.clone(), |_| {}));
+        let id = again.restore(candidate).expect("restored");
+        let Some(Content::Sheet(tab)) = again.contents.get_mut(&id) else {
+            panic!("a sheet tab");
+        };
+        assert!(tab.is_modified());
+        let state = tab.csv.as_ref().expect("still a file of fields");
+        assert_eq!(state.layout.delimiter, ';');
+        assert_eq!(state.layout.eol, aster_sheets::csv::Eol::CrLf);
+        // Saving writes the file as it was, with the change.
+        let job = tab.begin_save_to(Some(&file)).expect("a job");
+        job.write(&file).expect("written");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "名称;数量\r\n苹果;7\r\n"
+        );
+    }
+
+    #[test]
     fn a_presentation_with_unsaved_changes_comes_back_from_its_record() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("発表.pptx");
@@ -14829,6 +14879,7 @@ mod ui_tests {
     mod sheet_cells_tests;
     mod sheet_data_tests;
     mod sheet_object_tests;
+    mod sheet_csv_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;

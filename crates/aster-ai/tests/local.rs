@@ -124,9 +124,13 @@ fn a_tool_turn_that_ends_in_stop_is_run_in_every_shape() {
         ]);
         let result = turn(&*provider_for(&server));
         assert_eq!(result.result, Ok(TurnEnd::Finished), "{shape:?}");
+        // The two calls run at the same time, so they are recorded in the
+        // order they finish; the results go back in the order asked.
+        let mut ran = result.ran.clone();
+        ran.sort();
         assert_eq!(
-            result.ran,
-            ["list_documents {}", r#"get_outline {"document":"1"}"#],
+            ran,
+            [r#"get_outline {"document":"1"}"#, "list_documents {}"],
             "{shape:?}"
         );
         let second = &server.chat_requests()[1];

@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use aster_ai::provider::Preset;
 use aster_ai::{
     AgentEvent, AiError, AiSettings, ContextBudget, InvokerExecutor, KeyStore, ProviderConfig,
-    ProviderKind, SystemKeyStore, TurnContext, TurnEnd, connect, tool_defs, user_message,
+    ProviderKind, SystemKeyStore, TurnContext, TurnEnd, connect, user_message,
 };
 use aster_markdown::Selection;
 use aster_mcp::{McpClient, McpConfig, McpEvents, McpServer};
@@ -2247,7 +2247,7 @@ pub(crate) fn offered_tools<L: UiLink + ?Sized>(
 /// the kinds of document it can see now, fewer when the context is small
 /// (see [`aster_ai::offer`]), the kind of the tab in front deciding which
 /// when even the core tools of every kind would not leave room. If the
-/// interface does not answer, the whole catalogue.
+/// interface does not answer, the tools of every kind, cut the same way.
 pub(crate) fn offered<L: UiLink + ?Sized>(
     link: &L,
     policy: &Mutex<Policy>,
@@ -2268,7 +2268,9 @@ pub(crate) fn offered<L: UiLink + ?Sized>(
     });
     match seen {
         Some((kinds, front)) => aster_ai::offer(&kinds, front, budget, reserve),
-        None => aster_ai::ToolOffer::all(tool_defs(aster_tools::tools())),
+        // Every kind, cut to the context like any other offer, so that a
+        // window that is slow to answer does not make a small context fail.
+        None => aster_ai::offer(aster_tools::Kind::ALL, None, budget, reserve),
     }
 }
 

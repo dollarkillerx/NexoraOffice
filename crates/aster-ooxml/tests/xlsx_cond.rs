@@ -158,8 +158,10 @@ fn every_kind_of_rule_is_read_with_its_formats() {
     assert_eq!(c.rules[3].kind, Kind::Duplicates { unique: true });
     assert_eq!(c.rules[4].kind, Kind::Blanks(true));
     assert_eq!(c.rules[5].kind, Kind::Errors(false));
-    // A rule type that is not drawn is kept as a name, not dropped.
-    assert_eq!(c.rules[6].kind, Kind::Unsupported("timePeriod".to_owned()));
+    assert_eq!(
+        c.rules[6].kind,
+        Kind::TimePeriod(aster_sheets::cond::Period::Today)
+    );
     assert!(matches!(
         &c.rules[7].kind,
         Kind::Text {

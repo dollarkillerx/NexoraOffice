@@ -333,6 +333,20 @@ impl IconSet {
     }
 }
 
+impl Rule {
+    /// Give the rule a priority, in the text it keeps from the file too.
+    pub fn set_priority(&mut self, priority: i32) {
+        self.priority = priority;
+        if let Some(raw) = &self.raw {
+            self.raw = Some(Arc::from(set_raw_attribute(
+                raw,
+                "priority",
+                Some(&priority.to_string()),
+            )));
+        }
+    }
+}
+
 // --- What a person types as a value ---
 
 /// A value typed into a rule's dialog as the formula the file keeps: a
@@ -527,10 +541,10 @@ impl Sheet {
         }
         for format in &mut self.cond_formats {
             for other in &mut format.rules {
-                other.priority = other.priority.saturating_add(1);
+                other.set_priority(other.priority.saturating_add(1));
             }
         }
-        rule.priority = 1;
+        rule.set_priority(1);
         self.cond_formats.push(CondFormat {
             ranges,
             rules: vec![rule],
@@ -618,7 +632,7 @@ impl Sheet {
         order.swap(at, other);
         for (number, id) in order.into_iter().enumerate() {
             if let Some(rule) = self.rule_mut(id) {
-                rule.priority = number as i32 + 1;
+                rule.set_priority(number as i32 + 1);
             }
         }
         true
@@ -660,7 +674,8 @@ impl Sheet {
         if old.is_pinned() {
             return Err(CondRefusal::Pinned);
         }
-        rule.priority = old.priority;
+        let priority = old.priority;
+        rule.set_priority(priority);
         *old = rule;
         Ok(())
     }

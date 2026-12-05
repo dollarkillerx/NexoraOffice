@@ -1024,7 +1024,16 @@ fn a_files_filter_is_read_kept_and_moved_with_its_columns() {
             blanks: true,
         })
     );
-    assert_eq!(filter.others, [2].into(), "the condition is noted");
+    assert!(filter.others.is_empty());
+    assert!(
+        matches!(
+            filter.rules.get(&2),
+            Some(aster_sheets::ColumnRule::Custom { first, second: None })
+                if first.op == aster_sheets::FilterOp::Greater && first.value == "5"
+        ),
+        "the condition is read: {:?}",
+        filter.rules
+    );
     assert_eq!(filter.hidden, [2].into());
     assert_eq!(
         book.sheets[0].structure_blocker, None,
@@ -1051,8 +1060,14 @@ fn a_files_filter_is_read_kept_and_moved_with_its_columns() {
     );
     let again = Xlsx.read(saved.clone()).unwrap();
     assert_eq!(
-        again.sheets[0].auto_filter.as_ref().unwrap().others,
-        [1].into()
+        again.sheets[0]
+            .auto_filter
+            .as_ref()
+            .unwrap()
+            .rules
+            .keys()
+            .collect::<Vec<_>>(),
+        [&1]
     );
 
     // The picked values changed: written from the model, the condition
@@ -1301,9 +1316,12 @@ fn list_rules_are_read_and_follow_inserted_rows_while_other_rules_are_left_alone
     use aster_sheets::ListSource;
     let source = linked();
     let mut book = Xlsx.read(source.clone()).unwrap();
-    // The whole-number rule is not modelled; the list on A2 is.
+    // The whole-number rule and the list on A2 are both read.
     let rules = &book.sheets[0].validations;
-    assert_eq!(rules.len(), 1);
+    assert_eq!(rules.len(), 2);
+    assert_eq!(rules[0].allow, aster_sheets::validation::Allow::Whole);
+    assert_eq!(rules[0].second, "$A$5");
+    let rules = &book.sheets[0].validations[1..];
     assert_eq!(
         rules[0].ranges,
         [aster_sheets::CellRange::parse("A2").unwrap()]
@@ -1312,7 +1330,7 @@ fn list_rules_are_read_and_follow_inserted_rows_while_other_rules_are_left_alone
     assert!(rules[0].show_arrow);
     assert!(book.sheets[0].has_dropdown(at("A2")));
     assert_eq!(
-        book.list_items(0, &book.sheets[0].validations[0]),
+        book.list_items(0, &book.sheets[0].validations[1]),
         Some(vec!["1".into(), "2".into(), "3".into()])
     );
     // Saved untouched when nothing about it changed.
@@ -1331,9 +1349,11 @@ fn list_rules_are_read_and_follow_inserted_rows_while_other_rules_are_left_alone
         },
     );
     assert_eq!(
-        book.sheets[0].validations[0].ranges,
+        book.sheets[0].validations[1].ranges,
         [aster_sheets::CellRange::parse("A3").unwrap()]
     );
+    // The limit that is a cell moved with it.
+    assert_eq!(book.sheets[0].validations[0].second, "$A$6");
     let saved = save(source, &book, &changes).unwrap();
     let again = Xlsx.read(saved.clone()).unwrap();
     assert_eq!(again.sheets[0].validations, book.sheets[0].validations);

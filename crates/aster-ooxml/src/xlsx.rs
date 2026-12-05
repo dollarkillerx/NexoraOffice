@@ -843,8 +843,11 @@ fn worksheet(
                 reader.skip()?;
             }
             Ev::Open(tag) if tag.is("dataValidation") => {
-                if let Some(rule) = list_validation(&mut reader, &tag)? {
-                    builder.validations.push(rule);
+                match data_validation(&mut reader, &tag)? {
+                    Some(rule) if builder.validations.len() < MAX_VALIDATIONS => {
+                        builder.validations.push(rule);
+                    }
+                    _ => {}
                 }
             }
             Ev::Open(tag) if tag.is("conditionalFormatting") => {
@@ -866,7 +869,7 @@ fn worksheet(
     }
     // Rows hidden inside a filter that filters something are its own.
     if let Some(filter) = &mut builder.auto_filter
-        && !(filter.columns.is_empty() && filter.others.is_empty())
+        && !(filter.columns.is_empty() && filter.rules.is_empty() && filter.others.is_empty())
     {
         let rows = filter.data_rows();
         filter.hidden = row_heights
@@ -885,17 +888,25 @@ fn worksheet(
     Ok((builder, drawing))
 }
 
-/// A `<dataValidation>` of type `list`: where it applies and where its
-/// values come from. Rules of other types are read past, not modelled.
-fn list_validation(
+/// Most data validation rules read for one sheet.
+const MAX_VALIDATIONS: usize = 50_000;
+/// Most ranges of one rule.
+const MAX_VALIDATION_RANGES: usize = 2_000;
+/// Longest formula or message kept, characters.
+const MAX_VALIDATION_TEXT: usize = 8_192;
+
+/// A `<dataValidation>`: where it applies, what it allows and says.
+fn data_validation(
     reader: &mut XmlReader<'_>,
     tag: &Tag<'_>,
 ) -> Result<Option<aster_sheets::Validation>> {
-    let is_list = tag.attr("type").as_deref() == Some("list");
+    use aster_sheets::validation::{Allow, Operator};
+    let allow = Allow::parse(tag.attr("type").as_deref().unwrap_or("none"));
     let ranges: Vec<CellRange> = tag
         .attr("sqref")
         .unwrap_or_default()
         .split_whitespace()
+        .take(MAX_VALIDATION_RANGES)
         .filter_map(CellRange::parse)
         .collect();
     let style = match tag.attr("errorStyle").as_deref() {
@@ -903,23 +914,39 @@ fn list_validation(
         Some("information") => aster_sheets::ErrorStyle::Information,
         _ => aster_sheets::ErrorStyle::Stop,
     };
-    let mut formula = String::new();
+    let mut formulas: [String; 2] = [String::new(), String::new()];
     each_child(reader, |reader, child| {
-        if child.is("formula1") {
-            formula = reader.text()?;
-            Ok(())
+        let slot = if child.is("formula1") {
+            0
+        } else if child.is("formula2") {
+            1
         } else {
-            reader.skip()
-        }
+            return reader.skip();
+        };
+        formulas[slot] = reader.text()?;
+        Ok(())
     })?;
-    if !is_list || ranges.is_empty() {
+    let [first, second] = formulas;
+    let (Some(allow), false) = (allow, ranges.is_empty()) else {
+        return Ok(None);
+    };
+    if first.chars().count() > MAX_VALIDATION_TEXT || second.chars().count() > MAX_VALIDATION_TEXT {
         return Ok(None);
     }
-    let source = match formula
+    let text = |name: &str| {
+        tag.attr(name)
+            .unwrap_or_default()
+            .chars()
+            .take(MAX_VALIDATION_TEXT)
+            .collect::<String>()
+    };
+    let source = match first
         .trim()
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
+        .filter(|_| allow == Allow::List)
     {
+        _ if allow != Allow::List => aster_sheets::ListSource::Items(Vec::new()),
         Some(items) => aster_sheets::ListSource::Items(
             items
                 .replace("\"\"", "\"")
@@ -927,18 +954,30 @@ fn list_validation(
                 .map(str::to_owned)
                 .collect(),
         ),
-        None => aster_sheets::ListSource::Formula(formula.trim().to_owned()),
+        None => aster_sheets::ListSource::Formula(first.trim().to_owned()),
     };
+    let is_list = allow == Allow::List;
     Ok(Some(aster_sheets::Validation {
         ranges,
+        allow,
+        operator: tag
+            .attr("operator")
+            .as_deref()
+            .and_then(Operator::parse)
+            .unwrap_or(Operator::Between),
+        first: if is_list { String::new() } else { first.trim().to_owned() },
+        second: second.trim().to_owned(),
         source,
         allow_blank: tag.attr_bool("allowBlank").unwrap_or(false),
         // The attribute says to hide the arrow.
         show_arrow: !tag.attr_bool("showDropDown").unwrap_or(false),
         show_error: tag.attr_bool("showErrorMessage").unwrap_or(false),
         style,
-        error_title: tag.attr("errorTitle").unwrap_or_default(),
-        error: tag.attr("error").unwrap_or_default(),
+        error_title: text("errorTitle"),
+        error: text("error"),
+        show_input: tag.attr_bool("showInputMessage").unwrap_or(false),
+        input_title: text("promptTitle"),
+        input: text("prompt"),
     }))
 }
 
@@ -1076,8 +1115,10 @@ fn threads(
 }
 
 /// An `<autoFilter>`: its range and, per filtered column, the values its
-/// list shows. A column filtered some other way is only noted.
+/// list shows or the condition it filters by. A column filtered some other
+/// way (colours, icons, date groups) is only noted.
 fn auto_filter(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<AutoFilter>> {
+    use aster_sheets::filter::{ColumnRule, Condition, DateFilter, FilterOp};
     let Some(range) = tag.attr("ref").as_deref().and_then(CellRange::parse) else {
         reader.skip()?;
         return Ok(None);
@@ -1093,9 +1134,61 @@ fn auto_filter(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<AutoF
             .clamp(0, i64::from(MAX_COLUMNS - 1)) as u32;
         let col = range.first.col.saturating_add(id);
         let mut shown = Some(Shown::default());
+        let mut rule: Option<ColumnRule> = None;
         let mut any = false;
         each_child(reader, |reader, kind| {
+            // The column's own button settings are no filter.
             any = true;
+            if kind.is("customFilters") {
+                let and = kind.attr_bool("and").unwrap_or(false);
+                let mut conditions: Vec<Option<Condition>> = Vec::new();
+                each_child(reader, |reader, item| {
+                    if item.is("customFilter") && conditions.len() < 2 {
+                        conditions.push(
+                            FilterOp::parse(item.attr("operator").as_deref())
+                                .zip(item.attr("val"))
+                                .filter(|(_, v)| v.chars().count() <= 1024)
+                                .map(|(op, value)| Condition { op, value }),
+                        );
+                    }
+                    reader.skip()
+                })?;
+                shown = None;
+                rule = match conditions.as_slice() {
+                    [Some(first)] => Some(ColumnRule::Custom {
+                        first: first.clone(),
+                        second: None,
+                    }),
+                    [Some(first), Some(second)] => Some(ColumnRule::Custom {
+                        first: first.clone(),
+                        second: Some((and, second.clone())),
+                    }),
+                    _ => None,
+                };
+                return Ok(());
+            }
+            if kind.is("top10") {
+                shown = None;
+                rule = kind
+                    .attr_f64("val")
+                    .filter(|v| v.is_finite() && *v >= 1.0)
+                    .map(|count| ColumnRule::Top {
+                        top: kind.attr_bool("top").unwrap_or(true),
+                        percent: kind.attr_bool("percent").unwrap_or(false),
+                        count: count.min(1e6),
+                    });
+                return reader.skip();
+            }
+            if kind.is("dynamicFilter") {
+                shown = None;
+                rule = match kind.attr("type").as_deref() {
+                    Some("aboveAverage") => Some(ColumnRule::Average { above: true }),
+                    Some("belowAverage") => Some(ColumnRule::Average { above: false }),
+                    Some(name) => DateFilter::parse(name).map(ColumnRule::Dates),
+                    None => None,
+                };
+                return reader.skip();
+            }
             if !kind.is("filters") {
                 shown = None;
                 return reader.skip();
@@ -1108,18 +1201,22 @@ fn auto_filter(reader: &mut XmlReader<'_>, tag: &Tag<'_>) -> Result<Option<AutoF
                     (Some(shown), true, Some(value)) => {
                         shown.values.insert(value);
                     }
+                    // Date groups and the like.
                     _ => shown = None,
                 }
                 reader.skip()
             })
         })?;
-        match shown {
+        match (shown, rule) {
             // A column with only its button settings filters nothing.
             _ if !any => {}
-            Some(shown) => {
+            (_, Some(rule)) => {
+                filter.rules.insert(col, rule);
+            }
+            (Some(shown), None) => {
                 filter.columns.insert(col, shown);
             }
-            None => {
+            (None, None) => {
                 filter.others.insert(col);
             }
         }

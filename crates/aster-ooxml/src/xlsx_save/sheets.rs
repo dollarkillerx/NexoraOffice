@@ -667,6 +667,55 @@ fn filter_element(filter: &aster_sheets::AutoFilter, old: Option<&str>, p: &str)
         column.push_str(&format!("</{p}filterColumn>"));
         kept.insert(col, column);
     }
+    for (&col, rule) in &filter.rules {
+        use aster_sheets::filter::ColumnRule;
+        let inner = match rule {
+            ColumnRule::Custom { first, second } => {
+                let one = |c: &aster_sheets::filter::Condition| {
+                    let operator = c
+                        .op
+                        .name()
+                        .map_or(String::new(), |name| format!(" operator=\"{name}\""));
+                    format!(
+                        "<{p}customFilter{operator} val=\"{}\"/>",
+                        escape(&c.value)
+                    )
+                };
+                let mut body = one(first);
+                let mut and = String::new();
+                if let Some((all, second)) = second {
+                    if *all {
+                        and = " and=\"1\"".to_owned();
+                    }
+                    body.push_str(&one(second));
+                }
+                format!("<{p}customFilters{and}>{body}</{p}customFilters>")
+            }
+            ColumnRule::Top {
+                top,
+                percent,
+                count,
+            } => format!(
+                "<{p}top10{}{} val=\"{count}\"/>",
+                if *top { "" } else { " top=\"0\"" },
+                if *percent { " percent=\"1\"" } else { "" },
+            ),
+            ColumnRule::Average { above } => format!(
+                "<{p}dynamicFilter type=\"{}\"/>",
+                if *above { "aboveAverage" } else { "belowAverage" }
+            ),
+            ColumnRule::Dates(kind) => {
+                format!("<{p}dynamicFilter type=\"{}\"/>", kind.name())
+            }
+        };
+        kept.insert(
+            col,
+            format!(
+                "<{p}filterColumn colId=\"{}\">{inner}</{p}filterColumn>",
+                col - first
+            ),
+        );
+    }
     let range = filter.range.to_string();
     if kept.is_empty() {
         return format!("<{p}autoFilter ref=\"{range}\"/>");
@@ -744,13 +793,6 @@ const AFTER_VALIDATIONS: [&str; 23] = [
     "dataConsolidate",
 ];
 
-fn attribute_text(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
 /// A new worksheet with the list rules the model has written into it, as
 /// `<dataValidations>` before the elements that follow it.
 pub(super) fn validations_xml(bytes: &[u8], rules: &[aster_sheets::Validation]) -> Vec<u8> {
@@ -769,60 +811,7 @@ pub(super) fn validations_xml(bytes: &[u8], rules: &[aster_sheets::Validation]) 
                 .map_or(String::new(), |(p, _)| format!("{p}:"))
         })
         .unwrap_or_default();
-    let mut items = String::new();
-    for rule in rules {
-        let sqref: Vec<String> = rule
-            .ranges
-            .iter()
-            .map(|range| {
-                if range.first == range.last {
-                    range.first.to_string()
-                } else {
-                    format!("{}:{}", range.first, range.last)
-                }
-            })
-            .collect();
-        let formula = match &rule.source {
-            aster_sheets::ListSource::Items(list) => {
-                format!("\"{}\"", list.join(",").replace('"', "\"\""))
-            }
-            aster_sheets::ListSource::Formula(formula) => formula.clone(),
-        };
-        let style = match rule.style {
-            aster_sheets::ErrorStyle::Stop => "",
-            aster_sheets::ErrorStyle::Warning => " errorStyle=\"warning\"",
-            aster_sheets::ErrorStyle::Information => " errorStyle=\"information\"",
-        };
-        let mut attributes = String::from(" type=\"list\"");
-        attributes.push_str(style);
-        if rule.allow_blank {
-            attributes.push_str(" allowBlank=\"1\"");
-        }
-        if !rule.show_arrow {
-            attributes.push_str(" showDropDown=\"1\"");
-        }
-        if rule.show_error {
-            attributes.push_str(" showErrorMessage=\"1\"");
-        }
-        if !rule.error_title.is_empty() {
-            attributes.push_str(&format!(
-                " errorTitle=\"{}\"",
-                attribute_text(&rule.error_title)
-            ));
-        }
-        if !rule.error.is_empty() {
-            attributes.push_str(&format!(" error=\"{}\"", attribute_text(&rule.error)));
-        }
-        items.push_str(&format!(
-            "<{p}dataValidation{attributes} sqref=\"{}\"><{p}formula1>{}</{p}formula1></{p}dataValidation>",
-            sqref.join(" "),
-            attribute_text(&formula).replace("&quot;", "\""),
-        ));
-    }
-    let element = format!(
-        "<{p}dataValidations count=\"{}\">{items}</{p}dataValidations>",
-        rules.len()
-    );
+    let element = super::rules::validations_element(rules, &p);
     let at = children
         .iter()
         .find(|(name, ..)| AFTER_VALIDATIONS.contains(&name.as_str()))

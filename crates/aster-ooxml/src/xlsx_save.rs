@@ -33,6 +33,7 @@ use crate::package::{Kind, Package};
 use crate::xlsx::{shared_strings, workbook_entries};
 
 mod comments;
+mod rules;
 mod sheets;
 pub(crate) mod structure;
 
@@ -77,6 +78,14 @@ pub struct Changes {
     /// Sheets whose print area changed: their `_xlnm.Print_Area` name is
     /// written again from the sheet's `print_area`.
     pub print_areas: BTreeSet<usize>,
+    /// Sheets whose conditional formats were changed by hand: every
+    /// `<conditionalFormatting>` is written again from the model (a rule
+    /// it does not understand as the file had it), and the looks new rules
+    /// need go to the end of `<dxfs>`.
+    pub conditionals: BTreeSet<usize>,
+    /// Sheets whose data validation rules were changed by hand: their
+    /// `<dataValidations>` is written again from the model.
+    pub validations: BTreeSet<usize>,
 }
 
 /// The widths and heights to write for sheet `index`, from the model's
@@ -188,6 +197,18 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         .map(|style| (*style.font).clone())
         .unwrap_or_default();
     let digit = crate::xlsx::digit_width(&normal);
+    // The looks of conditional formats: new ones go after the file's own.
+    let styles_part = rels
+        .iter()
+        .find(|rel| rel.kind == "styles")
+        .and_then(|rel| rel.target.clone())
+        .filter(|part| package.has(part));
+    let mut dxfs = rules::DxfTable::new(match &styles_part {
+        Some(part) if !changes.conditionals.is_empty() => {
+            rules::dxf_count(&package.read(part)?)
+        }
+        _ => 0,
+    });
     for (index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != SheetKind::Worksheet {
             continue;
@@ -291,12 +312,16 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         let frozen = changes.frozen.contains(&index).then_some(sheet.frozen);
         let filter = changes.filters.contains(&index);
         let notes = changes.comments.contains(&index);
+        let conditionals = changes.conditionals.contains(&index);
+        let validations = changes.validations.contains(&index);
         let cells_changed = !(cells.is_empty()
             && merges.is_none()
             && sizes.is_empty()
             && frozen.is_none()
             && !filter
-            && !notes);
+            && !notes
+            && !conditionals
+            && !validations);
         if !cells_changed && !rules {
             continue;
         }
@@ -347,6 +372,12 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         }
         if filter {
             rewritten = sheets::filter_xml(&rewritten, sheet.auto_filter.as_ref());
+        }
+        if conditionals {
+            rewritten = rules::conditional_xml(&rewritten, &sheet.cond_formats, &mut dxfs);
+        }
+        if validations {
+            rewritten = rules::validations_replace_xml(&rewritten, &sheet.validations);
         }
         if notes {
             rewritten = write_notes(
@@ -493,6 +524,11 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         let bytes = package.read(&part)?;
         if let Some(edited) = append_formats(&bytes, &part, workbook)? {
             replaced.insert(key(&part), edited);
+        }
+        // The looks new conditional formats use.
+        if !dxfs.is_empty() {
+            let bytes = current(&mut package, &replaced, &part)?;
+            replaced.insert(key(&part), rules::append_dxfs(&bytes, &dxfs));
         }
     }
 

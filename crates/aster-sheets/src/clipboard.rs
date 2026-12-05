@@ -18,6 +18,18 @@ pub struct Clip {
     pub text: String,
     /// Cut rather than copied: pasting moves the cells.
     pub cut: bool,
+    /// Notes of the copied cells, by their place in the range.
+    pub comments: Vec<(CellRef, crate::comment::Comment)>,
+    /// The list rules that cover copied cells, their ranges cut down to the
+    /// copied range and relative to its top-left.
+    pub rules: Vec<crate::validation::Validation>,
+    /// Links on copied cells, relative in the same way.
+    pub links: Vec<crate::link::Hyperlink>,
+    /// Merged areas wholly inside the range, relative.
+    pub merges: Vec<CellRange>,
+    /// The width of each copied column, logical pixels; empty when the
+    /// range has more than 1,000 columns.
+    pub widths: Vec<f64>,
 }
 
 impl Workbook {
@@ -71,12 +83,73 @@ impl Workbook {
                 }
             }
         }
+        let relative = |r: &CellRange| {
+            let first = CellRef::new(r.first.row - range.first.row, r.first.col - range.first.col);
+            let last = CellRef::new(r.last.row - range.first.row, r.last.col - range.first.col);
+            CellRange::new(first, last)
+        };
+        let cut_down = |r: &CellRange| crate::paste::intersect(r, &range).map(|r| relative(&r));
+        let comments = source
+            .comments
+            .iter()
+            .filter(|(at, _)| range.contains(**at))
+            .map(|(at, comment)| {
+                (
+                    CellRef::new(at.row - range.first.row, at.col - range.first.col),
+                    comment.clone(),
+                )
+            })
+            .collect();
+        let rules = source
+            .validations
+            .iter()
+            .filter_map(|rule| {
+                let ranges: Vec<CellRange> = rule.ranges.iter().filter_map(cut_down).collect();
+                (!ranges.is_empty()).then(|| crate::validation::Validation {
+                    ranges,
+                    ..rule.clone()
+                })
+            })
+            .collect();
+        let links = source
+            .links()
+            .iter()
+            .filter_map(|link| {
+                Some(crate::link::Hyperlink {
+                    range: cut_down(&link.range)?,
+                    ..link.clone()
+                })
+            })
+            .collect();
+        let merges = source
+            .merges
+            .iter()
+            .filter(|m| {
+                m.first.row >= range.first.row
+                    && m.first.col >= range.first.col
+                    && m.last.row <= range.last.row
+                    && m.last.col <= range.last.col
+            })
+            .map(relative)
+            .collect();
+        let widths = if range.cols() <= 1000 {
+            (range.first.col..=range.last.col)
+                .map(|col| source.columns.size(col))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Some(Clip {
             sheet,
             range,
             cells,
             text,
             cut,
+            comments,
+            rules,
+            links,
+            merges,
+            widths,
         })
     }
 }

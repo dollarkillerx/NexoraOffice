@@ -90,13 +90,13 @@ impl Lines {
 /// One end of a reference as written: a cell (`$B3`), a whole column
 /// (`B`) or a whole row (`3`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct End {
-    col: Option<(u32, bool)>,
-    row: Option<(u32, bool)>,
+pub(crate) struct End {
+    pub(crate) col: Option<(u32, bool)>,
+    pub(crate) row: Option<(u32, bool)>,
 }
 
 impl End {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let mut out = String::new();
         if let Some((col, absolute)) = self.col {
             if absolute {
@@ -207,6 +207,19 @@ pub(crate) fn is_name_byte(b: u8) -> bool {
 /// `target` moved for `lines`. References without a sheet name are to
 /// `host`; pass `None` for formulas outside any sheet (defined names).
 pub fn adjust(formula: &str, host: Option<&str>, target: &str, lines: &Lines) -> String {
+    adjust_with(formula, host, target, &|first, last| {
+        adjust_reference(first, last, lines)
+    })
+}
+
+/// As [`adjust`], with the change to a reference or range (as it is
+/// written: one end, and the other of a range) given by `change`.
+pub(crate) fn adjust_with(
+    formula: &str,
+    host: Option<&str>,
+    target: &str,
+    change: &dyn Fn(End, Option<End>) -> String,
+) -> String {
     let bytes = formula.as_bytes();
     let mut out = String::with_capacity(formula.len() + 8);
     let mut i = 0;
@@ -317,7 +330,7 @@ pub fn adjust(formula: &str, host: Option<&str>, target: &str, lines: &Lines) ->
             let qualified = named.is_some();
             let sheet = named.take().or_else(|| host.map(str::to_owned));
             if !bare_row && sheet.as_deref().is_some_and(same) {
-                let adjusted = adjust_reference(first, last, lines);
+                let adjusted = change(first, last);
                 // A deleted reference is #REF! alone, without its sheet.
                 if qualified && adjusted == "#REF!" {
                     out.truncate(named_at);
@@ -516,6 +529,9 @@ impl crate::model::Workbook {
             axis.remove(lines.at, lines.count);
         }
         host.comments = crate::comment::moved(std::mem::take(&mut host.comments), lines);
+        // Links follow their cells; one on deleted cells goes.
+        let links: Vec<_> = host.links().iter().filter_map(|l| l.moved(lines)).collect();
+        host.set_links(links);
         // List rules follow their cells; a rule left with none goes.
         host.validations = std::mem::take(&mut host.validations)
             .into_iter()

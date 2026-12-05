@@ -37,13 +37,16 @@ pub mod format;
 pub mod formula;
 pub mod hints;
 pub mod input;
+pub mod link;
 pub mod model;
 pub mod numfmt;
 pub mod object;
 pub mod page_setup;
+pub mod paste;
 pub mod print_area;
 pub mod restyle;
 pub mod sheets;
+pub mod shift;
 pub mod sort;
 pub mod stats;
 pub mod structure;
@@ -58,6 +61,7 @@ pub use comment::Comment;
 pub use edit::Change;
 pub use filter::{AutoFilter, ColumnRule, Condition, DateFilter, FilterOp, Shown};
 pub use format::{DateOrder, Format, date_parts, date_serial};
+pub use link::{Hyperlink, LinkGoal};
 pub use model::{
     Anchor, Cell, Display, DisplayKind, Picture, Placement, Row, Sheet, SheetBuilder, SheetKind,
     Value, Workbook,

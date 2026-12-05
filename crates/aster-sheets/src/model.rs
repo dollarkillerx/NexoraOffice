@@ -210,6 +210,12 @@ pub struct Sheet {
     pub cond_formats: Vec<crate::cond::CondFormat>,
     /// What the file says about printing the sheet (read, never written).
     pub page_setup: crate::page_setup::PageSetup,
+    /// Hyperlinks, sorted by their first cell (see [`crate::link`]).
+    pub(crate) hyperlinks: Vec<crate::link::Hyperlink>,
+    /// The most rows a hyperlink covers, for finding the one on a cell.
+    pub(crate) link_span: u32,
+    /// The zoom the file was saved with, percent (10 to 400).
+    pub zoom: u16,
 }
 
 impl Sheet {
@@ -431,6 +437,9 @@ pub struct SheetBuilder {
     pub validations: Vec<crate::validation::Validation>,
     pub cond_formats: Vec<crate::cond::CondFormat>,
     pub page_setup: crate::page_setup::PageSetup,
+    pub hyperlinks: Vec<crate::link::Hyperlink>,
+    /// The zoom of the file's view, percent; 100 when it has none.
+    pub zoom: u16,
 }
 
 impl SheetBuilder {
@@ -454,6 +463,8 @@ impl SheetBuilder {
             validations: Vec::new(),
             cond_formats: Vec::new(),
             page_setup: crate::page_setup::PageSetup::default(),
+            hyperlinks: Vec::new(),
+            zoom: 100,
         }
     }
 
@@ -509,7 +520,7 @@ impl SheetBuilder {
         self.column_styles.sort_by_key(|(first, _, _)| *first);
         self.row_styles.sort_by_key(|(row, _)| *row);
         self.row_styles.dedup_by_key(|(row, _)| *row);
-        Sheet {
+        let mut sheet = Sheet {
             name: self.name,
             kind: self.kind,
             hidden: self.hidden,
@@ -536,7 +547,12 @@ impl SheetBuilder {
             print_area: Vec::new(),
             cond_formats: self.cond_formats,
             page_setup: self.page_setup,
-        }
+            hyperlinks: Vec::new(),
+            link_span: 1,
+            zoom: self.zoom.clamp(10, 400),
+        };
+        sheet.set_links(self.hyperlinks);
+        sheet
     }
 }
 

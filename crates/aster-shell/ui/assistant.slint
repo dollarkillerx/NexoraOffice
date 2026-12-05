@@ -114,6 +114,9 @@ export component AssistantPanel inherits Rectangle {
     // on the dimmed button.
     in property <int> quick-mask: 31;
     in property <[string]> quick-notes;
+    // What the buttons say when the document in front has names of its own
+    // for them (a workbook); empty: the generic ones.
+    in property <[string]> quick-labels;
     // 0 the conversation, 1 settings.
     in-out property <int> page;
     // The row of new-provider choices is open.
@@ -528,12 +531,13 @@ export component AssistantPanel inherits Rectangle {
                     border-width: 1px;
                     border-color: Tokens.hairline;
                     background: quick-touch.has-hover && self.usable ? Tokens.hover : transparent;
+                    property <string> shown: root.quick-labels[index] != "" ? root.quick-labels[index] : name;
                     accessible-role: button;
-                    accessible-label: name;
+                    accessible-label: self.shown;
                     Text {
                         x: 4px;
                         width: parent.width - 8px;
-                        text: name;
+                        text: quick-button.shown;
                         overflow: elide;
                         font-size: Tokens.font-sm;
                         color: parent.usable ? Tokens.text-secondary : Tokens.text-disabled;

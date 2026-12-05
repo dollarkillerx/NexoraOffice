@@ -1947,10 +1947,12 @@ fn set_quick_state(ui: &AppWindow, language: i18n::Language, kind: Option<DocKin
     use aster_shell::quick_actions::{Quick, availability, mask, note};
     let Some(kind) = kind.and_then(tool_kind) else {
         ui.set_ai_quick_mask(mask(aster_tools::Kind::Markdown));
+        set_quick_labels(ui, language, None);
         ui.set_ai_quick_notes(ModelRc::new(VecModel::<SharedString>::default()));
         return;
     };
     ui.set_ai_quick_mask(mask(kind));
+    set_quick_labels(ui, language, Some(kind));
     let notes: Vec<SharedString> = Quick::ALL
         .iter()
         .map(|action| match availability(kind, *action) {
@@ -1959,6 +1961,16 @@ fn set_quick_state(ui: &AppWindow, language: i18n::Language, kind: Option<DocKin
         })
         .collect();
     ui.set_ai_quick_notes(ModelRc::new(VecModel::from(notes)));
+}
+
+/// The names the quick action buttons wear on the tab in front: the
+/// generic ones (empty here, the panel has them) or a workbook's own.
+fn set_quick_labels(ui: &AppWindow, language: i18n::Language, kind: Option<aster_tools::Kind>) {
+    let labels: Vec<SharedString> = kind
+        .and_then(|kind| aster_shell::quick_actions::labels(language, kind))
+        .map(|labels| labels.iter().map(|l| SharedString::from(*l)).collect())
+        .unwrap_or_default();
+    ui.set_ai_quick_labels(ModelRc::new(VecModel::from(labels)));
 }
 
 /// A quick action from the panel: a request ready-made for the kind of

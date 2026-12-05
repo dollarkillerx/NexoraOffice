@@ -191,11 +191,19 @@ fn the_quick_buttons_follow_the_kind_of_the_tab_in_front() {
         (DocKind::Markdown, 0b11111),
         (DocKind::Writer, 0b11111),
         (DocKind::Slides, 0b11111),
-        // No continuing in a workbook.
-        (DocKind::Sheets, 0b10111),
+        // A workbook has five requests of its own.
+        (DocKind::Sheets, 0b11111),
     ] {
         open(kind);
         assert_eq!(ui.get_ai_quick_mask(), mask, "{kind:?}");
+        // Only a workbook renames the buttons.
+        let labels = ui.get_ai_quick_labels();
+        let named = slint::Model::row_count(&labels);
+        assert_eq!(named, if kind == DocKind::Sheets { 5 } else { 0 }, "{kind:?}");
+        if kind == DocKind::Sheets {
+            let third = slint::Model::row_data(&labels, 3).unwrap_or_default();
+            assert_eq!(third.as_str(), "整理格式");
+        }
         let notes = ui.get_ai_quick_notes();
         for index in 0..5 {
             let note = slint::Model::row_data(&notes, index).unwrap_or_default();

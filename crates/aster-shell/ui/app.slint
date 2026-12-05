@@ -139,6 +139,7 @@ export component AppWindow inherits Window {
     // and, for each dimmed one, why.
     in property <int> ai-quick-mask: 31;
     in property <[string]> ai-quick-notes;
+    in property <[string]> ai-quick-labels;
     in property <int> ai-provider;
     in-out property <string> ai-base-url;
     in-out property <string> ai-model;
@@ -10744,6 +10745,7 @@ export component AppWindow inherits Window {
                 access-label: root.ai-access-label;
                 quick-mask: root.ai-quick-mask;
                 quick-notes: root.ai-quick-notes;
+                quick-labels: root.ai-quick-labels;
                 provider: root.ai-provider;
                 base-url <=> root.ai-base-url;
                 model <=> root.ai-model;

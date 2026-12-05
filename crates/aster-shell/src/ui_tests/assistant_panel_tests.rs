@@ -315,6 +315,47 @@ fn the_notices_are_quiet_rows_and_masked_keys_are_counted_in_one() {
 }
 
 #[test]
+fn keys_masked_in_a_tool_result_count_into_the_same_notice() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    start(&app, &server);
+    let finished = |id: &str, redacted: usize| AgentEvent::ToolCallFinished {
+        id: id.into(),
+        name: "read_paragraphs".into(),
+        result: ToolResult {
+            text: "API_KEY=[REDACTED]".into(),
+            is_error: false,
+        },
+        redacted,
+    };
+    feed(
+        &app,
+        vec![
+            AgentEvent::Redacted { count: 1 },
+            AgentEvent::ToolCallStarted {
+                id: "a".into(),
+                name: "read_paragraphs".into(),
+                input: serde_json::json!({}),
+            },
+            finished("a", 2),
+            AgentEvent::ToolCallStarted {
+                id: "b".into(),
+                name: "read_paragraphs".into(),
+                input: serde_json::json!({}),
+            },
+            finished("b", 0),
+        ],
+    );
+    let notices: Vec<String> = rows(&app)
+        .iter()
+        .filter(|row| row.kind == 4)
+        .map(|row| row.text.to_string())
+        .collect();
+    let masked = i18n::fill(words(&app).notice_redacted, "count", "3");
+    assert_eq!(notices, vec![masked]);
+}
+
+#[test]
 fn tool_calls_are_one_row_each_and_consecutive_reads_fold_into_one() {
     let app = app_opening(DocKind::Markdown);
     let server = FakeServer::start(vec![]);

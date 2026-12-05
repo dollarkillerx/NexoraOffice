@@ -1749,8 +1749,16 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
                     .and_then(|doc| titles.get(doc).map(String::as_str));
                 view::tool_started(ai, language, id, name, &input, document);
             }
-            AgentEvent::ToolCallFinished { id, result, .. } => {
+            AgentEvent::ToolCallFinished {
+                id,
+                result,
+                redacted,
+                ..
+            } => {
                 view::tool_finished(ai, language, &id, &result);
+                // What was masked in a document the model read counts into
+                // the same notice as what was masked in the person's message.
+                view::redacted(ai, language, redacted);
             }
             AgentEvent::Retrying {
                 attempt,

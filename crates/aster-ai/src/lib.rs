@@ -29,7 +29,7 @@ mod sse;
 
 pub use agent::{
     AgentEvent, AgentOptions, DEFAULT_MAX_STEPS, InvokerExecutor, ToolExecutor, TurnEnd, TurnStop,
-    run,
+    run, run_with_tools,
 };
 pub use conversation::{
     ContentBlock, Message, Role, TurnContext, back_to_last_request, title, user_message,

@@ -858,11 +858,28 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
     let inbox = ai.inbox.clone();
     let posted = ai.drain_posted.clone();
     let weak = ui.as_weak();
+    let tools_weak = ui.as_weak();
+    let tools_policy = ai.policy.clone();
     let started = std::thread::Builder::new()
         .name("aster-assistant".into())
         .spawn(move || {
             let model = connect(provider.clone(), key);
-            let tools = tool_defs(aster_tools::tools());
+            // The tools that fit what the assistant can see now, asked for
+            // again before every request: a tool call that opens a document
+            // of a new kind makes the next list grow. If the interface does
+            // not answer, the whole catalogue is offered.
+            let tools = || {
+                let kinds = on_ui(&tools_weak, UI_WAIT, |_, shell| documents(shell)).and_then(
+                    |documents| {
+                        let policy = tools_policy.lock().ok()?;
+                        Some(visible_kinds(&documents, &policy, &conversation_id))
+                    },
+                );
+                match kinds {
+                    Some(kinds) => tool_defs(aster_tools::tools_for(&kinds)),
+                    None => tool_defs(aster_tools::tools()),
+                }
+            };
             let executor = InvokerExecutor::new(&invoker, &provider, &conversation_id, stop);
             let mut sink = |event: AgentEvent| {
                 if let Ok(mut inbox) = inbox.lock() {
@@ -874,7 +891,7 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
                     });
                 }
             };
-            let result = aster_ai::run(
+            let result = aster_ai::run_with_tools(
                 &*model,
                 &mut conversation,
                 &tools,
@@ -1714,6 +1731,26 @@ fn kind_name(kind: DocKind) -> &'static str {
     }
 }
 
+/// The kinds of the documents a conversation may see: those whose level for
+/// it is above Off, which is what `list_documents` lists. The tools offered
+/// to the model follow these.
+pub(crate) fn visible_kinds(
+    documents: &[DocumentInfo],
+    policy: &Policy,
+    session: &str,
+) -> Vec<aster_tools::Kind> {
+    let mut kinds: Vec<aster_tools::Kind> = documents
+        .iter()
+        .filter(|document| {
+            policy.level_for(session, &document.id, document.path.as_deref()) != Level::Off
+        })
+        .filter_map(|document| aster_tools::Kind::from_name(&document.kind))
+        .collect();
+    kinds.sort_by_key(|kind| kind.name());
+    kinds.dedup();
+    kinds
+}
+
 fn documents(shell: &mut Shell) -> Vec<DocumentInfo> {
     let tabs: Vec<_> = shell
         .tabs
@@ -2264,3 +2301,6 @@ mod tests {
 
 #[cfg(test)]
 mod slide_tests;
+
+#[cfg(test)]
+mod kind_tests;

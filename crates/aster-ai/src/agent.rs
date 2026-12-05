@@ -248,6 +248,32 @@ pub fn run(
     sink: &mut dyn FnMut(AgentEvent),
     cancel: &AtomicBool,
 ) -> Result<TurnEnd, AiError> {
+    run_with_tools(
+        provider,
+        conversation,
+        &|| tools.to_vec(),
+        executor,
+        options,
+        sink,
+        cancel,
+    )
+}
+
+/// Like [`run`], with the tool list asked for again before every model
+/// request: the caller can offer the tools that fit what is open now, and
+/// a tool call that opens a document of a new kind makes the next step's
+/// list grow. `tools` is called on this thread; it should return the same
+/// list for the same state, in a stable order, so the provider's cache of
+/// the prompt and tools holds between steps that did not change it.
+pub fn run_with_tools(
+    provider: &dyn Provider,
+    conversation: &mut Vec<Message>,
+    tools: &dyn Fn() -> Vec<ToolDef>,
+    executor: &dyn ToolExecutor,
+    options: &AgentOptions,
+    sink: &mut dyn FnMut(AgentEvent),
+    cancel: &AtomicBool,
+) -> Result<TurnEnd, AiError> {
     let result = turn(
         provider,
         conversation,
@@ -267,7 +293,7 @@ pub fn run(
 fn turn(
     provider: &dyn Provider,
     conversation: &mut Vec<Message>,
-    tools: &[ToolDef],
+    tools: &dyn Fn() -> Vec<ToolDef>,
     executor: &dyn ToolExecutor,
     options: &AgentOptions,
     sink: &mut dyn FnMut(AgentEvent),
@@ -293,9 +319,10 @@ fn turn(
         if cancel.load(Ordering::Relaxed) {
             return Err(AiError::Cancelled);
         }
+        let step_tools = tools();
         let request = Request {
             system: SYSTEM_PROMPT,
-            tools,
+            tools: &step_tools,
             messages: conversation,
         };
         let response = provider.stream(
@@ -851,5 +878,130 @@ mod tests {
             panic!("no thread needed")
         });
         assert!(results.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod per_request_tools {
+    use super::*;
+    use crate::provider::{ModelInfo, ModelResponse, Preset};
+    use std::sync::Mutex;
+
+    /// Answers a tool call and then finishes; records the tool names of
+    /// every request it gets.
+    struct Scripted {
+        config: ProviderConfig,
+        seen: Mutex<Vec<Vec<String>>>,
+    }
+
+    impl Provider for Scripted {
+        fn config(&self) -> &ProviderConfig {
+            &self.config
+        }
+        fn stream(
+            &self,
+            request: &Request<'_>,
+            _: &mut dyn FnMut(&str),
+            _: &AtomicBool,
+        ) -> Result<ModelResponse, AiError> {
+            let mut seen = self.seen.lock().unwrap();
+            seen.push(request.tools.iter().map(|t| t.name.clone()).collect());
+            Ok(if seen.len() == 1 {
+                ModelResponse {
+                    content: vec![ContentBlock::ToolUse {
+                        id: "c1".into(),
+                        name: "open_file".into(),
+                        input: serde_json::json!({}),
+                        raw_input: None,
+                    }],
+                    stop: StopReason::ToolUse,
+                }
+            } else {
+                ModelResponse {
+                    content: vec![ContentBlock::Text {
+                        text: "done".into(),
+                    }],
+                    stop: StopReason::EndTurn,
+                }
+            })
+        }
+        fn list_models(&self, _: &AtomicBool) -> Result<Vec<ModelInfo>, AiError> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// The tool list is asked for before every request, so what a tool call
+    /// opened is offered at the next step.
+    #[test]
+    fn the_tool_list_is_asked_for_again_at_every_step() {
+        let provider = Scripted {
+            config: ProviderConfig::from_preset("p", Preset::Custom),
+            seen: Mutex::new(Vec::new()),
+        };
+        let asked = AtomicUsize::new(0);
+        let tools = || {
+            let n = asked.fetch_add(1, Ordering::SeqCst);
+            let names: &[&str] = if n == 0 { &["a"] } else { &["a", "b"] };
+            names
+                .iter()
+                .map(|name| ToolDef {
+                    name: (*name).into(),
+                    description: String::new(),
+                    schema: serde_json::json!({ "type": "object" }),
+                })
+                .collect()
+        };
+        let executor = |_: &str, _: &Value| ToolResult {
+            text: "{}".into(),
+            is_error: false,
+        };
+        let mut conversation = vec![Message::user(vec![ContentBlock::text("hello")])];
+        let mut sink = |_: AgentEvent| {};
+        let end = run_with_tools(
+            &provider,
+            &mut conversation,
+            &tools,
+            &executor,
+            &AgentOptions::default(),
+            &mut sink,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(end, TurnEnd::Finished);
+        let seen = provider.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0], ["a"]);
+        assert_eq!(seen[1], ["a", "b"]);
+    }
+
+    /// The old entry point still sends one fixed list at every step.
+    #[test]
+    fn run_sends_the_same_list_at_every_step() {
+        let provider = Scripted {
+            config: ProviderConfig::from_preset("p", Preset::Custom),
+            seen: Mutex::new(Vec::new()),
+        };
+        let list = vec![ToolDef {
+            name: "a".into(),
+            description: String::new(),
+            schema: serde_json::json!({ "type": "object" }),
+        }];
+        let executor = |_: &str, _: &Value| ToolResult {
+            text: "{}".into(),
+            is_error: false,
+        };
+        let mut conversation = vec![Message::user(vec![ContentBlock::text("hello")])];
+        run(
+            &provider,
+            &mut conversation,
+            &list,
+            &executor,
+            &AgentOptions::default(),
+            &mut |_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let seen = provider.seen.lock().unwrap();
+        assert_eq!(*seen, vec![vec!["a".to_owned()], vec!["a".to_owned()]]);
     }
 }

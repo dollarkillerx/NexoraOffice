@@ -29,6 +29,7 @@ use aster_surface::sheet_view::{Direction, MIN_SIZE, Resize, SheetKey, SheetStyl
 use aster_surface::slide_view::{SlideStyle, SlideView};
 
 use crate::i18n::Strings;
+
 use crate::tabs::DocKind;
 use crate::theme;
 
@@ -36,6 +37,8 @@ mod sheet_cells;
 pub use sheet_cells::{
     ClearKind, MAX_COLUMN_CHARS, MAX_ROW_POINTS, SizeKind, SizeRefusal, StatsLine,
 };
+mod data;
+pub use data::{ColumnKind, ManageOp, SortSetup};
 
 pub const SHEET_EXTENSIONS: &[&str] = &["xlsx", "xlsm"];
 pub const SLIDE_EXTENSIONS: &[&str] = &["pptx", "pptm"];
@@ -341,6 +344,8 @@ pub struct Step {
     frozen: Vec<(usize, Frozen, Frozen)>,
     /// The autofilter changed: sheet, before, after.
     filter: Option<Box<FilterStep>>,
+    /// Conditional formats and validation rules changed (see `data.rs`).
+    data: Vec<data::DataStep>,
     /// Notes put, changed or taken away: sheet, cell, before, after.
     comments: Vec<CommentStep>,
     /// How many styles the workbook had before the step.
@@ -458,6 +463,8 @@ struct Marks {
     frozen: bool,
     print_area: bool,
     filter: bool,
+    conds: bool,
+    validations: bool,
     comments: bool,
 }
 
@@ -551,6 +558,7 @@ impl History {
             && step.frozen.is_empty()
             && step.print_areas.is_empty()
             && step.filter.is_none()
+            && step.data.is_empty()
             && step.comments.is_empty()
         {
             return;
@@ -646,6 +654,10 @@ pub struct SheetTab {
     pub print_areas_changed: BTreeSet<usize>,
     /// Sheets whose autofilter changed since then.
     pub filter_changed: BTreeSet<usize>,
+    /// Sheets whose conditional formats changed since then.
+    pub conds_changed: BTreeSet<usize>,
+    /// Sheets whose validation rules changed since then.
+    pub validations_changed: BTreeSet<usize>,
     /// Sheets whose notes changed since then.
     pub comments_changed: BTreeSet<usize>,
     /// Rows and columns inserted and deleted since then, in order, by the
@@ -723,6 +735,8 @@ impl SheetTab {
             frozen_changed: BTreeSet::new(),
             print_areas_changed: BTreeSet::new(),
             filter_changed: BTreeSet::new(),
+            conds_changed: BTreeSet::new(),
+            validations_changed: BTreeSet::new(),
             comments_changed: BTreeSet::new(),
             structure: Vec::new(),
             origins: (0..sheet_count).map(Some).collect(),
@@ -843,13 +857,7 @@ impl SheetTab {
         else {
             return self.commit(language);
         };
-        let sheet = self.view.sheet_index();
-        let refused = self
-            .view
-            .workbook()
-            .check_entry(sheet, at, &text)
-            .err()
-            .map(|rule| (rule.style, rule.error.clone()));
+        let refused = self.refused_entry(language, at, &text);
         let Some((style, message)) = refused else {
             return self.commit(language);
         };
@@ -1294,6 +1302,7 @@ impl SheetTab {
             frozen: Vec::new(),
             print_areas: Vec::new(),
             filter: None,
+            data: Vec::new(),
             comments: Vec::new(),
         });
         changes
@@ -1349,6 +1358,8 @@ impl SheetTab {
             frozen: self.frozen_changed.clone(),
             print_areas: self.print_areas_changed.clone(),
             filters: self.filter_changed.clone(),
+            conditionals: self.conds_changed.clone(),
+            validations: self.validations_changed.clone(),
             comments: self.comments_changed.clone(),
             structure: self.structure.clone(),
             origins: self.origins.clone(),
@@ -1445,6 +1456,8 @@ impl SheetTab {
             self.frozen_changed.clear();
             self.print_areas_changed.clear();
             self.filter_changed.clear();
+            self.conds_changed.clear();
+            self.validations_changed.clear();
             self.comments_changed.clear();
         }
         self.history.mark_saved_at(job.depth);
@@ -1490,6 +1503,9 @@ impl SheetTab {
         }
         if let Some(filter) = &step.filter {
             self.set_filter(filter.0, filter.1.clone());
+        }
+        for data in step.data.iter().rev() {
+            self.put_data(data, true);
         }
         for (sheet, at, before, _) in step.comments.iter().rev() {
             self.put_comment(*sheet, *at, before.clone());
@@ -1546,6 +1562,9 @@ impl SheetTab {
         }
         if let Some(filter) = &step.filter {
             self.set_filter(filter.0, filter.2.clone());
+        }
+        for data in &step.data {
+            self.put_data(data, false);
         }
         for (sheet, at, _, after) in &step.comments {
             self.put_comment(*sheet, *at, after.clone());
@@ -2207,6 +2226,8 @@ impl SheetTab {
             &mut self.frozen_changed,
             &mut self.print_areas_changed,
             &mut self.filter_changed,
+            &mut self.conds_changed,
+            &mut self.validations_changed,
             &mut self.comments_changed,
         ] {
             *set = std::mem::take(set).into_iter().map(shift).collect();
@@ -2242,6 +2263,8 @@ impl SheetTab {
         marks.frozen = self.frozen_changed.remove(&index);
         marks.print_area = self.print_areas_changed.remove(&index);
         marks.filter = self.filter_changed.remove(&index);
+        marks.conds = self.conds_changed.remove(&index);
+        marks.validations = self.validations_changed.remove(&index);
         marks.comments = self.comments_changed.remove(&index);
         marks.line_formats = self
             .line_formats_changed
@@ -2272,6 +2295,12 @@ impl SheetTab {
         }
         if marks.filter {
             self.filter_changed.insert(index);
+        }
+        if marks.conds {
+            self.conds_changed.insert(index);
+        }
+        if marks.validations {
+            self.validations_changed.insert(index);
         }
         if marks.comments {
             self.comments_changed.insert(index);
@@ -2436,6 +2465,7 @@ impl SheetTab {
             frozen: Vec::new(),
             print_areas: Vec::new(),
             filter: None,
+            data: Vec::new(),
             comments: Vec::new(),
         });
         true
@@ -2528,11 +2558,28 @@ impl SheetTab {
         key: u32,
         descending: bool,
     ) -> Result<Vec<Change>, Refusal> {
+        self.sort_levels_range(
+            sheet,
+            range,
+            &[aster_sheets::sort::SortLevel::new(key, descending)],
+            aster_sheets::sort::SortOptions::default(),
+        )
+    }
+
+    /// Sort a range by several levels (see `data.rs`). One undo step; the
+    /// sorted rows are selected.
+    fn sort_levels_range(
+        &mut self,
+        sheet: usize,
+        range: CellRange,
+        levels: &[aster_sheets::sort::SortLevel],
+        options: aster_sheets::sort::SortOptions,
+    ) -> Result<Vec<Change>, Refusal> {
         use aster_sheets::sort::SortRefusal;
         let sorted = match self
             .view
             .workbook()
-            .sort_rows(sheet, range, key, descending)
+            .sort_by(sheet, range, levels, options)
         {
             Ok(sorted) => sorted,
             Err(SortRefusal::Merged) => return Err(Refusal::Merged),
@@ -2660,6 +2707,7 @@ impl SheetTab {
             return false;
         };
         filter.others.remove(&col);
+        filter.rules.remove(&col);
         match shown {
             Some(shown) => filter.columns.insert(col, shown),
             None => filter.columns.remove(&col),
@@ -2987,6 +3035,7 @@ impl SheetTab {
             frozen: Vec::new(),
             print_areas: Vec::new(),
             filter: None,
+            data: Vec::new(),
             comments: Vec::new(),
         });
         self.view.select(range.first);
@@ -4007,6 +4056,8 @@ mod tests {
             style: ErrorStyle::Warning,
             error_title: String::new(),
             error: "只能填 a 或 b".into(),
+            allow: aster_sheets::validation::Allow::List,
+            ..Validation::default()
         };
         tab.view.workbook_mut().sheets[0]
             .validations
@@ -4084,6 +4135,8 @@ mod tests {
                 style: ErrorStyle::Stop,
                 error_title: String::new(),
                 error: "只能选列表里的".into(),
+                allow: aster_sheets::validation::Allow::List,
+                ..Validation::default()
             });
         // Copied before the first sheet: the copy is sheet 0.
         let index = tab.copy_sheet(0, Some(0)).expect("a copy");

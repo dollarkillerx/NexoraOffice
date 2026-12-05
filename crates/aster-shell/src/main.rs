@@ -11339,6 +11339,8 @@ mod ui_tests {
                     style: ErrorStyle::Stop,
                     error_title: String::new(),
                     error: String::new(),
+                    allow: aster_sheets::validation::Allow::List,
+                    ..Validation::default()
                 });
             tab.view.select(at("D6"));
         });

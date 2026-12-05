@@ -381,3 +381,161 @@ fn edit_chart_inserts_changes_and_deletes() {
     let err = call(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "insert", "type": "pie", "data": "A2:A6"})).unwrap_err();
     assert!(err.contains("no numbers"), "{err}");
 }
+
+fn rule_count(tab: &SheetTab) -> usize {
+    tab.cond_rule_list(true).len()
+}
+
+#[test]
+fn conditional_format_adds_and_deletes_every_kind() {
+    let mut tab = table();
+    let sheet = |extra: Value| {
+        let mut a = json!({"sheet": "Sheet1", "op": "add", "range": "B2:B6"});
+        a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        a
+    };
+    for (n, extra) in [
+        json!({"kind": "compare", "test": "greater", "value": "5"}),
+        json!({"kind": "compare", "test": "between", "value": 3, "value2": "=B3", "look": "light_red_fill"}),
+        json!({"kind": "text", "test": "contains", "value": "a", "range": "A2:A6"}),
+        json!({"kind": "dates", "period": "this_week", "range": "C2:C6"}),
+        json!({"kind": "duplicates", "unique": true, "range": "A2:A6"}),
+        json!({"kind": "rank", "rank": 2, "bottom": true, "fill": "#FFCC00", "bold": true}),
+        json!({"kind": "average", "above": false}),
+        json!({"kind": "data_bar", "color": "#638EC6"}),
+        json!({"kind": "color_scale", "colors": ["#F8696B", "#FFEB84", "#63BE7B"]}),
+        json!({"kind": "icon_set", "icons": "3Arrows"}),
+        json!({"kind": "formula", "formula": "=B2>B3", "font_color": "red"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        edit(&mut tab, "conditional_format", sheet(extra));
+        assert_eq!(rule_count(&tab), n + 1);
+    }
+    // One undo takes one rule back.
+    undo(&mut tab);
+    assert_eq!(rule_count(&tab), 10);
+    // Delete by number (two at once is one step), by cells, then all.
+    edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "delete", "indexes": [1, 2]}));
+    assert_eq!(rule_count(&tab), 8);
+    edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "delete", "range": "A2:A6"}));
+    assert!(rule_count(&tab) < 8);
+    edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "delete", "all": true}));
+    assert_eq!(rule_count(&tab), 0);
+    undo(&mut tab);
+    assert!(rule_count(&tab) > 0);
+}
+
+#[test]
+fn conditional_format_refuses_bad_arguments() {
+    let mut tab = table();
+    for (args, why) in [
+        (json!({"kind": "compare", "test": "greater"}), "`value`"),
+        (json!({"kind": "compare", "test": "between", "value": 1}), "`value2`"),
+        (json!({"kind": "dates"}), "`period`"),
+        (json!({"kind": "color_scale", "colors": ["red"]}), "`colors`"),
+        (json!({"kind": "icon_set", "icons": "9Arrows"}), "`icons`"),
+        (json!({"kind": "formula", "formula": "B2>1"}), "with its ="),
+        (json!({"kind": "formula", "formula": "=WEBSERVICE(\"http://x\")"}), "outside"),
+        (json!({"kind": "compare", "test": "equal", "value": "=HYPERLINK(\"x\")"}), "outside"),
+        (json!({"kind": "rank", "rank": 500, "percent": true}), "100"),
+        (json!({"kind": "average", "fill": "nocolour"}), ""),
+        (json!({}), "`kind`"),
+    ] {
+        let mut a = json!({"sheet": "Sheet1", "op": "add", "range": "B2:B6"});
+        a.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        let err = call(&mut tab, "conditional_format", a.clone()).unwrap_err();
+        assert!(err.contains(why), "{a}: {err}");
+    }
+    assert_eq!(rule_count(&tab), 0);
+    let err = call(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "delete", "indexes": [3]})).unwrap_err();
+    assert!(err.contains("rule numbers"), "{err}");
+    let err = call(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "delete"})).unwrap_err();
+    assert!(err.contains("needs"), "{err}");
+}
+
+#[test]
+fn the_words_the_catalogue_lists_are_the_words_the_tools_take() {
+    // Every icon set, look and chart style the schema offers is accepted.
+    let catalogue = aster_tools::catalogue::tools();
+    let schema = |name: &str| {
+        let spec = catalogue.iter().find(|t| t.name == name).unwrap();
+        spec.schema()
+    };
+    let words = |schema: &Value, name: &str| -> Vec<String> {
+        schema["properties"][name]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let conditional = schema("conditional_format");
+    let mut tab = table();
+    for icons in words(&conditional, "icons") {
+        edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "add", "range": "B2:B6", "kind": "icon_set", "icons": icons}));
+    }
+    for look in words(&conditional, "look") {
+        edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "add", "range": "B2:B6", "kind": "average", "look": look}));
+    }
+    for test in words(&conditional, "test") {
+        let kind = if test.contains("contain") || test.ends_with("with") { "text" } else { "compare" };
+        edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "add", "range": "B2:B6", "kind": kind, "test": test, "value": "1", "value2": "9"}));
+    }
+    for period in words(&conditional, "period") {
+        edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "add", "range": "C2:C6", "kind": "dates", "period": period}));
+    }
+    let chart = schema("edit_chart");
+    for kind in words(&chart, "type") {
+        edit(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "insert", "type": kind, "data": "A1:B6"}));
+    }
+    for colors in words(&chart, "colors") {
+        call(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "change", "name": "Chart 1", "colors": colors})).unwrap();
+    }
+    for legend in words(&chart, "legend") {
+        call(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "change", "name": "Chart 1", "legend": legend})).unwrap();
+    }
+    let data = schema("edit_data");
+    let condition = &data["properties"]["conditions"]["items"]["properties"];
+    tab.view.select(CellRef::parse("A1").unwrap());
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_on", "range": "A1:C6"}));
+    for date in condition["date"]["enum"].as_array().unwrap() {
+        call(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set", "conditions": [{"column": "Day", "date": date}]})).unwrap();
+    }
+    for test in condition["test"]["enum"].as_array().unwrap() {
+        call(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set", "conditions": [{"column": "Name", "test": test, "value": "T"}]})).unwrap();
+    }
+    let validation = &data["properties"]["validation"]["properties"];
+    for operator in validation["operator"]["enum"].as_array().unwrap() {
+        call(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_validation", "range": "B2:B6", "validation": {"allow": "whole", "operator": operator, "value": 1, "value2": 5}})).unwrap();
+    }
+    for allow in validation["allow"]["enum"].as_array().unwrap() {
+        let mut v = json!({"allow": allow, "value": 1, "value2": 5, "items": ["a", "b"], "formula": "=B2>0"});
+        if allow == "date" { v["value"] = json!("2026-01-01"); v["value2"] = json!("2026-12-31"); }
+        call(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_validation", "range": "B2:B6", "validation": v})).unwrap();
+    }
+    for alert in validation["alert"]["enum"].as_array().unwrap() {
+        call(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_validation", "range": "B2:B6", "validation": {"allow": "whole", "value": 1, "value2": 5, "alert": alert}})).unwrap();
+    }
+    // The words of format_cells and edit_sheet.
+    let format = schema("format_cells");
+    for key in ["align", "valign", "border", "border_style", "merge", "autofit", "clear"] {
+        for word in words(&format, key) {
+            let mut a = json!({"sheet": "Sheet1", "range": "E2:F6"});
+            a[key] = json!(word);
+            if key == "border_style" {
+                a["border"] = json!("all");
+            }
+            call(&mut tab, "format_cells", a.clone()).unwrap_or_else(|e| panic!("{a}: {e}"));
+        }
+    }
+    let sheet = schema("edit_sheet");
+    for shift in words(&sheet, "shift") {
+        let op = if shift == "down" || shift == "right" { "insert_cells" } else { "delete_cells" };
+        call(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": op, "range": "H8:H9", "shift": shift})).unwrap();
+    }
+    for paste in words(&sheet, "paste") {
+        call(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "copy_range", "range": "A1:B2", "to": "K1", "paste": paste})).unwrap();
+    }
+}

@@ -17,6 +17,7 @@ mod args;
 mod chart;
 mod data;
 mod format;
+mod rules;
 mod scene;
 mod structure;
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub fn run(
         "get_selection" => Ok((selection(tab), Vec::new())),
         "write_cells" => write(tab, args, language),
         "format_cells" => format::run(tab, args),
+        "conditional_format" => rules::run(tab, args),
         "edit_chart" => chart::run(tab, args),
         "edit_data" => data::run(tab, args),
         "edit_sheet" => structure::run(tab, args, language),

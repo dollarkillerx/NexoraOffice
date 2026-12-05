@@ -9,6 +9,7 @@
 pub mod activity;
 pub mod assistant;
 pub mod change_names;
+pub mod chat_view;
 pub mod cli;
 pub mod content;
 pub mod dialog_forms;
@@ -22,6 +23,7 @@ pub mod i18n_anim;
 mod i18n_anim_tests;
 pub mod i18n_fill;
 pub mod i18n_inline;
+pub mod i18n_panel;
 pub mod i18n_shapes;
 #[cfg(test)]
 mod i18n_shapes_tests;

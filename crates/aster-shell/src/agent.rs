@@ -1511,13 +1511,13 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
     if view::gate(ui, shell, &text) {
         return;
     }
-    begin(ui, shell, &text, false);
+    begin(ui, shell, &text, None);
 }
 
 /// Start the turn for a message: what it carries (less what the person took
 /// off), its bubble (unless the access card already put it on screen), and
 /// the request on a thread of its own.
-fn begin(ui: &AppWindow, shell: &mut Shell, text: &str, bubble_shown: bool) {
+fn begin(ui: &AppWindow, shell: &mut Shell, text: &str, bubble_row: Option<usize>) {
     let text = text.to_owned();
     let language = shell.language;
     let omit = shell
@@ -1558,18 +1558,26 @@ fn begin(ui: &AppWindow, shell: &mut Shell, text: &str, bubble_shown: bool) {
     context.no_tools = !provider.capabilities.tools;
     ai.turn_provider = Some((provider.id.clone(), provider.model.clone()));
     let key = ai.keys.get(&provider.id).ok().flatten();
-    if !bubble_shown {
-        ai.items.push(ChatItem {
+    let labels = ModelRc::new(VecModel::from(
+        view::labels_of(language, &gathered)
+            .into_iter()
+            .map(SharedString::from)
+            .collect::<Vec<_>>(),
+    ));
+    // The bubble the access card put on screen before the answer gets the
+    // labels now, like every other sent bubble.
+    let shown = bubble_row.and_then(|row| ai.items.row_data(row).map(|item| (row, item)));
+    match shown {
+        Some((row, mut item)) if item.kind == 0 => {
+            item.labels = labels;
+            ai.items.set_row_data(row, item);
+        }
+        _ => ai.items.push(ChatItem {
             kind: 0,
             text: text.as_str().into(),
-            labels: ModelRc::new(VecModel::from(
-                view::labels_of(language, &gathered)
-                    .into_iter()
-                    .map(SharedString::from)
-                    .collect::<Vec<_>>(),
-            )),
+            labels,
             ..Default::default()
-        });
+        }),
     }
     ai.conversation.push(user_message(&text, &context));
     ai.streaming = None;

@@ -765,7 +765,7 @@ fn card_answer(ui: &AppWindow, shell: &mut Shell, _row: i32, choice: i32) {
         }
     }
     refresh(ui, shell);
-    begin(ui, shell, &text, true);
+    begin(ui, shell, &text, Some(card_row.saturating_sub(1)));
 }
 
 /// The answer to the first-use notice: 0 continue, 1 do not ask again for

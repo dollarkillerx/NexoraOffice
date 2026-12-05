@@ -230,6 +230,13 @@ fn a_document_that_is_off_gets_a_card_whose_answer_sets_the_level_and_resends() 
     assert!(sent.contains("Current document id"), "{sent}");
     assert!(!rows(&app).iter().any(|row| row.kind == 7));
     assert_eq!(rows(&app).iter().filter(|row| row.kind == 0).count(), 1);
+    // The bubble that was on screen before the answer carries the labels of
+    // what went with it, like every other sent bubble: the document with
+    // its new level, and the selection.
+    let labels: Vec<String> = rows(&app)[0].labels.iter().map(|l| l.to_string()).collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(labels[0].contains("只读"), "{labels:?}");
+    assert!(labels[1].contains("22"), "{labels:?}");
 }
 
 #[test]

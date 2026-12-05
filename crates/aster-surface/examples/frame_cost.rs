@@ -350,6 +350,8 @@ fn workbook() -> aster_sheets::Workbook {
         image: None,
         name: "Chart 1".into(),
         chart: Some(Arc::new(chart)),
+        id: 0,
+        origin: None,
     });
     let font = |bold| {
         Arc::new(Font {

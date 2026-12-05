@@ -3317,6 +3317,8 @@ mod tests {
             image: Some(Arc::from(png)),
             name: "图片 1".into(),
             chart: None,
+            id: 0,
+            origin: None,
         });
         sheet.pictures.push(Picture {
             placement: Placement::OneCell {
@@ -3331,6 +3333,8 @@ mod tests {
             image: None,
             name: "グラフ".into(),
             chart: None,
+            id: 0,
+            origin: None,
         });
         let mut view = SheetView::new(Arc::new(Workbook {
             sheets: vec![sheet.finish()],

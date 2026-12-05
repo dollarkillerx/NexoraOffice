@@ -108,6 +108,8 @@ fn book(chart: Chart) -> Workbook {
         image: None,
         name: "グラフ 1".into(),
         chart: Some(Arc::new(chart)),
+        id: 0,
+        origin: None,
     });
     Workbook {
         sheets: vec![sheet.finish()],
@@ -481,6 +483,8 @@ fn hostile_charts_are_bounded_and_quick() {
             image: None,
             name: "c".into(),
             chart: Some(Arc::new(c)),
+            id: 0,
+            origin: None,
         });
         let mut view = SheetView::new(Arc::new(Workbook {
             sheets: vec![sheet],

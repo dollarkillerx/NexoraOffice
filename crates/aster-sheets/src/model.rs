@@ -87,8 +87,61 @@ pub struct Picture {
     pub image: Option<Arc<[u8]>>,
     /// The name the file gives it, such as `Picture 1`.
     pub name: String,
-    /// For a chart: what it plots. Saving keeps the chart part as it is.
+    /// For a chart: what it plots. Saving keeps the chart part as it is
+    /// unless the chart was edited.
     pub chart: Option<Arc<crate::chart::Chart>>,
+    /// Tells this picture from the others, whatever is done to it; undo
+    /// and redo bring back pictures with their ids.
+    pub id: u64,
+    /// Where the picture's anchor is among the picture anchors of the
+    /// file's drawing, as the file was read or last saved; `None` for a
+    /// picture put on the sheet since. Saving finds the anchor to keep or
+    /// rewrite by it.
+    pub origin: Option<usize>,
+}
+
+static NEXT_PICTURE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl Picture {
+    /// A picture or chart that is not in any file yet.
+    pub fn new(
+        placement: Placement,
+        image: Option<Arc<[u8]>>,
+        name: String,
+        chart: Option<Arc<crate::chart::Chart>>,
+    ) -> Self {
+        Self {
+            placement,
+            image,
+            name,
+            chart,
+            id: NEXT_PICTURE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            origin: None,
+        }
+    }
+
+    /// The same picture as a new one: a fresh id, not in any file.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            id: NEXT_PICTURE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            origin: None,
+            ..self.clone()
+        }
+    }
+
+    /// A picture read from a file, at its place in the drawing.
+    pub fn read(
+        placement: Placement,
+        image: Option<Arc<[u8]>>,
+        name: String,
+        chart: Option<Arc<crate::chart::Chart>>,
+        origin: usize,
+    ) -> Self {
+        Self {
+            origin: Some(origin),
+            ..Self::new(placement, image, name, chart)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -805,44 +805,47 @@ pub fn cell_source(formula: &str) -> Source {
 }
 
 impl Chart {
-    /// With sheet `from`'s name in its references changed to `to`, or, with
-    /// `None`, those references made `#REF!`.
-    pub fn retarget(&mut self, from: &str, to: Option<&str>) {
-        let mut sources: Vec<&mut Source> = Vec::new();
+    /// Every reference the chart names (series names, categories, values,
+    /// and those of a newer chart) rewritten by `f`.
+    pub fn map_formulas(&mut self, mut f: impl FnMut(&str) -> String) {
         for plot in &mut self.plots {
             for series in &mut plot.series {
-                sources.extend(series.name.as_mut());
-                sources.extend(series.categories.as_mut());
-                sources.extend(series.values.as_mut());
-            }
-        }
-        for source in sources {
-            if let Some(formula) = &source.formula {
-                source.formula = Some(crate::sheets::retarget(formula, from, to));
+                for source in [&mut series.name, &mut series.categories, &mut series.values]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(formula) = &source.formula {
+                        source.formula = Some(f(formula));
+                    }
+                }
             }
         }
         // A chart of the newer kind names its ranges on its series.
         if let Some(ex) = &mut self.ex {
-            let refers = |formula: &Option<String>| {
-                formula
-                    .as_deref()
-                    .is_some_and(|f| crate::sheets::retarget(f, from, to) != f)
+            let changes = |formula: &Option<String>, f: &mut dyn FnMut(&str) -> String| {
+                formula.as_deref().is_some_and(|text| f(text) != text)
             };
             if ex
                 .series
                 .iter()
-                .any(|s| refers(&s.value_formula) || refers(&s.category_formula))
+                .any(|s| changes(&s.value_formula, &mut f) || changes(&s.category_formula, &mut f))
             {
                 for series in &mut Arc::make_mut(ex).series {
                     for text in [&mut series.value_formula, &mut series.category_formula]
                         .into_iter()
                         .flatten()
                     {
-                        *text = crate::sheets::retarget(text, from, to);
+                        *text = f(text);
                     }
                 }
             }
         }
+    }
+
+    /// With sheet `from`'s name in its references changed to `to`, or, with
+    /// `None`, those references made `#REF!`.
+    pub fn retarget(&mut self, from: &str, to: Option<&str>) {
+        self.map_formulas(|formula| crate::sheets::retarget(formula, from, to));
     }
 
     /// The cell ranges the chart plots, for finding out whether it is over

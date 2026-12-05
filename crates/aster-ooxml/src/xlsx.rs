@@ -1572,7 +1572,7 @@ fn pictures(package: &mut Package, part: &str, theme: &Theme) -> Result<Vec<Pict
     let mut out = Vec::with_capacity(found.len());
     // Charts parsed once each, however many frames show them.
     let mut charts: HashMap<String, Arc<aster_sheets::chart::Chart>> = HashMap::new();
-    for (placement, content) in found {
+    for (origin, (placement, content)) in found.into_iter().enumerate() {
         let image = match content.embed.and_then(|id| rels.get(&id).cloned()) {
             Some((_, target)) if package.has(&target) => Some(Arc::from(package.read(&target)?)),
             _ => None,
@@ -1600,12 +1600,7 @@ fn pictures(package: &mut Package, part: &str, theme: &Theme) -> Result<Vec<Pict
             }
             _ => None,
         };
-        out.push(Picture {
-            placement,
-            image,
-            name: content.name,
-            chart,
-        });
+        out.push(Picture::read(placement, image, content.name, chart, origin));
     }
     Ok(out)
 }

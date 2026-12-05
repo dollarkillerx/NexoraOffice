@@ -6,6 +6,8 @@
 //! deleting makes a reference to a deleted cell `#REF!` and shrinks a range
 //! that loses some of its lines.
 
+use std::sync::Arc;
+
 use crate::address::{CellRange, CellRef, MAX_COLUMNS, MAX_ROWS, column_index, column_name};
 
 /// Rows or columns inserted or deleted on one sheet.
@@ -602,6 +604,15 @@ impl crate::model::Workbook {
             *line = lines.moved(*line).unwrap_or(lines.at);
         };
         for picture in &mut host.pictures {
+            // A chart plots cells: its references follow them too.
+            if let Some(chart) = &mut picture.chart {
+                let moved = |formula: &str| adjust(formula, None, &target, lines);
+                let mut probe = (**chart).clone();
+                probe.map_formulas(moved);
+                if probe != **chart {
+                    *chart = Arc::new(probe);
+                }
+            }
             match &mut picture.placement {
                 crate::model::Placement::TwoCell { from, to } => {
                     place(from);

@@ -616,3 +616,57 @@ fn the_right_click_row_at_the_caret_opens_the_prompt() {
     assert_ne!(form(&app).state(), 0, "the prompt at the caret is open");
     assert!(!app.ui.get_assistant_open());
 }
+
+/// Click the button of the prompt's card that carries `label`, like a
+/// pointer would, and let Slint run what waits for its loop.
+fn click_card_button(app: &App, label: &str) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let labels: Vec<ElementHandle> =
+        ElementHandle::find_by_element_id(&app.ui, "TextButton::label").collect();
+    let button = labels
+        .iter()
+        .find(|element| {
+            element.accessible_label().is_some_and(|text| text == label)
+        })
+        .unwrap_or_else(|| panic!("no button {label}"));
+    let at = button.absolute_position();
+    let size = button.size();
+    let position = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    let window = app.ui.window();
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+    slint::platform::update_timers_and_animations();
+}
+
+#[test]
+fn the_prompt_takes_the_keyboard_after_its_notice_is_answered() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    let _dir = setup(&app, &server);
+    let strings = aster_shell::i18n_inline::text(app.shell.borrow().language);
+    for button in [strings.notice_continue, strings.notice_never] {
+        markdown(&app, (0, 5));
+        app.ui.global::<InlineAi>().invoke_ask();
+        assert_eq!(form(&app).state(), 1, "the notice is up");
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        slint::platform::update_timers_and_animations();
+        click_card_button(&app, button);
+        assert_eq!(form(&app).state(), 3, "{button}: the prompt follows");
+        type_text(&app.ui, "xy");
+        assert_eq!(
+            app.ui.global::<InlineAi>().get_wish(),
+            "xy",
+            "{button}: the keys go to the prompt"
+        );
+        app.ui.global::<InlineAi>().invoke_escape();
+        assert_eq!(form(&app).state(), 0);
+    }
+}

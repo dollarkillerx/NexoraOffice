@@ -231,6 +231,9 @@ pub struct SheetView {
     ime_area: (f64, f64, f64, f64),
     /// What conditional formats do to cells, kept until a cell changes.
     cond: Conditional,
+    /// The day date rules and date filters measure against, a serial number
+    /// of the workbook's date system; `None` takes the system's (UTC) date.
+    today: Option<f64>,
     /// Cells circled in red as invalid data; any change of a cell takes
     /// the circles away.
     circles: Vec<CellRef>,
@@ -400,6 +403,7 @@ impl SheetView {
             caret_on: true,
             ime_area: (0.0, 0.0, 1.0, 1.0),
             cond: Conditional::new(),
+            today: None,
             circles: Vec::new(),
             expr: None,
             effects: HashMap::new(),
@@ -470,6 +474,26 @@ impl SheetView {
         self.expr = Some(engine);
         self.cells_changed();
         self.revision += 1;
+    }
+
+    /// Tell the view today's date where the person is (the view only knows
+    /// UTC otherwise): date rules of conditional formats follow it, and
+    /// [`today`](Self::today) gives it to the filters. Forgets what rules
+    /// did when the day is another one.
+    pub fn set_today(&mut self, year: i64, month: u32, day: u32) {
+        let serial = aster_sheets::date_serial(year, month, day, self.workbook.date1904);
+        if serial == self.today {
+            return;
+        }
+        self.today = serial;
+        self.cond.today = serial;
+        self.cells_changed();
+        self.revision += 1;
+    }
+
+    /// The day set with [`set_today`](Self::set_today), a serial number.
+    pub fn today(&self) -> Option<f64> {
+        self.today
     }
 
     /// Cells changed: what was laid out and what rules did is out of date.

@@ -810,6 +810,10 @@ pub struct SheetTab {
     /// back needs. `source` is then an empty workbook of ours, and the
     /// workbook is written into it whole when it is saved as Excel's.
     pub csv: Option<crate::sheet_csv::CsvState>,
+    /// Works out the formulas of validation rules for what is typed: kept
+    /// with the tab, so that its copy of the workbook's values is brought
+    /// up to date row by row rather than loaded again for each entry.
+    validation_probe: aster_calc::ExprProbe,
 }
 
 impl SheetTab {
@@ -840,6 +844,8 @@ impl SheetTab {
         let mut view = SheetView::new(Arc::new(workbook));
         view.set_expr_engine(Box::new(aster_calc::ExprProbe::new()));
         view.set_style(sheet_style(tokens));
+        let (year, month, day) = local_date();
+        view.set_today(i64::from(year), month, day);
         let mut history = History::default();
         history.mark_saved();
         Self {
@@ -884,7 +890,14 @@ impl SheetTab {
             record_cost: Arc::default(),
             disk,
             csv: None,
+            validation_probe: aster_calc::ExprProbe::new(),
         }
+    }
+
+    /// Tell the workbook today's date where the person is: date rules of
+    /// conditional formats and date filters count from it.
+    pub fn set_today(&mut self, (year, month, day): (i32, u32, u32)) {
+        self.view.set_today(i64::from(year), month, day);
     }
 
     pub fn restyle(&mut self, tokens: &theme::Tokens, strings: &Strings) {
@@ -3012,8 +3025,12 @@ impl SheetTab {
             None => BTreeSet::new(),
             Some(filter) => {
                 let rows = filter.data_rows();
+                let today = self
+                    .view
+                    .today()
+                    .unwrap_or_else(|| aster_sheets::cond::today_serial(workbook.date1904));
                 let mut hidden: BTreeSet<u32> = workbook
-                    .filtered_out(sheet, filter)
+                    .filtered_out_on(sheet, filter, today)
                     .into_iter()
                     .filter(|row| old.contains(row) || current.row_sizes.size(*row) != 0.0)
                     .collect();
@@ -3479,6 +3496,13 @@ pub fn date_order(language: &str) -> DateOrder {
         "fr" | "de" | "es" => DateOrder::Dmy,
         _ => DateOrder::Ymd,
     }
+}
+
+/// The date on the person's clock: year, month, day.
+fn local_date() -> (i32, u32, u32) {
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    (now.year(), now.month(), now.day())
 }
 
 fn this_year() -> i64 {

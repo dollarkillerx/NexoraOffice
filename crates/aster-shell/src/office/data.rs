@@ -7,7 +7,7 @@
 //! one or the other back. Saving writes what a sheet's rules became (see
 //! `Changes::conditionals` and `Changes::validations` of `aster-ooxml`).
 
-use aster_sheets::cond::{Dxf, Kind, Rule};
+use aster_sheets::cond::{Dxf, ExprEngine, Kind, Rule};
 use aster_sheets::cond_edit::{CondRefusal, RuleId, RuleInfo, subtract};
 use aster_sheets::filter::ColumnRule;
 use aster_sheets::model::Sheet;
@@ -96,7 +96,10 @@ impl SheetTab {
     /// Run `change` on the sheet in front; when it changed the sheet's
     /// conditional formats or validation rules, that is one step of undo.
     /// `None` when there is no such sheet.
-    fn rules_step<R>(&mut self, change: impl FnOnce(&mut Sheet) -> R) -> Option<(R, bool)> {
+    pub(super) fn rules_step<R>(
+        &mut self,
+        change: impl FnOnce(&mut Sheet) -> R,
+    ) -> Option<(R, bool)> {
         self.view.cancel_edit();
         let sheet = self.view.sheet_index();
         let styles_before = self.view.workbook().styles.len();
@@ -287,7 +290,10 @@ impl SheetTab {
             let cell = workbook.entry_cell(sheet, at, entry, look);
             placed = workbook.set_cells(sheet, vec![(at, cell)]);
         }
-        let mut engine = aster_calc::ExprProbe::new();
+        // The tab's own probe: its copy of the workbook is brought up to
+        // date row by row, not loaded again for each entry.
+        let mut engine = std::mem::take(&mut self.validation_probe);
+        engine.invalidate();
         let refused = self
             .view
             .workbook()
@@ -298,6 +304,10 @@ impl SheetTab {
             let back: Vec<Change> = placed.iter().map(Change::inverse).collect();
             self.view.workbook_mut().apply(&back);
         }
+        // The entry went in and came out again: what the probe knows is
+        // out of date.
+        engine.invalidate();
+        self.validation_probe = engine;
         refused
     }
 
@@ -704,5 +714,105 @@ mod tests {
         );
         assert!(tab.reapply_filter());
         assert_eq!(hidden(&tab), 2);
+    }
+
+    /// Date filters count from the day the tab was told, not from UTC.
+    #[test]
+    fn date_filters_follow_the_day_the_tab_was_given() {
+        use aster_sheets::filter::DateFilter;
+        let mut tab = tab();
+        let day = |d: u32| aster_sheets::date_serial(2026, 12, d, false).unwrap();
+        // Dates in column C, a header above them.
+        let mut cells = vec![(
+            at("C1"),
+            Some(aster_sheets::Cell::new(2, Value::Text("日付".into()))),
+        )];
+        for (row, d) in [4u32, 5, 5, 6, 20].into_iter().enumerate() {
+            cells.push((
+                CellRef::new(row as u32 + 1, 2),
+                Some(aster_sheets::Cell::new(2, Value::Number(day(d)))),
+            ));
+        }
+        tab.view.workbook_mut().set_cells(0, cells);
+        select(&mut tab, "A1:C6");
+        assert!(tab.toggle_filter());
+        tab.set_today((2026, 12, 5));
+        assert!(tab.filter_by_rule(2, Some(ColumnRule::Dates(DateFilter::Today))));
+        let hidden = |tab: &SheetTab| -> Vec<u32> {
+            tab.view
+                .sheet()
+                .unwrap()
+                .auto_filter
+                .as_ref()
+                .unwrap()
+                .hidden
+                .iter()
+                .copied()
+                .collect()
+        };
+        // Rows 2, 5 and 6 (the 4th, 6th and 20th) are not today.
+        assert_eq!(hidden(&tab), [1, 4, 5]);
+        // The next day: the filter counts from it when it is applied again.
+        tab.set_today((2026, 12, 6));
+        assert!(tab.reapply_filter());
+        assert_eq!(hidden(&tab), [1, 2, 3, 5]);
+        // Yesterday of the 6th is the 5th.
+        assert!(tab.filter_by_rule(2, Some(ColumnRule::Dates(DateFilter::Yesterday))));
+        assert_eq!(hidden(&tab), [1, 4, 5]);
+    }
+
+    /// Typing into a cell with a custom rule keeps one probe for the tab:
+    /// the workbook is not loaded into a new engine for each entry.
+    #[test]
+    fn a_custom_rule_is_checked_with_the_probe_of_the_tab() {
+        use aster_sheets::validation::Allow;
+        let mut tab = tab();
+        // 400,000 cells: 4,000 rows of 100.
+        let mut cells = Vec::new();
+        for row in 10..4_010u32 {
+            for col in 3..103u32 {
+                cells.push((
+                    CellRef::new(row, col),
+                    Some(aster_sheets::Cell::new(
+                        col,
+                        Value::Number(f64::from(row * col)),
+                    )),
+                ));
+            }
+        }
+        tab.view.workbook_mut().set_cells(0, cells);
+        select(&mut tab, "E1");
+        let rule = Validation {
+            allow: Allow::Custom,
+            first: "ISNUMBER(E1)".to_owned(),
+            ..Validation::default()
+        };
+        assert!(tab.set_validation(Some(rule)));
+        let entries = ["12", "abc", "7", "x1", "3"];
+        let refused = |tab: &mut SheetTab| -> Vec<bool> {
+            entries
+                .iter()
+                .map(|text| tab.refused_entry("en-US", at("E1"), text).is_some())
+                .collect()
+        };
+        // One probe for the tab: the first entry loads the workbook, the
+        // rest only bring it up to date.
+        let started = std::time::Instant::now();
+        let after = refused(&mut tab);
+        let after_time = started.elapsed();
+        assert_eq!(after, [false, true, false, true, false]);
+        // What it was: a new probe for each entry.
+        let started = std::time::Instant::now();
+        let mut before = Vec::new();
+        for text in entries {
+            tab.validation_probe = aster_calc::ExprProbe::new();
+            before.push(tab.refused_entry("en-US", at("E1"), text).is_some());
+        }
+        let before_time = started.elapsed();
+        assert_eq!(before, after);
+        println!(
+            "five entries on 400,000 cells: {after_time:?} with one probe, {before_time:?} with a new one each"
+        );
+        assert!(after_time < before_time, "{after_time:?} {before_time:?}");
     }
 }

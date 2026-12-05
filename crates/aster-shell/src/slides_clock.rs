@@ -75,7 +75,7 @@ pub(crate) fn start(ui: &AppWindow, shell: &mut Shell) {
 }
 
 /// The timer fired (or a test asks): tell every open presentation the date and
-/// the time, and draw the one in front if it changed.
+/// the time, every workbook the date, and draw the one in front if it changed.
 pub(crate) fn tick(ui: &AppWindow, shell: &mut Shell) {
     let now = shell.clock.now();
     // `set_today` forgets what is drawn, so it is given again only when the
@@ -83,12 +83,21 @@ pub(crate) fn tick(ui: &AppWindow, shell: &mut Shell) {
     let new_day = shell.clock.day != Some(now.date);
     let mut any = false;
     for content in shell.contents.values_mut() {
-        if let super::Content::Slides(tab) = content {
-            any = true;
-            if new_day {
-                tab.view.set_today(now.date.0, now.date.1, now.date.2);
+        match content {
+            super::Content::Slides(tab) => {
+                any = true;
+                if new_day {
+                    tab.view.set_today(now.date.0, now.date.1, now.date.2);
+                }
+                tab.view.set_clock(now.time.0, now.time.1, now.time.2);
             }
-            tab.view.set_clock(now.time.0, now.time.1, now.time.2);
+            // A workbook's date rules and filters count from the day too.
+            super::Content::Sheet(tab) => {
+                let before = tab.view.today();
+                tab.set_today(now.date);
+                any |= tab.view.today() != before;
+            }
+            _ => {}
         }
     }
     if any {

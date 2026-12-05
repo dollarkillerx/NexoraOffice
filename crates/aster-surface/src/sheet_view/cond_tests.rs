@@ -371,3 +371,35 @@ fn without_an_engine_formula_rules_do_nothing() {
     view.set_expr_engine(Box::new(Never));
     assert_eq!(probe(&mut view, "A1"), WHITE);
 }
+
+#[test]
+fn date_rules_count_from_the_day_the_view_was_given() {
+    let day = |d: u32| aster_sheets::date_serial(2026, 12, d, false).unwrap();
+    let mut view = open(book(
+        3,
+        vec![rule(
+            Kind::TimePeriod(aster_sheets::cond::Period::Today),
+            dxf(RED),
+        )],
+    ));
+    // A1 holds the 5th, A2 the 6th.
+    let cells = [(0u32, 5u32), (1, 6)]
+        .into_iter()
+        .map(|(row, d)| {
+            (
+                CellRef::new(row, 0),
+                Some(Cell::new(0, Value::Number(day(d)))),
+            )
+        })
+        .collect();
+    view.workbook_mut().set_cells(0, cells);
+    view.set_today(2026, 12, 5);
+    assert_eq!(probe(&mut view, "A1"), RED);
+    assert_eq!(probe(&mut view, "A2"), WHITE);
+    // The day goes by: what is drawn follows without a change of cells.
+    view.set_today(2026, 12, 6);
+    assert!(view.needs_render());
+    assert_eq!(probe(&mut view, "A1"), WHITE);
+    assert_eq!(probe(&mut view, "A2"), RED);
+    assert_eq!(view.today(), Some(day(6)));
+}

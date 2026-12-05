@@ -33,8 +33,8 @@ use crate::package::{Kind, Package};
 use crate::xlsx::{shared_strings, workbook_entries};
 
 mod comments;
-mod rules;
 mod drawing;
+mod rules;
 mod sheets;
 pub(crate) mod structure;
 

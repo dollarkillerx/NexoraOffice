@@ -11,6 +11,8 @@
 //! only ever cuts the text next to an ASCII character, which keeps any
 //! other text (CJK included) intact.
 
+use std::ops::Range;
+
 /// What a secret is replaced with.
 pub const MASK: &str = "[REDACTED]";
 const KEY_MASK: &str = "[REDACTED PRIVATE KEY]";
@@ -50,15 +52,111 @@ pub fn redact(text: &str) -> Redacted {
     Redacted { text, count }
 }
 
+/// Where the likely secrets are in `text`: byte ranges, in order, none
+/// overlapping, on character boundaries. What [`redact`] would mask, found
+/// on the text as it is, for text that goes out in pieces: a secret that
+/// is cut by the edge of a piece (a key half in the text before a selection
+/// and half in the selection) is found on the whole and then masked in each
+/// piece it touches (see [`redact_parts`]).
+pub fn secret_ranges(text: &str) -> Vec<Range<usize>> {
+    found(text).into_iter().map(|hit| hit.range).collect()
+}
+
+/// Mask the likely secrets in text that is sent in `parts` which follow
+/// one another in the document (the text before a selection, the selection,
+/// the text after it). The secrets are looked for in the parts joined, and
+/// every part a secret touches has its share of it masked, so a key
+/// split by the edge of the selection is masked on both sides. Returns the
+/// masked parts, in the same order, and how many secrets were masked.
+pub fn redact_parts(parts: &[&str]) -> (Vec<String>, usize) {
+    let joined: String = parts.concat();
+    let hits = found(&joined);
+    let mut masked = Vec::with_capacity(parts.len());
+    let mut offset = 0;
+    for part in parts {
+        let (start, end) = (offset, offset + part.len());
+        let mut out = String::with_capacity(part.len());
+        let mut at = start;
+        for hit in hits
+            .iter()
+            .filter(|hit| hit.range.start < end && hit.range.end > start)
+        {
+            let from = hit.range.start.max(start);
+            out.push_str(&joined[at..from]);
+            out.push_str(hit.mask);
+            at = hit.range.end.min(end);
+        }
+        out.push_str(&joined[at..end]);
+        masked.push(out);
+        offset = end;
+    }
+    (masked, hits.len())
+}
+
+/// A secret found in a text and what it is masked with.
+struct Hit {
+    range: Range<usize>,
+    mask: &'static str,
+}
+
+/// Every kind of secret, each looked for in `text` as it is, put in order
+/// with the overlapping ones made one.
+fn found(text: &str) -> Vec<Hit> {
+    let mut hits: Vec<Hit> = Vec::new();
+    let kinds: [(Vec<Range<usize>>, &'static str); 4] = [
+        (private_key_ranges(text), KEY_MASK),
+        (url_credential_ranges(text), MASK),
+        (assignment_ranges(text), MASK),
+        (token_ranges(text), MASK),
+    ];
+    for (ranges, mask) in kinds {
+        hits.extend(ranges.into_iter().map(|range| Hit { range, mask }));
+    }
+    hits.sort_by_key(|hit| (hit.range.start, std::cmp::Reverse(hit.range.end)));
+    let mut merged: Vec<Hit> = Vec::with_capacity(hits.len());
+    for hit in hits {
+        match merged.last_mut() {
+            Some(last) if hit.range.start < last.range.end => {
+                last.range.end = last.range.end.max(hit.range.end);
+                if hit.mask == KEY_MASK {
+                    last.mask = KEY_MASK;
+                }
+            }
+            _ => merged.push(hit),
+        }
+    }
+    merged
+}
+
+/// `text` with each of `ranges` (in order, not overlapping) replaced by
+/// `mask`.
+fn mask_ranges(text: &str, ranges: &[Range<usize>], mask: &str, count: &mut usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for range in ranges {
+        out.push_str(&text[copied..range.start]);
+        out.push_str(mask);
+        copied = range.end;
+    }
+    out.push_str(&text[copied..]);
+    *count += ranges.len();
+    out
+}
+
 /// `-----BEGIN … PRIVATE KEY-----` up to its `-----END …-----` line, or to
 /// the end of the text when the end line is missing.
 fn private_keys(text: &str, count: &mut usize) -> String {
+    mask_ranges(text, &private_key_ranges(text), KEY_MASK, count)
+}
+
+fn private_key_ranges(text: &str) -> Vec<Range<usize>> {
     const BEGIN: &str = "-----BEGIN ";
     const END: &str = "-----END ";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(BEGIN) {
-        let block = &rest[start..];
+    let mut ranges = Vec::new();
+    let mut pos = 0;
+    while let Some(found) = text[pos..].find(BEGIN) {
+        let start = pos + found;
+        let block = &text[start..];
         let header_end = block[BEGIN.len()..]
             .find("-----")
             .map(|at| BEGIN.len() + at + 5);
@@ -66,8 +164,7 @@ fn private_keys(text: &str, count: &mut usize) -> String {
             !block[..end].contains('\n') && block[..end].contains("PRIVATE KEY")
         });
         let Some(header_end) = header_end.filter(|_| is_private) else {
-            out.push_str(&rest[..start + BEGIN.len()]);
-            rest = &rest[start + BEGIN.len()..];
+            pos = start + BEGIN.len();
             continue;
         };
         let end = block[header_end..]
@@ -79,18 +176,19 @@ fn private_keys(text: &str, count: &mut usize) -> String {
                     .map_or(block.len(), |at| after + at + 5)
             })
             .unwrap_or(block.len());
-        out.push_str(&rest[..start]);
-        out.push_str(KEY_MASK);
-        *count += 1;
-        rest = &block[end..];
+        ranges.push(start..start + end);
+        pos = start + end;
     }
-    out.push_str(rest);
-    out
+    ranges
 }
 
 /// The password in `scheme://user:password@host`.
 fn url_credentials(text: &str, count: &mut usize) -> String {
-    let mut out = String::with_capacity(text.len());
+    mask_ranges(text, &url_credential_ranges(text), MASK, count)
+}
+
+fn url_credential_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
     let mut pos = 0;
     while let Some(found) = text[pos..].find("://") {
         let separator = pos + found;
@@ -112,19 +210,14 @@ fn url_credentials(text: &str, count: &mut usize) -> String {
             let password = &authority[colon + 1..at];
             (!password.is_empty() && password != MASK).then_some((colon, at))
         });
-        match password {
-            Some((colon, at)) if has_scheme => {
-                out.push_str(&text[pos..authority_start + colon + 1]);
-                out.push_str(MASK);
-                out.push_str(&text[authority_start + at..authority_end]);
-                *count += 1;
-            }
-            _ => out.push_str(&text[pos..authority_end]),
+        if let Some((colon, at)) = password
+            && has_scheme
+        {
+            ranges.push(authority_start + colon + 1..authority_start + at);
         }
         pos = authority_end;
     }
-    out.push_str(&text[pos..]);
-    out
+    ranges
 }
 
 /// Names whose value is a secret, matched at the end of an identifier so
@@ -152,11 +245,14 @@ fn is_identifier(byte: u8) -> bool {
 /// An `Authorization` value runs to the end of its line (`Bearer …`, `Basic
 /// …`).
 fn assignments(text: &str, count: &mut usize) -> String {
+    mask_ranges(text, &assignment_ranges(text), MASK, count)
+}
+
+fn assignment_ranges(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
     let lower = text.to_ascii_lowercase();
     let len = bytes.len();
-    let mut out = String::with_capacity(len);
-    let mut copied = 0;
+    let mut ranges = Vec::new();
     let mut i = 0;
     while i < len {
         if !is_identifier(bytes[i]) {
@@ -219,14 +315,10 @@ fn assignments(text: &str, count: &mut usize) -> String {
             i = i.max(value_end);
             continue;
         }
-        out.push_str(&text[copied..value_start]);
-        out.push_str(MASK);
-        copied = value_end;
-        *count += 1;
+        ranges.push(value_start..value_end);
         i = value_end;
     }
-    out.push_str(&text[copied..]);
-    out
+    ranges
 }
 
 fn is_word(byte: u8) -> bool {
@@ -235,9 +327,12 @@ fn is_word(byte: u8) -> bool {
 
 /// Well-known token formats, as whole words.
 fn tokens(text: &str, count: &mut usize) -> String {
+    mask_ranges(text, &token_ranges(text), MASK, count)
+}
+
+fn token_ranges(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
+    let mut ranges = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         if !is_word(bytes[i]) {
@@ -249,14 +344,10 @@ fn tokens(text: &str, count: &mut usize) -> String {
             i += 1;
         }
         if is_token(&text[start..i]) {
-            out.push_str(&text[copied..start]);
-            out.push_str(MASK);
-            copied = i;
-            *count += 1;
+            ranges.push(start..i);
         }
     }
-    out.push_str(&text[copied..]);
-    out
+    ranges
 }
 
 fn is_token(word: &str) -> bool {
@@ -433,5 +524,74 @@ mod tests {
         assert_eq!(out.count, 2);
         // A very short secret would mask ordinary words, so it is left.
         assert_eq!(redact_secrets("a b c", &["b"]).text, "a b c");
+    }
+
+    const SPLIT_KEY: &str = "API_KEY=sk-test-0123456789abcdef0123456789";
+
+    #[test]
+    fn ranges_are_found_on_the_text_as_it_is() {
+        let text = format!("中文 {SPLIT_KEY} 日本語 password=hunter2");
+        let ranges = secret_ranges(&text);
+        let found: Vec<&str> = ranges.iter().map(|range| &text[range.clone()]).collect();
+        assert_eq!(found, vec!["sk-test-0123456789abcdef0123456789", "hunter2"]);
+        // In order, none overlapping, on character boundaries.
+        for pair in ranges.windows(2) {
+            assert!(pair[0].end <= pair[1].start);
+        }
+        assert!(secret_ranges("nothing here, 全部普通").is_empty());
+        assert!(secret_ranges("").is_empty());
+    }
+
+    #[test]
+    fn a_key_split_by_the_edge_of_a_part_is_masked_in_every_part() {
+        // Only the hex part is selected: the key starts in the text before.
+        let (before, rest) = SPLIT_KEY.split_at("API_KEY=sk-test-".len());
+        let parts = [&format!("note\n{before}") as &str, rest, "\nmore text"];
+        let (masked, count) = redact_parts(&parts);
+        assert_eq!(count, 1);
+        assert_eq!(masked[0], "note\nAPI_KEY=[REDACTED]");
+        assert_eq!(masked[1], "[REDACTED]");
+        assert_eq!(masked[2], "\nmore text");
+        for part in &masked {
+            assert!(!part.contains("0123456789abcdef"), "{part}");
+        }
+        // A cut in the middle of the hex part too, and in the middle of
+        // a token with no assignment.
+        for cut in 1..SPLIT_KEY.len() {
+            let (a, b) = SPLIT_KEY.split_at(cut);
+            let (masked, _) = redact_parts(&[a, b]);
+            let all = masked.concat();
+            assert!(!all.contains("0123456789abcdef"), "cut {cut}: {all}");
+        }
+        let token = "sk-proj-1234567890abcdefghijKLMN";
+        for cut in 1..token.len() {
+            let (a, b) = token.split_at(cut);
+            let (masked, count) = redact_parts(&["use ", a, b, " now"]);
+            assert_eq!(count, 1, "cut {cut}");
+            assert!(!masked.concat().contains("1234567890"), "cut {cut}");
+        }
+    }
+
+    #[test]
+    fn parts_without_secrets_and_whole_secrets_come_out_as_redact_would() {
+        let parts = ["日本語の前 ", "password=hunter2", " 中文 https://x.test/a"];
+        let (masked, count) = redact_parts(&parts);
+        assert_eq!(count, 1);
+        assert_eq!(masked.concat(), redact(&parts.concat()).text);
+        let (plain, none) = redact_parts(&["a", "", "b"]);
+        assert_eq!((plain, none), (vec!["a".into(), "".into(), "b".into()], 0));
+        assert_eq!(redact_parts(&[]), (Vec::<String>::new(), 0));
+    }
+
+    #[test]
+    fn a_private_key_block_is_masked_across_parts() {
+        let block =
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----";
+        let (a, b) = block.split_at(40);
+        let (masked, count) = redact_parts(&["x\n", a, b, "\ny"]);
+        assert_eq!(count, 1);
+        assert!(!masked.concat().contains("MIIEow"));
+        assert_eq!(masked[0], "x\n");
+        assert_eq!(masked[3], "\ny");
     }
 }

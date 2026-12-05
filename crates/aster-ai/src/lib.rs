@@ -57,7 +57,7 @@ pub use provider::{
     check_header_name, check_headers, connect, is_loopback_url, probe, tool_defs, url_host,
     url_origin, with_scheme,
 };
-pub use redact::{Redacted, redact, redact_secrets};
+pub use redact::{Redacted, redact, redact_parts, redact_secrets, secret_ranges};
 pub use retry::RetryPolicy;
 pub use settings::{
     AiSettings, KeyStore, KeyStoreError, MAX_STEPS_LIMIT, MemoryKeyStore, SystemKeyStore,

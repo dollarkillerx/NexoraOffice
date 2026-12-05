@@ -139,14 +139,15 @@ impl TurnContext {
         }
         if let Some(selection) = self.selection.as_deref().filter(|s| !s.is_empty()) {
             let count = selection.chars().count();
-            let shown: String = selection.chars().take(MAX_SELECTION_CHARS).collect();
-            if count > MAX_SELECTION_CHARS && self.no_tools {
+            let shown = head_without_cutting_a_secret(selection, MAX_SELECTION_CHARS);
+            let shown_count = shown.chars().count();
+            if count > shown_count && self.no_tools {
                 out.push_str(&format!(
-                    "Selected text (only the first {MAX_SELECTION_CHARS} of {count} characters are shown):\n"
+                    "Selected text (only the first {shown_count} of {count} characters are shown):\n"
                 ));
-            } else if count > MAX_SELECTION_CHARS {
+            } else if count > shown_count {
                 out.push_str(&format!(
-                    "Selected text (the first {MAX_SELECTION_CHARS} of {count} characters; get_selection reads all of it):\n"
+                    "Selected text (the first {shown_count} of {count} characters; get_selection reads all of it):\n"
                 ));
             } else {
                 out.push_str("Selected text:\n");
@@ -159,6 +160,22 @@ impl TurnContext {
         out.push_str("</context>");
         Some(out)
     }
+}
+
+/// The first `max` characters of `text`, less what a secret that the cut
+/// would split takes with it: half a key left at the end of the text could
+/// be too short to be recognised as one, and would go out unmasked.
+fn head_without_cutting_a_secret(text: &str, max: usize) -> &str {
+    let Some((mut cut, _)) = text.char_indices().nth(max) else {
+        return text;
+    };
+    if let Some(range) = crate::redact::secret_ranges(text)
+        .into_iter()
+        .find(|range| range.start < cut && cut < range.end)
+    {
+        cut = range.start;
+    }
+    &text[..cut]
 }
 
 fn one_line(text: &str) -> String {
@@ -226,6 +243,29 @@ pub fn title(first_message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_selection_is_not_cut_in_the_middle_of_a_key() {
+        let key = "sk-test-0123456789abcdef0123456789";
+        let prefix = "字".repeat(MAX_SELECTION_CHARS - 12);
+        // The cut would fall inside the key: the key is left out whole.
+        let context = TurnContext {
+            selection: Some(format!("{prefix}API_KEY={key} and then more text")),
+            ..TurnContext::default()
+        };
+        let block = context.block().unwrap();
+        assert!(!block.contains("sk-test"), "{block}");
+        assert!(!block.contains("0123456789"), "{block}");
+        assert!(block.contains("API_KEY="), "{block}");
+        assert!(block.contains("characters"), "{block}");
+        // A cut that falls elsewhere is where it was.
+        let plain = TurnContext {
+            selection: Some("字".repeat(MAX_SELECTION_CHARS + 50)),
+            ..TurnContext::default()
+        };
+        let block = plain.block().unwrap();
+        assert!(block.contains(&format!("the first {MAX_SELECTION_CHARS} of")));
+    }
 
     #[test]
     fn going_back_past_the_last_request_drops_its_turn() {

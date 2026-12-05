@@ -422,17 +422,46 @@ pub fn text_prompt(
         fence(&one_line(title)),
         medium.name()
     );
-    user.push_str(&format!("<before>{}</before>\n", fence(&surround.before)));
-    match &surround.selection {
+    // The three parts follow one another in the document, so a key can
+    // start in one and end in the next (only the end of it selected):
+    // the secrets are looked for in the parts joined, and every part a
+    // secret touches has its share masked.
+    let (masked_parts, masked_before) = if redact {
+        let parts = [
+            surround.before.as_str(),
+            surround.selection.as_deref().unwrap_or(""),
+            surround.after.as_str(),
+        ];
+        let (parts, count) = aster_ai::redact_parts(&parts);
+        (Some(parts), count)
+    } else {
+        (None, 0)
+    };
+    let (before, selection, after) = match &masked_parts {
+        Some(parts) => (
+            parts[0].as_str(),
+            surround.selection.as_ref().map(|_| parts[1].as_str()),
+            parts[2].as_str(),
+        ),
+        None => (
+            surround.before.as_str(),
+            surround.selection.as_deref(),
+            surround.after.as_str(),
+        ),
+    };
+    user.push_str(&format!("<before>{}</before>\n", fence(before)));
+    match selection {
         Some(selection) => user.push_str(&format!("<selection>{}</selection>\n", fence(selection))),
         None => user.push_str("(nothing is selected: the reply is inserted at the caret)\n"),
     }
-    user.push_str(&format!("<after>{}</after>\n\n", fence(&surround.after)));
+    user.push_str(&format!("<after>{}</after>\n\n", fence(after)));
     user.push_str(&format!(
         "<request>{}</request>",
         fence(head(wish.trim(), MAX_WISH_CHARS))
     ));
-    finish(SYSTEM_TEXT, user, redact)
+    let mut prompt = finish(SYSTEM_TEXT, user, redact);
+    prompt.masked += masked_before;
+    prompt
 }
 
 /// The request for a formula for a cell.
@@ -750,6 +779,45 @@ mod tests {
         let plain = text_prompt("T", Medium::Markdown, &surround, "explain", false);
         assert_eq!(plain.masked, 0);
         assert!(plain.user.contains("ghp_abcdef"));
+    }
+
+    #[test]
+    fn a_key_split_by_the_selection_is_masked_in_every_part() {
+        // Only the hex part of the key is selected.
+        let surround = Surround {
+            before: "Settings:\nAPI_KEY=sk-test-".into(),
+            selection: Some("0123456789abcdef0123456789".into()),
+            after: "\nDEBUG=1".into(),
+        };
+        let prompt = text_prompt("T", Medium::Markdown, &surround, "explain", true);
+        assert!(
+            prompt
+                .user
+                .contains("<before>Settings:\nAPI_KEY=[REDACTED]</before>"),
+            "{}",
+            prompt.user
+        );
+        assert!(
+            prompt.user.contains("<selection>[REDACTED]</selection>"),
+            "{}",
+            prompt.user
+        );
+        assert!(prompt.user.contains("<after>\nDEBUG=1</after>"));
+        assert!(!prompt.user.contains("0123456789abcdef"));
+        assert_eq!(prompt.masked, 1);
+        // The other way round: the selection holds the start of the key.
+        let surround = Surround {
+            before: "API_KEY=".into(),
+            selection: Some("sk-test-0123".into()),
+            after: "456789abcdef0123456789 done".into(),
+        };
+        let prompt = text_prompt("T", Medium::Markdown, &surround, "explain", true);
+        assert!(!prompt.user.contains("0123"), "{}", prompt.user);
+        assert!(prompt.user.contains("<after>[REDACTED] done</after>"));
+        // With masking off, nothing is touched.
+        let plain = text_prompt("T", Medium::Markdown, &surround, "explain", false);
+        assert!(plain.user.contains("sk-test-0123"));
+        assert_eq!(plain.masked, 0);
     }
 
     #[test]

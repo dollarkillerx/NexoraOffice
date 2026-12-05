@@ -625,9 +625,7 @@ fn click_card_button(app: &App, label: &str) {
         ElementHandle::find_by_element_id(&app.ui, "TextButton::label").collect();
     let button = labels
         .iter()
-        .find(|element| {
-            element.accessible_label().is_some_and(|text| text == label)
-        })
+        .find(|element| element.accessible_label().is_some_and(|text| text == label))
         .unwrap_or_else(|| panic!("no button {label}"));
     let at = button.absolute_position();
     let size = button.size();

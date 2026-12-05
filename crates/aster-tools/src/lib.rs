@@ -3,6 +3,9 @@
 //! [`Invoker`]: one catalogue, one policy, one approval flow and one audit
 //! log, the way MySSH does it.
 //!
+//! Every tool has a [`Tier`]: the built-in assistant offers only the core
+//! tools to a model with a small context, MCP clients always get them all.
+//!
 //! The pipeline for every call: look the tool up, check the arguments
 //! against its schema, find the document, ask the policy, ask the user when
 //! the policy says so, run the tool in the [`Host`] (the application), cut
@@ -20,7 +23,9 @@ pub mod policy;
 pub mod schema;
 
 pub use audit::{Audit, AuditRecord};
-pub use catalogue::{Annotations, Capability, Kind, ToolSpec, find, tools, tools_for};
+pub use catalogue::{
+    Annotations, Capability, Kind, Tier, ToolSpec, core_tools_for, find, tools, tools_for,
+};
 pub use invoke::{
     Approval, ApprovalRequest, Approver, CANCELLED_BY_CALLER, CANCELLED_BY_CLIENT,
     CHANGED_WHILE_ASKING, CallToken, DocumentInfo, Host, Invoker, Origin, ToolError, ToolResult,

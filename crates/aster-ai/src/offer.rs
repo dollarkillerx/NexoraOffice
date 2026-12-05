@@ -203,14 +203,21 @@ mod tests {
         for extended in ["format_text", "edit_table"] {
             assert!(!word.contains(&extended), "{extended}");
         }
-        // A kind with nothing to leave out gets no note.
+        // A workbook has extended tools too: the main ones stay, the rest wait.
         let (sheet, scope) = offer_with_scope(
             &[Kind::Spreadsheet],
             Some(Kind::Spreadsheet),
             LOCAL.0,
             LOCAL.1,
         );
-        assert_eq!((scope, sheet.note), (Scope::Full, None));
+        assert_eq!((scope, sheet.note), (Scope::Core, Some(SMALL_CONTEXT_NOTE)));
+        let sheet = names(&sheet);
+        for core in ["read_sheet", "format_cells", "edit_sheet", "write_cells"] {
+            assert!(sheet.contains(&core), "{core}");
+        }
+        for extended in ["edit_chart", "edit_data", "conditional_format"] {
+            assert!(!sheet.contains(&extended), "{extended}");
+        }
     }
 
     #[test]

@@ -24,6 +24,9 @@ can undo every edit.
 - Each kind has its own reader. read_word and read_slides number the blocks and slides the \
 editing tools take (and give shapes handles); the numbers shift when blocks or slides are \
 added or removed: read again after that.
+- In a workbook, cells are written like B2 or B2:D9 and sheets by name. Read cells before you \
+change them. For totals and other results write formulas (=SUM(B2:B9)), not computed numbers, \
+and keep to the user's selection when there is one.
 
 Refusals:
 - A call may need the user's approval. If the policy or the user refuses a call, that is \
@@ -74,8 +77,14 @@ mod tests {
         assert!(SYSTEM_PROMPT.contains("correct the call and try again"));
         // Short, for small contexts.
         assert!(SYSTEM_PROMPT.len() < 3_000, "{}", SYSTEM_PROMPT.len());
-        // Nothing that looks like a date, a time or a path.
-        assert!(!SYSTEM_PROMPT.chars().any(|c| c.is_ascii_digit()));
+        // Nothing that looks like a date, a time or a path: no number of
+        // more than one digit (the cell addresses it gives as examples have
+        // a single digit).
+        let digits: Vec<usize> = SYSTEM_PROMPT
+            .split(|c: char| !c.is_ascii_digit())
+            .map(str::len)
+            .collect();
+        assert!(digits.iter().all(|len| *len <= 1), "{digits:?}");
         assert!(!SYSTEM_PROMPT.contains('/'));
         assert!(!SYSTEM_PROMPT.contains('\\'));
         assert!(SYSTEM_PROMPT.is_ascii());

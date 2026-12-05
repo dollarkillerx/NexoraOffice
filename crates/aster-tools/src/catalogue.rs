@@ -244,6 +244,48 @@ const TOOLS: &[ToolSpec] = &[
         },
     },
     ToolSpec {
+        name: "conditional_format",
+        title: "Conditional formatting",
+        description: "Add or delete conditional-formatting rules of a spreadsheet. add: `range` and `kind` (compare, text, dates, duplicates, rank, average, data_bar, color_scale, icon_set, formula), each with its own arguments, and `look` for kinds that colour cells. Rank is top or bottom `rank` values (percent with `percent`); average is above or below. A formula is written like =A2>100 for the first cell of `range`. delete: `indexes` from read_sheet's rules (include rules), `all` for the whole sheet, or `range` to take the rules off those cells. One undo step.",
+        capability: Capability::Edit,
+        annotations: REPLACE,
+        tier: Tier::Extended,
+        on_document: true,
+        kinds: &[Kind::Spreadsheet],
+        schema: || {
+            object(
+                json!({
+                    "document": document(),
+                    "sheet": { "type": "string", "description": "Sheet name." },
+                    "op": { "type": "string", "enum": ["add", "delete"] },
+                    "range": { "type": "string", "description": "Cells, like B2:B50." },
+                    "kind": { "type": "string", "enum": ["compare", "text", "dates", "duplicates", "rank", "average", "data_bar", "color_scale", "icon_set", "formula"] },
+                    "test": { "type": "string", "enum": ["greater", "greater_equal", "less", "less_equal", "equal", "not_equal", "between", "not_between", "contains", "not_contains", "begins_with", "ends_with"], "description": "compare and text." },
+                    "value": { "type": "string", "description": "A number, text or =reference." },
+                    "value2": { "type": "string", "description": "Upper limit of between." },
+                    "period": { "type": "string", "enum": ["yesterday", "today", "tomorrow", "last_7_days", "last_week", "this_week", "next_week", "last_month", "this_month", "next_month"] },
+                    "unique": { "type": "boolean", "description": "duplicates: mark the unique values instead." },
+                    "rank": { "type": "integer" },
+                    "bottom": { "type": "boolean" },
+                    "percent": { "type": "boolean" },
+                    "above": { "type": "boolean", "description": "average: above (default) or below." },
+                    "formula": { "type": "string" },
+                    "look": { "type": "string", "enum": ["red_fill_dark_red_text", "yellow_fill_dark_yellow_text", "green_fill_dark_green_text", "light_red_fill", "red_text", "red_border"], "description": "Default red_fill_dark_red_text." },
+                    "fill": { "type": "string", "description": "Own fill colour instead of look." },
+                    "font_color": { "type": "string" },
+                    "bold": { "type": "boolean" },
+                    "italic": { "type": "boolean" },
+                    "color": { "type": "string", "description": "data_bar colour." },
+                    "colors": { "type": "array", "items": { "type": "string" }, "description": "color_scale: 2 or 3 colours, lowest value first." },
+                    "icons": { "type": "string", "enum": ["3Arrows", "3ArrowsGray", "3Triangles", "4ArrowsGray", "4Arrows", "5Arrows", "5ArrowsGray", "3TrafficLights", "3TrafficLights2", "3Signs", "4TrafficLights", "4RedToBlack", "3Symbols", "3Symbols2", "3Flags", "3Stars", "5Rating", "5Quarters", "5Boxes", "4Rating"] },
+                    "indexes": { "type": "array", "items": { "type": "integer" }, "description": "delete: rule numbers from read_sheet." },
+                    "all": { "type": "boolean", "description": "delete every rule of the sheet." }
+                }),
+                &["document", "sheet", "op"],
+            )
+        },
+    },
+    ToolSpec {
         name: "create_document",
         title: "Create document",
         description: "Open a new, unsaved document in a new tab and return its id: Markdown with `text` (default), or with `kind` word, spreadsheet or presentation a blank one (fill it with the tools for its kind). No file until the user saves.",
@@ -300,6 +342,146 @@ const TOOLS: &[ToolSpec] = &[
                     "handle": shape_handle()
                 }),
                 &["document", "slide", "handle"],
+            )
+        },
+    },
+    ToolSpec {
+        name: "edit_chart",
+        title: "Edit chart",
+        description: "Insert, change or delete a chart on a sheet of a spreadsheet. insert: `data` (cells including their header row and first column, like A1:C6) and `type`; `place` is the cells it covers (F2:M18, or one cell for the usual size), by default right of the data. change and delete name the chart (`name` from read_sheet's objects); change takes any of type, data, series_in, title, legend, data_labels, x_title, y_title, colors. Pictures cannot be inserted. One undo step.",
+        capability: Capability::Edit,
+        annotations: REPLACE,
+        tier: Tier::Extended,
+        on_document: true,
+        kinds: &[Kind::Spreadsheet],
+        schema: || {
+            object(
+                json!({
+                    "document": document(),
+                    "sheet": { "type": "string", "description": "Sheet name." },
+                    "op": { "type": "string", "enum": ["insert", "change", "delete"] },
+                    "name": { "type": "string", "description": "The chart's name, from read_sheet." },
+                    "type": { "type": "string", "enum": ["column", "stacked_column", "bar", "line", "pie", "doughnut", "area", "scatter"] },
+                    "data": { "type": "string", "description": "Cells to plot, like A1:C6 or Sheet2!A1:C6." },
+                    "series_in": { "type": "string", "enum": ["columns", "rows"], "description": "Default: by the shape of the data." },
+                    "title": { "type": "string", "description": "Empty removes it." },
+                    "legend": { "type": "string", "enum": ["none", "right", "top", "bottom", "left"] },
+                    "data_labels": { "type": "boolean" },
+                    "x_title": { "type": "string" },
+                    "y_title": { "type": "string" },
+                    "colors": { "type": "string", "enum": ["colorful", "shifted", "mono1", "mono2", "mono3", "mono4", "mono5", "mono6"] },
+                    "place": { "type": "string", "description": "Like F2:M18 or F2." }
+                }),
+                &["document", "sheet", "op"],
+            )
+        },
+    },
+    ToolSpec {
+        name: "edit_data",
+        title: "Edit filters, notes, links and rules",
+        description: "Filters, notes, links and data validation of a spreadsheet, by `op`; `sheet` names the sheet. filter_on (`range` optional: the block of data with its header row), filter_off, filter_clear (show every row again), filter_set (`conditions`: per column the values to show, a comparison, top or bottom values, average, or a date period). set_comment (`range` one cell, `text`), delete_comment. set_link (`range`, `url` or `place`, `text`), delete_link. set_validation (`range`, `validation`), clear_validation. One undo step.",
+        capability: Capability::Edit,
+        annotations: REPLACE,
+        tier: Tier::Extended,
+        on_document: true,
+        kinds: &[Kind::Spreadsheet],
+        schema: || {
+            object(
+                json!({
+                    "document": document(),
+                    "sheet": { "type": "string", "description": "Sheet name." },
+                    "op": { "type": "string", "enum": ["filter_on", "filter_off", "filter_set", "filter_clear", "set_comment", "delete_comment", "set_link", "delete_link", "set_validation", "clear_validation"] },
+                    "range": { "type": "string", "description": "Cells, like B2:D9." },
+                    "conditions": {
+                        "type": "array",
+                        "description": "One object per column: `values` to show (\"\" for empty cells), or `test` and `value` (and `test2`, `value2`, `join`), or `top`/`bottom` (`percent`), `average`, `date`; `none` clears the column.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "column": { "type": "string", "description": "Letter, or the header's text." },
+                                "values": { "type": "array", "items": { "type": "string" } },
+                                "test": { "type": "string", "enum": ["equal", "not_equal", "greater", "greater_equal", "less", "less_equal", "begins_with", "ends_with", "contains", "not_contains"] },
+                                "value": { "type": "string" },
+                                "test2": { "type": "string" },
+                                "value2": { "type": "string" },
+                                "join": { "type": "string", "enum": ["and", "or"] },
+                                "top": { "type": "number" },
+                                "bottom": { "type": "number" },
+                                "percent": { "type": "boolean" },
+                                "average": { "type": "string", "enum": ["above", "below"] },
+                                "date": { "type": "string", "enum": ["today", "yesterday", "tomorrow", "this_week", "last_week", "next_week", "this_month", "last_month", "next_month", "this_quarter", "last_quarter", "next_quarter", "this_year", "last_year", "next_year", "year_to_date"] },
+                                "none": { "type": "boolean" }
+                            },
+                            "required": ["column"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "text": { "type": "string", "description": "Note or link text." },
+                    "url": { "type": "string", "description": "http, https or mailto address." },
+                    "place": { "type": "string", "description": "In this workbook, like Sheet2!B3." },
+                    "validation": {
+                        "type": "object",
+                        "properties": {
+                            "allow": { "type": "string", "enum": ["whole", "decimal", "list", "date", "time", "length", "custom"] },
+                            "operator": { "type": "string", "enum": ["between", "not_between", "equal", "not_equal", "greater", "less", "greater_equal", "less_equal"] },
+                            "value": { "type": "string" },
+                            "value2": { "type": "string" },
+                            "items": { "type": "array", "items": { "type": "string" }, "description": "list choices." },
+                            "source": { "type": "string", "description": "list from cells, like =Sheet2!A1:A9." },
+                            "formula": { "type": "string", "description": "custom: must come out true." },
+                            "allow_blank": { "type": "boolean" },
+                            "alert": { "type": "string", "enum": ["stop", "warning", "information", "none"] },
+                            "error": { "type": "string" },
+                            "input": { "type": "string" }
+                        },
+                        "required": ["allow"],
+                        "additionalProperties": false
+                    }
+                }),
+                &["document", "sheet", "op"],
+            )
+        },
+    },
+    ToolSpec {
+        name: "edit_sheet",
+        title: "Edit sheet",
+        description: "Change a spreadsheet's structure by `op`; `sheet` names the sheet. insert_rows, delete_rows, hide_rows, unhide_rows take `range` as rows (5 or 5:6; insert puts that many above); the columns ops take columns (C or C:D); insert_cells and delete_cells take cells and `shift` (down, right, up, left). freeze: `rows` and `columns` to keep (0 and 0 unfreezes). add_sheet (`new_name` optional), rename_sheet (`new_name`), delete_sheet, move_sheet (`position` from 1), copy_sheet. sort: `range` with its header row, `keys` [{column, order}], `header`, `by_rows`. copy_range: `range` to `to` (top left cell), `paste` what, `transpose`. Formulas follow what moves. One undo step.",
+        capability: Capability::Edit,
+        annotations: REPLACE,
+        tier: Tier::Core,
+        on_document: true,
+        kinds: &[Kind::Spreadsheet],
+        schema: || {
+            object(
+                json!({
+                    "document": document(),
+                    "sheet": { "type": "string", "description": "Sheet name." },
+                    "op": { "type": "string", "enum": ["insert_rows", "delete_rows", "insert_columns", "delete_columns", "insert_cells", "delete_cells", "hide_rows", "unhide_rows", "hide_columns", "unhide_columns", "freeze", "add_sheet", "rename_sheet", "delete_sheet", "move_sheet", "copy_sheet", "sort", "copy_range"] },
+                    "range": { "type": "string", "description": "Rows (5:6), columns (C:D) or cells (B2:D9)." },
+                    "shift": { "type": "string", "enum": ["down", "right", "up", "left"] },
+                    "rows": { "type": "integer" },
+                    "columns": { "type": "integer" },
+                    "new_name": { "type": "string" },
+                    "position": { "type": "integer" },
+                    "keys": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "column": { "type": "string", "description": "Letter, or the header's text." },
+                                "order": { "type": "string", "enum": ["asc", "desc"] }
+                            },
+                            "required": ["column"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "header": { "type": "boolean", "description": "The first row is a header, kept in place." },
+                    "by_rows": { "type": "boolean", "description": "Sort columns by the values of rows." },
+                    "to": { "type": "string", "description": "Top left target cell." },
+                    "paste": { "type": "string", "enum": ["all", "values", "formulas", "formats", "comments", "validation", "column_widths"] },
+                    "transpose": { "type": "boolean" }
+                }),
+                &["document", "op"],
             )
         },
     },
@@ -373,6 +555,48 @@ const TOOLS: &[ToolSpec] = &[
                     "limit": { "type": "integer", "description": "At most this many, from the start." }
                 }),
                 &["document", "find", "replace"],
+            )
+        },
+    },
+    ToolSpec {
+        name: "format_cells",
+        title: "Format cells",
+        description: "Format cells of a spreadsheet: any of number format, font, fill, alignment, borders, merge, column width, row height, or clear. `range` is cells (B2:D9), columns (A:C) or rows (3:5). Several settings go in one call. number_format: general, number[:decimals], currency[:decimals], accounting, percent[:decimals], scientific, fraction, date, time, text, or a format code like 0.00;[Red]-0.00. Colours: #RRGGBB or red, green, blue, yellow, orange, purple, gray, black, white; fill \"none\" clears. `border` draws the outline, inside, all cells or one side (style, color); none removes. `clear` cannot go with other settings. Structure, conditional formats and charts have their own tools. One undo step.",
+        capability: Capability::Edit,
+        annotations: REPLACE,
+        tier: Tier::Core,
+        on_document: true,
+        kinds: &[Kind::Spreadsheet],
+        schema: || {
+            object(
+                json!({
+                    "document": document(),
+                    "sheet": { "type": "string", "description": "Sheet name." },
+                    "range": { "type": "string", "description": "B2:D9, A:C or 3:5." },
+                    "number_format": { "type": "string" },
+                    "bold": { "type": "boolean" },
+                    "italic": { "type": "boolean" },
+                    "underline": { "type": "boolean" },
+                    "strike": { "type": "boolean" },
+                    "font_size": { "type": "number" },
+                    "font": { "type": "string" },
+                    "font_color": { "type": "string" },
+                    "fill": { "type": "string" },
+                    "align": { "type": "string", "enum": ["general", "left", "center", "right"] },
+                    "valign": { "type": "string", "enum": ["top", "center", "bottom"] },
+                    "wrap": { "type": "boolean" },
+                    "indent": { "type": "integer" },
+                    "rotation": { "type": "integer", "description": "Degrees, -90 to 90." },
+                    "border": { "type": "string", "enum": ["outline", "inside", "all", "none", "top", "bottom", "left", "right"] },
+                    "border_style": { "type": "string", "enum": ["thin", "medium", "thick", "double", "dashed", "dotted", "hair"] },
+                    "border_color": { "type": "string" },
+                    "merge": { "type": "string", "enum": ["merge", "unmerge"] },
+                    "column_width": { "type": "number", "description": "Characters." },
+                    "row_height": { "type": "number", "description": "Points." },
+                    "autofit": { "type": "string", "enum": ["columns", "rows", "both"] },
+                    "clear": { "type": "string", "enum": ["all", "formats", "contents", "comments"] }
+                }),
+                &["document", "sheet", "range"],
             )
         },
     },
@@ -610,7 +834,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "read_sheet",
         title: "Read sheet",
-        description: "Cells of a spreadsheet as JSON: the values as the grid shows them, row by row from first_row, with formulas listed apart by cell. Without a range, the used part of the sheet (at most 200 rows and 26 columns). Also gives the names of all sheets.",
+        description: "Cells of a spreadsheet as JSON: the values as the grid shows them, row by row from first_row, with formulas listed apart by cell. Without a range, the used part of the sheet (at most 200 rows and 26 columns). Also gives the names of all sheets. `include` adds what is not in the cells: formats (number formats and looks that differ from the default, grouped by range), merges, objects (charts and pictures by name, place, type, data), rules (conditional formats numbered for conditional_format, data validation), filter, layout (frozen panes, hidden and sized rows and columns), comments, links.",
         capability: Capability::Read,
         annotations: READ,
         tier: Tier::Core,
@@ -621,7 +845,8 @@ const TOOLS: &[ToolSpec] = &[
                 json!({
                     "document": document(),
                     "sheet": { "type": "string", "description": "Sheet name. Default: the sheet in front; the result names it." },
-                    "range": { "type": "string", "description": "Like A1:D20, or one cell like B3." }
+                    "range": { "type": "string", "description": "Like A1:D20, or one cell like B3." },
+                    "include": { "type": "array", "items": { "type": "string", "enum": ["formats", "merges", "objects", "rules", "filter", "layout", "comments", "links"] } }
                 }),
                 &["document"],
             )
@@ -758,12 +983,18 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "search_document",
         title: "Search document",
-        description: "Find a text or regular expression: the matching lines with line numbers, at most 200. Presentation: literal text; each match with its slide and shape handle (or `notes`). PDF: matching lines with page and line in the page (the first 3000 pages; scans are not searchable).",
+        description: "Find a text or regular expression: the matching lines with line numbers, at most 200. Presentation: literal text; each match with its slide and shape handle (or `notes`). Spreadsheet: literal text in every sheet; each match with sheet, cell and value. PDF: matching lines with page and line in the page (the first 3000 pages; scans are not searchable).",
         capability: Capability::Read,
         annotations: READ,
         tier: Tier::Core,
         on_document: true,
-        kinds: &[Kind::Markdown, Kind::Word, Kind::Presentation, Kind::Pdf],
+        kinds: &[
+            Kind::Markdown,
+            Kind::Word,
+            Kind::Spreadsheet,
+            Kind::Presentation,
+            Kind::Pdf,
+        ],
         schema: || {
             object(
                 json!({
@@ -1140,7 +1371,10 @@ mod tests {
             extended,
             [
                 "add_shape",
+                "conditional_format",
                 "delete_shape",
+                "edit_chart",
+                "edit_data",
                 "edit_slides",
                 "edit_table",
                 "format_slide_text",

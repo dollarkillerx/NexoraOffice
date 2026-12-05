@@ -31,10 +31,25 @@ pub enum StyleEdit {
     FontColor(Option<Rgba>),
     /// Thin lines on every side of every cell, or none.
     Borders(bool),
+    /// The font family; `None` is the workbook's own.
+    FontName(Option<Arc<str>>),
+    /// Lines on some sides of every cell only (the assistant's outline and
+    /// inside borders are made of these on parts of a range).
+    Edges(Edges),
     /// Several parts of the look at once, the Format Cells dialog's.
     Patch(Box<Patch>),
     /// Back to the workbook's plain style: what "clear formats" does.
     Reset,
+}
+
+/// A line (or none) for some sides of a cell; a side that is `None` stays as
+/// it is, `Some(None)` takes its line away.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Edges {
+    pub left: Option<Option<Line>>,
+    pub right: Option<Option<Line>>,
+    pub top: Option<Option<Line>>,
+    pub bottom: Option<Option<Line>>,
 }
 
 /// Parts of a cell's look to change together; what is `None` stays as it
@@ -137,6 +152,26 @@ impl StyleEdit {
                 if *fill != out.fill {
                     out.fill = *fill;
                     out.fill_id = None;
+                }
+            }
+            StyleEdit::FontName(name) => font(&mut out, &|f| f.name.clone_from(name)),
+            StyleEdit::Edges(edges) => {
+                let mut borders = (*out.borders).clone();
+                if let Some(line) = edges.left {
+                    borders.left = line;
+                }
+                if let Some(line) = edges.right {
+                    borders.right = line;
+                }
+                if let Some(line) = edges.top {
+                    borders.top = line;
+                }
+                if let Some(line) = edges.bottom {
+                    borders.bottom = line;
+                }
+                if borders != *out.borders {
+                    out.borders = Arc::new(borders);
+                    out.border_id = None;
                 }
             }
             StyleEdit::Borders(on) => {

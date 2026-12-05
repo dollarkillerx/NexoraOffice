@@ -567,6 +567,8 @@ pub enum Refusal {
     NotOnList { message: String, kept: bool },
     /// What a data command says, in the interface language already.
     Data(String),
+    /// A picture or chart command that was not carried out.
+    Object(crate::sheet_objects::ObjectError),
 }
 
 impl History {

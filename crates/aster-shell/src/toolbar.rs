@@ -241,6 +241,7 @@ impl Command {
                     | Command::WrapText
                     | Command::AutoSum
                     | Command::SortRange
+                    | Command::InsertChart
             ),
             DocKind::Slides => matches!(
                 self,

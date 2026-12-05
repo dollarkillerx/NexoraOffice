@@ -1,0 +1,81 @@
+// The state of the Insert and Chart menus of a workbook: what a picture or
+// chart on the sheet allows, and the words (set from Rust for the language,
+// see `i18n_chart.rs` and `src/sheet_objects_ui.rs`). Every item calls
+// `act(code)`; the codes are the constants of `sheet_objects_ui.rs`.
+
+export global ChartUi {
+    // A workbook that can be changed is in front.
+    in property <bool> can-insert;
+    // A picture or chart is selected.
+    in property <bool> object-selected;
+    // A chart is selected, and whether it can be changed here.
+    in property <bool> chart-selected;
+    in property <bool> chart-editable;
+    // Why a chart cannot be changed (shown, disabled, in the Chart menu).
+    in property <string> note;
+    in property <bool> title-on;
+    in property <bool> labels-on;
+    in property <bool> has-axes;
+    callback act(int);
+
+    in property <string> t-menu-insert;
+    in property <string> t-menu-picture;
+    in property <string> t-menu-chart;
+    in property <string> t-kind-column;
+    in property <string> t-kind-column-stacked;
+    in property <string> t-kind-bar;
+    in property <string> t-kind-line;
+    in property <string> t-kind-pie;
+    in property <string> t-kind-doughnut;
+    in property <string> t-kind-area;
+    in property <string> t-kind-scatter;
+    in property <string> t-menu-change-type;
+    in property <string> t-switch-rows-columns;
+    in property <string> t-select-data;
+    in property <string> t-title-add;
+    in property <string> t-title-remove;
+    in property <string> t-title-edit;
+    in property <string> t-menu-legend;
+    in property <string> t-legend-none;
+    in property <string> t-legend-right;
+    in property <string> t-legend-top;
+    in property <string> t-legend-bottom;
+    in property <string> t-legend-left;
+    in property <string> t-labels-show;
+    in property <string> t-labels-hide;
+    in property <string> t-axis-h;
+    in property <string> t-axis-v;
+    in property <string> t-menu-style;
+    in property <string> t-style-colorful;
+    in property <string> t-style-shifted;
+    in property <string> t-style-mono-1;
+    in property <string> t-style-mono-2;
+    in property <string> t-style-mono-3;
+    in property <string> t-style-mono-4;
+    in property <string> t-style-mono-5;
+    in property <string> t-style-mono-6;
+    in property <string> t-delete-object;
+    in property <string> t-kind-header;
+    in property <string> t-note-new-style;
+    in property <string> t-note-parts;
+    in property <string> t-dialog-data-title;
+    in property <string> t-dialog-data-label;
+    in property <string> t-dialog-title-title;
+    in property <string> t-dialog-title-label;
+    in property <string> t-dialog-axis-h-title;
+    in property <string> t-dialog-axis-v-title;
+    in property <string> t-dialog-axis-label;
+    in property <string> t-problem-bad-range;
+    in property <string> t-problem-unknown-sheet;
+    in property <string> t-problem-empty;
+    in property <string> t-problem-no-numbers;
+    in property <string> t-problem-too-many;
+    in property <string> t-problem-irregular;
+    in property <string> t-problem-no-axes;
+    in property <string> t-problem-new-style;
+    in property <string> t-problem-parts;
+    in property <string> t-status-chart;
+    in property <string> t-status-picture;
+    in property <string> t-name-picture;
+    in property <string> t-name-chart;
+}

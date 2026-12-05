@@ -87,6 +87,7 @@ mod inline_ai_ui;
 mod sheet_cells_text;
 mod sheet_cells_ui;
 mod sheet_data;
+mod sheet_objects_ui;
 mod slides_anim;
 mod slides_arrange;
 mod slides_cells;
@@ -2334,6 +2335,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     slides_fill_text::install_text(ui, language);
     sheet_cells_text::install_text(ui, language);
     sheet_data::install_text(ui, language);
+    sheet_objects_ui::install_text(ui, language);
     inline_ai_ui::install_text(ui, language);
     agent::install_panel_text(ui, language);
     slides_anim::install_text(ui, language);
@@ -2677,6 +2679,14 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
     if let Some(tab) = shell.active_slides() {
         slides_ui::fill_lists(&mut items, tab, strings, language_tag);
     }
+    if let Some(tab) = shell.active_sheet() {
+        let enabled = tab
+            .view
+            .sheet()
+            .is_some_and(|s| s.kind == aster_sheets::SheetKind::Worksheet)
+            && !tab.view.is_composing();
+        sheet_objects_ui::fill_lists(&mut items, shell.language, enabled);
+    }
     if let Some(tab) = shell.active_doc() {
         let styles = tab.style_names(strings);
         let can_save = ui.get_can_save();
@@ -2751,6 +2761,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         .into(),
     );
 
+    let language_now = shell.language;
     // Zoom exists on Writer and Markdown tabs; file details on Markdown tabs only.
     match shell.active_content() {
         Some(Content::Doc(tab)) => writer_ui::status(ui, strings, tab),
@@ -2839,6 +2850,9 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 Some(office::Refusal::NoData) => notice = strings.filter_empty.to_owned(),
                 Some(office::Refusal::Threaded) => notice = strings.comment_threaded.to_owned(),
                 Some(office::Refusal::Data(text)) => notice = text.clone(),
+                Some(office::Refusal::Object(err)) => {
+                    notice = sheet_objects_ui::refusal_text(language_now, err);
+                }
                 Some(office::Refusal::NotOnList { message, kept }) => {
                     notice = if !message.is_empty() {
                         message.clone()
@@ -2851,6 +2865,8 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 None => {
                     if let Some(count) = tab.find.replaced {
                         notice = i18n::fill(strings.notice_replaced, "count", &group_digits(count));
+                    } else if let Some(text) = sheet_objects_ui::status(language_now, tab) {
+                        notice = text;
                     }
                 }
             }
@@ -5045,6 +5061,8 @@ enum Prompt {
     GoToPage(TabId),
     /// A column width, row height or default width of this workbook.
     CellSize(TabId, office::SizeKind),
+    /// The range or a title of the selected chart of this workbook.
+    Chart(TabId, sheet_objects_ui::ChartPrompt),
 }
 
 /// What stops rows, columns or a sheet from changing, as a user would say
@@ -5673,6 +5691,8 @@ fn after_pdf_move(ui: &AppWindow, shell: &mut Shell) {
 /// a workbook, the note over an empty presentation.
 fn refresh_viewer(ui: &AppWindow, shell: &mut Shell) {
     refresh_hints(ui, shell);
+    sheet_objects_ui::reset(ui);
+    let language_now = shell.language;
     let strings = shell.language.strings();
     if let Some(tab) = shell.active_sheet() {
         let view = &tab.view;
@@ -5704,6 +5724,7 @@ fn refresh_viewer(ui: &AppWindow, shell: &mut Shell) {
         ui.set_sheet_has_print_area(view.sheet().is_some_and(|s| !s.print_area.is_empty()));
         ui.set_cell_has_comment(tab.comment().is_some());
         sheet_data::sync(ui, tab);
+        sheet_objects_ui::sync(ui, language_now, tab);
         show_comment(ui, shell);
         return;
     }
@@ -6031,6 +6052,14 @@ fn sheet_key_pressed(
     let is = |key: Key| text.chars().eq(std::iter::once(char::from(key)));
     let backtab = is(Key::Backtab);
     let tab_key = is(Key::Tab) || backtab;
+    if !tab.view.is_editing()
+        && let Some(used) = sheet_objects_ui::key(ui, shell, text, shift, primary)
+    {
+        return used;
+    }
+    let Some(tab) = shell.active_sheet() else {
+        return false;
+    };
     if let Some(mode) = tab.view.editor().map(|editor| editor.mode) {
         let edit_mode = mode == EditMode::Edit;
         let changed = if is(Key::Escape) {
@@ -6750,6 +6779,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                     }
                     return EventResult::Propagate;
                 }
+                winit::event::WindowEvent::ModifiersChanged(state) => {
+                    sheet_objects_ui::modifiers_changed(state.state().shift_key());
+                    return EventResult::Propagate;
+                }
                 winit::event::WindowEvent::HoveredFileCancelled => {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_drop_hover(false);
@@ -6931,6 +6964,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                     open_dropdown(&ui, shell);
                     return;
                 }
+                if sheet_objects_ui::pointer_down(&ui, shell, x, y) {
+                    return;
+                }
                 let Some(tab) = shell.active_sheet() else {
                     return;
                 };
@@ -6985,6 +7021,10 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 }
                 return;
             }
+            Some(Content::Sheet(tab)) if tab.objects.dragging() => {
+                sheet_objects_ui::pointer_drag(&ui, shell, x, y);
+                return;
+            }
             Some(Content::Sheet(tab)) => {
                 if !tab.view.is_editing() && tab.view.drag(x, y) {
                     refresh_viewer(&ui, shell);
@@ -7019,6 +7059,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         }
         if shell.active_doc().is_some() {
             writer_ui::pointer_up(&ui, shell);
+            return;
+        }
+        if sheet_objects_ui::pointer_up(&ui, shell) {
             return;
         }
         if let Some(tab) = shell.active_sheet()
@@ -7067,7 +7110,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 Some(aster_surface::sheet_view::Resize::Column(_)) => 1,
                 Some(aster_surface::sheet_view::Resize::Row(_)) => 2,
                 None if tab.view.fill_handle_hit(x, y) => 3,
-                None => 0,
+                None => sheet_objects_ui::hover_cursor(tab, x, y),
             });
         if cursor != ui.get_resize_cursor() {
             ui.set_resize_cursor(cursor);
@@ -7530,6 +7573,11 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 (Some(Command::TextColor), Err(_)) => slides_text::more_colours(&ui, shell),
                 _ => {}
             }
+            return;
+        }
+        // A kind from the chart button's list.
+        if Command::from_id(id) == Some(Command::InsertChart) && shell.active_sheet().is_some() {
+            sheet_objects_ui::toolbar_chart(&ui, shell, index);
             return;
         }
         // Sort from the toolbar's sort list: A to Z, Z to A.
@@ -8065,6 +8113,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 }
                 after_sheet_change(&ui, shell, Vec::new());
             }
+            Some(Prompt::Chart(id, what)) => sheet_objects_ui::accept(&ui, shell, id, what),
             None => hide_prompt(&ui, shell),
         }
     }));
@@ -8341,6 +8390,8 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_context_requested(handler!(|ui, shell, x, y| {
         if shell.active_slides().is_some() {
             slides_context::requested(&ui, shell, x, y);
+        } else if sheet_objects_ui::requested(&ui, shell, x, y) {
+            // The menu of the picture or chart under the pointer.
         } else if shell.active_sheet().is_some() {
             sheet_cells_ui::context_requested(&ui, shell, x, y);
         } else {
@@ -8350,6 +8401,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     slides_deck::connect(&ui, &shell);
     slides_fill::connect(&ui, &shell);
     sheet_cells_ui::connect(&ui, &shell);
+    sheet_objects_ui::connect(&ui, &shell);
     slides_presenter::connect(&ui, &shell);
     slides_anim::connect(&ui, &shell);
     activity_ui::connect(&ui, &shell);
@@ -8640,6 +8692,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         if slides_clip::edit(&ui, shell, slides_clip::Edit::Cut) {
             return;
         }
+        if sheet_objects_ui::edit(&ui, shell, sheet_objects_ui::Edit::Cut) {
+            return;
+        }
         if let Some(tab) = shell.active_sheet() {
             if let Some(text) = tab.copy(true) {
                 ui.invoke_copy_to_clipboard(text.into());
@@ -8682,7 +8737,11 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             }
             return;
         }
-        // A workbook copies the selected cells as tab-separated text.
+        // A workbook copies the selected cells as tab-separated text, or
+        // the picture or chart that is selected.
+        if sheet_objects_ui::edit(&ui, shell, sheet_objects_ui::Edit::Copy) {
+            return;
+        }
         if let Some(tab) = shell.active_sheet() {
             if let Some(text) = tab.copy(false) {
                 ui.invoke_copy_to_clipboard(text.into());
@@ -8711,6 +8770,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             return;
         }
         if slides_clip::edit(&ui, shell, slides_clip::Edit::Paste) {
+            return;
+        }
+        if sheet_objects_ui::edit(&ui, shell, sheet_objects_ui::Edit::Paste) {
             return;
         }
         if shell.active_sheet().is_some() {
@@ -14620,6 +14682,7 @@ mod ui_tests {
     mod inline_ai_tests;
     mod sheet_cells_tests;
     mod sheet_data_tests;
+    mod sheet_object_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;

@@ -45,6 +45,7 @@ import { SpacingDialog } from "spacing_dialog.slint";
 import { GradientDialog, GradRow } from "gradient_dialog.slint";
 import { AlphaDialog } from "alpha_dialog.slint";
 import { FillText } from "fill_text.slint";
+import { ChartUi } from "chart_menu.slint";
 import { ShadowDialog } from "shadow_dialog.slint";
 import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
 import { PictureDialog, ReshapeItem } from "pic_dialog.slint";
@@ -69,6 +70,7 @@ export { ActivityState, ActivityRow, McpClientRow, SnippetRow } from "activity.s
 export { PresenterForm, PvThumb, ShowSetForm }
 export { FillText }
 export { CellForm, CellText }
+export { ChartUi }
 export { AnimForm, AnimRow, AnimChoice }
 export { ContextEntry, ContextForm }
 export { InlineAi }
@@ -1487,6 +1489,8 @@ export component AppWindow inherits Window {
             InlineAi.ask-in-panel();
         } else if (action == 901) {
             InlineAi.ask();
+        } else if (action >= 3000) {
+            ChartUi.act(action - 3000);
         } else if (action >= 2000) {
             root.format(action - 2000);
             root.menu-marks();
@@ -2003,6 +2007,321 @@ export component AppWindow inherits Window {
                 enabled: (root.editing || root.viewer == 1 || root.viewer == 4) && root.can-save && !root.dialog-text;
                 activated => {
                     InlineAi.ask();
+                }
+            }
+        }
+
+        // Pictures and charts of a workbook; the codes are those of
+        // `src/sheet_objects_ui.rs`.
+        Menu {
+            title: ChartUi.t-menu-insert;
+
+            MenuItem {
+                title: ChartUi.t-menu-picture;
+                enabled: ChartUi.can-insert;
+                activated => {
+                    ChartUi.act(1);
+                }
+            }
+
+            Menu {
+                title: ChartUi.t-menu-chart;
+                enabled: ChartUi.can-insert;
+
+                MenuItem {
+                    title: ChartUi.t-kind-column;
+                    activated => {
+                        ChartUi.act(10);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-column-stacked;
+                    activated => {
+                        ChartUi.act(11);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-bar;
+                    activated => {
+                        ChartUi.act(12);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-line;
+                    activated => {
+                        ChartUi.act(13);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-pie;
+                    activated => {
+                        ChartUi.act(14);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-doughnut;
+                    activated => {
+                        ChartUi.act(15);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-area;
+                    activated => {
+                        ChartUi.act(16);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-scatter;
+                    activated => {
+                        ChartUi.act(17);
+                    }
+                }
+            }
+        }
+
+        // The chart on the sheet that is selected.
+        Menu {
+            title: ChartUi.t-menu-chart;
+
+            if ChartUi.note != "": MenuItem {
+                title: ChartUi.note;
+                enabled: false;
+            }
+
+            Menu {
+                title: ChartUi.t-menu-change-type;
+                enabled: ChartUi.chart-editable;
+
+                MenuItem {
+                    title: ChartUi.t-kind-column;
+                    activated => {
+                        ChartUi.act(20);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-column-stacked;
+                    activated => {
+                        ChartUi.act(21);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-bar;
+                    activated => {
+                        ChartUi.act(22);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-line;
+                    activated => {
+                        ChartUi.act(23);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-pie;
+                    activated => {
+                        ChartUi.act(24);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-doughnut;
+                    activated => {
+                        ChartUi.act(25);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-area;
+                    activated => {
+                        ChartUi.act(26);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-kind-scatter;
+                    activated => {
+                        ChartUi.act(27);
+                    }
+                }
+            }
+
+            MenuItem {
+                title: ChartUi.t-switch-rows-columns;
+                enabled: ChartUi.chart-editable;
+                activated => {
+                    ChartUi.act(30);
+                }
+            }
+
+            MenuItem {
+                title: ChartUi.t-select-data;
+                enabled: ChartUi.chart-editable;
+                activated => {
+                    ChartUi.act(31);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: ChartUi.title-on ? ChartUi.t-title-remove : ChartUi.t-title-add;
+                enabled: ChartUi.chart-editable;
+                activated => {
+                    ChartUi.act(32);
+                }
+            }
+
+            MenuItem {
+                title: ChartUi.t-title-edit;
+                enabled: ChartUi.chart-editable;
+                activated => {
+                    ChartUi.act(33);
+                }
+            }
+
+            Menu {
+                title: ChartUi.t-menu-legend;
+                enabled: ChartUi.chart-editable;
+
+                MenuItem {
+                    title: ChartUi.t-legend-none;
+                    activated => {
+                        ChartUi.act(34);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-legend-right;
+                    activated => {
+                        ChartUi.act(35);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-legend-top;
+                    activated => {
+                        ChartUi.act(36);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-legend-bottom;
+                    activated => {
+                        ChartUi.act(37);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-legend-left;
+                    activated => {
+                        ChartUi.act(38);
+                    }
+                }
+            }
+
+            MenuItem {
+                title: ChartUi.labels-on ? ChartUi.t-labels-hide : ChartUi.t-labels-show;
+                enabled: ChartUi.chart-editable;
+                activated => {
+                    ChartUi.act(39);
+                }
+            }
+
+            MenuItem {
+                title: ChartUi.t-axis-h;
+                enabled: ChartUi.chart-editable && ChartUi.has-axes;
+                activated => {
+                    ChartUi.act(40);
+                }
+            }
+
+            MenuItem {
+                title: ChartUi.t-axis-v;
+                enabled: ChartUi.chart-editable && ChartUi.has-axes;
+                activated => {
+                    ChartUi.act(41);
+                }
+            }
+
+            Menu {
+                title: ChartUi.t-menu-style;
+                enabled: ChartUi.chart-editable;
+
+                MenuItem {
+                    title: ChartUi.t-style-colorful;
+                    activated => {
+                        ChartUi.act(50);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-style-shifted;
+                    activated => {
+                        ChartUi.act(51);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-style-mono-1;
+                    activated => {
+                        ChartUi.act(52);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-style-mono-2;
+                    activated => {
+                        ChartUi.act(53);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-style-mono-3;
+                    activated => {
+                        ChartUi.act(54);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-style-mono-4;
+                    activated => {
+                        ChartUi.act(55);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-style-mono-5;
+                    activated => {
+                        ChartUi.act(56);
+                    }
+                }
+
+                MenuItem {
+                    title: ChartUi.t-style-mono-6;
+                    activated => {
+                        ChartUi.act(57);
+                    }
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: ChartUi.t-delete-object;
+                enabled: ChartUi.object-selected;
+                activated => {
+                    ChartUi.act(60);
                 }
             }
         }

@@ -1274,7 +1274,19 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
             // again before every request: a tool call that opens a document
             // of a new kind makes the next list grow. If the interface does
             // not answer, the whole catalogue is offered.
-            let tools = || offered_tools(&tools_weak, &tools_policy, &conversation_id);
+            let (budget, reserve) = (
+                u64::from(provider.context_tokens()),
+                provider.reply_reserve(),
+            );
+            let offer = || {
+                offered(
+                    &tools_weak,
+                    &tools_policy,
+                    &conversation_id,
+                    budget,
+                    reserve,
+                )
+            };
             let executor = InvokerExecutor::new(&invoker, &provider, &conversation_id, stop);
             let mut sink = |event: AgentEvent| {
                 if let Ok(mut inbox) = inbox.lock() {
@@ -1286,10 +1298,10 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
                     });
                 }
             };
-            let result = aster_ai::run_with_tools(
+            let result = aster_ai::run_with_offer(
                 &*model,
                 &mut conversation,
-                &tools,
+                &offer,
                 &executor,
                 &options,
                 &mut sink,
@@ -2218,21 +2230,45 @@ fn kind_name(kind: DocKind) -> &'static str {
     }
 }
 
-/// The tools to offer the model for its next request: those that fit the
-/// kinds of document it can see now. If the interface does not answer, the
-/// whole catalogue.
+/// The tools to offer the model for its next request, with a context large
+/// enough for all of them: those that fit the kinds of document it can see
+/// now. If the interface does not answer, the whole catalogue.
+#[cfg(test)]
 pub(crate) fn offered_tools<L: UiLink + ?Sized>(
     link: &L,
     policy: &Mutex<Policy>,
     session: &str,
 ) -> Vec<aster_ai::ToolDef> {
-    let kinds = on_ui(link, UI_WAIT, |_, shell| documents(shell)).and_then(|documents| {
+    offered(link, policy, session, u64::from(u32::MAX), 0).tools
+}
+
+/// The tools to offer for the next request of a model whose context is
+/// `budget` tokens, `reserve` of them kept for the reply: those that fit
+/// the kinds of document it can see now, fewer when the context is small
+/// (see [`aster_ai::offer`]), the kind of the tab in front deciding which
+/// when even the core tools of every kind would not leave room. If the
+/// interface does not answer, the whole catalogue.
+pub(crate) fn offered<L: UiLink + ?Sized>(
+    link: &L,
+    policy: &Mutex<Policy>,
+    session: &str,
+    budget: u64,
+    reserve: u64,
+) -> aster_ai::ToolOffer {
+    let seen = on_ui(link, UI_WAIT, |_, shell| {
+        let front = shell
+            .tabs
+            .active()
+            .and_then(|tab| aster_tools::Kind::from_name(kind_name(tab.kind)));
+        (documents(shell), front)
+    })
+    .and_then(|(documents, front)| {
         let policy = policy.lock().ok()?;
-        Some(visible_kinds(&documents, &policy, session))
+        Some((visible_kinds(&documents, &policy, session), front))
     });
-    match kinds {
-        Some(kinds) => tool_defs(aster_tools::tools_for(&kinds)),
-        None => tool_defs(aster_tools::tools()),
+    match seen {
+        Some((kinds, front)) => aster_ai::offer(&kinds, front, budget, reserve),
+        None => aster_ai::ToolOffer::all(tool_defs(aster_tools::tools())),
     }
 }
 

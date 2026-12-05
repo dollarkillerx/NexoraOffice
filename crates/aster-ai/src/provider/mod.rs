@@ -270,6 +270,13 @@ impl ProviderConfig {
         .then(|| (self.context_tokens() / 4).clamp(512, 8192))
     }
 
+    /// The room kept for the reply, in tokens: the cap, or an eighth of the
+    /// context when none is sent.
+    pub fn reply_reserve(&self) -> u64 {
+        self.output_cap()
+            .map_or(u64::from(self.context_tokens()) / 8, u64::from)
+    }
+
     /// Settings from before origins were kept hold a bare host. Where the
     /// address is still on that host, the key was saved for that address's
     /// scheme and port as well, so they are filled in. Returns whether the

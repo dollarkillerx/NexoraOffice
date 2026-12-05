@@ -29,6 +29,7 @@ pub mod conversation;
 pub mod error;
 mod http;
 pub mod limits;
+pub mod offer;
 pub mod prompt;
 pub mod provider;
 pub mod redact;
@@ -39,12 +40,13 @@ pub mod testing;
 
 pub use agent::{
     AgentEvent, AgentOptions, DEFAULT_MAX_STEPS, InvokerExecutor, ToolExecutor, TurnEnd, TurnStop,
-    run, run_with_tools,
+    run, run_with_offer, run_with_tools,
 };
 pub use conversation::{
     ContentBlock, Message, Role, TurnContext, back_to_last_request, title, user_message,
 };
 pub use error::AiError;
+pub use offer::{Scope, ToolOffer, offer};
 pub use prompt::SYSTEM_PROMPT;
 pub use provider::{
     Capabilities, ContextBudget, ModelInfo, ModelResponse, Piece, Preset, ProbeResult, Provider,

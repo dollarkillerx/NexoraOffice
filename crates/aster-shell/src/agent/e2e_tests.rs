@@ -683,3 +683,77 @@ fn a_word_document_is_saved_only_to_its_own_file_and_only_as_the_user_was_shown(
             .serves(aster_tools::Kind::Word)
     );
 }
+
+// --- A small context gets fewer tools --------------------------------------------
+
+/// What `offered` gives for the next request of a model with `budget`
+/// tokens of context, `reserve` of them for the reply.
+fn offer_for(
+    shell: &mut Shell,
+    policy: &Arc<Mutex<Policy>>,
+    budget: u64,
+    reserve: u64,
+) -> aster_ai::ToolOffer {
+    let ui = window();
+    let (bridge, jobs) = Bridge::new();
+    let bridge = Arc::new(bridge);
+    pump(&ui, shell, &jobs, || {
+        offered(&*bridge, policy, "chat-1", budget, reserve)
+    })
+}
+
+#[test]
+fn a_local_servers_default_context_gets_the_core_tools_of_the_tab_in_front() {
+    let mut shell = Shell::new(ThemeMode::Light, Language::En);
+    let mut ids = Vec::new();
+    for kind in ["word", "spreadsheet", "presentation"] {
+        host_call(&mut shell, "create_document", None, json!({ "kind": kind })).expect("created");
+    }
+    let mut policy = Policy::default();
+    for document in documents(&mut shell) {
+        policy.grant(&document.id, Some(Level::Trusted));
+        ids.push((document.kind.clone(), TabId(document.id.parse().unwrap())));
+    }
+    assert_eq!(ids.len(), 3);
+    let policy = Arc::new(Mutex::new(policy));
+    // What the settings give a server on this computer left at Auto.
+    let local = ProviderConfig::from_preset("local", Preset::Custom);
+    let (budget, reserve) = (u64::from(local.context_tokens()), local.reply_reserve());
+    assert_eq!((budget, reserve), (8_192, 2_048));
+    let limit = aster_ai::offer::fixed_limit(budget, reserve);
+    assert_eq!(limit, 4_096);
+    let names = |offer: &aster_ai::ToolOffer| -> Vec<String> {
+        offer.tools.iter().map(|tool| tool.name.clone()).collect()
+    };
+    for (kind, id) in &ids {
+        shell.tabs.activate(*id);
+        let offer = offer_for(&mut shell, &policy, budget, reserve);
+        let tools = names(&offer);
+        assert!(
+            offer.fixed_tokens() <= limit,
+            "{kind}: {}",
+            offer.fixed_tokens()
+        );
+        // Only the front kind's tools, and the ones for every kind.
+        let (own, other, extended) = match kind.as_str() {
+            "word" => ("read_word", "read_slides", "format_text"),
+            "spreadsheet" => ("read_sheet", "read_word", "format_text"),
+            _ => ("read_slides", "read_word", "add_shape"),
+        };
+        assert!(tools.contains(&own.to_owned()), "{kind}");
+        assert!(!tools.contains(&other.to_owned()), "{kind}");
+        assert!(tools.contains(&"list_documents".to_owned()));
+        assert!(!tools.contains(&extended.to_owned()), "{kind}");
+        assert!(offer.note.is_some(), "{kind}");
+    }
+    // The same documents with a large context: everything for the three
+    // kinds in view, no note.
+    let big = offer_for(&mut shell, &policy, 131_072, 16_384);
+    assert_eq!(big.note, None);
+    let all = aster_ai::tool_defs(aster_tools::tools_for(&[
+        aster_tools::Kind::Presentation,
+        aster_tools::Kind::Spreadsheet,
+        aster_tools::Kind::Word,
+    ]));
+    assert_eq!(big.tools, all);
+}

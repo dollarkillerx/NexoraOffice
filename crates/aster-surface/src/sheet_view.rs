@@ -230,6 +230,10 @@ pub struct SheetView {
     chart_pixel_bytes: usize,
     chart_resources: Resources,
     chart_words: ChartWords,
+    /// The selected picture or chart (an index of the sheet's pictures)
+    /// and the ghost of where a drag would put it.
+    object: Option<usize>,
+    object_ghost: Option<aster_sheets::object::Rect>,
 }
 
 /// The words a chart writes.
@@ -386,6 +390,8 @@ impl SheetView {
             chart_pixel_bytes: 0,
             chart_resources: Resources::new(),
             chart_words: ChartWords::default(),
+            object: None,
+            object_ghost: None,
         };
         view.decorated = decorations(&view.workbook);
         view.any_decorated = view.decorated.contains(&true);
@@ -490,6 +496,8 @@ impl SheetView {
             return false;
         }
         self.sheet = index;
+        self.object = None;
+        self.object_ghost = None;
         true
     }
 
@@ -2416,6 +2424,7 @@ impl SheetView {
                 self.draw_picture(picture, rect);
             }
         }
+        self.draw_object_chrome(pane, clip);
         self.ctx.pop_layer();
     }
 
@@ -3016,6 +3025,9 @@ pub(crate) fn lay_out(
         rules: Rules::for_language(language),
     })
 }
+
+mod objects;
+pub use objects::{HANDLE_REACH, OBJECT_SLOP};
 
 #[cfg(test)]
 mod align_tests;

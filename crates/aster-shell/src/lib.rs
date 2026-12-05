@@ -6,6 +6,7 @@
 //! without a window and survives a change of toolkit. The binary in `main.rs`
 //! binds it to the Slint UI under `ui/`.
 
+pub mod activity;
 pub mod assistant;
 pub mod change_names;
 pub mod cli;
@@ -15,6 +16,7 @@ pub mod doc_tools;
 pub mod files;
 pub mod formula_hints;
 pub mod i18n;
+pub mod i18n_activity;
 pub mod i18n_anim;
 #[cfg(test)]
 mod i18n_anim_tests;

@@ -86,6 +86,8 @@ pub enum Outcome {
     Initialized {
         reply: Value,
         client: String,
+        /// The client's own version text, cleaned; empty if it sent none.
+        client_version: String,
         protocol_version: String,
     },
     /// Do `job` through the invoker and answer request `id`.
@@ -331,6 +333,12 @@ impl Session {
                 .and_then(|info| info.get("name"))
                 .and_then(Value::as_str),
         );
+        let client_version = clean_client_version(
+            params
+                .get("clientInfo")
+                .and_then(|info| info.get("version"))
+                .and_then(Value::as_str),
+        );
         self.client = Some(client.clone());
         let result = json!({
             "protocolVersion": version,
@@ -349,6 +357,7 @@ impl Session {
         Outcome::Initialized {
             reply: reply(id, result),
             client,
+            client_version,
             protocol_version: (*version).to_owned(),
         }
     }
@@ -371,6 +380,18 @@ pub fn clean_client_name(name: Option<&str>) -> String {
     } else {
         cleaned.to_owned()
     }
+}
+
+/// The client's version as the interface shows it: the same characters as
+/// a name, at most 32 of them; empty if it sent none.
+pub fn clean_client_version(version: Option<&str>) -> String {
+    let cleaned: String = version
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " ._-/@+:".contains(*c))
+        .take(32)
+        .collect();
+    cleaned.trim().to_owned()
 }
 
 /// The `tools/list` result, built once: the catalogue never changes while
@@ -876,6 +897,7 @@ mod tests {
                 reply,
                 client,
                 protocol_version,
+                ..
             } = outcome
             else {
                 panic!("not initialized: {outcome:?}");
@@ -1264,6 +1286,14 @@ mod tests {
             )),
             INVALID_PARAMS
         );
+    }
+
+    #[test]
+    fn client_versions_are_cleaned() {
+        assert_eq!(clean_client_version(Some("1.2.3-beta+4")), "1.2.3-beta+4");
+        assert_eq!(clean_client_version(Some("<b>2\u{202e}</b>\n")), "b2/b");
+        assert_eq!(clean_client_version(None), "");
+        assert_eq!(clean_client_version(Some(&"9".repeat(80))).len(), 32);
     }
 
     #[test]

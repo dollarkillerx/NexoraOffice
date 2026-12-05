@@ -27,4 +27,6 @@ pub use server::{
     MAX_CALLS_PER_CONNECTION, MAX_CONNECTIONS, MAX_LINE_BYTES, McpClient, McpConfig, McpEvents,
     McpServer, NoEvents, StartError,
 };
-pub use setup::{ClientSetup, bridge_path, client_setup};
+pub use setup::{
+    ClientSetup, Snippet, SnippetClient, SnippetFormat, bridge_path, client_setup, snippets,
+};

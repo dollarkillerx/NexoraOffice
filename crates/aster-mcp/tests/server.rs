@@ -487,6 +487,41 @@ fn a_call_waiting_for_the_user_does_not_block_the_connection() {
 }
 
 #[test]
+fn the_client_list_counts_calls_and_shows_running_ones() {
+    let fixture = fixture();
+    let mut client = Client::connect(&fixture.path);
+    client.initialize("Counter");
+    let listed = fixture.server.clients().remove(0);
+    assert_eq!(listed.name, "Counter");
+    assert_eq!(listed.version, "1");
+    assert_eq!(
+        (listed.calls, listed.running, listed.last_call),
+        (0, 0, None)
+    );
+    assert!(listed.connected_at > 0);
+    client.send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "insert_text", "arguments": {"document": "1", "text": "x"}}}));
+    fixture
+        .entered
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    // One call waits for the user's answer.
+    let waiting = fixture.server.clients().remove(0);
+    assert_eq!((waiting.calls, waiting.running), (1, 1));
+    assert!(
+        waiting
+            .last_call
+            .is_some_and(|at| at >= listed.connected_at)
+    );
+    fixture.release.send(Approval::Allow).unwrap();
+    assert_eq!(client.recv()["id"], 1);
+    client.call(2, "read_document", json!({"document": "1"}));
+    fixture.events.wait_for("called 1 read_document false");
+    let done = fixture.server.clients().remove(0);
+    assert_eq!((done.calls, done.running), (2, 0));
+}
+
+#[test]
 fn a_cancelled_call_is_withdrawn_and_gets_no_reply() {
     let fixture = fixture();
     let mut client = Client::connect(&fixture.path);

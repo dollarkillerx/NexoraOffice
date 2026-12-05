@@ -80,6 +80,7 @@ slint::include_modules!();
 mod docx_sample;
 mod frames;
 
+mod activity_ui;
 mod agent;
 mod colour_dialog;
 mod slides_anim;
@@ -8265,6 +8266,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     slides_fill::connect(&ui, &shell);
     slides_presenter::connect(&ui, &shell);
     slides_anim::connect(&ui, &shell);
+    activity_ui::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
         if slides_composing(shell) {
             return;
@@ -14519,6 +14521,7 @@ mod ui_tests {
         }
     }
 
+    mod activity_tests;
     mod assistant_local_tests;
     mod dialog_stability_tests;
     mod format_mark_tests;

@@ -1,0 +1,307 @@
+import { Tokens } from "tokens.slint";
+import { TextButton, Hairline } from "widgets.slint";
+
+// The activity page of the assistant panel (what the assistant and MCP
+// clients did, from the audit log), the list of connected MCP clients, and
+// the snippets that connect other programs. Everything the Rust side writes
+// is a property of `ActivityState`; the words come from
+// `i18n_activity.rs`.
+
+// One record of the log.
+export struct ActivityRow {
+    time: string,
+    who: string,
+    tool: string,
+    document: string,
+    // The position in the shell's list of outcomes: 0 allowed, 1 approved,
+    // 2 denied, 3 hidden, 4 failed, 5 cancelled.
+    outcome: int,
+}
+
+// One connected MCP client.
+export struct McpClientRow {
+    title: string,
+    connection: string,
+    activity: string,
+}
+
+// One ready-to-copy snippet.
+export struct SnippetRow {
+    label: string,
+    text: string,
+}
+
+export global ActivityState {
+    in property <string> title;
+    in property <string> open-folder;
+    in property <string> who-label;
+    in property <string> outcome-label;
+    in property <string> load-more;
+    in property <string> privacy;
+    in property <string> copy;
+    in property <[ActivityRow]> rows;
+    in property <[string]> who-names;
+    in property <int> who-index;
+    in property <[string]> outcome-names;
+    in property <int> outcome-index;
+    in property <bool> has-more;
+    // Why the list is empty, what was skipped; "" when there is nothing to say.
+    in property <string> note;
+    in property <bool> has-log;
+    in property <[McpClientRow]> clients;
+    in property <[SnippetRow]> snippets;
+    callback opened();
+    callback pick-who(int);
+    callback pick-outcome(int);
+    callback more();
+    callback reveal();
+    callback copy-text(string);
+}
+
+// A row of choices, scrolling sideways when they do not fit.
+component Chips inherits Flickable {
+    in property <string> label;
+    in property <[string]> names;
+    in property <int> current;
+    callback picked(int);
+    height: 28px;
+    content-width: row.preferred-width;
+    row := HorizontalLayout {
+        spacing: 2px;
+        Text {
+            text: root.label;
+            font-size: Tokens.font-sm;
+            color: Tokens.text-tertiary;
+            vertical-alignment: center;
+        }
+
+        for name[index] in root.names: Rectangle {
+            height: 24px;
+            width: chip.preferred-width + 2 * Tokens.space-sm;
+            border-radius: Tokens.radius-sm;
+            background: root.current == index ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : Tokens.fill;
+            accessible-role: button;
+            accessible-label: name;
+            accessible-checked: root.current == index;
+            chip := Text {
+                x: Tokens.space-sm;
+                text: name;
+                font-size: Tokens.font-sm;
+                font-weight: root.current == index ? 600 : 400;
+                color: root.current == index ? Tokens.accent : Tokens.text-secondary;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+
+            touch := TouchArea {
+                clicked => {
+                    root.picked(index);
+                }
+            }
+        }
+    }
+}
+
+// The page: filters, the list, and the way to earlier records.
+export component ActivityPage inherits VerticalLayout {
+    in property <length> page-width: 360px;
+    // The page was entered.
+    init => {
+        ActivityState.opened();
+    }
+    spacing: Tokens.space-sm;
+    padding: Tokens.space-lg;
+    padding-bottom: Tokens.space-sm;
+
+    Chips {
+        label: ActivityState.who-label;
+        names: ActivityState.who-names;
+        current: ActivityState.who-index;
+        picked(index) => {
+            ActivityState.pick-who(index);
+        }
+    }
+
+    Chips {
+        label: ActivityState.outcome-label;
+        names: ActivityState.outcome-names;
+        current: ActivityState.outcome-index;
+        picked(index) => {
+            ActivityState.pick-outcome(index);
+        }
+    }
+
+    Hairline { }
+
+    Flickable {
+        vertical-stretch: 1;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            y: 0px;
+            width: parent.width;
+            spacing: Tokens.space-sm;
+            for row in ActivityState.rows: VerticalLayout {
+                spacing: 1px;
+                HorizontalLayout {
+                    spacing: Tokens.space-sm;
+                    Text {
+                        text: row.time;
+                        font-size: Tokens.font-xs;
+                        color: Tokens.text-tertiary;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: ActivityState.outcome-names[row.outcome + 1];
+                        font-size: Tokens.font-xs;
+                        font-weight: 600;
+                        color: row.outcome <= 1 ? Tokens.text-secondary : Tokens.accent;
+                    }
+                }
+
+                Text {
+                    text: row.tool + " · " + row.who;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text;
+                    overflow: elide;
+                }
+
+                if row.document != "": Text {
+                    text: row.document;
+                    font-size: Tokens.font-xs;
+                    color: Tokens.text-tertiary;
+                    overflow: elide;
+                }
+            }
+
+            if ActivityState.note != "": Text {
+                text: ActivityState.note;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-secondary;
+                wrap: word-wrap;
+            }
+
+            if ActivityState.has-more: HorizontalLayout {
+                alignment: start;
+                TextButton {
+                    text: ActivityState.load-more;
+                    clicked => {
+                        ActivityState.more();
+                    }
+                }
+            }
+        }
+    }
+
+    Hairline { }
+
+    Text {
+        text: ActivityState.privacy;
+        font-size: Tokens.font-xs;
+        color: Tokens.text-tertiary;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        if ActivityState.has-log: TextButton {
+            text: ActivityState.open-folder;
+            clicked => {
+                ActivityState.reveal();
+            }
+        }
+    }
+}
+
+// The connected MCP clients, one block each, with the button that closes the
+// connection.
+export component McpClientList inherits VerticalLayout {
+    in property <string> disconnect-text;
+    callback disconnect(int);
+    spacing: Tokens.space-sm;
+    for client[index] in ActivityState.clients: HorizontalLayout {
+        spacing: Tokens.space-sm;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: client.title;
+                font-size: Tokens.font-sm;
+                font-weight: 600;
+                color: Tokens.text;
+                overflow: elide;
+            }
+
+            Text {
+                text: client.connection;
+                font-size: Tokens.font-xs;
+                color: Tokens.text-tertiary;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: client.activity;
+                font-size: Tokens.font-xs;
+                color: Tokens.text-tertiary;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            TextButton {
+                text: root.disconnect-text;
+                clicked => {
+                    root.disconnect(index);
+                }
+            }
+        }
+    }
+}
+
+// The snippets that connect other programs, each with its copy button.
+export component McpSnippets inherits VerticalLayout {
+    spacing: Tokens.space-md;
+    for snippet in ActivityState.snippets: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: Tokens.space-sm;
+            Text {
+                text: snippet.label;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-secondary;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+
+            TextButton {
+                text: ActivityState.copy;
+                clicked => {
+                    ActivityState.copy-text(snippet.text);
+                }
+            }
+        }
+
+        Rectangle {
+            border-radius: Tokens.radius-sm;
+            background: Tokens.fill;
+            height: code.preferred-height + 2 * Tokens.space-sm;
+            code := TextInput {
+                x: Tokens.space-sm;
+                y: Tokens.space-sm;
+                width: parent.width - 2 * Tokens.space-sm;
+                read-only: true;
+                single-line: false;
+                wrap: word-wrap;
+                text: snippet.text;
+                font-size: Tokens.font-sm;
+                font-family: "Menlo";
+                color: Tokens.text-secondary;
+                selection-background-color: Tokens.selection;
+                selection-foreground-color: Tokens.text;
+            }
+        }
+    }
+}

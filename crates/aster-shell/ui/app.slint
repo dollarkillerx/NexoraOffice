@@ -58,6 +58,7 @@ import { AnimForm, AnimPane, AnimRow, AnimChoice } from "anim_pane.slint";
 
 export { Tokens, Icons, Strings, ChatItem, ApprovalItem, DeckForm }
 export { FormRow, SlideForm, SlideMenu }
+export { ActivityState, ActivityRow, McpClientRow, SnippetRow } from "activity.slint";
 export { PresenterForm, PvThumb, ShowSetForm }
 export { FillText }
 export { AnimForm, AnimRow, AnimChoice }
@@ -126,12 +127,8 @@ export component AppWindow inherits Window {
     in property <int> ai-folder-level;
     in property <bool> mcp-enabled;
     in property <string> mcp-status;
-    in property <string> mcp-clients;
-    in property <string> mcp-setup-cli;
-    in property <string> mcp-setup-json;
     in property <[string]> ai-models;
     in property <[string]> ai-chats;
-    in property <[string]> mcp-client-names;
     in property <bool> ai-can-insert;
     in property <int> ai-last-reply: -1;
     in property <string> ai-models-state;
@@ -9942,9 +9939,6 @@ export component AppWindow inherits Window {
                 folder-level: root.ai-folder-level;
                 mcp-enabled: root.mcp-enabled;
                 mcp-status: root.mcp-status;
-                mcp-clients: root.mcp-clients;
-                mcp-setup-cli: root.mcp-setup-cli;
-                mcp-setup-json: root.mcp-setup-json;
                 models: root.ai-models;
                 models-state: root.ai-models-state;
                 providers: root.ai-providers;
@@ -9970,7 +9964,6 @@ export component AppWindow inherits Window {
                     root.ai-test-connection();
                 }
                 chats: root.ai-chats;
-                mcp-client-names: root.mcp-client-names;
                 disconnect-client(index) => {
                     root.mcp-disconnect-client(index);
                 }

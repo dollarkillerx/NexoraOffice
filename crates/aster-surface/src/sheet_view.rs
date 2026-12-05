@@ -160,6 +160,9 @@ fn filter_button(right: f64, bottom: f64, width: f64, height: f64) -> Option<Rec
     Some(Rect::new(x1 - size, y1 - size, x1, y1))
 }
 
+/// The ellipse around a cell with invalid data.
+const INVALID_MARK: Rgba8 = [0xe0, 0x1b, 0x24, 0xff];
+
 /// The corner that marks a cell with a note.
 const COMMENT_MARK: Rgba8 = [0xd9, 0x2d, 0x20, 0xff];
 
@@ -211,6 +214,9 @@ pub struct SheetView {
     ime_area: (f64, f64, f64, f64),
     /// What conditional formats do to cells, kept until a cell changes.
     cond: Conditional,
+    /// Cells circled in red as invalid data; any change of a cell takes
+    /// the circles away.
+    circles: Vec<CellRef>,
     /// Evaluates the formulas of conditional formats; without one those
     /// rules do not apply.
     expr: Option<Box<dyn ExprEngine + Send>>,
@@ -372,6 +378,7 @@ impl SheetView {
             caret_on: true,
             ime_area: (0.0, 0.0, 1.0, 1.0),
             cond: Conditional::new(),
+            circles: Vec::new(),
             expr: None,
             effects: HashMap::new(),
             charts: HashMap::new(),
@@ -410,6 +417,29 @@ impl SheetView {
         self.drawn = None;
     }
 
+    /// Circle these cells in red (Excel's "Circle Invalid Data"); an empty
+    /// list takes the circles away.
+    pub fn set_circles(&mut self, cells: Vec<CellRef>) {
+        if self.circles != cells {
+            self.circles = cells;
+            self.revision += 1;
+            self.drawn = None;
+        }
+    }
+
+    /// The cells now circled.
+    pub fn circles(&self) -> &[CellRef] {
+        &self.circles
+    }
+
+    /// Evaluate a formula in the active sheet as if it were written in
+    /// cell `at`, over the values the workbook holds; `None` when there is
+    /// no engine or the formula cannot be worked out.
+    pub fn evaluate(&mut self, formula: &str, at: CellRef) -> Option<aster_sheets::Value> {
+        let engine = self.expr.as_mut()?;
+        engine.evaluate(&self.workbook, self.sheet, formula, at)
+    }
+
     /// Give the view an engine for the formulas of conditional formats.
     pub fn set_expr_engine(&mut self, engine: Box<dyn ExprEngine + Send>) {
         self.expr = Some(engine);
@@ -421,6 +451,7 @@ impl SheetView {
     fn cells_changed(&mut self) {
         self.cells.clear();
         self.cond.clear();
+        self.circles.clear();
         self.charts.clear();
         self.chart_pixels.clear();
         self.chart_pixel_bytes = 0;
@@ -2309,6 +2340,30 @@ impl SheetView {
                 triangle.close_path();
                 self.ctx.set_paint(color(COMMENT_MARK));
                 self.ctx.fill_path(&triangle);
+            }
+        }
+
+        // Red ellipses around the cells with invalid data.
+        if !self.circles.is_empty() {
+            self.ctx.set_paint(color(INVALID_MARK));
+            self.ctx.set_stroke(Stroke::new((1.5 * s).max(1.0)));
+            let circles: Vec<CellRef> = self.circles.clone();
+            for at in circles.iter().filter(|at| view.contains(**at)) {
+                if sheet.columns.size(at.col) == 0.0 || sheet.row_sizes.size(at.row) == 0.0 {
+                    continue;
+                }
+                let area = sheet.merge_at(*at);
+                let (last_col_of, last_row_of) =
+                    area.map_or((at.col, at.row), |m| (m.last.col, m.last.row));
+                let (left, top) = (x_of(at.col), y_of(at.row));
+                let (right, bottom) = (x_of(last_col_of + 1), y_of(last_row_of + 1));
+                let center = vello_cpu::kurbo::Point::new((left + right) / 2.0, (top + bottom) / 2.0);
+                let radii = vello_cpu::kurbo::Vec2::new(
+                    (right - left) / 2.0 + 2.0 * s,
+                    (bottom - top) / 2.0 + 1.0 * s,
+                );
+                let path = vello_cpu::kurbo::Ellipse::new(center, radii, 0.0);
+                self.ctx.stroke_path(&vello_cpu::kurbo::Shape::to_path(&path, 0.1));
             }
         }
 

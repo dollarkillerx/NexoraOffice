@@ -1428,6 +1428,46 @@ mod tests {
         assert_eq!(marked(&v, text(TextTest::Contains, "5")), [2]);
     }
 
+    /// The rows a date rule marks when today is 2026-12-05 (a Saturday).
+    fn dated(values: &[Value], period: Period) -> Vec<u32> {
+        let wb = book(values, vec![rule(Kind::TimePeriod(period))]);
+        let window = CellRange::new(CellRef::new(0, 0), CellRef::new(values.len() as u32, 0));
+        let mut cond = Conditional::new();
+        cond.today = Some(format::date_serial(2026, 12, 5, false).unwrap() + 0.7);
+        cond.effects(&wb, 0, window, &mut Fake)
+            .into_iter()
+            .filter(|(_, e)| e.dxf.fill == Some(RED))
+            .map(|(at, _)| at.row)
+            .collect()
+    }
+
+    #[test]
+    fn date_rules_mark_the_days_of_their_period() {
+        let day = |y, m, d| n(format::date_serial(y, m, d, false).unwrap());
+        let v = [
+            day(2026, 12, 5),
+            day(2026, 12, 4),
+            day(2026, 12, 6),
+            day(2026, 11, 30),
+            day(2026, 12, 25),
+            // A time of day is still the day.
+            n(format::date_serial(2026, 12, 5, false).unwrap() + 0.9),
+            t("2026-12-05"),
+            Value::Empty,
+        ];
+        assert_eq!(dated(&v, Period::Today), [0, 5]);
+        assert_eq!(dated(&v, Period::Yesterday), [1]);
+        assert_eq!(dated(&v, Period::Tomorrow), [2]);
+        assert_eq!(dated(&v, Period::Last7Days), [0, 1, 3, 5]);
+        // Sunday 29 November to Saturday 5 December.
+        assert_eq!(dated(&v, Period::ThisWeek), [0, 1, 3, 5]);
+        assert_eq!(dated(&v, Period::NextWeek), [2]);
+        assert_eq!(dated(&v, Period::LastWeek), Vec::<u32>::new());
+        assert_eq!(dated(&v, Period::ThisMonth), [0, 1, 2, 4, 5]);
+        assert_eq!(dated(&v, Period::LastMonth), [3]);
+        assert_eq!(dated(&v, Period::NextMonth), Vec::<u32>::new());
+    }
+
     #[test]
     fn blanks_and_errors() {
         let v = [

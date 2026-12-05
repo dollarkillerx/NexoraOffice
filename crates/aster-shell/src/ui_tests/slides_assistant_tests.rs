@@ -36,8 +36,8 @@ fn the_panel_names_the_presentation_and_the_level_can_be_set() {
     assert_eq!(level(&app), 0);
     let title = app.shell.borrow().tabs.active().unwrap().title.clone();
     assert!(ui.get_ai_access_label().contains(title.as_str()));
-    // Only the summary works on a presentation.
-    assert!(ui.get_ai_quick_limited());
+    // All five quick actions have a request written for a presentation.
+    assert_eq!(ui.get_ai_quick_mask(), 31);
     // Setting the level sticks, also when another tab is in front meanwhile.
     ui.invoke_ai_set_access(2);
     assert_eq!(level(&app), 2);
@@ -46,7 +46,7 @@ fn the_panel_names_the_presentation_and_the_level_can_be_set() {
         shell.open_untitled(DocKind::Markdown);
         after_tab_change(ui, &mut shell);
     }
-    assert!(!ui.get_ai_quick_limited());
+    assert_eq!(ui.get_ai_quick_mask(), 31);
     {
         let mut shell = app.shell.borrow_mut();
         let slides = shell
@@ -60,7 +60,7 @@ fn the_panel_names_the_presentation_and_the_level_can_be_set() {
         after_tab_change(ui, &mut shell);
     }
     assert_eq!(level(&app), 2);
-    assert!(ui.get_ai_quick_limited());
+    assert_eq!(ui.get_ai_quick_mask(), 31);
     // With nothing open the picker is off.
     {
         let mut shell = app.shell.borrow_mut();
@@ -109,15 +109,13 @@ fn a_turn_carries_the_presentation_when_the_level_allows_and_not_when_it_is_off(
 }
 
 #[test]
-fn only_the_summary_is_usable_on_a_presentation() {
+fn every_quick_action_is_usable_on_a_presentation() {
     let app = slides_app();
     let ui = &app.ui;
     ui.invoke_ai_set_access(2);
     agent::refresh(ui, &mut app.shell.borrow_mut());
-    // The panel's quick buttons are found by their labels; the unusable
-    // ones carry no click handler, so what is checked is the flag the
-    // buttons are bound to and which index stays usable.
-    assert!(ui.get_ai_quick_limited());
+    // What is checked is the mask the buttons are bound to.
+    assert_eq!(ui.get_ai_quick_mask(), 31);
     assert!(ui.get_ai_access_level() > 0);
     // The label for "nothing open" no longer says Markdown, in any language.
     for language in aster_shell::i18n::Language::ALL {
@@ -177,4 +175,35 @@ fn an_edit_from_the_panel_shows_its_card_and_is_one_step_of_undo() {
     // One undo takes the whole call back.
     ui.invoke_edit_undo();
     assert_eq!(with_slides(&app, |tab| tab.view.count()), before.0);
+}
+
+#[test]
+fn the_quick_buttons_follow_the_kind_of_the_tab_in_front() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let open = |kind: DocKind| {
+        let mut shell = app.shell.borrow_mut();
+        let id = shell.open_untitled(kind);
+        shell.tabs.activate(id);
+        after_tab_change(ui, &mut shell);
+    };
+    for (kind, mask) in [
+        (DocKind::Markdown, 0b11111),
+        (DocKind::Writer, 0b11111),
+        (DocKind::Slides, 0b11111),
+        // No continuing in a workbook.
+        (DocKind::Sheets, 0b10111),
+    ] {
+        open(kind);
+        assert_eq!(ui.get_ai_quick_mask(), mask, "{kind:?}");
+        let notes = ui.get_ai_quick_notes();
+        for index in 0..5 {
+            let note = slint::Model::row_data(&notes, index).unwrap_or_default();
+            assert_eq!(
+                note.is_empty(),
+                mask & (1 << index) != 0,
+                "{kind:?} {index}"
+            );
+        }
+    }
 }

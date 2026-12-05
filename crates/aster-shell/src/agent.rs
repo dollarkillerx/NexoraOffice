@@ -278,6 +278,7 @@ fn level_at(index: i32) -> Level {
 /// Bring the panel up to date: the document in front and its access, the
 /// settings page, MCP's state.
 pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
+    let shell_language = shell.language;
     let strings = shell.language.strings();
     let active = shell
         .tabs
@@ -302,15 +303,14 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
         )) => {
             let level = policy.level_of(&id.0.to_string(), path.as_deref());
             ui.set_ai_access_level(level_index(level));
-            // Rewrite, proofread, continue and translate act on selected
-            // text or at a caret with tools of Markdown and Word; a
-            // presentation has the summary only.
-            ui.set_ai_quick_limited(kind == DocKind::Slides);
+            // The quick actions that make sense on this kind of document;
+            // the dimmed ones say why.
+            set_quick_state(ui, shell_language, Some(kind));
             ui.set_ai_access_label(i18n::fill(strings.ai_access_label, "name", &title).into());
         }
         _ => {
             ui.set_ai_access_level(-1);
-            ui.set_ai_quick_limited(false);
+            set_quick_state(ui, shell_language, None);
         }
     }
     match &folder {
@@ -784,6 +784,12 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
     context.document_id = Some(id.0.to_string());
     context.document_title = Some(title);
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
+        // Where the caret is, by the block numbers read_word gives.
+        if let Some((caret, ..)) = doc_tools::caret_blocks(tab)
+            && let Some(title) = &mut context.document_title
+        {
+            title.push_str(&format!(" (Word document, caret in block {caret})"));
+        }
         let selected = tab.view.selected_text();
         if !selected.is_empty() {
             context.selection = Some(selected);
@@ -1016,19 +1022,56 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
     let _ = ui;
 }
 
-/// A quick action from the panel: a request ready-made in the interface
-/// language, sent like one the user typed (0 rewrite, 1 proofread, 2
-/// summarise, 3 continue writing at the caret, 4 translate).
-pub fn quick(ui: &AppWindow, shell: &mut Shell, action: i32) {
-    let strings = shell.language.strings();
-    let prompt = match action {
-        0 => strings.ai_prompt_rewrite,
-        1 => strings.ai_prompt_proofread,
-        2 => strings.ai_prompt_summarize,
-        3 => strings.ai_prompt_continue,
-        _ => strings.ai_prompt_translate,
+/// The kind of document the tools know a tab as; `None` for a tab the
+/// assistant has no tools for.
+pub(crate) fn tool_kind(kind: DocKind) -> Option<aster_tools::Kind> {
+    use aster_tools::Kind;
+    Some(match kind {
+        DocKind::Markdown => Kind::Markdown,
+        DocKind::Writer => Kind::Word,
+        DocKind::Sheets => Kind::Spreadsheet,
+        DocKind::Slides => Kind::Presentation,
+        DocKind::Pdf => Kind::Pdf,
+    })
+}
+
+/// Which quick action buttons the panel offers on the tab in front, and why
+/// the others are dimmed.
+fn set_quick_state(ui: &AppWindow, language: i18n::Language, kind: Option<DocKind>) {
+    use aster_shell::quick_actions::{Quick, availability, mask, note};
+    let Some(kind) = kind.and_then(tool_kind) else {
+        ui.set_ai_quick_mask(mask(aster_tools::Kind::Markdown));
+        ui.set_ai_quick_notes(ModelRc::new(VecModel::<SharedString>::default()));
+        return;
     };
-    send(ui, shell, prompt);
+    ui.set_ai_quick_mask(mask(kind));
+    let notes: Vec<SharedString> = Quick::ALL
+        .iter()
+        .map(|action| match availability(kind, *action) {
+            Ok(()) => SharedString::new(),
+            Err(why) => note(language, why).into(),
+        })
+        .collect();
+    ui.set_ai_quick_notes(ModelRc::new(VecModel::from(notes)));
+}
+
+/// A quick action from the panel: a request ready-made for the kind of
+/// document in front, in the interface language, sent like one the user
+/// typed (0 rewrite, 1 proofread, 2 summarise, 3 continue writing, 4
+/// translate). The words are in `quick_actions`; an action the kind does not
+/// have sends nothing.
+pub fn quick(ui: &AppWindow, shell: &mut Shell, action: i32) {
+    let Some(action) = aster_shell::quick_actions::Quick::from_index(action) else {
+        return;
+    };
+    let kind = shell
+        .tabs
+        .active()
+        .and_then(|tab| tool_kind(tab.kind))
+        .unwrap_or(aster_tools::Kind::Markdown);
+    if let Some(prompt) = aster_shell::quick_actions::prompt(shell.language, kind, action) {
+        send(ui, shell, &prompt);
+    }
 }
 
 pub fn stop(ui: &AppWindow, shell: &mut Shell) {
@@ -1798,7 +1841,16 @@ pub(crate) fn fingerprint_of(
     args: &Value,
 ) -> Option<String> {
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
-        return Some(format!("r{}", tab.view.revision()));
+        // The tools that act at the selection also see it move.
+        return Some(match tool {
+            "replace_selection" | "insert_text" => format!(
+                "r{}:{:?}:{:?}",
+                tab.view.revision(),
+                tab.view.selection(),
+                tab.view.caret()
+            ),
+            _ => format!("r{}", tab.view.revision()),
+        });
     }
     if let Some(Content::Slides(tab)) = shell.contents.get(&id) {
         return Some(slide_tools::fingerprint(tab, tool));

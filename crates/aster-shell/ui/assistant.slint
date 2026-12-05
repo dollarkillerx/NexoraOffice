@@ -440,9 +440,12 @@ export component AssistantPanel inherits Rectangle {
     // The document in front: its access level, -1 when there is none.
     in property <int> access-level: -1;
     in property <string> access-label;
-    // The document in front is a presentation: only the quick actions that
-    // work on one (the summary) are usable.
-    in property <bool> quick-limited;
+    // The quick actions that make sense on the document in front, one bit
+    // for each button (0 rewrite, 1 proofread, 2 summarise, 3 continue,
+    // 4 translate), and for the others why not, shown when the pointer rests
+    // on the dimmed button.
+    in property <int> quick-mask: 31;
+    in property <[string]> quick-notes;
     // 0 the conversation, 1 settings.
     in-out property <int> page;
     // Settings.
@@ -684,8 +687,8 @@ export component AssistantPanel inherits Rectangle {
                 padding-left: Tokens.space-md;
                 padding-right: Tokens.space-md;
                 spacing: Tokens.space-xs;
-                for name[index] in [Strings.ai-quick-rewrite, Strings.ai-quick-proofread, Strings.ai-quick-summarize, Strings.ai-quick-continue, Strings.ai-quick-translate]: Rectangle {
-                    property <bool> usable: root.configured && !root.running && root.access-level > 0 && (!root.quick-limited || index == 2);
+                for name[index] in [Strings.ai-quick-rewrite, Strings.ai-quick-proofread, Strings.ai-quick-summarize, Strings.ai-quick-continue, Strings.ai-quick-translate]: quick-button := Rectangle {
+                    property <bool> usable: root.configured && !root.running && root.access-level > 0 && Math.mod(Math.floor(root.quick-mask / Math.pow(2, index)), 2) == 1;
                     height: 24px;
                     horizontal-stretch: 1;
                     border-radius: 12px;
@@ -706,6 +709,27 @@ export component AssistantPanel inherits Rectangle {
                         enabled: parent.usable;
                         clicked => {
                             root.quick(index);
+                        }
+                    }
+
+                    // Why a dimmed button is dimmed.
+                    if quick-touch.has-hover && !quick-button.usable && root.configured && root.access-level > 0 && root.quick-notes[index] != "": Rectangle {
+                        y: parent.height + 2px;
+                        x: max(-parent.x, min(0px, parent.width - self.width));
+                        width: min(260px, note.preferred-width + 2 * Tokens.space-sm);
+                        height: note.preferred-height + 2 * Tokens.space-xs;
+                        background: Tokens.surface;
+                        border-radius: Tokens.radius-md;
+                        border-width: 1px;
+                        border-color: Tokens.hairline;
+                        note := Text {
+                            x: Tokens.space-sm;
+                            y: Tokens.space-xs;
+                            width: parent.width - 2 * Tokens.space-sm;
+                            text: root.quick-notes[index];
+                            wrap: word-wrap;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
                         }
                     }
                 }

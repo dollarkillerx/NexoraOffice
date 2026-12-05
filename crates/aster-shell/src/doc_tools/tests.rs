@@ -2048,3 +2048,82 @@ fn edits_are_recorded_under_the_reviewer_name_of_the_tab() {
         ["Ann Lee"]
     );
 }
+
+fn select(tab: &mut DocTab, block: usize, from: usize, to: usize) {
+    let path = Path::body(block - 1);
+    assert!(
+        tab.view
+            .set_selection(Pos::new(path.clone(), from), Pos::new(path, to))
+    );
+}
+
+#[test]
+fn replace_selection_and_insert_text_work_at_the_users_selection_in_one_undo_step() {
+    let mut tab = sample();
+    select(&mut tab, 2, 4, 10);
+    let seen = ok(&mut tab, "get_selection", json!({ "document": "1" }));
+    assert_eq!(seen["text"], "budget");
+    assert_eq!(seen["caret_block"], 2);
+    let answer = is_one_undo_step(
+        &mut tab,
+        "replace_selection",
+        json!({ "document": "1", "text": "plan" }),
+    );
+    assert_eq!(answer["replaced_selection"], true);
+    // is_one_undo_step undid it and did it again.
+    assert_eq!(texts(&tab)[1], "The plan is ready for review.");
+    // The caret is after the new text, and with a caret only the text goes in.
+    let answer = ok(
+        &mut tab,
+        "insert_text",
+        json!({ "document": "1", "text": " (draft)" }),
+    );
+    assert_eq!(answer["changed"], true);
+    assert_eq!(texts(&tab)[1], "The plan (draft) is ready for review.");
+    // At the end and at the start of the body; a line is not an address.
+    ok(
+        &mut tab,
+        "insert_text",
+        json!({ "document": "1", "text": "!", "position": "end" }),
+    );
+    assert_eq!(texts(&tab).last().unwrap(), "Closing remarks!");
+    ok(
+        &mut tab,
+        "insert_text",
+        json!({ "document": "1", "text": ">", "position": "start" }),
+    );
+    assert_eq!(texts(&tab)[0], ">Report");
+    let error = fails(
+        &mut tab,
+        "insert_text",
+        json!({ "document": "1", "text": "x", "position": "line", "line": 2 }),
+    );
+    assert!(error.contains("insert_paragraphs"), "{error}");
+    // Nothing selected: replace_selection inserts at the caret.
+    select(&mut tab, 3, 0, 0);
+    let answer = ok(
+        &mut tab,
+        "replace_selection",
+        json!({ "document": "1", "text": "Green " }),
+    );
+    assert_eq!(answer["replaced_selection"], false);
+    assert_eq!(texts(&tab)[2], "Green Tea");
+}
+
+#[test]
+fn replace_selection_over_several_paragraphs_joins_them() {
+    let mut tab = sample();
+    assert!(
+        tab.view
+            .set_selection(Pos::new(Path::body(1), 4), Pos::new(Path::body(2), 3))
+    );
+    let before = tab.view.document().clone();
+    ok(
+        &mut tab,
+        "replace_selection",
+        json!({ "document": "1", "text": "X" }),
+    );
+    assert_eq!(texts(&tab)[1], "The X");
+    assert!(tab.view.undo());
+    assert!(*tab.view.document() == before);
+}

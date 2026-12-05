@@ -236,3 +236,54 @@ impl SlideView {
         }
     }
 }
+
+impl SlideView {
+    /// For the tools `replace_selection` and `insert_text`: put `text` in
+    /// place of the text selected in a shape or a table cell of the current
+    /// slide, or at its caret, as one step of undo of its own (it is never
+    /// joined with the user's typing). `Ok(true)` when a range was replaced,
+    /// `Ok(false)` when the text went in at a caret. A selection of whole
+    /// shapes or cells is refused: the tools never guess which text of a
+    /// shape is meant.
+    pub fn assist_type(&mut self, text: &str) -> Result<bool, &'static str> {
+        if text.is_empty() {
+            return Err("there is no text to put in");
+        }
+        if !self.can_assist() {
+            return Err("the presentation cannot be changed just now");
+        }
+        let Selection::Text {
+            shape,
+            cell,
+            anchor,
+            caret,
+        } = self.selection.clone()
+        else {
+            return Err(
+                "no text is selected or has the caret; use set_slide_text to change a shape's text",
+            );
+        };
+        let replaced = anchor != caret;
+        let text = text.to_owned();
+        let done = self.edit(None, move |slide, selection, _| {
+            let Some(body) = super::tables::text_of_mut(slide, shape, cell) else {
+                return false;
+            };
+            let from = body.delete(anchor, caret);
+            let at = body.insert(from, &text);
+            *selection = Selection::Text {
+                shape,
+                cell,
+                anchor: at,
+                caret: at,
+            };
+            true
+        });
+        self.touch();
+        if done {
+            Ok(replaced)
+        } else {
+            Err("the text could not be put in there")
+        }
+    }
+}

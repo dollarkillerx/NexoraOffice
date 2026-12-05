@@ -112,7 +112,10 @@ export component AppWindow inherits Window {
     in property <bool> ai-configured;
     in property <int> ai-access-level: -1;
     in property <string> ai-access-label;
-    in property <bool> ai-quick-limited;
+    // The quick actions the document in front allows (bit n for button n)
+    // and, for each dimmed one, why.
+    in property <int> ai-quick-mask: 31;
+    in property <[string]> ai-quick-notes;
     in property <int> ai-provider;
     in-out property <string> ai-base-url;
     in-out property <string> ai-model;
@@ -9908,7 +9911,8 @@ export component AppWindow inherits Window {
                 configured: root.ai-configured;
                 access-level: root.ai-access-level;
                 access-label: root.ai-access-label;
-                quick-limited: root.ai-quick-limited;
+                quick-mask: root.ai-quick-mask;
+                quick-notes: root.ai-quick-notes;
                 provider: root.ai-provider;
                 base-url <=> root.ai-base-url;
                 model <=> root.ai-model;

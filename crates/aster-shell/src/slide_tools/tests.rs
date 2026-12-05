@@ -1108,3 +1108,55 @@ fn a_whole_deck_can_be_read_in_bounded_time_and_size() {
     let read: Value = serde_json::from_str(&text).unwrap();
     assert!(read["more"].is_string(), "the budget cut the read short");
 }
+
+#[test]
+fn replace_selection_and_insert_text_act_on_the_text_being_edited_in_one_undo_step() {
+    let mut tab = blank();
+    call(
+        &mut tab,
+        "add_slide",
+        json!({ "title": "Hello world", "body": ["One"] }),
+    )
+    .unwrap();
+    // No text selected or edited: the tools say what to use instead.
+    let error = call(&mut tab, "replace_selection", json!({ "text": "x" })).unwrap_err();
+    assert!(error.contains("set_slide_text"), "{error}");
+    // The user edits the title and selects all of its text.
+    tab.view.select_shape(0);
+    assert!(tab.view.enter(false));
+    assert!(tab.view.select_all());
+    assert_eq!(tab.view.selected_text(), "Hello world");
+    let before = tab.view.presentation().clone();
+    let depth = tab.view.version();
+    let (answer, changed) = call(
+        &mut tab,
+        "replace_selection",
+        json!({ "text": "Quarterly review" }),
+    )
+    .unwrap();
+    assert!(changed);
+    assert_eq!(answer["replaced_selection"], true);
+    assert!(tab.view.version() > depth);
+    let read = |tab: &mut SlidesTab| {
+        call(tab, "read_slides", json!({})).unwrap().0["slides"][0]["shapes"][0]["text"].clone()
+    };
+    assert_eq!(read(&mut tab), json!(["Quarterly review"]));
+    // Now the caret is after it: insert_text goes in there.
+    let (answer, _) = call(&mut tab, "insert_text", json!({ "text": " 2027" })).unwrap();
+    assert_eq!(answer["replaced_selection"], false);
+    assert_eq!(read(&mut tab), json!(["Quarterly review 2027"]));
+    // Each call is a step of its own: two undos give back the first title.
+    assert!(tab.view.undo());
+    assert_eq!(read(&mut tab), json!(["Quarterly review"]));
+    assert!(tab.view.undo());
+    assert_eq!(read(&mut tab), json!(["Hello world"]));
+    assert!(*tab.view.presentation() == before);
+    // A position other than the caret is not served.
+    let error = call(
+        &mut tab,
+        "insert_text",
+        json!({ "text": "x", "position": "end" }),
+    )
+    .unwrap_err();
+    assert!(error.contains("set_slide_text"), "{error}");
+}

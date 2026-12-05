@@ -46,9 +46,75 @@ pub struct PdfTab {
     searches: u64,
     /// The tab is in the background: no pixels are held and none are taken.
     suspended: bool,
+    /// What the assistant's and MCP's tools are reading: see [`ToolText`].
+    tool: ToolText,
     /// The worker gave up (or failed after opening): undrawn pages stay
     /// blank.
     stopped: bool,
+}
+
+/// How far a tool's reading of pages has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolState {
+    Waiting,
+    Ready,
+    /// The worker gave up on the file.
+    Failed,
+}
+
+/// The most text of pages kept for the tools, in characters; past this the
+/// oldest are let go.
+const TOOL_TEXT_BUDGET: usize = 8_000_000;
+/// The most of one page the tools keep.
+const TOOL_PAGE_CHARS: usize = 100_000;
+
+/// Pages the tools are reading, and the text of those read. The text is
+/// what the worker extracted, without positions; it is data and is only ever
+/// given to a model as the result of a tool.
+#[derive(Default)]
+struct ToolText {
+    /// Pages (0-based) asked for and not answered yet, in order.
+    pending: Vec<usize>,
+    cache: PageCache,
+    /// The tab was woken from the background for the tools.
+    woken: bool,
+}
+
+impl ToolText {
+    fn arrived(&mut self, page: usize, text: &str) {
+        if let Some(at) = self.pending.iter().position(|p| *p == page) {
+            self.pending.remove(at);
+            self.cache.put(page, text);
+        }
+    }
+}
+
+#[derive(Default)]
+struct PageCache {
+    pages: HashMap<usize, String>,
+    chars: usize,
+}
+
+impl PageCache {
+    fn contains(&self, page: usize) -> bool {
+        self.pages.contains_key(&page)
+    }
+
+    fn get(&self, page: usize) -> Option<&str> {
+        self.pages.get(&page).map(String::as_str)
+    }
+
+    fn put(&mut self, page: usize, text: &str) {
+        let text: String = text.chars().take(TOOL_PAGE_CHARS).collect();
+        if self.chars + text.len() > TOOL_TEXT_BUDGET {
+            self.pages.clear();
+            self.chars = 0;
+        }
+        self.chars += text.len();
+        if let Some(old) = self.pages.insert(page, text) {
+            self.chars = self.chars.saturating_sub(old.len());
+        }
+    }
 }
 
 /// The requests the worker has been sent and not answered yet.
@@ -507,6 +573,7 @@ impl PdfTab {
             find: PdfFind::default(),
             searches: 0,
             suspended: false,
+            tool: ToolText::default(),
             stopped: false,
         }
     }
@@ -524,10 +591,103 @@ impl PdfTab {
         if self.asked.send(&wanted) {
             self.worker.want(wanted);
         }
-        let text = self.view.wanted_text();
+        self.send_text();
+    }
+
+    /// Ask the worker for the pages' text the view and the tools need, if
+    /// that changed: the tools' pages first. The worker keeps one list, so
+    /// the two are asked for together.
+    fn send_text(&mut self) {
+        let mut text = self.tool.pending.clone();
+        for page in self.view.wanted_text() {
+            if !text.contains(&page) {
+                text.push(page);
+            }
+        }
         if text != self.text_asked {
             self.text_asked.clone_from(&text);
             self.worker.want_text(text);
+        }
+    }
+
+    // --- Reading for the tools ---
+
+    /// Start reading the text of `pages` (0-based) for a tool; the worker
+    /// answers page by page, and [`Self::tool_state`] says when all have.
+    /// Pages read before are not asked for again. A tab in the background
+    /// is woken for the reading ([`Self::tool_done`] says whether to put it
+    /// to sleep again). The window's thread never waits: the caller polls.
+    pub fn tool_begin(&mut self, pages: &[usize]) {
+        let count = self.info.pages.len();
+        self.tool.pending = pages
+            .iter()
+            .copied()
+            .filter(|page| *page < count && !self.tool.cache.contains(*page))
+            .collect();
+        self.tool.pending.dedup();
+        if self.tool.pending.is_empty() || self.stopped {
+            return;
+        }
+        if self.suspended {
+            self.suspended = false;
+            self.tool.woken = true;
+            self.worker.resume();
+            self.asked.clear();
+            self.text_asked.clear();
+        }
+        self.send_text();
+    }
+
+    /// Where the reading started with [`Self::tool_begin`] has got to.
+    pub fn tool_state(&self) -> ToolState {
+        if self.tool.pending.is_empty() {
+            ToolState::Ready
+        } else if self.stopped {
+            ToolState::Failed
+        } else {
+            ToolState::Waiting
+        }
+    }
+
+    /// The text of a page read for a tool: empty for a page without text
+    /// or whose text could not be read; `None` before it arrived.
+    pub fn tool_text(&self, page: usize) -> Option<&str> {
+        self.tool.cache.get(page)
+    }
+
+    /// The tool is finished with the pages: they are no longer asked for.
+    /// True if the tab was woken from the background for it and should be
+    /// put to sleep again (unless it came to the front meanwhile).
+    pub fn tool_done(&mut self) -> bool {
+        self.tool.pending.clear();
+        let woken = std::mem::take(&mut self.tool.woken);
+        if !self.suspended {
+            self.send_text();
+        }
+        woken
+    }
+
+    /// The bookmarks as the tools list them: depth, title and the page
+    /// (0-based) each goes to, if anywhere in the document. `None` until
+    /// the worker has sent them.
+    pub fn outline_items(&self) -> Option<&[OutlineItem]> {
+        self.outline
+            .as_ref()
+            .map(|outline| outline.items.as_slice())
+    }
+
+    /// Ask for the bookmarks again (a tab in the background cannot have
+    /// been told).
+    pub fn ask_outline(&mut self) {
+        if self.outline.is_none() && !self.stopped {
+            if self.suspended {
+                self.suspended = false;
+                self.tool.woken = true;
+                self.worker.resume();
+                self.asked.clear();
+                self.text_asked.clear();
+            }
+            self.worker.want_outline();
         }
     }
 
@@ -585,6 +745,7 @@ impl PdfTab {
             }
             Event::Opened(_) => false,
             Event::Text(PageText { page, text, boxes }) => {
+                self.tool.arrived(page, &text);
                 self.view.set_text(page, TextLayer { text, boxes })
             }
             Event::Outline(items) => {

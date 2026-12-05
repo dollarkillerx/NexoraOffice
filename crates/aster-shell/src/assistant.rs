@@ -152,7 +152,7 @@ fn selection(editor: &MarkdownEditor) -> String {
     .to_string()
 }
 
-fn finder(args: &Value, pattern: &str, case_default: bool) -> Result<Finder, String> {
+pub(crate) fn finder(args: &Value, pattern: &str, case_default: bool) -> Result<Finder, String> {
     let query = Query {
         pattern: pattern.to_owned(),
         case_sensitive: args["case_sensitive"].as_bool().unwrap_or(case_default),

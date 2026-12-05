@@ -30,6 +30,7 @@ use aster_mcp::{McpClient, McpConfig, McpEvents, McpServer};
 use aster_shell::assistant;
 use aster_shell::doc_tools;
 use aster_shell::i18n;
+use aster_shell::pdf_tools;
 use aster_shell::sheet_tools;
 use aster_shell::slide_tools;
 use aster_shell::tabs::{DocKind, TabId};
@@ -48,23 +49,35 @@ use crate::{
 /// How long a tool waits for the interface thread before giving up.
 const UI_WAIT: Duration = Duration::from_secs(20);
 
+/// Where work for the interface thread is posted: the window in the
+/// program, a test's own loop in the tests of the whole chain.
+pub(crate) trait UiLink: Send + Sync + 'static {
+    /// Have `job` run with the shell on the interface thread. False if it
+    /// cannot be posted (the window is gone).
+    fn post(&self, job: Box<dyn FnOnce(&AppWindow, &mut Shell) + Send>) -> bool;
+}
+
+impl UiLink for slint::Weak<AppWindow> {
+    fn post(&self, job: Box<dyn FnOnce(&AppWindow, &mut Shell) + Send>) -> bool {
+        self.upgrade_in_event_loop(move |ui| deliver(ui, job))
+            .is_ok()
+    }
+}
+
 /// Run `job` with the shell on the interface thread and wait for its
 /// answer. `None` if the window is gone or it took longer than `wait`.
-fn on_ui<R: Send + 'static>(
-    weak: &slint::Weak<AppWindow>,
+fn on_ui<L: UiLink + ?Sized, R: Send + 'static>(
+    link: &L,
     wait: Duration,
     job: impl FnOnce(&AppWindow, &mut Shell) -> R + Send + 'static,
 ) -> Option<R> {
     let (sender, answer) = mpsc::channel();
-    weak.upgrade_in_event_loop(move |ui| {
-        deliver(
-            ui,
-            Box::new(move |ui, shell| {
-                let _ = sender.send(job(ui, shell));
-            }),
-        );
-    })
-    .ok()?;
+    let posted = link.post(Box::new(move |ui, shell| {
+        let _ = sender.send(job(ui, shell));
+    }));
+    if !posted {
+        return None;
+    }
     answer.recv_timeout(wait).ok()
 }
 
@@ -298,7 +311,11 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
     match active {
         Some((
             id,
-            kind @ (DocKind::Markdown | DocKind::Sheets | DocKind::Writer | DocKind::Slides),
+            kind @ (DocKind::Markdown
+            | DocKind::Sheets
+            | DocKind::Writer
+            | DocKind::Slides
+            | DocKind::Pdf),
             title,
         )) => {
             let level = policy.level_of(&id.0.to_string(), path.as_deref());
@@ -763,7 +780,11 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
         .filter(|tab| {
             matches!(
                 tab.kind,
-                DocKind::Markdown | DocKind::Sheets | DocKind::Writer | DocKind::Slides
+                DocKind::Markdown
+                    | DocKind::Sheets
+                    | DocKind::Writer
+                    | DocKind::Slides
+                    | DocKind::Pdf
             )
         })
         .map(|tab| (tab.id, tab.title.clone()))
@@ -789,6 +810,22 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
             && let Some(title) = &mut context.document_title
         {
             title.push_str(&format!(" (Word document, caret in block {caret})"));
+        }
+        let selected = tab.view.selected_text();
+        if !selected.is_empty() {
+            context.selection = Some(selected);
+        }
+        return context;
+    }
+    if let Some(Content::Pdf(tab)) = shell.contents.get(&id) {
+        // The page in front and the selected text; the pages themselves are
+        // read with read_pdf.
+        if let Some(title) = &mut context.document_title {
+            title.push_str(&format!(
+                " (PDF, page {} of {})",
+                tab.view.current() + 1,
+                tab.info.pages.len()
+            ));
         }
         let selected = tab.view.selected_text();
         if !selected.is_empty() {
@@ -1717,8 +1754,8 @@ pub fn answer(ui: &AppWindow, shell: &mut Shell, id: i32, choice: i32) {
 
 // --- Tools on the shell ------------------------------------------------------
 
-struct ShellHost {
-    ui: slint::Weak<AppWindow>,
+pub(crate) struct ShellHost<L: UiLink = slint::Weak<AppWindow>> {
+    pub(crate) ui: L,
 }
 
 fn kind_name(kind: DocKind) -> &'static str {
@@ -1727,7 +1764,7 @@ fn kind_name(kind: DocKind) -> &'static str {
         DocKind::Writer => "word",
         DocKind::Sheets => "spreadsheet",
         DocKind::Slides => "presentation",
-        _ => "other",
+        DocKind::Pdf => "pdf",
     }
 }
 
@@ -1776,7 +1813,9 @@ fn document_path(shell: &mut Shell, id: TabId) -> Option<PathBuf> {
         Content::Sheet(tab) => tab.path.clone(),
         Content::Doc(tab) => tab.path.clone(),
         Content::Slides(tab) => tab.path.clone(),
-        _ => None,
+        // A PDF opened from a file has its path like the others, so the
+        // folder rules and the grants apply to it.
+        Content::Pdf(tab) => Some(tab.path.clone()),
     }
 }
 
@@ -1789,7 +1828,7 @@ fn tab_id(document: Option<&DocumentInfo>) -> Result<TabId, String> {
 
 const NO_ANSWER: &str = "Aster Office did not answer in time; try again";
 
-impl Host for ShellHost {
+impl<L: UiLink> Host for ShellHost<L> {
     fn documents(&self) -> Vec<DocumentInfo> {
         on_ui(&self.ui, UI_WAIT, |_, shell| documents(shell)).unwrap_or_default()
     }
@@ -1828,7 +1867,9 @@ impl Host for ShellHost {
                 Ok(json!({ "document": id.0.to_string() }).to_string())
             })
             .unwrap_or_else(|| Err(NO_ANSWER.to_owned())),
+            "save_document" if is_pdf(document) => Err(pdf_tools::refuse(name)),
             "save_document" => self.save(tab_id(document)?, None),
+            _ if is_pdf(document) => self.pdf(tab_id(document)?, name, &args),
             _ => self.on_document(tab_id(document)?, name, args, None),
         }
     }
@@ -1859,12 +1900,26 @@ impl Host for ShellHost {
             return self.run(tool, document, args);
         };
         match tool.name {
+            name if is_pdf(document) && tool.on_document => self.pdf(tab_id(document)?, name, args),
             "save_document" => self.save(tab_id(document)?, Some(expect)),
             name if tool.on_document => {
                 self.on_document(tab_id(document)?, name, args.clone(), Some(expect))
             }
             _ => self.run(tool, document, args),
         }
+    }
+}
+
+fn is_pdf(document: Option<&DocumentInfo>) -> bool {
+    document.is_some_and(|d| d.kind == aster_tools::Kind::Pdf.name())
+}
+
+impl<L: UiLink> ShellHost<L> {
+    /// A tool on a PDF tab: the text comes from the tab's worker process, so
+    /// this thread waits for it (see `pdf_host`), the interface thread never.
+    fn pdf(&self, id: TabId, name: &str, args: &Value) -> Result<String, String> {
+        let access = pdf_host::TabAccess { link: &self.ui, id };
+        pdf_host::run(&access, name, args)
     }
 }
 
@@ -1877,6 +1932,10 @@ pub(crate) fn fingerprint_of(
     tool: &str,
     args: &Value,
 ) -> Option<String> {
+    if let Some(Content::Pdf(_)) = shell.contents.get(&id) {
+        // A PDF is only read, and the file does not change under the tab.
+        return Some("pdf".to_owned());
+    }
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
         // The tools that act at the selection also see it move.
         return Some(match tool {
@@ -1926,7 +1985,7 @@ pub(crate) fn fingerprint_of(
     })
 }
 
-impl ShellHost {
+impl<L: UiLink> ShellHost<L> {
     /// Run a document tool on the interface thread. With `expect`, only if
     /// the document is still as the user was shown it, checked in the same
     /// step as the change so that nothing can come in between.
@@ -2026,7 +2085,7 @@ fn tool_reads_only(name: &str) -> bool {
     aster_tools::find(name).is_some_and(|tool| tool.annotations.read_only)
 }
 
-impl ShellHost {
+impl<L: UiLink> ShellHost<L> {
     fn open_file(&self, path: PathBuf) -> Result<String, String> {
         let opens = path
             .extension()
@@ -2303,4 +2362,11 @@ mod tests {
 mod slide_tests;
 
 #[cfg(test)]
+mod bridge;
+mod pdf_host;
+
+#[cfg(test)]
 mod kind_tests;
+
+#[cfg(test)]
+mod pdf_tests;

@@ -1,0 +1,274 @@
+import { Tokens } from "tokens.slint";
+import { TextButton } from "widgets.slint";
+
+// The small prompt that opens under the caret (Cmd+Shift+I) in a Markdown
+// tab, a Word tab and a sheet, and what it shows: the first-use notice, the
+// answer streaming in (dimmed: not yet part of the document), the result of
+// a formula. The Rust side (`src/inline_ai_ui.rs`) owns the state and fills
+// the texts from `i18n_inline.rs`; this file only draws and reports keys.
+export global InlineAi {
+    // 0 closed, 1 first-use notice, 2 no provider set up, 3 prompt (typing,
+    // or an answer waiting to be accepted), 4 the answer is streaming.
+    in-out property <int> state;
+    // Where the caret is, in the coordinates of the editor pane: the card
+    // opens below `below`, or above `above` when there is no room.
+    in property <length> x;
+    in property <length> below;
+    in property <length> above;
+    in-out property <string> wish;
+    in property <string> placeholder;
+    in property <string> notice;
+    // The answer so far, and the result of a formula next to it.
+    in property <string> answer;
+    in property <string> result;
+    // A problem or a remark: red-ish text under the answer.
+    in property <string> note;
+    // An answer is shown that Enter or Tab can accept.
+    in property <bool> can-accept;
+    // The texts.
+    in property <string> t-hint-ask;
+    in property <string> t-hint-stop;
+    in property <string> t-hint-accept;
+    in property <string> t-writing;
+    in property <string> t-continue;
+    in property <string> t-never;
+    in property <string> t-cancel;
+    in property <string> t-open-settings;
+    in property <string> t-accept;
+    in property <string> t-discard;
+    in property <string> menu-title;
+
+    // Return in the prompt: Rust decides whether it asks or accepts.
+    callback enter(string);
+    callback accept();
+    // Esc or the cancel button; Esc while streaming only stops it.
+    callback escape();
+    // The words were edited: an answer shown is no longer the answer to them.
+    callback edited(string);
+    callback open-settings();
+    // 0 continue, 1 continue and do not ask again, 2 cancel.
+    callback notice-answer(int);
+    // The menu item and the right-click menu's item.
+    callback ask();
+    callback ask-in-panel();
+}
+
+// The card. It is placed in the editor pane by the window; it is drawn only
+// while `InlineAi.state` is not 0.
+export component InlineAiCard inherits Rectangle {
+    in property <length> pane-width;
+    in property <length> pane-height;
+    property <length> card-width: max(240px, min(520px, root.pane-width - 16px));
+    property <bool> room-below: InlineAi.below + 4px + root.height <= root.pane-height - 4px;
+    width: root.card-width;
+    height: content.preferred-height;
+    x: max(8px, min(InlineAi.x, root.pane-width - root.card-width - 8px));
+    y: root.room-below ? InlineAi.below + 4px : max(4px, InlineAi.above - 4px - root.height);
+    border-radius: Tokens.radius-lg;
+    border-width: 1px;
+    border-color: Tokens.hairline;
+    background: Tokens.surface;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: #00000040;
+
+    // The card takes the pointer: a click in it is not a click in the text.
+    TouchArea { }
+
+    init => {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                InlineAi.escape();
+                return accept;
+            }
+            if (event.text == Key.Tab && InlineAi.state == 3 && InlineAi.can-accept) {
+                InlineAi.accept();
+                return accept;
+            }
+            if (event.text == Key.Return && !event.modifiers.shift && InlineAi.state == 3) {
+                InlineAi.enter(InlineAi.wish);
+                return accept;
+            }
+            if (event.text == Key.Return && InlineAi.state != 3) {
+                return accept;
+            }
+            return reject;
+        }
+
+        content := VerticalLayout {
+            padding: Tokens.space-md;
+            spacing: Tokens.space-sm;
+
+            // The first-use notice.
+            if InlineAi.state == 1: VerticalLayout {
+                spacing: Tokens.space-md;
+                Text {
+                    text: InlineAi.notice;
+                    wrap: word-wrap;
+                    font-size: Tokens.font-md;
+                    color: Tokens.text;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-sm;
+                    alignment: end;
+                    TextButton {
+                        text: InlineAi.t-cancel;
+                        clicked => {
+                            InlineAi.notice-answer(2);
+                        }
+                    }
+
+                    TextButton {
+                        text: InlineAi.t-never;
+                        clicked => {
+                            InlineAi.notice-answer(1);
+                        }
+                    }
+
+                    TextButton {
+                        text: InlineAi.t-continue;
+                        primary: true;
+                        clicked => {
+                            InlineAi.notice-answer(0);
+                        }
+                    }
+                }
+            }
+
+            // No provider yet.
+            if InlineAi.state == 2: VerticalLayout {
+                spacing: Tokens.space-md;
+                Text {
+                    text: InlineAi.note;
+                    wrap: word-wrap;
+                    font-size: Tokens.font-md;
+                    color: Tokens.text;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-sm;
+                    alignment: end;
+                    TextButton {
+                        text: InlineAi.t-cancel;
+                        clicked => {
+                            InlineAi.escape();
+                        }
+                    }
+
+                    TextButton {
+                        text: InlineAi.t-open-settings;
+                        primary: true;
+                        clicked => {
+                            InlineAi.open-settings();
+                        }
+                    }
+                }
+            }
+
+            // The prompt and what it came to.
+            if InlineAi.state >= 3: VerticalLayout {
+                spacing: Tokens.space-sm;
+                // The words go in at once, also after the notice.
+                init => {
+                    input.focus();
+                }
+                Rectangle {
+                    height: Tokens.control-height;
+                    border-radius: Tokens.radius-md;
+                    background: Tokens.fill;
+                    border-width: 1px;
+                    border-color: input.has-focus ? Tokens.accent : Tokens.hairline;
+                    Text {
+                        x: Tokens.space-sm;
+                        width: parent.width - 2 * Tokens.space-sm;
+                        height: parent.height;
+                        text: InlineAi.placeholder;
+                        visible: input.text == "";
+                        color: Tokens.text-tertiary;
+                        font-size: Tokens.font-md;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    input := TextInput {
+                        x: Tokens.space-sm;
+                        width: parent.width - 2 * Tokens.space-sm;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        single-line: true;
+                        font-size: Tokens.font-md;
+                        color: Tokens.text;
+                        text <=> InlineAi.wish;
+                        selection-background-color: Tokens.selection;
+                        selection-foreground-color: Tokens.text;
+                        edited => {
+                            InlineAi.edited(self.text);
+                        }
+                    }
+                }
+
+                if InlineAi.state == 4 && InlineAi.answer == "": Text {
+                    text: InlineAi.t-writing;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-tertiary;
+                }
+
+                // The answer: dimmed, because it is not in the document yet.
+                if InlineAi.answer != "": Rectangle {
+                    height: min(180px, answer-text.preferred-height + 2 * Tokens.space-sm);
+                    border-radius: Tokens.radius-sm;
+                    background: Tokens.accent-soft;
+                    clip: true;
+                    answer-text := Text {
+                        x: Tokens.space-sm;
+                        y: Tokens.space-sm;
+                        width: parent.width - 2 * Tokens.space-sm;
+                        text: InlineAi.answer;
+                        wrap: word-wrap;
+                        font-size: Tokens.font-md;
+                        color: Tokens.text-secondary;
+                    }
+                }
+
+                if InlineAi.result != "": Text {
+                    text: InlineAi.result;
+                    wrap: word-wrap;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text;
+                }
+
+                if InlineAi.note != "": Text {
+                    text: InlineAi.note;
+                    wrap: word-wrap;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-sm;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: InlineAi.state == 4 ? InlineAi.t-hint-stop : InlineAi.can-accept ? InlineAi.t-hint-accept : InlineAi.t-hint-ask;
+                        wrap: word-wrap;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-tertiary;
+                        vertical-alignment: center;
+                    }
+
+                    if InlineAi.can-accept && InlineAi.state == 3: TextButton {
+                        text: InlineAi.t-accept;
+                        primary: true;
+                        clicked => {
+                            InlineAi.accept();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

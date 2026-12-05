@@ -722,7 +722,7 @@ fn the_context_menu_of_a_table_has_the_row_and_column_commands() {
 }
 
 #[test]
-fn a_right_click_in_a_word_tab_opens_no_slide_menu() {
+fn a_right_click_in_a_word_tab_opens_no_slide_menu_only_the_small_one() {
     let app = slides_app();
     let ui = &app.ui;
     {
@@ -731,7 +731,11 @@ fn a_right_click_in_a_word_tab_opens_no_slide_menu() {
         after_tab_change(ui, &mut shell);
     }
     right_click(ui, (400.0, 300.0));
-    assert!(rows(ui).is_empty());
+    // The small menu of text (see `inline_ai_ui`): no row of a slide's.
+    let rows = rows(ui);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(rows.iter().all(|(_, action, _)| *action < 1000), "{rows:?}");
+    assert_eq!(rows[3].1, 900);
 }
 
 // --- Why Group is off ---

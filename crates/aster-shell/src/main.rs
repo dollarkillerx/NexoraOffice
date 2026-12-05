@@ -82,6 +82,7 @@ mod frames;
 
 mod agent;
 mod colour_dialog;
+mod inline_ai_ui;
 mod slides_anim;
 mod slides_arrange;
 mod slides_cells;
@@ -375,6 +376,8 @@ struct Shell {
     tree: Option<FileTree>,
     /// The built-in assistant and MCP; set up once the window exists.
     ai: Option<agent::Assistant>,
+    /// The prompt of AI at the caret (Cmd+Shift+I).
+    inline_ai: inline_ai_ui::Inline,
     /// The headings of the Markdown document in front, for the sidebar's
     /// outline, and which document and text version they are of.
     outline: Vec<aster_markdown::structure::Heading>,
@@ -501,6 +504,7 @@ impl Shell {
             recent_loaded: false,
             tree: None,
             ai: None,
+            inline_ai: Default::default(),
             outline: Vec::new(),
             outline_of: None,
             outline_timer: Timer::default(),
@@ -2313,6 +2317,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     slides_deck::install_text(ui, strings);
     slides_presenter::install_text(ui, strings);
     slides_fill_text::install_text(ui, language);
+    inline_ai_ui::install_text(ui, language);
     slides_anim::install_text(ui, language);
     slides_context::install_text(ui, strings);
     s.set_menu_export_pictures(strings.menu_export_pictures.into());
@@ -3324,6 +3329,8 @@ fn after_tab_change(ui: &AppWindow, shell: &mut Shell) {
         slides_dialogs::close_all(ui, shell);
         // The Markdown, Word and Sheets dialogs go the same way.
         tab_dialogs::close_all(ui, shell);
+        // So does the prompt of AI at the caret.
+        inline_ai_ui::close(ui, shell);
     }
     // What a PDF tab showed in the toolbar was another tab's.
     shell.shown_pdf = None;
@@ -7508,6 +7515,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
 
     agent::Assistant::start(&ui, &mut shell.borrow_mut());
+    inline_ai_ui::connect_callbacks(&ui, &shell);
     ui.on_link_bookmark_chosen(handler!(|ui, shell, index| {
         writer_nav::link_bookmark_chosen(&ui, shell, index);
     }));
@@ -8259,7 +8267,11 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         slides_context::show_hover(&ui, shell, x, y);
     }));
     ui.on_context_requested(handler!(|ui, shell, x, y| {
-        slides_context::requested(&ui, shell, x, y);
+        if shell.active_slides().is_some() {
+            slides_context::requested(&ui, shell, x, y);
+        } else {
+            inline_ai_ui::requested(&ui, shell, x, y);
+        }
     }));
     slides_deck::connect(&ui, &shell);
     slides_fill::connect(&ui, &shell);
@@ -14523,6 +14535,7 @@ mod ui_tests {
     mod dialog_stability_tests;
     mod format_mark_tests;
     mod frame_tests;
+    mod inline_ai_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;

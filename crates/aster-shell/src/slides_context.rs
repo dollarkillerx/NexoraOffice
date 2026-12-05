@@ -174,10 +174,11 @@ pub(crate) fn requested(ui: &AppWindow, shell: &mut Shell, x: f32, y: f32) {
     // What the menus and the status bar say follows the new selection.
     after_change(ui, shell);
     let strings = shell.language.strings();
+    let ask = super::inline_ai_ui::strings_ask(shell);
     let Some(tab) = shell.active_slides() else {
         return;
     };
-    let rows = entries(ui, strings, &tab.view, hit);
+    let rows = entries(ui, strings, ask, &tab.view, hit);
     let form = ui.global::<ContextForm>();
     form.set_entries(ModelRc::new(VecModel::from(rows)));
     form.set_x(x);
@@ -223,6 +224,7 @@ fn rule() -> ContextEntry {
 fn entries(
     ui: &AppWindow,
     strings: &Strings,
+    ask: &str,
     view: &SlideView,
     hit: ContextHit,
 ) -> Vec<ContextEntry> {
@@ -293,6 +295,8 @@ fn entries(
                 ));
                 rows.push(row(strings.pic_change, slide(CHANGE_PICTURE), true));
             }
+            // AI on the text of the slide: the assistant's panel opens with it.
+            rows.push(row(ask, super::inline_ai_ui::ASK_ROW, ui.get_slide_text()));
             let link = ui.global::<DeckForm>().get_can_link();
             rows.push(row(strings.ctx_link, format(8), link));
             rows.push(row(strings.ctx_fill, format(300), ui.get_slide_can_fill()));

@@ -1040,7 +1040,11 @@ mod tests {
             "get_selection",
         ] {
             assert!(
-                find(name).unwrap().description.contains("presentation"),
+                find(name)
+                    .unwrap()
+                    .description
+                    .to_lowercase()
+                    .contains("presentation"),
                 "{name}"
             );
         }

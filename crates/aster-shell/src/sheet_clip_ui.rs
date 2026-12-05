@@ -19,7 +19,7 @@ use super::{
     refresh_toolbar, slides_links,
 };
 
-/// The rows of the cell context menu: `3000 +` these.
+/// The rows of the cell context menu: `4000 +` these.
 const PASTE_SPECIAL: i32 = 1;
 const PASTE_VALUES: i32 = 2;
 const PASTE_FORMATS: i32 = 3;
@@ -392,12 +392,15 @@ pub(crate) fn escape(ui: &AppWindow, shell: &mut Shell) -> bool {
 
 /// Zoom the sheet: 1 in, -1 out, 0 back to 100.
 fn zoom(ui: &AppWindow, shell: &mut Shell, step: i32) {
-    match step {
-        1 => ui.invoke_zoom_in(),
-        -1 => ui.invoke_zoom_out(),
-        _ => ui.invoke_zoom_reset(),
+    let command = match step {
+        1 => Command::ZoomIn,
+        -1 => Command::ZoomOut,
+        _ => Command::ZoomReset,
+    };
+    if shell.run(command) {
+        refresh_toolbar(ui, shell);
+        after_sheet_change(ui, shell, Vec::new());
     }
-    let _ = shell;
 }
 
 // --- The context menu ---
@@ -425,21 +428,21 @@ pub(crate) fn context_rows(ui: &AppWindow, shell: &mut Shell) -> Vec<ContextEntr
     };
     let mut rows = vec![
         rule.clone(),
-        row(words.menu_paste_special, 3000 + PASTE_SPECIAL, can),
-        row(words.menu_paste_values, 3000 + PASTE_VALUES, can),
-        row(words.menu_paste_formats, 3000 + PASTE_FORMATS, can),
-        row(words.menu_paste_transpose, 3000 + PASTE_TRANSPOSED, can),
+        row(words.menu_paste_special, 4000 + PASTE_SPECIAL, can),
+        row(words.menu_paste_values, 4000 + PASTE_VALUES, can),
+        row(words.menu_paste_formats, 4000 + PASTE_FORMATS, can),
+        row(words.menu_paste_transpose, 4000 + PASTE_TRANSPOSED, can),
         rule.clone(),
-        row(words.menu_insert_cells, 3000 + INSERT_CELLS, can),
-        row(words.menu_delete_cells, 3000 + DELETE_CELLS, can),
+        row(words.menu_insert_cells, 4000 + INSERT_CELLS, can),
+        row(words.menu_delete_cells, 4000 + DELETE_CELLS, can),
         rule,
     ];
     if has_link {
-        rows.push(row(words.menu_link_edit, 3000 + EDIT_LINK, can));
-        rows.push(row(words.menu_link_open, 3000 + OPEN_LINK, true));
-        rows.push(row(words.menu_link_remove, 3000 + REMOVE_LINK, can));
+        rows.push(row(words.menu_link_edit, 4000 + EDIT_LINK, can));
+        rows.push(row(words.menu_link_open, 4000 + OPEN_LINK, true));
+        rows.push(row(words.menu_link_remove, 4000 + REMOVE_LINK, can));
     } else {
-        rows.push(row(words.menu_link, 3000 + INSERT_LINK, can));
+        rows.push(row(words.menu_link, 4000 + INSERT_LINK, can));
     }
     rows
 }

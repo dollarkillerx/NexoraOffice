@@ -1071,6 +1071,15 @@ impl SheetTab {
             self.view.edit(|editor| editor.insert(text));
             return Vec::new();
         }
+        // A copy made here comes back whole: notes, rules, links and merged
+        // areas too (a cut moves its cells below).
+        if self.clip_matches(text)
+            && self.clip.as_ref().is_some_and(|clip| !clip.cut)
+            && let Ok(changes) =
+                self.paste_special(text, &aster_sheets::paste::PasteOptions::default(), language)
+        {
+            return changes;
+        }
         let sheet = self.view.sheet_index();
         let styles_before = self.view.workbook().styles.len();
         let range = self.view.selection();

@@ -14964,6 +14964,7 @@ mod ui_tests {
     mod sheet_data_tests;
     mod sheet_object_tests;
     mod sheet_pdf_tests;
+    mod sheets_cells_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;

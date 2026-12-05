@@ -1523,8 +1523,10 @@ export component AppWindow inherits Window {
             InlineAi.ask-in-panel();
         } else if (action == 901) {
             InlineAi.ask();
-        } else if (action >= 3000) {
+        } else if (action >= 4000) {
             CellsState.context(action - 4000);
+        } else if (action >= 3000) {
+            ChartUi.act(action - 3000);
         } else if (action >= 2000) {
             root.format(action - 2000);
             root.menu-marks();

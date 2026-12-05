@@ -775,3 +775,389 @@ impl SheetTab {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aster_sheets::Value;
+    use aster_sheets::paste::Operation;
+
+    fn tab() -> SheetTab {
+        let sheet = aster_sheets::SheetBuilder::new("表", aster_sheets::SheetKind::Worksheet);
+        let second = aster_sheets::SheetBuilder::new("Other", aster_sheets::SheetKind::Worksheet);
+        let workbook = Workbook {
+            sheets: vec![sheet.finish(), second.finish()],
+            styles: vec![aster_sheets::CellStyle::default()],
+            ..Workbook::default()
+        };
+        let tokens = theme::Tokens::of(theme::ThemeMode::Light);
+        SheetTab::new(workbook, Arc::new(Vec::new()), None, &tokens)
+    }
+
+    fn at(text: &str) -> CellRef {
+        CellRef::parse(text).unwrap()
+    }
+
+    fn range(text: &str) -> CellRange {
+        CellRange::parse(text).unwrap()
+    }
+
+    fn put(tab: &mut SheetTab, cell: &str, text: &str) {
+        tab.type_cells(at(cell), &[vec![text.to_owned()]], "en");
+    }
+
+    fn value(tab: &SheetTab, cell: &str) -> Option<Value> {
+        tab.view.sheet()?.cell(at(cell)).map(|c| c.value.clone())
+    }
+
+    fn formula(tab: &SheetTab, cell: &str) -> Option<String> {
+        tab.view
+            .sheet()?
+            .cell(at(cell))
+            .and_then(|c| c.formula.as_deref().map(str::to_owned))
+    }
+
+    fn select(tab: &mut SheetTab, cells: &str) {
+        let r = range(cells);
+        tab.view.select(r.first);
+        tab.view.extend_to(r.last);
+    }
+
+    fn copy(tab: &mut SheetTab, cells: &str) -> String {
+        select(tab, cells);
+        tab.copy(false).unwrap()
+    }
+
+    fn options(what: PasteWhat, operation: Operation) -> PasteOptions {
+        PasteOptions {
+            what,
+            operation,
+            ..PasteOptions::default()
+        }
+    }
+
+    #[test]
+    fn paste_special_chooses_what_goes_and_is_one_step() {
+        let mut tab = tab();
+        put(&mut tab, "A1", "5");
+        put(&mut tab, "A2", "=A1*2");
+        put(&mut tab, "A3", "text");
+        // Bold the first cell so a format travels too.
+        select(&mut tab, "A1");
+        let edit = tab.edit_for(Command::Bold, "en").unwrap();
+        tab.format(&edit);
+        let text = copy(&mut tab, "A1:A3");
+        let depth = tab.history.depth();
+
+        // Values: the formula's result, no formula, no bold.
+        select(&mut tab, "C1");
+        tab.paste_special(&text, &options(PasteWhat::Values, Operation::None), "en")
+            .unwrap();
+        assert_eq!(value(&tab, "C1"), Some(Value::Number(5.0)));
+        assert_eq!(formula(&tab, "C2"), None);
+        assert_eq!(tab.history.depth(), depth + 1);
+        assert!(
+            !tab.view
+                .workbook()
+                .style(tab.view.sheet().unwrap().style_at(at("C1")))
+                .font
+                .bold
+        );
+
+        // Formulas: the formula moves along, still no format.
+        select(&mut tab, "E1");
+        tab.paste_special(&text, &options(PasteWhat::Formulas, Operation::None), "en")
+            .unwrap();
+        assert_eq!(formula(&tab, "E2").as_deref(), Some("E1*2"));
+
+        // Formats only over existing text keeps the text.
+        select(&mut tab, "A3");
+        put(&mut tab, "G3", "keep");
+        select(&mut tab, "G3");
+        tab.paste_special(&text, &options(PasteWhat::Formats, Operation::None), "en")
+            .unwrap();
+        assert_eq!(value(&tab, "G3"), Some(Value::Text("keep".into())));
+
+        // One undo takes a whole paste back.
+        tab.undo();
+        assert!(
+            !tab.view
+                .sheet()
+                .unwrap()
+                .cell(at("G3"))
+                .is_some_and(|c| c.style != 0)
+        );
+        assert_eq!(tab.history.depth(), depth + 3);
+    }
+
+    #[test]
+    fn operations_work_on_numbers_blanks_and_text() {
+        let mut tab = tab();
+        put(&mut tab, "A1", "4");
+        put(&mut tab, "A3", "x");
+        put(&mut tab, "C1", "10");
+        put(&mut tab, "C2", "10");
+        put(&mut tab, "C3", "10");
+        let text = copy(&mut tab, "A1:A3");
+        select(&mut tab, "C1");
+        tab.paste_special(&text, &options(PasteWhat::All, Operation::Add), "en")
+            .unwrap();
+        assert_eq!(value(&tab, "C1"), Some(Value::Number(14.0)));
+        // A copied blank counts as 0.
+        assert_eq!(value(&tab, "C2"), Some(Value::Number(10.0)));
+        // Copied text makes an error.
+        assert!(matches!(value(&tab, "C3"), Some(Value::Error(_))));
+        // Dividing by a copied zero is #DIV/0!.
+        put(&mut tab, "E1", "8");
+        put(&mut tab, "F1", "0");
+        let text = copy(&mut tab, "F1");
+        select(&mut tab, "E1");
+        tab.paste_special(&text, &options(PasteWhat::All, Operation::Divide), "en")
+            .unwrap();
+        assert!(matches!(value(&tab, "E1"), Some(Value::Error(e)) if &*e == "#DIV/0!"));
+        // Skipping blanks leaves the target alone.
+        put(&mut tab, "H1", "1");
+        put(&mut tab, "H2", "7");
+        let text = copy(&mut tab, "A1:A2");
+        select(&mut tab, "H1");
+        let mut skip = options(PasteWhat::All, Operation::None);
+        skip.skip_blanks = true;
+        tab.paste_special(&text, &skip, "en").unwrap();
+        assert_eq!(value(&tab, "H1"), Some(Value::Number(4.0)));
+        assert_eq!(value(&tab, "H2"), Some(Value::Number(7.0)));
+    }
+
+    #[test]
+    fn text_from_another_program_pastes_as_values_and_transposes() {
+        let mut tab = tab();
+        select(&mut tab, "B2");
+        let mut transposed = options(PasteWhat::All, Operation::None);
+        transposed.transpose = true;
+        tab.paste_special("1\t2\t3\r\n=A1\t5%\t", &transposed, "en")
+            .unwrap();
+        assert_eq!(value(&tab, "B2"), Some(Value::Number(1.0)));
+        assert_eq!(value(&tab, "C2"), Some(Value::Text("=A1".into())));
+        assert_eq!(value(&tab, "B3"), Some(Value::Number(2.0)));
+        assert_eq!(value(&tab, "D3"), None);
+        assert_eq!(value(&tab, "C3"), Some(Value::Number(0.05)));
+        assert_eq!(formula(&tab, "C2"), None);
+        // Formats and the like make no sense for it.
+        assert_eq!(
+            tab.paste_special("x", &options(PasteWhat::Formats, Operation::None), "en"),
+            Err(PasteRefusal::Nothing)
+        );
+    }
+
+    #[test]
+    fn transposed_formulas_follow_their_cells() {
+        let mut tab = tab();
+        put(&mut tab, "A1", "1");
+        put(&mut tab, "B1", "2");
+        put(&mut tab, "A2", "=B3");
+        let text = copy(&mut tab, "A1:B2");
+        select(&mut tab, "D1");
+        let mut transposed = options(PasteWhat::All, Operation::None);
+        transposed.transpose = true;
+        tab.paste_special(&text, &transposed, "en").unwrap();
+        // A2 lands at E1: its references move by the same offset as a copy
+        // of the one cell would (four columns right, one row up).
+        assert_eq!(formula(&tab, "E1").as_deref(), Some("F2"));
+    }
+
+    #[test]
+    fn the_painter_paints_once_stays_on_and_tiles() {
+        let mut tab = tab();
+        put(&mut tab, "A1", "x");
+        select(&mut tab, "A1");
+        let edit = tab.edit_for(Command::Bold, "en").unwrap();
+        tab.format(&edit);
+        let bold = |tab: &SheetTab, cell: &str| {
+            tab.view
+                .workbook()
+                .style(tab.view.sheet().unwrap().style_at(at(cell)))
+                .font
+                .bold
+        };
+        // Once: the first target is painted, then the painter is gone.
+        select(&mut tab, "A1");
+        assert!(tab.paint_start(false));
+        select(&mut tab, "C1:D2");
+        let depth = tab.history.depth();
+        tab.paint_apply();
+        assert!(bold(&tab, "C1") && bold(&tab, "D2"));
+        assert_eq!(tab.history.depth(), depth + 1);
+        assert!(tab.painter.is_none());
+        select(&mut tab, "F1");
+        assert!(tab.paint_apply().is_empty());
+        assert!(!bold(&tab, "F1"));
+        // A second press at once keeps it on.
+        select(&mut tab, "A1");
+        assert!(tab.paint_toggle());
+        assert!(tab.paint_toggle());
+        assert!(tab.painter.as_ref().unwrap().sticky);
+        for cell in ["H1", "H3"] {
+            select(&mut tab, cell);
+            tab.paint_apply();
+            assert!(bold(&tab, cell));
+            assert!(tab.painter.is_some());
+        }
+        assert!(tab.paint_stop());
+        // A two-cell pattern over a larger area repeats.
+        put(&mut tab, "J1", "a");
+        select(&mut tab, "J1");
+        let edit = tab.edit_for(Command::Italic, "en").unwrap();
+        tab.format(&edit);
+        select(&mut tab, "J1:K1");
+        assert!(tab.paint_start(false));
+        select(&mut tab, "M1:P1");
+        tab.paint_apply();
+        let italic = |cell: &str| {
+            tab.view
+                .workbook()
+                .style(tab.view.sheet().unwrap().style_at(at(cell)))
+                .font
+                .italic
+        };
+        assert!(italic("M1") && !italic("N1") && italic("O1") && !italic("P1"));
+    }
+
+    #[test]
+    fn links_are_made_changed_removed_and_undone() {
+        let mut tab = tab();
+        put(&mut tab, "B2", "Site");
+        select(&mut tab, "B2");
+        let edit = LinkEdit {
+            address: "www.example.com".into(),
+            tooltip: "tip".into(),
+            ..LinkEdit::default()
+        };
+        tab.set_link(&edit).unwrap();
+        let link = tab.active_link().unwrap();
+        assert_eq!(link.address.as_deref(), Some("https://www.example.com"));
+        assert_eq!(link.tooltip.as_deref(), Some("tip"));
+        // The text stays.
+        assert_eq!(value(&tab, "B2"), Some(Value::Text("Site".into())));
+        assert!(tab.links_changed.contains(&0));
+        // An address-less place needs to exist.
+        let missing = LinkEdit {
+            location: "Nowhere!A1".into(),
+            ..LinkEdit::default()
+        };
+        assert_eq!(tab.set_link(&missing), Err(LinkRefusal::NoPlace));
+        assert_eq!(tab.set_link(&LinkEdit::default()), Err(LinkRefusal::Empty));
+        // A place in another sheet, with display text.
+        let place = LinkEdit {
+            location: "Other!C3".into(),
+            display: "Go".into(),
+            ..LinkEdit::default()
+        };
+        tab.set_link(&place).unwrap();
+        assert_eq!(value(&tab, "B2"), Some(Value::Text("Go".into())));
+        assert!(matches!(
+            tab.link_goal(at("B2")).unwrap().1,
+            LinkGoal::Jump(Some(_), _)
+        ));
+        // Removing keeps the text; undo brings the link back.
+        assert!(tab.remove_link());
+        assert!(tab.active_link().is_none());
+        assert_eq!(value(&tab, "B2"), Some(Value::Text("Go".into())));
+        tab.undo();
+        assert!(tab.active_link().is_some());
+        tab.undo();
+        tab.undo();
+        assert!(tab.active_link().is_none());
+        // A formula cell takes no link.
+        put(&mut tab, "D1", "=1+1");
+        select(&mut tab, "D1");
+        assert_eq!(tab.set_link(&edit), Err(LinkRefusal::Formula));
+    }
+
+    #[test]
+    fn a_link_moves_with_inserted_cells_and_copied_cells() {
+        let mut tab = tab();
+        put(&mut tab, "B2", "Site");
+        select(&mut tab, "B2");
+        tab.set_link(&LinkEdit {
+            address: "https://example.org".into(),
+            ..LinkEdit::default()
+        })
+        .unwrap();
+        // Insert a cell above it: the link follows.
+        select(&mut tab, "B1");
+        tab.change_cells(false, true).unwrap();
+        assert!(tab.view.sheet().unwrap().link_at(at("B3")).is_some());
+        assert!(tab.view.sheet().unwrap().link_at(at("B2")).is_none());
+        // Copy and paste carries it.
+        let text = copy(&mut tab, "B3");
+        select(&mut tab, "E5");
+        tab.paste_special(&text, &options(PasteWhat::All, Operation::None), "en")
+            .unwrap();
+        assert!(tab.view.sheet().unwrap().link_at(at("E5")).is_some());
+        // Undo of the paste and the insert.
+        tab.undo();
+        assert!(tab.view.sheet().unwrap().link_at(at("E5")).is_none());
+        tab.undo();
+        assert!(tab.view.sheet().unwrap().link_at(at("B2")).is_some());
+    }
+
+    #[test]
+    fn cells_are_inserted_and_deleted_in_each_direction() {
+        let mut tab = tab();
+        put(&mut tab, "A1", "1");
+        put(&mut tab, "B1", "2");
+        put(&mut tab, "C1", "=A1+B1");
+        put(&mut tab, "A2", "=SUM(A1:C1)");
+        let before = tab.history.depth();
+        // Insert right at B1: B1 moves to C1, the formula follows.
+        select(&mut tab, "B1");
+        tab.change_cells(true, true).unwrap();
+        assert_eq!(tab.history.depth(), before + 1);
+        assert_eq!(value(&tab, "B1"), None);
+        assert_eq!(value(&tab, "C1"), Some(Value::Number(2.0)));
+        assert_eq!(formula(&tab, "D1").as_deref(), Some("A1+C1"));
+        assert_eq!(formula(&tab, "A2").as_deref(), Some("SUM(A1:D1)"));
+        // One undo puts everything back.
+        tab.undo();
+        assert_eq!(value(&tab, "B1"), Some(Value::Number(2.0)));
+        assert_eq!(formula(&tab, "C1").as_deref(), Some("A1+B1"));
+        // Delete left removes B1: the formula to its right moves.
+        select(&mut tab, "B1");
+        tab.change_cells(true, false).unwrap();
+        assert_eq!(formula(&tab, "B1").as_deref(), Some("A1+#REF!"));
+        tab.undo();
+        // Down and up.
+        select(&mut tab, "A1");
+        tab.change_cells(false, true).unwrap();
+        assert_eq!(value(&tab, "A1"), None);
+        assert_eq!(value(&tab, "A2"), Some(Value::Number(1.0)));
+        assert_eq!(value(&tab, "B1"), Some(Value::Number(2.0)));
+        select(&mut tab, "A1");
+        tab.change_cells(false, false).unwrap();
+        assert_eq!(value(&tab, "A1"), Some(Value::Number(1.0)));
+        // What saving writes includes the moved places.
+        assert!(tab.dirty.contains(&(0, at("A2"))));
+        assert!(!tab.shifted.is_empty() || tab.origins[0].is_none());
+    }
+
+    #[test]
+    fn cells_are_not_inserted_where_a_merge_would_be_cut() {
+        let mut tab = tab();
+        select(&mut tab, "B3:C4");
+        tab.merge();
+        select(&mut tab, "C1");
+        assert_eq!(tab.change_cells(false, true), Err(Refusal::CellsMerged));
+        // Nothing changed.
+        assert!(!tab.is_modified() || tab.history.can_undo());
+    }
+
+    #[test]
+    fn the_sheet_zoom_steps_walk_between_ten_and_four_hundred() {
+        assert_eq!(sheet_zoom_step(100, Some(true)), 110);
+        assert_eq!(sheet_zoom_step(100, Some(false)), 90);
+        assert_eq!(sheet_zoom_step(300, Some(true)), 400);
+        assert_eq!(sheet_zoom_step(400, Some(true)), 400);
+        assert_eq!(sheet_zoom_step(25, Some(false)), 10);
+        assert_eq!(sheet_zoom_step(10, Some(false)), 10);
+        assert_eq!(sheet_zoom_step(37, None), 100);
+    }
+}

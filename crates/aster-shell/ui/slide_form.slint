@@ -249,7 +249,7 @@ export component SlideFormDialog inherits Rectangle {
                                     triggered => {
                                         self.ticks += 1;
                                         if (pick.row-top + Tokens.control-height > body-flick.absolute-position.y + body-flick.height) {
-                                            body-flick.viewport-y = min(0px, max(body-flick.height - body-flick.content-height, body-flick.viewport-y - (pick.row-top + Tokens.control-height - body-flick.absolute-position.y - body-flick.height)));
+                                            body-flick.content-y = min(0px, max(body-flick.height - body-flick.content-height, body-flick.content-y - (pick.row-top + Tokens.control-height - body-flick.absolute-position.y - body-flick.height)));
                                         }
                                     }
                                 }

@@ -2428,7 +2428,7 @@ Writer 标签现在是真的 Word 文档：`.docx` 和 `.docm` 文件可以打�
 
 ## Sheets：选择性粘贴、格式刷、链接、插入删除单元格、缩放（Excel 批 E）
 
-代码在 `src/sheet_cells.rs`（`office.rs` 的子模块，能读到标签的历史和标记）、`src/sheet_cells_ui.rs`（窗口里的对话框和右键菜单）、`ui/cells_dialogs.slint`、`ui/cells_text.slint`（文字和状态）、`src/i18n_cells.rs`（八种语言）。模型在 `aster-sheets` 的 `paste.rs`、`shift.rs`、`link.rs`，保存在 `aster-ooxml` 的 `xlsx_save/links.rs` 和 `xlsx_save/structure.rs`，缩放在 `aster-surface` 的 `sheet_view.rs`。
+代码在 `src/sheet_clip.rs`（`office.rs` 的子模块，能读到标签的历史和标记）、`src/sheet_clip_ui.rs`（窗口里的对话框和右键菜单）、`ui/cells_dialogs.slint`、`ui/cells_text.slint`（文字和状态）、`src/i18n_clip.rs` 和 `src/sheet_clip_text.rs`（八种语言）。模型在 `aster-sheets` 的 `paste.rs`、`shift.rs`、`link.rs`，保存在 `aster-ooxml` 的 `xlsx_save/links.rs` 和 `xlsx_save/structure.rs`，缩放在 `aster-surface` 的 `sheet_view.rs`。
 
 - **选择性粘贴**：编辑 → 选择性粘贴…（Cmd+Ctrl+V，菜单快捷键，真窗口里没按过）和右键菜单里的“粘贴数值”“粘贴格式”“转置粘贴”。十种内容、五种运算、跳过空单元格、转置。程序内复制的单元格带公式、值、格式、批注、验证（只有列表规则）、链接、合并和列宽；别的程序来的文字只有值（和它读出的数字格式），其余选项灰掉，看起来像公式的文字保持文字。剪切后的选择性粘贴当作复制（不清掉源）。一步撤销。选区正好是复制块的整数倍时铺满，否则只贴一次。
 - **格式刷**：工具栏按钮和格式菜单。按一下：下一次选区松开鼠标时刷一次；很快（500 毫秒内）再按一下：一直开着，直到 Esc 或再按按钮。比来源大的目标按块重复，不是整数倍时按块铺并截在目标里。刷的是单元格格式；**条件格式和验证规则不跟着刷**（它们属于区域，不属于格式）。光标变成十字，状态栏写明模式，按钮按下状态。每次一步撤销。

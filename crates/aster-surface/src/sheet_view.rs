@@ -3028,6 +3028,11 @@ pub(crate) fn lay_out(
 
 mod objects;
 pub use objects::{HANDLE_REACH, OBJECT_SLOP};
+mod pdf_export;
+pub use pdf_export::{
+    MAX_PAGES as PDF_MAX_PAGES, PdfScale, SheetPdfError, SheetPdfOptions, export_sheet_pdf,
+    print_ranges,
+};
 
 #[cfg(test)]
 mod align_tests;
@@ -3035,6 +3040,8 @@ mod align_tests;
 mod chart_tests;
 #[cfg(test)]
 mod cond_tests;
+#[cfg(test)]
+mod pdf_export_tests;
 
 #[cfg(test)]
 mod tests {

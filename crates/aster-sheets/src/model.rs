@@ -208,6 +208,8 @@ pub struct Sheet {
     /// Conditional formats, in file order; how they apply is by their
     /// rules' priorities. Drawn, not edited; saving keeps the file's own.
     pub cond_formats: Vec<crate::cond::CondFormat>,
+    /// What the file says about printing the sheet (read, never written).
+    pub page_setup: crate::page_setup::PageSetup,
 }
 
 impl Sheet {
@@ -428,6 +430,7 @@ pub struct SheetBuilder {
     pub comments: std::collections::BTreeMap<CellRef, crate::comment::Comment>,
     pub validations: Vec<crate::validation::Validation>,
     pub cond_formats: Vec<crate::cond::CondFormat>,
+    pub page_setup: crate::page_setup::PageSetup,
 }
 
 impl SheetBuilder {
@@ -450,6 +453,7 @@ impl SheetBuilder {
             comments: std::collections::BTreeMap::new(),
             validations: Vec::new(),
             cond_formats: Vec::new(),
+            page_setup: crate::page_setup::PageSetup::default(),
         }
     }
 
@@ -531,6 +535,7 @@ impl SheetBuilder {
             validations: self.validations,
             print_area: Vec::new(),
             cond_formats: self.cond_formats,
+            page_setup: self.page_setup,
         }
     }
 }

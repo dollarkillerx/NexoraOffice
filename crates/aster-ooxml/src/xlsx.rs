@@ -840,6 +840,22 @@ fn worksheet(
                     reader.skip()
                 })?;
             }
+            Ev::Open(tag) if tag.is("pageSetUpPr") => {
+                builder.page_setup.fit_to_page = tag.attr_bool("fitToPage").unwrap_or(false);
+            }
+            Ev::Open(tag) if tag.is("printOptions") => {
+                builder.page_setup.grid_lines = tag.attr_bool("gridLines").unwrap_or(false);
+            }
+            Ev::Open(tag) if tag.is("pageSetup") => {
+                let setup = &mut builder.page_setup;
+                setup.landscape = tag.attr("orientation").as_deref() == Some("landscape");
+                let percent = |name: &str| tag.attr_i64(name).map(|v| v.clamp(0, 10_000) as u32);
+                if let Some(scale) = percent("scale").filter(|s| (10..=400).contains(s)) {
+                    setup.scale = scale;
+                }
+                setup.fit_width = percent("fitToWidth").unwrap_or(1);
+                setup.fit_height = percent("fitToHeight").unwrap_or(1);
+            }
             Ev::Open(tag) if tag.is("autoFilter") => {
                 builder.auto_filter = auto_filter(&mut reader, &tag)?;
             }

@@ -544,3 +544,45 @@ fn the_digit_width_follows_the_normal_font() {
     assert_eq!(xlsx::digit_width(&font("Arial", 10.0)), 7.0);
     assert_eq!(xlsx::digit_width(&font("Calibri", 22.0)), 15.0);
 }
+
+fn one_sheet(xml: &str) -> aster_sheets::Workbook {
+    let book = package(&[
+        ("[Content_Types].xml", content_types(1).as_bytes()),
+        ("_rels/.rels", root_rels("xl/workbook.xml").as_bytes()),
+        (
+            "xl/workbook.xml",
+            br#"<workbook xmlns:r="r"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]).as_bytes(),
+        ),
+        ("xl/worksheets/sheet1.xml", xml.as_bytes()),
+    ]);
+    Xlsx.read(book).unwrap()
+}
+
+#[test]
+fn the_pages_a_sheet_prints_on_are_read_from_its_page_setup() {
+    let workbook = one_sheet(
+        r#"<worksheet><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
+<sheetData/><printOptions gridLines="1"/>
+<pageSetup paperSize="9" scale="80" fitToWidth="1" fitToHeight="0" orientation="landscape"/></worksheet>"#,
+    );
+    let setup = workbook.sheets[0].page_setup;
+    assert!(setup.landscape && setup.grid_lines && setup.fit_to_page);
+    assert_eq!((setup.fit_width, setup.fit_height, setup.scale), (1, 0, 80));
+    // Nothing said: Excel's own defaults.
+    let plain = one_sheet("<worksheet><sheetData/></worksheet>");
+    assert_eq!(
+        plain.sheets[0].page_setup,
+        aster_sheets::PageSetup::default()
+    );
+    // Nonsense stays within bounds.
+    let odd = one_sheet(
+        r#"<worksheet><sheetData/><pageSetup scale="99999999" fitToWidth="-5" orientation="sideways"/></worksheet>"#,
+    );
+    let setup = odd.sheets[0].page_setup;
+    assert!(!setup.landscape);
+    assert_eq!(setup.scale, 100);
+}

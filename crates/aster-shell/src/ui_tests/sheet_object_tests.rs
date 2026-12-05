@@ -226,12 +226,19 @@ fn the_right_click_menu_of_an_object_has_its_commands() {
     // A row of the menu is the same command as the menu bar's.
     ui.invoke_context_run(3000 + 39);
     assert!(with_sheet(&app, |tab| tab.object_info().labels_on));
-    // Not on an object: no menu of ours.
+    // Not on an object: the cell menu comes, without the commands of an object.
     ui.global::<ContextForm>()
         .set_entries(ModelRc::new(VecModel::from(Vec::new())));
     let off = on_sheet(&app, 40.0, 600.0);
     ui.invoke_context_requested(off.0, off.1);
-    assert_eq!(ui.global::<ContextForm>().get_entries().row_count(), 0);
+    let rows = ui.global::<ContextForm>().get_entries();
+    let actions: Vec<i32> = (0..rows.row_count())
+        .map(|i| rows.row_data(i).unwrap().action)
+        .collect();
+    assert!(
+        !actions.contains(&3060) && !actions.contains(&3031),
+        "{actions:?}"
+    );
 }
 
 #[test]

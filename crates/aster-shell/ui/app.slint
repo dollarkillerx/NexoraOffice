@@ -9502,6 +9502,11 @@ export component AppWindow inherits Window {
                             }
 
                             context-menu := ContextMenu {
+                                // At the pane's corner: the menu's place is
+                                // counted from here (an element without a
+                                // place sits in the middle of its parent).
+                                x: 0px;
+                                y: 0px;
                                 bound-width: parent.width;
                                 bound-height: parent.height;
                                 run(action) => {

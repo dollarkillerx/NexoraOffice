@@ -17,6 +17,7 @@
 //! lets the providers' prompt caches work.
 
 pub mod agent;
+pub mod budget;
 pub mod conversation;
 pub mod error;
 mod http;
@@ -31,7 +32,7 @@ pub mod testing;
 
 pub use agent::{
     AgentEvent, AgentOptions, DEFAULT_MAX_STEPS, InvokerExecutor, ToolExecutor, TurnEnd, TurnStop,
-    run,
+    run, run_with_tools,
 };
 pub use conversation::{
     ContentBlock, Message, Role, TurnContext, back_to_last_request, title, user_message,
@@ -39,8 +40,9 @@ pub use conversation::{
 pub use error::AiError;
 pub use prompt::SYSTEM_PROMPT;
 pub use provider::{
-    ModelInfo, ModelResponse, Preset, Provider, ProviderConfig, ProviderKind, StopReason, ToolDef,
-    connect, is_loopback_url, tool_defs, url_host, url_origin, with_scheme,
+    Capabilities, ContextBudget, ModelInfo, ModelResponse, Piece, Preset, ProbeResult, Provider,
+    ProviderConfig, ProviderKind, StopReason, ToolDef, connect, is_loopback_url, probe, tool_defs,
+    url_host, url_origin, with_scheme,
 };
 pub use redact::{Redacted, redact};
 pub use settings::{AiSettings, KeyStore, KeyStoreError, MemoryKeyStore, SystemKeyStore};

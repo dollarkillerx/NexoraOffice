@@ -151,6 +151,61 @@ pub struct ProviderConfig {
     /// until it is saved again. `None` for keys saved before either was
     /// kept; those go to whatever the address is, as they always did.
     pub key_host: Option<String>,
+    /// What the server was found to do; both on until a test (see
+    /// [`probe`]) or a failed request says otherwise.
+    pub capabilities: Capabilities,
+    /// Set when "test connection" last succeeded for this address and model.
+    pub verified: bool,
+    /// The cap on a reply, in tokens, as the user set it; `None` lets
+    /// [`Self::output_cap`] decide.
+    pub max_output_tokens: Option<u32>,
+    /// How much a request may hold, input and output.
+    pub context: ContextBudget,
+}
+
+/// What a server and model can do, as far as is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Takes the `tools` of a request and answers with tool calls. Off:
+    /// plain question and answer.
+    pub tools: bool,
+    /// Streams its reply. Off: one whole reply per request.
+    pub streaming: bool,
+}
+
+impl Default for Capabilities {
+    fn default() -> Self {
+        Self {
+            tools: true,
+            streaming: true,
+        }
+    }
+}
+
+/// The context a model is given, for one request: the system prompt, the
+/// tool list, the history and the reply together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextBudget {
+    /// 128k tokens for the providers' own addresses, 8k for this computer,
+    /// 32k for another address.
+    Auto,
+    Tokens(u32),
+}
+
+impl ContextBudget {
+    /// The choices the settings offer, in tokens; `Auto` comes first.
+    pub const CHOICES: [ContextBudget; 6] = [
+        ContextBudget::Auto,
+        ContextBudget::Tokens(4_096),
+        ContextBudget::Tokens(8_192),
+        ContextBudget::Tokens(16_384),
+        ContextBudget::Tokens(32_768),
+        ContextBudget::Tokens(131_072),
+    ];
+
+    /// The smallest and largest budget a settings file may hold.
+    pub const MIN_TOKENS: u32 = 1_024;
+    pub const MAX_TOKENS: u32 = 4_000_000;
 }
 
 impl ProviderConfig {
@@ -164,7 +219,55 @@ impl ProviderConfig {
             model: preset.default_model().to_string(),
             allow_insecure: false,
             key_host: None,
+            capabilities: Capabilities::default(),
+            verified: false,
+            max_output_tokens: None,
+            context: ContextBudget::Auto,
         }
+    }
+
+    /// A Custom entry that speaks `kind` (an Anthropic-compatible gateway
+    /// works as well as an OpenAI-compatible server) at `base_url`.
+    pub fn custom(id: impl Into<String>, kind: ProviderKind, base_url: &str) -> Self {
+        let mut config = Self::from_preset(id, Preset::Custom);
+        config.kind = kind;
+        config.base_url = base_url.to_string();
+        config
+    }
+
+    /// Whether the address is the preset's own: the provider's cloud, not
+    /// a server somebody runs.
+    pub fn is_official(&self) -> bool {
+        self.preset != Preset::Custom
+            && url_origin(&self.base_url) == url_origin(self.preset.default_base_url())
+    }
+
+    /// The context budget in tokens: what the user chose, or by the
+    /// address.
+    pub fn context_tokens(&self) -> u32 {
+        match self.context {
+            ContextBudget::Tokens(tokens) => {
+                tokens.clamp(ContextBudget::MIN_TOKENS, ContextBudget::MAX_TOKENS)
+            }
+            ContextBudget::Auto if self.is_official() => 131_072,
+            ContextBudget::Auto if is_loopback_url(&self.base_url) => 8_192,
+            ContextBudget::Auto => 32_768,
+        }
+    }
+
+    /// The reply cap to send: the user's, or for an OpenAI-compatible
+    /// server on this computer a quarter of the context (512 to 8192
+    /// tokens), so that a small model does not run on until the context is
+    /// full. Otherwise none: the provider's own limit stands, as it always
+    /// did for OpenAI and DeepSeek.
+    pub fn output_cap(&self) -> Option<u32> {
+        if let Some(tokens) = self.max_output_tokens {
+            return Some(tokens.max(16));
+        }
+        (self.kind == ProviderKind::OpenAiCompatible
+            && !self.is_official()
+            && is_loopback_url(&self.base_url))
+        .then(|| (self.context_tokens() / 4).clamp(512, 8192))
     }
 
     /// Settings from before origins were kept hold a bare host. Where the
@@ -413,19 +516,32 @@ pub struct Request<'a> {
     pub system: &'a str,
     pub tools: &'a [ToolDef],
     pub messages: &'a [Message],
+    /// A cap on the reply, in tokens, where the caller wants one sent (see
+    /// [`ProviderConfig::output_cap`]); `None` leaves the provider's own.
+    pub max_output_tokens: Option<u32>,
+}
+
+/// A piece of a reply as it arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Piece<'a> {
+    /// Text of the answer.
+    Text(&'a str),
+    /// The model's thinking. Shown, never part of the answer and never an
+    /// instruction.
+    Thinking(&'a str),
 }
 
 /// A model provider, ready to call.
 pub trait Provider: Send + Sync {
     fn config(&self) -> &ProviderConfig;
 
-    /// Send `request` and stream the reply: `on_text` gets the text as it
-    /// arrives. Blocks until the reply is complete, fails, or `cancel` is
+    /// Send `request` and stream the reply: `on_piece` gets the text, and
+    /// the thinking, as it arrives. Blocks until the reply is complete, fails, or `cancel` is
     /// set ([`AiError::Cancelled`]).
     fn stream(
         &self,
         request: &Request<'_>,
-        on_text: &mut dyn FnMut(&str),
+        on_piece: &mut dyn FnMut(Piece<'_>),
         cancel: &AtomicBool,
     ) -> Result<ModelResponse, AiError>;
 
@@ -448,30 +564,155 @@ pub fn connect(config: ProviderConfig, api_key: Option<String>) -> Box<dyn Provi
     }
 }
 
+/// What "test connection" found out.
+#[derive(Debug)]
+pub struct ProbeResult {
+    /// A tiny request was answered.
+    pub ok: bool,
+    /// The models the server lists (empty when it has no list).
+    pub models: Vec<ModelInfo>,
+    /// The model the test used: the provider's, or the first listed.
+    pub model: String,
+    /// What the server and model can do; the provider's own while the test
+    /// did not get that far.
+    pub capabilities: Capabilities,
+    /// Why not, when it was not [`Self::ok`].
+    pub error: Option<AiError>,
+}
+
+/// The tool the test offers; the model is told not to call it. A server
+/// that takes tools takes this; one that does not refuses the request, and
+/// the test goes on without it.
+fn probe_tool() -> ToolDef {
+    ToolDef {
+        name: "probe_noop".into(),
+        description: "Connection test tool. Do not call it.".into(),
+        schema: serde_json::json!({"type": "object", "properties": {}}),
+    }
+}
+
+/// Test a provider: list its models, then send one tiny request with a
+/// probe tool. A server or model that refuses the tool is recorded as
+/// without tools (it then runs as plain question and answer), one that does
+/// not stream is asked once more without streaming. Nothing here uses the
+/// user's documents. The answer says plainly which of these worked, or what
+/// failed.
+pub fn probe(config: &ProviderConfig, api_key: Option<String>, cancel: &AtomicBool) -> ProbeResult {
+    let mut result = ProbeResult {
+        ok: false,
+        models: Vec::new(),
+        model: config.model.trim().to_string(),
+        capabilities: config.capabilities,
+        error: None,
+    };
+    let key = api_key.filter(|key| !key.trim().is_empty());
+    match connect(config.clone(), key.clone()).list_models(cancel) {
+        Ok(models) => result.models = models,
+        // The server is not there, or the key is refused: no use asking
+        // for a reply. Anything else (many servers have no list) is left
+        // to the request below.
+        Err(
+            error @ (AiError::Auth { .. }
+            | AiError::Network(_)
+            | AiError::NotConfigured(_)
+            | AiError::Cancelled),
+        ) => {
+            result.error = Some(error);
+            return result;
+        }
+        Err(_) => {}
+    }
+    if result.model.is_empty() {
+        match result.models.first() {
+            Some(first) => result.model = first.id.clone(),
+            None => {
+                result.error = Some(AiError::NotConfigured("no model is chosen".into()));
+                return result;
+            }
+        }
+    }
+    let attempt = |tools: bool, streaming: bool| -> Result<(), AiError> {
+        let mut config = config.clone();
+        config.model = result.model.clone();
+        config.capabilities = Capabilities { tools, streaming };
+        let provider = connect(config, key.clone());
+        let tool = [probe_tool()];
+        let messages = [Message::user(vec![ContentBlock::text("ping")])];
+        let request = Request {
+            system: "This is a connection test. Reply with the single word OK.",
+            tools: if tools { &tool } else { &[] },
+            messages: &messages,
+            max_output_tokens: Some(32),
+        };
+        provider.stream(&request, &mut |_| {}, cancel).map(drop)
+    };
+    // Errors another request would not mend.
+    let final_error = |error: &AiError| {
+        matches!(
+            error,
+            AiError::Auth { .. }
+                | AiError::RateLimited { .. }
+                | AiError::NotConfigured(_)
+                | AiError::Cancelled
+        )
+    };
+    let (mut tools, mut streaming) = (true, true);
+    let mut outcome = attempt(true, true);
+    if outcome.as_ref().is_err_and(AiError::is_tools_unsupported) {
+        tools = false;
+        outcome = attempt(false, true);
+    }
+    if outcome.as_ref().is_err_and(|error| !final_error(error)) {
+        let mut plain = attempt(tools, false);
+        if tools && plain.as_ref().is_err_and(AiError::is_tools_unsupported) {
+            plain = attempt(false, false);
+            if plain.is_ok() {
+                tools = false;
+            }
+        }
+        if plain.is_ok() {
+            streaming = false;
+            outcome = plain;
+        }
+    }
+    match outcome {
+        Ok(()) => {
+            result.ok = true;
+            result.capabilities = Capabilities { tools, streaming };
+        }
+        Err(error) => result.error = Some(error),
+    }
+    result
+}
+
 /// Reads one provider's stream: each server-sent event goes to `event`,
 /// then `finish` builds the reply.
 pub(crate) trait Decoder {
-    fn event(&mut self, event: &sse::Event, on_text: &mut dyn FnMut(&str)) -> Result<(), AiError>;
-    fn finish(self) -> Result<ModelResponse, AiError>;
+    fn event(
+        &mut self,
+        event: &sse::Event,
+        on_piece: &mut dyn FnMut(Piece<'_>),
+    ) -> Result<(), AiError>;
+    fn finish(self, on_piece: &mut dyn FnMut(Piece<'_>)) -> Result<ModelResponse, AiError>;
 }
 
 /// Read `body` as server-sent events through `decoder`.
 pub(crate) fn decode<D: Decoder>(
     mut body: Body,
     mut decoder: D,
-    on_text: &mut dyn FnMut(&str),
+    on_piece: &mut dyn FnMut(Piece<'_>),
     cancel: &AtomicBool,
 ) -> Result<ModelResponse, AiError> {
     let mut parser = sse::Parser::default();
     while let Some(chunk) = body.next(cancel)? {
         for event in parser.feed(&chunk)? {
-            decoder.event(&event, on_text)?;
+            decoder.event(&event, on_piece)?;
         }
     }
     if let Some(event) = parser.finish()? {
-        decoder.event(&event, on_text)?;
+        decoder.event(&event, on_piece)?;
     }
-    decoder.finish()
+    decoder.finish(on_piece)
 }
 
 /// Count `more` into a reply's text, which may not go past

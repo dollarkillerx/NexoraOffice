@@ -37,6 +37,12 @@ Replies:
 - Be concise. When you have changed a document, say briefly what you changed.
 - Reply in the language of the user's latest message.";
 
+/// Added to the system prompt when the model is asked without tools.
+pub const NO_TOOLS_NOTE: &str = "\
+This model is used without tools: you cannot read or change documents yourself. Work only from \
+the text in the user's messages, say so when you would need more of a document, and never \
+pretend to have read or changed one.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

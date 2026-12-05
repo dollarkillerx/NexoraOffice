@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::agent::{AgentOptions, DEFAULT_MAX_STEPS};
-use crate::provider::{Preset, ProviderConfig, ProviderKind};
+use crate::provider::{Capabilities, ContextBudget, Preset, ProviderConfig, ProviderKind};
 
 /// The most steps the settings allow per turn.
 pub const MAX_STEPS_LIMIT: usize = 100;
@@ -90,6 +90,16 @@ impl AiSettings {
                     "model": provider.model,
                     "allow_insecure": provider.allow_insecure,
                     "key_host": provider.key_host,
+                    "capabilities": {
+                        "tools": provider.capabilities.tools,
+                        "streaming": provider.capabilities.streaming,
+                    },
+                    "verified": provider.verified,
+                    "max_output_tokens": provider.max_output_tokens,
+                    "context_tokens": match provider.context {
+                        ContextBudget::Auto => Value::Null,
+                        ContextBudget::Tokens(tokens) => json!(tokens),
+                    },
                 })
             })
             .collect();
@@ -136,6 +146,41 @@ impl AiSettings {
         }
     }
 
+    /// Add an entry for a server of the user's own (the "Custom" preset,
+    /// which speaks `kind`) and give back its id. Several can exist side by
+    /// side, say Ollama and LM Studio; the id and the name are made unique.
+    pub fn add_custom(&mut self, kind: ProviderKind, base_url: &str) -> String {
+        let mut number = 1;
+        let id = loop {
+            let id = if number == 1 {
+                "custom".to_string()
+            } else {
+                format!("custom-{number}")
+            };
+            if self.provider(&id).is_none() {
+                break id;
+            }
+            number += 1;
+        };
+        let mut config = ProviderConfig::custom(id.clone(), kind, base_url);
+        if number > 1 {
+            config.name = format!("{} {number}", config.name);
+        }
+        self.providers.push(config);
+        id
+    }
+
+    /// Remove an entry. The one in use moves to the first that is left.
+    /// Returns whether there was one. The caller deletes its API key.
+    pub fn remove_provider(&mut self, id: &str) -> bool {
+        let before = self.providers.len();
+        self.providers.retain(|provider| provider.id != id);
+        if self.selected.as_deref() == Some(id) {
+            self.selected = self.providers.first().map(|provider| provider.id.clone());
+        }
+        self.providers.len() != before
+    }
+
     pub fn provider(&self, id: &str) -> Option<&ProviderConfig> {
         self.providers.iter().find(|provider| provider.id == id)
     }
@@ -161,12 +206,46 @@ fn provider_from(entry: &Map<String, Value>) -> Option<ProviderConfig> {
     let kind = text("kind").and_then(ProviderKind::from_key);
     let preset = text("preset")
         .and_then(Preset::from_key)
-        .filter(|preset| kind.is_none_or(|kind| preset.kind() == kind))
+        // A Custom entry speaks either format; the others one.
+        .filter(|preset| *preset == Preset::Custom || kind.is_none_or(|kind| preset.kind() == kind))
         .unwrap_or(match kind {
             Some(ProviderKind::Anthropic) => Preset::Anthropic,
             _ => Preset::Custom,
         });
     let mut provider = ProviderConfig::from_preset(id, preset);
+    if preset == Preset::Custom
+        && let Some(kind) = kind
+    {
+        provider.kind = kind;
+    }
+    let flag = |object: &str, field: &str| {
+        entry
+            .get(object)
+            .and_then(|value| value.get(field))
+            .and_then(Value::as_bool)
+    };
+    provider.capabilities = Capabilities {
+        tools: flag("capabilities", "tools").unwrap_or(true),
+        streaming: flag("capabilities", "streaming").unwrap_or(true),
+    };
+    provider.verified = entry
+        .get("verified")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    provider.max_output_tokens = entry
+        .get("max_output_tokens")
+        .and_then(Value::as_u64)
+        .map(|tokens| tokens.clamp(16, 1_000_000) as u32);
+    provider.context =
+        entry
+            .get("context_tokens")
+            .and_then(Value::as_u64)
+            .map_or(ContextBudget::Auto, |tokens| {
+                ContextBudget::Tokens(tokens.clamp(
+                    u64::from(ContextBudget::MIN_TOKENS),
+                    u64::from(ContextBudget::MAX_TOKENS),
+                ) as u32)
+            });
     if let Some(name) = text("name").filter(|name| !name.trim().is_empty()) {
         provider.name = name.to_string();
     }
@@ -325,7 +404,11 @@ mod tests {
                         "base_url",
                         "model",
                         "allow_insecure",
-                        "key_host"
+                        "key_host",
+                        "capabilities",
+                        "verified",
+                        "max_output_tokens",
+                        "context_tokens"
                     ]
                     .contains(field),
                     "no keys in the settings file: {field}"
@@ -336,6 +419,70 @@ mod tests {
         assert_eq!(saved["providers"][4]["key_host"], "http://192.168.1.5:8080");
         assert_eq!(saved["providers"][0]["allow_insecure"], false);
         assert_eq!(saved["providers"][0]["key_host"], Value::Null);
+    }
+
+    #[test]
+    fn capabilities_budget_and_protocol_are_kept_and_old_files_still_load() {
+        let mut settings = AiSettings::default();
+        let id = settings.add_custom(ProviderKind::Anthropic, "http://localhost:4000");
+        let second =
+            settings.add_custom(ProviderKind::OpenAiCompatible, "http://localhost:1234/v1");
+        let third =
+            settings.add_custom(ProviderKind::OpenAiCompatible, "http://localhost:11434/v1");
+        assert_eq!(
+            (id.as_str(), second.as_str(), third.as_str()),
+            ("custom", "custom-2", "custom-3")
+        );
+        let entry = settings
+            .providers
+            .iter_mut()
+            .find(|p| p.id == second)
+            .unwrap();
+        entry.capabilities.tools = false;
+        entry.capabilities.streaming = false;
+        entry.verified = true;
+        entry.context = ContextBudget::Tokens(16_384);
+        entry.max_output_tokens = Some(1000);
+        let loaded = AiSettings::from_json(&settings.to_json());
+        assert_eq!(loaded, settings);
+        assert_eq!(
+            loaded.provider("custom").unwrap().kind,
+            ProviderKind::Anthropic
+        );
+        assert_eq!(loaded.provider("custom-2").unwrap().name, "Custom 2");
+        // A file from before: one Custom entry, none of the new fields.
+        let old = json!({"providers": [
+            {"id": "custom", "kind": "openai_compatible", "preset": "custom", "name": "Ollama",
+             "base_url": "http://localhost:11434/v1", "model": "qwen3:8b"}
+        ]});
+        let loaded = AiSettings::from_json(&old);
+        let entry = loaded.provider("custom").unwrap();
+        assert_eq!(entry.name, "Ollama");
+        assert_eq!(entry.capabilities, Capabilities::default());
+        assert_eq!(entry.context, ContextBudget::Auto);
+        assert!(!entry.verified && entry.max_output_tokens.is_none());
+        // Strange values are clamped, not trusted.
+        let odd = json!({"providers": [
+            {"id": "x", "preset": "custom", "kind": "openai_compatible", "context_tokens": 5, "max_output_tokens": 0,
+             "capabilities": {"tools": "yes"}}
+        ]});
+        let entry = AiSettings::from_json(&odd).provider("x").unwrap().clone();
+        assert_eq!(
+            entry.context,
+            ContextBudget::Tokens(ContextBudget::MIN_TOKENS)
+        );
+        assert_eq!(entry.max_output_tokens, Some(16));
+        assert!(entry.capabilities.tools);
+    }
+
+    #[test]
+    fn removing_the_selected_entry_selects_another() {
+        let mut settings = AiSettings::default();
+        let id = settings.add_custom(ProviderKind::OpenAiCompatible, "http://localhost:1234/v1");
+        settings.selected = Some(id.clone());
+        assert!(settings.remove_provider(&id));
+        assert_eq!(settings.selected.as_deref(), Some("anthropic"));
+        assert!(!settings.remove_provider(&id));
     }
 
     #[test]

@@ -22,7 +22,20 @@
 //!   reply used, gets an id of our own, and that is the id its result is
 //!   sent back with;
 //! - arguments sent as an object instead of text are taken as they are,
-//!   empty arguments (or `null`) mean `{}`.
+//!   empty arguments (or `null`) mean `{}`;
+//! - thinking comes in `reasoning_content` or `reasoning` (DeepSeek, vLLM,
+//!   llama.cpp, newer Ollama) or inline as `<think>…</think>` at the start
+//!   of the content (Qwen, DeepSeek-R1 distillations). It goes to the
+//!   caller as [`Piece::Thinking`], is no part of the answer, and is never
+//!   read as a tool call. What came in a field is kept in the history and
+//!   sent back only inside the same user turn's tool loop and only to
+//!   providers other than OpenAI (DeepSeek's thinking mode refuses a tool
+//!   loop without it); inline thinking is dropped;
+//! - a server that does not stream (`capabilities.streaming` off) gets
+//!   `"stream": false` and its one JSON completion is read through the
+//!   same decoder;
+//! - the reply cap goes as `max_tokens`, or as `max_completion_tokens` to
+//!   OpenAI, whose reasoning models refuse the first.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -30,15 +43,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use serde_json::{Value, json};
 
 use super::{
-    Decoder, ModelInfo, ModelResponse, Provider, ProviderConfig, Request, StopReason, add_text,
-    check_tool_count, check_tool_input, check_tool_name, cut_off, decode, fetch_json, models_from,
-    parse_input, parse_json,
+    Decoder, ModelInfo, ModelResponse, Piece, Preset, Provider, ProviderConfig, Request,
+    StopReason, add_text, check_tool_count, check_tool_input, check_tool_name, cut_off, decode,
+    fetch_json, models_from, parse_input, parse_json,
 };
 use crate::conversation::{ContentBlock, Message, Role};
-use crate::error::{AiError, shorten};
+use crate::error::{AiError, says_context_exceeded, shorten};
 use crate::http::{self, HttpRequest, Method};
 use crate::limits::MAX_TOOL_NAME_BYTES;
 use crate::sse;
+
+/// The `provider` of the thinking block kept in the history.
+pub(crate) const PROVIDER: &str = "openai";
 
 pub(crate) struct OpenAi {
     config: ProviderConfig,
@@ -72,15 +88,18 @@ impl Provider for OpenAi {
     fn stream(
         &self,
         request: &Request<'_>,
-        on_text: &mut dyn FnMut(&str),
+        on_piece: &mut dyn FnMut(Piece<'_>),
         cancel: &AtomicBool,
     ) -> Result<ModelResponse, AiError> {
         if self.config.model.trim().is_empty() {
             return Err(AiError::NotConfigured("no model is chosen".into()));
         }
+        let streaming = self.config.capabilities.streaming;
         let mut headers = self.headers();
         headers.push(("content-type", "application/json".into()));
-        headers.push(("accept", "text/event-stream".into()));
+        if streaming {
+            headers.push(("accept", "text/event-stream".into()));
+        }
         let http_request = HttpRequest {
             method: Method::Post,
             url: format!("{}/chat/completions", self.config.base()),
@@ -90,7 +109,16 @@ impl Provider for OpenAi {
         self.config
             .check_request(&http_request.url, self.api_key.is_some())?;
         let response = http::send(&self.agent, http_request);
-        decode(response, Stream::default(), on_text, cancel)
+        if streaming {
+            return decode(response, Stream::default(), on_piece, cancel);
+        }
+        let text = response.text(cancel)?;
+        let completion = parse_json(&text)?;
+        let mut stream = Stream::default();
+        for event in completion_events(&completion) {
+            stream.event(&event, on_piece)?;
+        }
+        stream.finish(on_piece)
     }
 
     fn list_models(&self, cancel: &AtomicBool) -> Result<Vec<ModelInfo>, AiError> {
@@ -109,12 +137,20 @@ impl Provider for OpenAi {
 
 pub(crate) fn body(config: &ProviderConfig, request: &Request<'_>) -> Value {
     let mut wire = vec![json!({ "role": "system", "content": request.system })];
-    wire.extend(messages(request.messages));
+    wire.extend(messages(request.messages, config.preset != Preset::OpenAi));
     let mut body = json!({
         "model": config.model,
-        "stream": true,
+        "stream": config.capabilities.streaming,
         "messages": wire,
     });
+    if let Some(tokens) = request.max_output_tokens {
+        let key = if config.preset == Preset::OpenAi {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        body[key] = json!(tokens);
+    }
     if !request.tools.is_empty() {
         let tools: Vec<Value> = request
             .tools
@@ -138,9 +174,18 @@ pub(crate) fn body(config: &ProviderConfig, request: &Request<'_>) -> Value {
 /// The conversation in Chat Completions form: tool results become `tool`
 /// messages (before the user's text, right after the call they answer),
 /// text blocks are joined, and opaque blocks are left out.
-pub(crate) fn messages(messages: &[Message]) -> Vec<Value> {
+pub(crate) fn messages(messages: &[Message], echo_reasoning: bool) -> Vec<Value> {
     let mut wire = Vec::new();
-    for message in messages {
+    // Thinking is sent back only inside the tool loop of the user's last
+    // message (see the module docs).
+    let last_user_text = messages.iter().rposition(|message| {
+        message.role == Role::User
+            && message
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Text { .. }))
+    });
+    for (position, message) in messages.iter().enumerate() {
         match message.role {
             Role::User => {
                 let mut texts = Vec::new();
@@ -204,6 +249,21 @@ pub(crate) fn messages(messages: &[Message]) -> Vec<Value> {
                     "role": "assistant",
                     "content": if text.is_empty() { Value::Null } else { Value::String(text) },
                 });
+                if echo_reasoning && last_user_text.is_some_and(|last| position > last) {
+                    let thinking: String = message
+                        .content
+                        .iter()
+                        .filter_map(|block| match block {
+                            ContentBlock::Opaque { provider, block } if provider == PROVIDER => {
+                                block.get("reasoning_content").and_then(Value::as_str)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    if !thinking.is_empty() {
+                        assistant["reasoning_content"] = Value::String(thinking);
+                    }
+                }
                 if !calls.is_empty() {
                     assistant["tool_calls"] = Value::Array(calls);
                 }
@@ -245,10 +305,32 @@ impl Call {
     }
 }
 
+/// Where the reading of inline `<think>…</think>` stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Think {
+    /// Nothing but white space so far; the content may open with `<think>`.
+    #[default]
+    Start,
+    /// Inside the block.
+    Inside,
+    /// Past it, or never in it: all that follows is the answer.
+    Answer,
+}
+
+const OPEN: &str = "<think>";
+const CLOSE: &str = "</think>";
+
 /// The stream decoder.
 #[derive(Default)]
 pub(crate) struct Stream {
     text: String,
+    /// Thinking that came in `reasoning_content` or `reasoning`: kept.
+    reasoning: String,
+    /// Where the inline `<think>` block of the content stands.
+    think: Think,
+    /// Content held back while it could still be the start of `<think>`,
+    /// or the end of the block, which is a `</think>` split in two.
+    held: String,
     /// Characters of `text`, against [`crate::limits::MAX_RESPONSE_CHARS`].
     chars: usize,
     calls: BTreeMap<u64, Call>,
@@ -278,13 +360,79 @@ impl Stream {
         }
     }
 
+    fn answer(&mut self, text: &str, on_piece: &mut dyn FnMut(Piece<'_>)) -> Result<(), AiError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        add_text(&mut self.chars, text)?;
+        self.text.push_str(text);
+        on_piece(Piece::Text(text));
+        Ok(())
+    }
+
+    fn thinking(&mut self, text: &str, on_piece: &mut dyn FnMut(Piece<'_>)) -> Result<(), AiError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        add_text(&mut self.chars, text)?;
+        on_piece(Piece::Thinking(text));
+        Ok(())
+    }
+
+    /// A piece of the content: the answer, or the inline thinking block
+    /// at the start of it. A tag split between chunks is waited for.
+    fn content(&mut self, text: &str, on_piece: &mut dyn FnMut(Piece<'_>)) -> Result<(), AiError> {
+        if self.think == Think::Answer {
+            return self.answer(text, on_piece);
+        }
+        self.held.push_str(text);
+        if self.think == Think::Start {
+            let start = self.held.trim_start();
+            if start.is_empty() || (OPEN.starts_with(start) && start.len() < OPEN.len()) {
+                return Ok(());
+            }
+            if let Some(rest) = start.strip_prefix(OPEN) {
+                self.held = rest.to_string();
+                self.think = Think::Inside;
+            } else {
+                self.think = Think::Answer;
+                let held = std::mem::take(&mut self.held);
+                return self.answer(&held, on_piece);
+            }
+        }
+        // Inside the block: up to the closing tag is thinking; a tail that
+        // might be the start of the tag waits for the next chunk.
+        if let Some(at) = self.held.find(CLOSE) {
+            let held = std::mem::take(&mut self.held);
+            self.thinking(&held[..at], on_piece)?;
+            self.think = Think::Answer;
+            return self.answer(held[at + CLOSE.len()..].trim_start(), on_piece);
+        }
+        let keep = (1..CLOSE.len())
+            .rev()
+            .find(|&len| {
+                self.held.len() >= len
+                    && self.held.is_char_boundary(self.held.len() - len)
+                    && CLOSE.starts_with(&self.held[self.held.len() - len..])
+            })
+            .unwrap_or(0);
+        let ready = self.held.len() - keep;
+        let tail = self.held.split_off(ready);
+        let ready = std::mem::replace(&mut self.held, tail);
+        self.thinking(&ready, on_piece)
+    }
+
     fn fresh_key(&self) -> u64 {
         self.calls.keys().next_back().map_or(0, |last| last + 1)
     }
 }
 
 impl Decoder for Stream {
-    fn event(&mut self, event: &sse::Event, on_text: &mut dyn FnMut(&str)) -> Result<(), AiError> {
+    fn event(
+        &mut self,
+        event: &sse::Event,
+        on_piece: &mut dyn FnMut(Piece<'_>),
+    ) -> Result<(), AiError> {
         if event.data.trim() == "[DONE]" {
             self.done = true;
             return Ok(());
@@ -298,12 +446,21 @@ impl Decoder for Stream {
             return Ok(());
         };
         let delta = &choice["delta"];
+        // DeepSeek, vLLM and llama.cpp: `reasoning_content`; OpenRouter and
+        // newer Ollama: `reasoning`.
+        for field in ["reasoning_content", "reasoning"] {
+            if let Some(thinking) = delta.get(field).and_then(Value::as_str)
+                && !thinking.is_empty()
+            {
+                add_text(&mut self.chars, thinking)?;
+                self.reasoning.push_str(thinking);
+                on_piece(Piece::Thinking(thinking));
+            }
+        }
         if let Some(text) = delta.get("content").and_then(Value::as_str)
             && !text.is_empty()
         {
-            add_text(&mut self.chars, text)?;
-            self.text.push_str(text);
-            on_text(text);
+            self.content(text, on_piece)?;
         }
         if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
             for piece in calls {
@@ -359,13 +516,27 @@ impl Decoder for Stream {
         Ok(())
     }
 
-    fn finish(self) -> Result<ModelResponse, AiError> {
+    fn finish(mut self, on_piece: &mut dyn FnMut(Piece<'_>)) -> Result<ModelResponse, AiError> {
         // Ended normally: a finish reason, or `[DONE]`. Neither means the
         // connection closed in the middle of the reply.
         if self.finish.is_none() && !self.done {
             return Err(cut_off());
         }
+        // What is still held: the start of an answer that was not a tag
+        // after all, or the end of a block that never closed, which is
+        // thinking, not reply.
+        let held = std::mem::take(&mut self.held);
+        match self.think {
+            Think::Inside => self.thinking(&held, on_piece)?,
+            _ => self.answer(&held, on_piece)?,
+        }
         let mut content = Vec::new();
+        if !self.reasoning.is_empty() {
+            content.push(ContentBlock::Opaque {
+                provider: PROVIDER.into(),
+                block: json!({ "reasoning_content": self.reasoning }),
+            });
+        }
         if !self.text.is_empty() {
             content.push(ContentBlock::Text { text: self.text });
         }
@@ -447,9 +618,43 @@ fn stream_error(error: &Value) -> AiError {
             status: 500,
             message,
         }
+    } else if says_context_exceeded(&message) {
+        AiError::ContextExceeded { message }
     } else {
         AiError::BadResponse(message)
     }
+}
+
+/// A non-streamed completion as the events of a one-chunk stream, so that
+/// one decoder reads both: the `message` becomes the `delta`, the tool
+/// calls get their position as `index`.
+fn completion_events(completion: &Value) -> Vec<sse::Event> {
+    let event = |data: Value| sse::Event {
+        name: String::new(),
+        data: data.to_string(),
+    };
+    let mut events = Vec::new();
+    if completion.get("error").is_some() {
+        events.push(event(completion.clone()));
+    } else if let Some(choice) = completion.pointer("/choices/0") {
+        let mut delta = choice.get("message").cloned().unwrap_or_else(|| json!({}));
+        if let Some(calls) = delta.get_mut("tool_calls").and_then(Value::as_array_mut) {
+            for (index, call) in calls.iter_mut().enumerate() {
+                call["index"] = json!(index);
+            }
+        }
+        events.push(event(json!({
+            "choices": [{
+                "delta": delta,
+                "finish_reason": choice.get("finish_reason").cloned().unwrap_or(Value::Null),
+            }]
+        })));
+    }
+    events.push(sse::Event {
+        name: String::new(),
+        data: "[DONE]".into(),
+    });
+    events
 }
 
 #[cfg(test)]
@@ -481,7 +686,11 @@ mod tests {
         let mut parser = sse::Parser::default();
         let mut stream = Stream::default();
         let mut text = String::new();
-        let mut on_text = |t: &str| text.push_str(t);
+        let mut on_text = |piece: Piece<'_>| {
+            if let Piece::Text(t) = piece {
+                text.push_str(t)
+            }
+        };
         for chunk in chunks {
             let events = match parser.feed(chunk) {
                 Ok(events) => events,
@@ -493,7 +702,8 @@ mod tests {
                 }
             }
         }
-        (stream.finish(), text)
+        let finished = stream.finish(&mut on_text);
+        (finished, text)
     }
 
     #[test]
@@ -753,7 +963,7 @@ mod tests {
             }]),
         ];
         assert_eq!(
-            Value::Array(messages(&history)),
+            Value::Array(messages(&history, true)),
             json!([
                 {"role": "user", "content": "<context>\nx\n</context>\n\nHi"},
                 {"role": "assistant", "content": null, "tool_calls": [

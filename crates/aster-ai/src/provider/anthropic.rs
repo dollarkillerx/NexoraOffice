@@ -20,9 +20,9 @@ use std::sync::atomic::AtomicBool;
 use serde_json::{Value, json};
 
 use super::{
-    Decoder, ModelInfo, ModelResponse, Provider, ProviderConfig, Request, StopReason, add_text,
-    check_tool_count, check_tool_input, check_tool_name, cut_off, decode, fetch_json, models_from,
-    parse_input, parse_json,
+    Decoder, ModelInfo, ModelResponse, Piece, Provider, ProviderConfig, Request, StopReason,
+    add_text, check_tool_count, check_tool_input, check_tool_name, cut_off, decode, fetch_json,
+    models_from, parse_input, parse_json,
 };
 use crate::conversation::{ContentBlock, Message, Role};
 use crate::error::{AiError, shorten};
@@ -78,7 +78,7 @@ impl Provider for Anthropic {
     fn stream(
         &self,
         request: &Request<'_>,
-        on_text: &mut dyn FnMut(&str),
+        on_piece: &mut dyn FnMut(Piece<'_>),
         cancel: &AtomicBool,
     ) -> Result<ModelResponse, AiError> {
         if self.config.model.trim().is_empty() {
@@ -101,7 +101,7 @@ impl Provider for Anthropic {
         self.config
             .check_request(&http_request.url, self.api_key.is_some())?;
         let response = http::send(&self.agent, http_request);
-        decode(response, Stream::default(), on_text, cancel)
+        decode(response, Stream::default(), on_piece, cancel)
     }
 
     fn list_models(&self, cancel: &AtomicBool) -> Result<Vec<ModelInfo>, AiError> {
@@ -137,7 +137,7 @@ pub(crate) fn body(config: &ProviderConfig, request: &Request<'_>, official: boo
         .collect();
     let mut body = json!({
         "model": config.model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": request.max_output_tokens.unwrap_or(MAX_TOKENS),
         "stream": true,
         "system": request.system,
         "messages": messages(request.messages),
@@ -238,7 +238,11 @@ pub(crate) struct Stream {
 }
 
 impl Decoder for Stream {
-    fn event(&mut self, event: &sse::Event, on_text: &mut dyn FnMut(&str)) -> Result<(), AiError> {
+    fn event(
+        &mut self,
+        event: &sse::Event,
+        on_text: &mut dyn FnMut(Piece<'_>),
+    ) -> Result<(), AiError> {
         let data = parse_json(&event.data)?;
         let kind = data
             .get("type")
@@ -253,7 +257,7 @@ impl Decoder for Stream {
                         let text = block.get("text").and_then(Value::as_str).unwrap_or("");
                         add_text(&mut self.chars, text)?;
                         if !text.is_empty() {
-                            on_text(text);
+                            on_text(Piece::Text(text));
                         }
                         Partial::Text(text.to_string())
                     }
@@ -286,7 +290,7 @@ impl Decoder for Stream {
                         add_text(&mut self.chars, more)?;
                         text.push_str(more);
                         if !more.is_empty() {
-                            on_text(more);
+                            on_text(Piece::Text(more));
                         }
                     }
                     (Some(Partial::Tool { json, .. }), "input_json_delta") => {
@@ -300,6 +304,9 @@ impl Decoder for Stream {
                     (Some(Partial::Opaque(block)), "thinking_delta") => {
                         let more = delta.get("thinking").and_then(Value::as_str).unwrap_or("");
                         add_text(&mut self.chars, more)?;
+                        if !more.is_empty() {
+                            on_text(Piece::Thinking(more));
+                        }
                         // Appended in place: copying the whole thinking text
                         // for every small delta would take time growing
                         // with the square of its length.
@@ -326,7 +333,7 @@ impl Decoder for Stream {
         Ok(())
     }
 
-    fn finish(self) -> Result<ModelResponse, AiError> {
+    fn finish(self, _: &mut dyn FnMut(Piece<'_>)) -> Result<ModelResponse, AiError> {
         if !self.done {
             return Err(cut_off());
         }
@@ -467,7 +474,11 @@ mod tests {
         let mut parser = sse::Parser::default();
         let mut stream = Stream::default();
         let mut text = String::new();
-        let mut on_text = |t: &str| text.push_str(t);
+        let mut on_text = |piece: Piece<'_>| {
+            if let Piece::Text(t) = piece {
+                text.push_str(t)
+            }
+        };
         for chunk in chunks {
             let events = match parser.feed(chunk) {
                 Ok(events) => events,
@@ -479,7 +490,8 @@ mod tests {
                 }
             }
         }
-        (stream.finish(), text)
+        let finished = stream.finish(&mut on_text);
+        (finished, text)
     }
 
     #[test]
@@ -609,6 +621,7 @@ mod tests {
             system: "S",
             tools: &tools,
             messages: &[],
+            max_output_tokens: None,
         };
         let official = body(&config, &request, true);
         assert_eq!(official["model"], "claude-opus-5-5");

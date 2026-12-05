@@ -10,10 +10,18 @@
 //! never run; they get an error result saying so. Calls left without a
 //! result by a stopped turn get one at the start of the next turn.
 //!
+//! Before every request the history is fitted to the provider's context
+//! budget ([`crate::budget`]); a model that cannot use tools is asked
+//! without them (the provider's capabilities say so, or the first request
+//! shows it: [`AgentEvent::ToolsUnsupported`]) and answers in plain
+//! question and answer. The tool list is asked for before every request,
+//! so a caller can offer only the tools that fit what is open.
+//!
 //! Tools run only through the caller's [`ToolExecutor`]. In the application
 //! that is an [`InvokerExecutor`], which goes through the policy, the
 //! approvals and the audit log of `aster-tools`.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,11 +32,12 @@ use std::thread;
 use aster_tools::{CallToken, Invoker, Origin, ToolResult};
 use serde_json::Value;
 
+use crate::budget;
 use crate::conversation::{ContentBlock, Message, Role};
 use crate::error::AiError;
 use crate::limits::MAX_PARALLEL_TOOL_CALLS;
-use crate::prompt::SYSTEM_PROMPT;
-use crate::provider::{Provider, ProviderConfig, Request, StopReason, ToolDef};
+use crate::prompt::{NO_TOOLS_NOTE, SYSTEM_PROMPT};
+use crate::provider::{Piece, Provider, ProviderConfig, Request, StopReason, ToolDef};
 use crate::redact::redact;
 
 /// How many model requests one user turn may take.
@@ -190,6 +199,21 @@ pub enum AgentEvent {
     },
     /// More of the assistant's text.
     TextDelta(String),
+    /// More of the model's thinking: shown apart from the answer, never
+    /// part of it, never sent as an instruction.
+    ThinkingDelta(String),
+    /// The model cannot use tools (the server refused them): this turn,
+    /// and the conversation after it, goes on without. Sent once, before
+    /// the request is asked again.
+    ToolsUnsupported,
+    /// The history did not fit the context budget, so the copy that goes
+    /// to the model is shorter than the conversation: `dropped` messages
+    /// from the start are left out, `shortened` tool results are cut. Sent
+    /// when it first happens in a turn, and again when more is left out.
+    HistoryTrimmed {
+        dropped: usize,
+        shortened: usize,
+    },
     /// A tool call is about to run (or to be refused, for invalid input).
     ToolCallStarted {
         id: String,
@@ -248,6 +272,29 @@ pub fn run(
     sink: &mut dyn FnMut(AgentEvent),
     cancel: &AtomicBool,
 ) -> Result<TurnEnd, AiError> {
+    run_with_tools(
+        provider,
+        conversation,
+        &|| tools.to_vec(),
+        executor,
+        options,
+        sink,
+        cancel,
+    )
+}
+
+/// [`run`] with the tool list asked for before every request: what is
+/// offered can change as the turn goes (a document opened, a tab closed).
+/// The list is counted into the context budget.
+pub fn run_with_tools(
+    provider: &dyn Provider,
+    conversation: &mut Vec<Message>,
+    tools: &dyn Fn() -> Vec<ToolDef>,
+    executor: &dyn ToolExecutor,
+    options: &AgentOptions,
+    sink: &mut dyn FnMut(AgentEvent),
+    cancel: &AtomicBool,
+) -> Result<TurnEnd, AiError> {
     let result = turn(
         provider,
         conversation,
@@ -267,7 +314,7 @@ pub fn run(
 fn turn(
     provider: &dyn Provider,
     conversation: &mut Vec<Message>,
-    tools: &[ToolDef],
+    tools: &dyn Fn() -> Vec<ToolDef>,
     executor: &dyn ToolExecutor,
     options: &AgentOptions,
     sink: &mut dyn FnMut(AgentEvent),
@@ -289,20 +336,82 @@ fn turn(
         }
     }
     let max_steps = options.max_steps.max(1);
+    let config = provider.config();
+    let mut no_tools = !config.capabilities.tools;
+    let mut trimmed = (0, 0);
     for step in 1..=max_steps {
         if cancel.load(Ordering::Relaxed) {
             return Err(AiError::Cancelled);
         }
-        let request = Request {
-            system: SYSTEM_PROMPT,
-            tools,
-            messages: conversation,
+        let mut response = None;
+        // A second go, without tools, for a server that refuses them.
+        for _attempt in 0..2 {
+            let all_tools = if no_tools { Vec::new() } else { tools() };
+            let system: Cow<'_, str> = if no_tools {
+                Cow::Owned(format!("{SYSTEM_PROMPT}\n\n{NO_TOOLS_NOTE}"))
+            } else {
+                Cow::Borrowed(SYSTEM_PROMPT)
+            };
+            let cap = config.output_cap();
+            let budget = u64::from(config.context_tokens());
+            // Room for the reply: the cap, or an eighth of the context when
+            // none is sent.
+            let reserve = cap.map_or(budget / 8, u64::from);
+            let fitted = budget::fit(&system, &all_tools, conversation, budget, reserve)?;
+            if (fitted.dropped, fitted.shortened) != (0, 0)
+                && (fitted.dropped > trimmed.0 || fitted.shortened > trimmed.1)
+            {
+                trimmed = (
+                    fitted.dropped.max(trimmed.0),
+                    fitted.shortened.max(trimmed.1),
+                );
+                sink(AgentEvent::HistoryTrimmed {
+                    dropped: fitted.dropped,
+                    shortened: fitted.shortened,
+                });
+            }
+            let request = Request {
+                system: &system,
+                tools: &all_tools,
+                messages: &fitted.messages,
+                max_output_tokens: cap,
+            };
+            let outcome = provider.stream(
+                &request,
+                &mut |piece| match piece {
+                    Piece::Text(text) => sink(AgentEvent::TextDelta(text.to_string())),
+                    Piece::Thinking(text) => sink(AgentEvent::ThinkingDelta(text.to_string())),
+                },
+                cancel,
+            );
+            match outcome {
+                Err(error)
+                    if !no_tools && !all_tools.is_empty() && error.is_tools_unsupported() =>
+                {
+                    no_tools = true;
+                    sink(AgentEvent::ToolsUnsupported);
+                }
+                other => {
+                    response = Some(other);
+                    break;
+                }
+            }
+        }
+        let Some(response) = response else {
+            return Err(AiError::NotConfigured(
+                "the model refused the request twice".into(),
+            ));
         };
-        let response = provider.stream(
-            &request,
-            &mut |text| sink(AgentEvent::TextDelta(text.to_string())),
-            cancel,
-        )?;
+        let mut response = response?;
+        if no_tools {
+            // A model that was not offered tools has no call to be run.
+            response
+                .content
+                .retain(|block| !matches!(block, ContentBlock::ToolUse { .. }));
+            if response.stop == StopReason::ToolUse {
+                response.stop = StopReason::EndTurn;
+            }
+        }
         let calls: Vec<Call> = response
             .content
             .iter()

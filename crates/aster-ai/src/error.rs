@@ -40,6 +40,17 @@ pub enum AiError {
     /// The reply went past one of the [`limits`](crate::limits): a line, the
     /// text, a tool input or the number of tool calls.
     TooLarge(String),
+    /// The server says the request does not fit its context window (the
+    /// words differ from server to server, see [`says_context_exceeded`]).
+    /// Raise the context budget of the provider, or send less.
+    ContextExceeded { message: String },
+    /// Not sent: even with the history shortened as far as it goes, the
+    /// request is larger than the provider's context budget.
+    ContextTooSmall {
+        /// An estimate of what the smallest possible request needs.
+        needed_tokens: u64,
+        budget_tokens: u64,
+    },
 }
 
 impl AiError {
@@ -55,7 +66,40 @@ impl AiError {
             AiError::BadResponse(_) => "bad_response",
             AiError::NotConfigured(_) => "not_configured",
             AiError::TooLarge(_) => "too_large",
+            AiError::ContextExceeded { .. } => "context_exceeded",
+            AiError::ContextTooSmall { .. } => "context_too_small",
         }
+    }
+
+    /// Whether this is a server refusing a request because it does not
+    /// take tools: Ollama answers 400 "… does not support tools", vLLM 400
+    /// when tool calling is not enabled, llama.cpp wants `--jinja`. The
+    /// caller then asks again without the tools. The status must be 400,
+    /// 404 or 422 (500 only for llama.cpp's `--jinja` message), and the
+    /// message must name tools or functions and say they are not
+    /// supported, required or enabled; any other 4xx stays an error.
+    pub fn is_tools_unsupported(&self) -> bool {
+        let AiError::InvalidRequest { status, message } = self else {
+            return matches!(self, AiError::Server { status: 500, message } if message.to_ascii_lowercase().contains("--jinja"));
+        };
+        if !matches!(status, 400 | 404 | 422) {
+            return false;
+        }
+        let message = message.to_ascii_lowercase();
+        let names_tools = ["tool", "function"].iter().any(|w| message.contains(w));
+        let says_unsupported = [
+            "support",
+            "require",
+            "enable",
+            "jinja",
+            "unrecognized",
+            "unknown field",
+            "not allowed",
+            "not available",
+        ]
+        .iter()
+        .any(|w| message.contains(w));
+        names_tools && says_unsupported
     }
 
     /// Whether trying again later can help.
@@ -78,6 +122,7 @@ impl AiError {
                 retry_after: retry_after.and_then(|value| value.trim().parse().ok()),
             },
             500..=599 => AiError::Server { status, message },
+            _ if says_context_exceeded(&message) => AiError::ContextExceeded { message },
             _ => AiError::InvalidRequest { status, message },
         }
     }
@@ -110,6 +155,16 @@ impl fmt::Display for AiError {
             AiError::BadResponse(message) => write!(f, "Unexpected reply: {message}"),
             AiError::NotConfigured(message) => write!(f, "Not set up: {message}"),
             AiError::TooLarge(message) => write!(f, "The reply is too large: {message}"),
+            AiError::ContextExceeded { message } => {
+                write!(f, "The request does not fit the model's context: {message}")
+            }
+            AiError::ContextTooSmall {
+                needed_tokens,
+                budget_tokens,
+            } => write!(
+                f,
+                "The request needs about {needed_tokens} tokens but the context budget is {budget_tokens}"
+            ),
         }
     }
 }
@@ -132,6 +187,32 @@ pub(crate) fn error_message(body: &str) -> String {
         Err(_) => body.to_string(),
     };
     shorten(text.trim())
+}
+
+/// Whether an error message says the request was longer than the model's
+/// context: OpenAI ("maximum context length", `context_length_exceeded`),
+/// Ollama and llama.cpp ("exceeds the available context size", "prompt is
+/// too long"), LM Studio ("context length"), vLLM ("maximum context
+/// length", "too many tokens"), Anthropic ("prompt is too long").
+pub(crate) fn says_context_exceeded(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "context length",
+        "context_length",
+        "context window",
+        "maximum context",
+        "context size",
+        "too many tokens",
+        "prompt is too long",
+        "input is too long",
+        "exceeds the available context",
+        "exceed the context",
+        "exceeds the context",
+        "reduce the length of the messages",
+        "n_ctx",
+    ]
+    .iter()
+    .any(|pattern| message.contains(pattern))
 }
 
 pub(crate) fn shorten(text: &str) -> String {
@@ -172,6 +253,58 @@ mod tests {
                 status: 404,
                 message: "model not found".into()
             }
+        );
+    }
+
+    #[test]
+    fn tool_refusals_and_context_errors_are_told_apart() {
+        let invalid = |status: u16, message: &str| AiError::InvalidRequest {
+            status,
+            message: message.into(),
+        };
+        for (status, message) in [
+            (
+                400,
+                "registry.ollama.ai/library/gemma:2b does not support tools",
+            ),
+            (400, "auto tool choice requires --enable-auto-tool-choice"),
+            (422, "Functions are not supported with this model"),
+            (404, "tools not available"),
+        ] {
+            assert!(invalid(status, message).is_tools_unsupported(), "{message}");
+        }
+        for (status, message) in [
+            (400, "model not found"),
+            (400, "invalid tool schema: missing type"),
+            (401, "tools are not supported"),
+            (429, "tools are not supported"),
+            (400, ""),
+        ] {
+            assert!(
+                !invalid(status, message).is_tools_unsupported(),
+                "{message}"
+            );
+        }
+        let jinja = AiError::Server {
+            status: 500,
+            message: "tools param requires --jinja flag".into(),
+        };
+        assert!(jinja.is_tools_unsupported());
+        assert!(!AiError::Network("tools".into()).is_tools_unsupported());
+
+        for body in [
+            r#"{"error":{"message":"This model's maximum context length is 4096 tokens"}}"#,
+            r#"{"error":"the request exceeds the available context size"}"#,
+            r#"{"error":{"message":"Too many tokens"}}"#,
+        ] {
+            assert_eq!(
+                AiError::from_status(400, body, None).kind(),
+                "context_exceeded"
+            );
+        }
+        assert_eq!(
+            AiError::from_status(400, "{}", None).kind(),
+            "invalid_request"
         );
     }
 

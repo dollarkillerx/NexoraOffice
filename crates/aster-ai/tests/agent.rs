@@ -9,9 +9,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aster_ai::{
-    AgentEvent, AgentOptions, AiError, ContentBlock, Message, Preset, Provider, ProviderConfig,
-    SYSTEM_PROMPT, StopReason, ToolDef, TurnContext, TurnEnd, connect, run, tool_defs,
-    user_message,
+    AgentEvent, AgentOptions, AiError, ContentBlock, ContextBudget, Message, Preset, Provider,
+    ProviderConfig, SYSTEM_PROMPT, StopReason, ToolDef, TurnContext, TurnEnd, connect, run,
+    tool_defs, user_message,
 };
 use aster_tools::ToolResult;
 use common::{Block, MockServer, Reply, anthropic, openai};
@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 fn anthropic_provider(server: &MockServer) -> Box<dyn Provider> {
     let mut config = ProviderConfig::from_preset("anthropic", Preset::Anthropic);
     config.base_url = server.base.clone();
+    config.context = ContextBudget::Tokens(131_072);
     connect(config, Some("test-key".into()))
 }
 
@@ -27,6 +28,7 @@ fn openai_provider(server: &MockServer) -> Box<dyn Provider> {
     let mut config = ProviderConfig::from_preset("local", Preset::Custom);
     config.base_url = format!("{}/v1/", server.base);
     config.model = "test-model".into();
+    config.context = ContextBudget::Tokens(131_072);
     connect(config, Some("local-key".into()))
 }
 
@@ -786,6 +788,7 @@ fn custom(base_url: &str) -> ProviderConfig {
     let mut config = ProviderConfig::from_preset("custom", Preset::Custom);
     config.base_url = base_url.into();
     config.model = "test-model".into();
+    config.context = ContextBudget::Tokens(131_072);
     config
 }
 

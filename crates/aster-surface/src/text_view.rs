@@ -320,7 +320,7 @@ impl TextView {
             font_cx,
             layout_cx: LayoutContext::default(),
             resources: Resources::new(),
-            ctx: RenderContext::new(1, 1),
+            ctx: crate::render_context(1, 1),
             pixmap: Pixmap::new(1, 1),
             width: 0,
             height: 0,
@@ -681,7 +681,7 @@ impl TextView {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.ctx = RenderContext::new(width.max(1), height.max(1));
+        self.ctx = crate::render_context(width.max(1), height.max(1));
         self.pixmap = Pixmap::new(width.max(1), height.max(1));
         if relayout {
             let offset = self.top.1 / f64::from(self.lines.line_height.max(1.0));

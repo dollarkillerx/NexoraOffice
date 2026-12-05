@@ -38,7 +38,37 @@ pub use text_surface::{
 };
 pub use text_view::TextView;
 
-use vello_cpu::Pixmap;
+use vello_cpu::{Pixmap, RenderContext, RenderSettings};
+
+/// How many worker threads a render context gets. vello_cpu's default is a
+/// thread pool of up to eight threads for every context, and the thread that
+/// asked for the frame then only waits for the pool: for the frames of an
+/// editor (a window of pixels, a few changed shapes or lines) that hand-over
+/// costs several times what the drawing does, and a lot more when the machine
+/// is busy (see `examples/frame_cost.rs`). So the default is `0`: draw on the
+/// calling thread. `ASTER_RENDER_THREADS=N` brings the pool back, for
+/// comparing. Read once.
+fn render_threads() -> u16 {
+    static THREADS: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *THREADS.get_or_init(|| {
+        std::env::var("ASTER_RENDER_THREADS")
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+/// The one place a vello_cpu render context is made; see [`render_threads`].
+pub(crate) fn render_context(width: u16, height: u16) -> RenderContext {
+    RenderContext::new_with(
+        width,
+        height,
+        RenderSettings {
+            num_threads: render_threads(),
+            ..RenderSettings::default()
+        },
+    )
+}
 
 /// What the shell asks of a document surface, whichever kind it is: the
 /// whole-text [`TextSurface`] of Writer tabs or the [`TextView`] of Markdown
@@ -50,6 +80,11 @@ pub trait Surface {
     fn set_caret_on(&mut self, on: bool);
     /// Draw and return the pixels, premultiplied RGBA8.
     fn render(&mut self) -> &Pixmap;
+    /// Whether [`render`](Surface::render) would draw something other than
+    /// the pixels it drew last. A surface that does not track this says yes.
+    fn needs_render(&self) -> bool {
+        true
+    }
     /// Scroll by physical pixels; returns whether the view moved.
     fn scroll_by(&mut self, delta: f64) -> bool;
     /// Scroll offset and its upper bound, physical pixels.
@@ -112,6 +147,9 @@ macro_rules! viewer {
             fn render(&mut self) -> &Pixmap {
                 <$type>::render(self)
             }
+            fn needs_render(&self) -> bool {
+                <$type>::needs_render(self)
+            }
             fn scroll_by(&mut self, delta: f64) -> bool {
                 #[allow(clippy::redundant_closure_call)]
                 ($scroll)(self, delta)
@@ -145,6 +183,9 @@ impl Surface for sheet_view::SheetView {
     fn render(&mut self) -> &Pixmap {
         sheet_view::SheetView::render(self)
     }
+    fn needs_render(&self) -> bool {
+        sheet_view::SheetView::needs_render(self)
+    }
     fn scroll_by(&mut self, delta: f64) -> bool {
         sheet_view::SheetView::scroll_by(self, 0.0, delta)
     }
@@ -177,6 +218,9 @@ impl Surface for slide_view::SlideView {
     fn render(&mut self) -> &Pixmap {
         slide_view::SlideView::render(self)
     }
+    fn needs_render(&self) -> bool {
+        slide_view::SlideView::needs_render(self)
+    }
     fn scroll_by(&mut self, delta: f64) -> bool {
         let x = f64::from(self.size().0);
         self.wheel(x, delta)
@@ -207,6 +251,9 @@ impl Surface for doc_view::DocView {
     }
     fn render(&mut self) -> &Pixmap {
         doc_view::DocView::render(self)
+    }
+    fn needs_render(&self) -> bool {
+        doc_view::DocView::needs_render(self)
     }
     fn scroll_by(&mut self, delta: f64) -> bool {
         doc_view::DocView::scroll_by(self, delta)

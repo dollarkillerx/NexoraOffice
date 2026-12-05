@@ -843,7 +843,7 @@ impl SlideView {
             return None;
         }
         let page = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
-        let ctx = std::mem::replace(&mut self.ctx, vello_cpu::RenderContext::new(width, height));
+        let ctx = std::mem::replace(&mut self.ctx, crate::render_context(width, height));
         let mut pixmap = vello_cpu::Pixmap::new(width, height);
         self.ctx.reset();
         self.draw_slide(index, page, false);

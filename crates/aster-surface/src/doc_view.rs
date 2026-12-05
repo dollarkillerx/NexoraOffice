@@ -373,7 +373,7 @@ impl DocView {
             band: None,
             clock: 0,
             budget: PIXEL_BUDGET,
-            ctx: RenderContext::new(1, 1),
+            ctx: crate::render_context(1, 1),
             pixmap: Pixmap::new(1, 1),
             resources: Resources::new(),
             drawn: None,
@@ -518,7 +518,7 @@ impl DocView {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.ctx = RenderContext::new(width.max(1), height.max(1));
+        self.ctx = crate::render_context(width.max(1), height.max(1));
         self.pixmap = Pixmap::new(width.max(1), height.max(1));
         self.drawn = None;
         self.restore(anchor);

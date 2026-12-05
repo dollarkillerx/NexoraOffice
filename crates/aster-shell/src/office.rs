@@ -1075,8 +1075,11 @@ impl SheetTab {
         // areas too (a cut moves its cells below).
         if self.clip_matches(text)
             && self.clip.as_ref().is_some_and(|clip| !clip.cut)
-            && let Ok(changes) =
-                self.paste_special(text, &aster_sheets::paste::PasteOptions::default(), language)
+            && let Ok(changes) = self.paste_special(
+                text,
+                &aster_sheets::paste::PasteOptions::default(),
+                language,
+            )
         {
             return changes;
         }

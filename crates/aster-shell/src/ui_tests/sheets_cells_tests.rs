@@ -273,3 +273,43 @@ fn the_zoom_keys_scale_the_sheet_and_show_in_the_status_bar() {
     click_cell(&app, "B2", false);
     assert_eq!(with_sheet(&app, |tab| tab.view.selected()), at("B2"));
 }
+
+#[test]
+fn the_dialogs_fit_the_smallest_window_in_every_language() {
+    let app = app();
+    let ui = &app.ui;
+    ui.window().set_size(LogicalSize::new(640.0, 420.0));
+    put(&app, "A1", "1");
+    ui.invoke_copy_to_clipboard("1\t2".into());
+    for language in aster_shell::i18n::Language::ALL {
+        ui.invoke_set_language(language.index() as i32);
+        select(&app, "A1", "A1");
+        let fits = |id: &str| {
+            let card = ElementHandle::find_by_element_id(ui, id)
+                .next()
+                .unwrap_or_else(|| panic!("{id} in {language:?}"));
+            let (at, size) = (card.absolute_position(), card.size());
+            assert!(
+                at.x >= 0.0
+                    && at.y >= 40.0
+                    && at.x + size.width <= 640.0
+                    && at.y + size.height <= 420.0,
+                "{id} in {language:?}: {at:?} {size:?}"
+            );
+        };
+        state(ui).invoke_paste_special();
+        slint::platform::update_timers_and_animations();
+        fits("PasteSpecial::card");
+        state(ui).invoke_ps_cancel();
+        state(ui).invoke_insert_link();
+        state(ui).set_lk_kind(1);
+        state(ui).set_lk_error("x".repeat(60).into());
+        slint::platform::update_timers_and_animations();
+        fits("LinkForm::card");
+        state(ui).invoke_lk_cancel();
+        state(ui).invoke_insert_cells();
+        slint::platform::update_timers_and_animations();
+        fits("CellsForm::card");
+        state(ui).invoke_ic_cancel();
+    }
+}

@@ -10,7 +10,7 @@ component ChoiceRow inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> tick;
     callback picked();
-    height: max(Tokens.control-height - 4px, label.preferred-height + 6px);
+    height: label.preferred-height + 6px;
     accessible-role: radio-button;
     accessible-label: root.text;
     accessible-checked: root.on;
@@ -98,7 +98,7 @@ component PasteSpecial inherits Shade {
 
             card := VerticalLayout {
                 padding: Tokens.space-lg;
-                spacing: Tokens.space-md;
+                spacing: Tokens.space-sm;
                 Text {
                     text: CellsText.t-ps-title;
                     font-size: Tokens.font-lg;
@@ -106,29 +106,29 @@ component PasteSpecial inherits Shade {
                     color: Tokens.text;
                 }
 
-                if CellsState.ps-external: Text {
-                    text: CellsText.t-ps-external;
+                if CellsState.ps-error != "" || CellsState.ps-external: Text {
+                    text: CellsState.ps-error != "" ? CellsState.ps-error : CellsText.t-ps-external;
                     font-size: Tokens.font-sm;
                     color: Tokens.text-secondary;
                     wrap: word-wrap;
                 }
 
                 HorizontalLayout {
-                    spacing: Tokens.space-lg;
+                    spacing: Tokens.space-md;
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: 2px;
+                        alignment: start;
                         Text {
                             text: CellsText.t-ps-what;
                             font-size: Tokens.font-sm;
                             color: Tokens.text-secondary;
                         }
 
-                        for name[index] in [CellsText.t-ps-all, CellsText.t-ps-formulas, CellsText.t-ps-values, CellsText.t-ps-formats, CellsText.t-ps-comments, CellsText.t-ps-validation, CellsText.t-ps-widths, CellsText.t-ps-formulas-nf, CellsText.t-ps-values-nf, CellsText.t-ps-all-but-borders]: ChoiceRow {
+                        for name[index] in [CellsText.t-ps-all, CellsText.t-ps-formulas, CellsText.t-ps-values, CellsText.t-ps-formats, CellsText.t-ps-comments]: ChoiceRow {
                             text: name;
                             on: CellsState.ps-what == index;
                             // Text from another program is values only.
-                            enabled: !CellsState.ps-external || index == 0 || index == 2 || index == 8;
+                            enabled: !CellsState.ps-external || index == 0 || index == 2;
                             picked => {
                                 CellsState.ps-what = index;
                             }
@@ -137,8 +137,20 @@ component PasteSpecial inherits Shade {
 
                     VerticalLayout {
                         horizontal-stretch: 1;
+                        alignment: end;
+                        for name[index] in [CellsText.t-ps-validation, CellsText.t-ps-widths, CellsText.t-ps-formulas-nf, CellsText.t-ps-values-nf, CellsText.t-ps-all-but-borders]: ChoiceRow {
+                            text: name;
+                            on: CellsState.ps-what == index + 5;
+                            enabled: !CellsState.ps-external || index == 3;
+                            picked => {
+                                CellsState.ps-what = index + 5;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
                         alignment: start;
-                        spacing: 2px;
                         Text {
                             text: CellsText.t-ps-operation;
                             font-size: Tokens.font-sm;
@@ -152,36 +164,28 @@ component PasteSpecial inherits Shade {
                                 CellsState.ps-op = index;
                             }
                         }
-
-                        Rectangle {
-                            height: Tokens.space-md;
-                        }
-
-                        ChoiceRow {
-                            tick: true;
-                            text: CellsText.t-ps-skip-blanks;
-                            on: CellsState.ps-skip;
-                            picked => {
-                                CellsState.ps-skip = !CellsState.ps-skip;
-                            }
-                        }
-
-                        ChoiceRow {
-                            tick: true;
-                            text: CellsText.t-ps-transpose;
-                            on: CellsState.ps-transpose;
-                            picked => {
-                                CellsState.ps-transpose = !CellsState.ps-transpose;
-                            }
-                        }
                     }
                 }
 
-                if CellsState.ps-error != "": Text {
-                    text: CellsState.ps-error;
-                    font-size: Tokens.font-sm;
-                    color: Tokens.text-secondary;
-                    wrap: word-wrap;
+                HorizontalLayout {
+                    spacing: Tokens.space-lg;
+                    ChoiceRow {
+                        tick: true;
+                        text: CellsText.t-ps-skip-blanks;
+                        on: CellsState.ps-skip;
+                        picked => {
+                            CellsState.ps-skip = !CellsState.ps-skip;
+                        }
+                    }
+
+                    ChoiceRow {
+                        tick: true;
+                        text: CellsText.t-ps-transpose;
+                        on: CellsState.ps-transpose;
+                        picked => {
+                            CellsState.ps-transpose = !CellsState.ps-transpose;
+                        }
+                    }
                 }
 
                 HorizontalLayout {
@@ -233,7 +237,7 @@ component LinkForm inherits Shade {
 
             card := VerticalLayout {
                 padding: Tokens.space-lg;
-                spacing: Tokens.space-md;
+                spacing: Tokens.space-sm;
                 Text {
                     text: CellsState.lk-edit ? CellsText.t-lk-title-edit : CellsText.t-lk-title-insert;
                     font-size: Tokens.font-lg;
@@ -288,16 +292,16 @@ component LinkForm inherits Shade {
                     }
 
                     Rectangle {
-                        height: min(CellsState.lk-sheets.length, 4) * (Tokens.control-height + 2px);
+                        height: min(CellsState.lk-sheets.length, 3) * (Tokens.control-height - 2px);
                         border-radius: Tokens.radius-md;
                         border-width: 1px;
                         border-color: Tokens.hairline;
                         clip: true;
                         Flickable {
-                            content-height: CellsState.lk-sheets.length * (Tokens.control-height + 2px);
+                            content-height: CellsState.lk-sheets.length * (Tokens.control-height - 2px);
                             for name[index] in CellsState.lk-sheets: Rectangle {
-                                y: index * (Tokens.control-height + 2px);
-                                height: Tokens.control-height + 2px;
+                                y: index * (Tokens.control-height - 2px);
+                                height: Tokens.control-height - 2px;
                                 width: parent.width;
                                 background: CellsState.lk-sheet == index ? Tokens.accent-soft : pick.has-hover ? Tokens.hover : transparent;
                                 accessible-role: button;

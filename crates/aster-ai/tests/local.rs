@@ -676,3 +676,54 @@ fn thinking_goes_back_only_inside_the_tool_loop_and_never_to_openai() {
     assert!(!body.contains("reasoning_content"), "{body}");
     assert!(server.chat_requests()[0].json().get("max_tokens").is_none());
 }
+
+#[test]
+fn a_busy_local_server_is_asked_again_and_usage_is_reported() {
+    let server = FakeServer::start(vec![
+        Reply::busy(503, "retry-after: 0"),
+        Reply::busy(429, "Retry-After: Sun, 06 Nov 1994 08:49:37 GMT"),
+        Reply::chat(ChatReply::new().text("Back again.").usage(120, 9, 100)),
+    ]);
+    let result = turn(&*provider_for(&server));
+    assert_eq!(result.result, Ok(TurnEnd::Finished));
+    assert_eq!(result.text(), "Back again.");
+    let retries: Vec<_> = result
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Retrying { attempt, kind, .. } => Some((*attempt, *kind)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(retries, vec![(1, "server"), (2, "rate_limited")]);
+    assert!(result.events.contains(&AgentEvent::Usage {
+        input: 120,
+        output: 9,
+        cached: 100
+    }));
+    // The fake of a local server gets no `stream_options`.
+    assert!(
+        server
+            .chat_requests()
+            .iter()
+            .all(|request| request.json().get("stream_options").is_none())
+    );
+}
+
+#[test]
+fn a_reset_local_server_is_asked_again_and_a_whole_reply_has_usage_too() {
+    let server = FakeServer::start(vec![
+        Reply::reset(),
+        Reply::completion(ChatReply::new().text("Whole.").usage(5, 2, 0)),
+    ]);
+    let mut config = config_for(&server);
+    config.capabilities.streaming = false;
+    let result = turn(&*connect(config, None));
+    assert_eq!(result.result, Ok(TurnEnd::Finished));
+    assert!(result.events.contains(&AgentEvent::Usage {
+        input: 5,
+        output: 2,
+        cached: 0
+    }));
+    assert_eq!(server.chat_requests().len(), 2);
+}

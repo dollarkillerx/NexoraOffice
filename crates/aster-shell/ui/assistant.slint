@@ -59,6 +59,35 @@ component ReplyLink inherits Text {
     }
 }
 
+// The "Details" disclosure under an error or a notice: the raw message of
+// the server or the library, secrets masked.
+component ChatDetail inherits VerticalLayout {
+    in property <string> text;
+    in-out property <bool> open;
+    spacing: 2px;
+    Text {
+        text: (root.open ? "▾ " : "▸ ") + Strings.ai-details;
+        font-size: Tokens.font-sm;
+        color: Tokens.text-tertiary;
+        accessible-role: button;
+        accessible-label: self.text;
+        accessible-expanded: root.open;
+        TouchArea {
+            clicked => {
+                root.open = !root.open;
+            }
+        }
+    }
+
+    if root.open: Text {
+        text: root.text;
+        font-size: Tokens.font-sm;
+        font-family: "Menlo";
+        color: Tokens.text-tertiary;
+        wrap: word-wrap;
+    }
+}
+
 // One entry of the conversation, as tall as what it shows.
 component ChatRow inherits VerticalLayout {
     in property <ChatItem> item;
@@ -70,6 +99,8 @@ component ChatRow inherits VerticalLayout {
     in property <bool> running;
     // The thinking row is opened.
     in-out property <bool> thought-open;
+    // The technical detail of an error or notice is opened.
+    in-out property <bool> detail-open;
     // 0 copy, 1 insert at the caret, 2 replace the selection, 3 ask again.
     callback act(int);
 
@@ -157,12 +188,23 @@ component ChatRow inherits VerticalLayout {
         }
     }
 
-    if root.item.kind == 3: Text {
-        width: root.available;
-        text: root.item.text;
-        font-size: Tokens.font-md;
-        color: #d1242f;
-        wrap: word-wrap;
+    // An error, in words that say what to do; the raw message is behind
+    // "Details".
+    if root.item.kind == 3: VerticalLayout {
+        spacing: 2px;
+        Text {
+            width: root.available;
+            text: root.item.text;
+            font-size: Tokens.font-md;
+            color: #d1242f;
+            wrap: word-wrap;
+        }
+
+        if root.item.detail != "": ChatDetail {
+            text: root.item.detail;
+            width: root.available;
+            open <=> root.detail-open;
+        }
     }
 
     // The model's thinking: dim, two lines until opened.
@@ -195,13 +237,22 @@ component ChatRow inherits VerticalLayout {
         }
     }
 
-    if root.item.kind == 4: Text {
-        width: root.available;
-        text: root.item.text;
-        font-size: Tokens.font-sm;
-        color: Tokens.text-tertiary;
-        wrap: word-wrap;
-        horizontal-alignment: center;
+    if root.item.kind == 4: VerticalLayout {
+        spacing: 2px;
+        Text {
+            width: root.available;
+            text: root.item.text;
+            font-size: Tokens.font-sm;
+            color: Tokens.text-tertiary;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+
+        if root.item.detail != "": ChatDetail {
+            text: root.item.detail;
+            width: root.available;
+            open <=> root.detail-open;
+        }
     }
 }
 
@@ -484,6 +535,12 @@ export component AssistantPanel inherits Rectangle {
         root.page = 1;
         root.settings-opened();
     }
+    // 0 off, then low, medium, high: how hard a Claude model thinks.
+    in property <int> thinking-choice;
+    callback set-thinking(int);
+    // "Input 1.2k · output 340 tokens" for the conversation; empty when
+    // no provider has said.
+    in property <string> usage;
     in property <string> test-state;
     in property <bool> test-busy;
     callback add-provider(int);
@@ -864,6 +921,17 @@ export component AssistantPanel inherits Rectangle {
                     }
                 }
             }
+
+            // What the conversation has used so far, as the provider
+            // counted it: nothing while no provider has said.
+            if root.usage != "": Text {
+                text: root.usage;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-tertiary;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                accessible-label: self.text;
+            }
         }
 
         // --- Settings -----------------------------------------------------
@@ -1141,6 +1209,47 @@ export component AssistantPanel inherits Rectangle {
 
                 Text {
                     text: root.context-note;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-tertiary;
+                    wrap: word-wrap;
+                }
+
+                // How hard a Claude model thinks before it answers.
+                if root.protocol == 0: Text {
+                    text: Strings.ai-think-level;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                }
+
+                if root.protocol == 0: HorizontalLayout {
+                    spacing: 2px;
+                    for name[index] in [Strings.ai-think-off, Strings.ai-think-low, Strings.ai-think-medium, Strings.ai-think-high]: Rectangle {
+                        height: 24px;
+                        horizontal-stretch: 1;
+                        border-radius: Tokens.radius-sm;
+                        background: root.thinking-choice == index ? Tokens.accent-soft : thinking-touch.has-hover ? Tokens.hover : Tokens.fill;
+                        accessible-role: button;
+                        accessible-label: Strings.ai-think-level + " " + name;
+                        accessible-checked: root.thinking-choice == index;
+                        Text {
+                            text: name;
+                            font-size: Tokens.font-sm;
+                            font-weight: root.thinking-choice == index ? 600 : 400;
+                            color: root.thinking-choice == index ? Tokens.accent : Tokens.text-secondary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        thinking-touch := TouchArea {
+                            clicked => {
+                                root.set-thinking(index);
+                            }
+                        }
+                    }
+                }
+
+                if root.protocol == 0: Text {
+                    text: Strings.ai-think-note;
                     font-size: Tokens.font-sm;
                     color: Tokens.text-tertiary;
                     wrap: word-wrap;

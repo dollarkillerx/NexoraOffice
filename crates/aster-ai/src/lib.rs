@@ -15,7 +15,8 @@
 //! first-class: [`provider::probe`] finds out whether one takes tools and
 //! streams, a request it refuses for its tools is asked again without
 //! them, history is fitted to a per-provider context budget ([`budget`]),
-//! thinking is kept apart from the answer, and the tests use a scripted
+//! thinking is kept apart from the answer, a busy provider is asked again
+//! after a wait ([`retry`]), and the tests use a scripted
 //! fake server ([`testing`], cargo feature `testing`).
 //!
 //! What goes to a provider is kept byte for byte stable from one request to
@@ -33,6 +34,7 @@ pub mod offer;
 pub mod prompt;
 pub mod provider;
 pub mod redact;
+pub mod retry;
 pub mod settings;
 mod sse;
 #[cfg(feature = "testing")]
@@ -50,8 +52,9 @@ pub use offer::{Scope, ToolOffer, offer};
 pub use prompt::SYSTEM_PROMPT;
 pub use provider::{
     Capabilities, ContextBudget, ModelInfo, ModelResponse, Piece, Preset, ProbeResult, Provider,
-    ProviderConfig, ProviderKind, StopReason, ToolDef, connect, is_loopback_url, probe, tool_defs,
-    url_host, url_origin, with_scheme,
+    ProviderConfig, ProviderKind, StopReason, Thinking, ToolDef, Usage, connect, is_loopback_url,
+    probe, tool_defs, url_host, url_origin, with_scheme,
 };
 pub use redact::{Redacted, redact};
+pub use retry::RetryPolicy;
 pub use settings::{AiSettings, KeyStore, KeyStoreError, MemoryKeyStore, SystemKeyStore};

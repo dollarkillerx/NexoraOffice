@@ -86,7 +86,11 @@ impl Provider for Script {
         } else {
             StopReason::EndTurn
         };
-        Ok(ModelResponse { content, stop })
+        Ok(ModelResponse {
+            content,
+            stop,
+            usage: None,
+        })
     }
 
     fn list_models(&self, _: &AtomicBool) -> Result<Vec<ModelInfo>, AiError> {

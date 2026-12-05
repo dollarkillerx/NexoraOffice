@@ -17,6 +17,12 @@
 //! question and answer. The tool list is asked for before every request,
 //! so a caller can offer only the tools that fit what is open.
 //!
+//! A request that fails before anything was shown (rate limit, overload,
+//! server error, a connection reset) is tried again up to three more times
+//! ([`crate::RetryPolicy`]), each wait announced by [`AgentEvent::Retrying`]
+//! and cut short by cancel; nothing is retried after the user saw output.
+//! Every answered request reports [`AgentEvent::Usage`] when the server said.
+//!
 //! Tools run only through the caller's [`ToolExecutor`]. In the application
 //! that is an [`InvokerExecutor`], which goes through the policy, the
 //! approvals and the audit log of `aster-tools`.
@@ -38,8 +44,11 @@ use crate::error::AiError;
 use crate::limits::MAX_PARALLEL_TOOL_CALLS;
 use crate::offer::ToolOffer;
 use crate::prompt::{NO_TOOLS_NOTE, SYSTEM_PROMPT};
-use crate::provider::{Piece, Provider, ProviderConfig, Request, StopReason, ToolDef};
+use crate::provider::{
+    ModelResponse, Piece, Provider, ProviderConfig, Request, StopReason, ToolDef, Usage,
+};
 use crate::redact::redact;
+use crate::retry::{self, RetryPolicy};
 
 /// How many model requests one user turn may take.
 pub const DEFAULT_MAX_STEPS: usize = 25;
@@ -57,6 +66,9 @@ pub struct AgentOptions {
     /// Whether to mask likely secrets in the user's message and in tool
     /// results before they go to the provider.
     pub redact: bool,
+    /// How a request that failed because the provider is busy is asked
+    /// again.
+    pub retry: RetryPolicy,
 }
 
 impl Default for AgentOptions {
@@ -64,6 +76,7 @@ impl Default for AgentOptions {
         Self {
             max_steps: DEFAULT_MAX_STEPS,
             redact: true,
+            retry: RetryPolicy::default(),
         }
     }
 }
@@ -214,6 +227,23 @@ pub enum AgentEvent {
     HistoryTrimmed {
         dropped: usize,
         shortened: usize,
+    },
+    /// A request failed in a way that is worth asking again (the provider
+    /// is busy or failed, the connection was reset before any reply) and
+    /// will be sent again after `wait_secs`. Nothing of the failed reply
+    /// was shown. `attempt` counts the retries: 1 for the first. `kind` is
+    /// the [`AiError::kind`] of the failure.
+    Retrying {
+        attempt: u32,
+        wait_secs: u64,
+        kind: &'static str,
+    },
+    /// What one model request used, as the provider counted it; sent once
+    /// per request, after its reply, only when the provider said.
+    Usage {
+        input: u64,
+        output: u64,
+        cached: u64,
     },
     /// A tool call is about to run (or to be refused, for invalid input).
     ToolCallStarted {
@@ -410,14 +440,7 @@ fn turn(
                 messages: &fitted.messages,
                 max_output_tokens: cap,
             };
-            let outcome = provider.stream(
-                &request,
-                &mut |piece| match piece {
-                    Piece::Text(text) => sink(AgentEvent::TextDelta(text.to_string())),
-                    Piece::Thinking(text) => sink(AgentEvent::ThinkingDelta(text.to_string())),
-                },
-                cancel,
-            );
+            let outcome = stream_with_retry(provider, &request, &options.retry, sink, cancel);
             match outcome {
                 Err(error)
                     if !no_tools && !all_tools.is_empty() && error.is_tools_unsupported() =>
@@ -437,6 +460,18 @@ fn turn(
             ));
         };
         let mut response = response?;
+        if let Some(Usage {
+            input,
+            output,
+            cached,
+        }) = response.usage
+        {
+            sink(AgentEvent::Usage {
+                input,
+                output,
+                cached,
+            });
+        }
         if no_tools {
             // A model that was not offered tools has no call to be run.
             response
@@ -501,6 +536,54 @@ fn turn(
         }
     }
     Ok(TurnEnd::StepLimit)
+}
+
+/// One model request, sent again after a wait when it failed before any of
+/// the reply was shown and the failure is one that passes (see
+/// [`AiError::is_auto_retryable`]). Tools run only after a whole reply, so
+/// a failed attempt leaves nothing behind. A [`AgentEvent::Retrying`] goes
+/// out before each wait; the wait ends at once when `cancel` is set.
+fn stream_with_retry(
+    provider: &dyn Provider,
+    request: &Request<'_>,
+    policy: &RetryPolicy,
+    sink: &mut dyn FnMut(AgentEvent),
+    cancel: &AtomicBool,
+) -> Result<ModelResponse, AiError> {
+    let mut retries = 0;
+    loop {
+        let mut shown = false;
+        let outcome = provider.stream(
+            request,
+            &mut |piece| {
+                shown = true;
+                match piece {
+                    Piece::Text(text) => sink(AgentEvent::TextDelta(text.to_string())),
+                    Piece::Thinking(text) => sink(AgentEvent::ThinkingDelta(text.to_string())),
+                }
+            },
+            cancel,
+        );
+        let error = match outcome {
+            Err(error)
+                if !shown
+                    && retries < policy.max_retries
+                    && error.is_auto_retryable()
+                    && !cancel.load(Ordering::Relaxed) =>
+            {
+                error
+            }
+            other => return other,
+        };
+        retries += 1;
+        let wait = policy.wait_for(&error, retries, retry::jitter());
+        sink(AgentEvent::Retrying {
+            attempt: retries,
+            wait_secs: wait.as_secs_f64().ceil().max(1.0) as u64,
+            kind: error.kind(),
+        });
+        retry::sleep(wait, cancel)?;
+    }
 }
 
 fn stop_name(stop: &StopReason) -> &str {
@@ -1031,6 +1114,7 @@ mod per_request_tools {
                         raw_input: None,
                     }],
                     stop: StopReason::ToolUse,
+                    usage: None,
                 }
             } else {
                 ModelResponse {
@@ -1038,6 +1122,7 @@ mod per_request_tools {
                         text: "done".into(),
                     }],
                     stop: StopReason::EndTurn,
+                    usage: None,
                 }
             })
         }

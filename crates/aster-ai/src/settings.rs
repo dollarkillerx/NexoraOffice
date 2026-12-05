@@ -17,7 +17,9 @@ use std::sync::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::agent::{AgentOptions, DEFAULT_MAX_STEPS};
-use crate::provider::{Capabilities, ContextBudget, Preset, ProviderConfig, ProviderKind};
+use crate::provider::{
+    Capabilities, ContextBudget, Preset, ProviderConfig, ProviderKind, Thinking,
+};
 
 /// The most steps the settings allow per turn.
 pub const MAX_STEPS_LIMIT: usize = 100;
@@ -100,6 +102,7 @@ impl AiSettings {
                         ContextBudget::Auto => Value::Null,
                         ContextBudget::Tokens(tokens) => json!(tokens),
                     },
+                    "thinking": provider.thinking.key(),
                 })
             })
             .collect();
@@ -213,6 +216,7 @@ impl AiSettings {
         AgentOptions {
             max_steps: self.max_steps,
             redact: self.redact,
+            ..AgentOptions::default()
         }
     }
 }
@@ -265,6 +269,9 @@ fn provider_from(entry: &Map<String, Value>) -> Option<ProviderConfig> {
                     u64::from(ContextBudget::MAX_TOKENS),
                 ) as u32)
             });
+    provider.thinking = text("thinking")
+        .and_then(Thinking::from_key)
+        .unwrap_or_default();
     if let Some(name) = text("name").filter(|name| !name.trim().is_empty()) {
         provider.name = name.to_string();
     }
@@ -427,7 +434,8 @@ mod tests {
                         "capabilities",
                         "verified",
                         "max_output_tokens",
-                        "context_tokens"
+                        "context_tokens",
+                        "thinking"
                     ]
                     .contains(field),
                     "no keys in the settings file: {field}"
@@ -462,6 +470,7 @@ mod tests {
         entry.verified = true;
         entry.context = ContextBudget::Tokens(16_384);
         entry.max_output_tokens = Some(1000);
+        entry.thinking = Thinking::Medium;
         let loaded = AiSettings::from_json(&settings.to_json());
         assert_eq!(loaded, settings);
         assert_eq!(
@@ -480,10 +489,11 @@ mod tests {
         assert_eq!(entry.capabilities, Capabilities::default());
         assert_eq!(entry.context, ContextBudget::Auto);
         assert!(!entry.verified && entry.max_output_tokens.is_none());
+        assert_eq!(entry.thinking, Thinking::Off);
         // Strange values are clamped, not trusted.
         let odd = json!({"providers": [
             {"id": "x", "preset": "custom", "kind": "openai_compatible", "context_tokens": 5, "max_output_tokens": 0,
-             "capabilities": {"tools": "yes"}}
+             "capabilities": {"tools": "yes"}, "thinking": "extreme"}
         ]});
         let entry = AiSettings::from_json(&odd).provider("x").unwrap().clone();
         assert_eq!(
@@ -492,6 +502,7 @@ mod tests {
         );
         assert_eq!(entry.max_output_tokens, Some(16));
         assert!(entry.capabilities.tools);
+        assert_eq!(entry.thinking, Thinking::Off, "an unknown level is off");
     }
 
     #[test]

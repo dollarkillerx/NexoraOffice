@@ -130,6 +130,7 @@ pub struct ChatReply {
     parts: Vec<Part>,
     finish: Finish,
     end: End,
+    usage: Option<(u64, u64, u64)>,
 }
 
 impl Default for ChatReply {
@@ -152,6 +153,7 @@ impl ChatReply {
             parts: Vec::new(),
             finish: Finish::Auto,
             end: End::Done,
+            usage: None,
         }
     }
 
@@ -198,6 +200,24 @@ impl ChatReply {
     pub fn end(mut self, end: End) -> Self {
         self.end = end;
         self
+    }
+
+    /// Report token usage, in a last chunk of its own (a completion has it
+    /// at the top): prompt, completion and cached prompt tokens.
+    pub fn usage(mut self, prompt: u64, completion: u64, cached: u64) -> Self {
+        self.usage = Some((prompt, completion, cached));
+        self
+    }
+
+    fn usage_value(&self) -> Option<Value> {
+        self.usage.map(|(prompt, completion, cached)| {
+            json!({
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
+                "total_tokens": prompt + completion,
+                "prompt_tokens_details": {"cached_tokens": cached},
+            })
+        })
     }
 
     fn finish_value(&self) -> Value {
@@ -267,6 +287,12 @@ impl ChatReply {
             }
         }
         events.push(chunk(json!({}), self.finish_value()));
+        if let Some(usage) = self.usage_value() {
+            events.push(format!(
+                "data: {}\n\n",
+                json!({"id": "fake-1", "object": "chat.completion.chunk", "choices": [], "usage": usage})
+            ));
+        }
         if self.end == End::Done {
             events.push("data: [DONE]\n\n".into());
         }
@@ -293,7 +319,11 @@ impl ChatReply {
         if !calls.is_empty() {
             message["tool_calls"] = Value::Array(calls);
         }
-        json!({"id": "fake-1", "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": self.finish_value()}]})
+        let mut completion = json!({"id": "fake-1", "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": self.finish_value()}]});
+        if let Some(usage) = self.usage_value() {
+            completion["usage"] = usage;
+        }
+        completion
     }
 }
 
@@ -302,7 +332,18 @@ impl ChatReply {
 pub enum Reply {
     Chat(ChatReply),
     Completion(ChatReply),
-    Status { status: u16, body: String },
+    Status {
+        status: u16,
+        body: String,
+    },
+    /// An error status with extra header lines (`name: value`).
+    StatusWith {
+        status: u16,
+        body: String,
+        headers: Vec<String>,
+    },
+    /// The connection is closed without a word.
+    Reset,
     Raw(Vec<String>),
 }
 
@@ -321,6 +362,21 @@ impl Reply {
             status,
             body: body.into(),
         }
+    }
+
+    /// A busy server: an error with a `retry-after` header line, as
+    /// `retry-after: 3` or `retry-after: <HTTP date>`.
+    pub fn busy(status: u16, retry_after_line: &str) -> Self {
+        Reply::StatusWith {
+            status,
+            body: json!({ "error": "busy" }).to_string(),
+            headers: vec![retry_after_line.to_string()],
+        }
+    }
+
+    /// The server takes the request and closes the connection.
+    pub fn reset() -> Self {
+        Reply::Reset
     }
 
     /// An error as Ollama words it: `{"error": "…"}`.
@@ -505,16 +561,28 @@ fn serve(stream: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
 }
 
 fn write_reply(mut stream: TcpStream, reply: Reply) -> std::io::Result<()> {
-    fn whole(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Result<()> {
+    fn whole(
+        stream: &mut TcpStream,
+        status: u16,
+        extra: &[String],
+        body: &str,
+    ) -> std::io::Result<()> {
+        let extra: String = extra.iter().map(|line| format!("{line}\r\n")).collect();
         write!(
             stream,
-            "HTTP/1.1 {status} Fake\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "HTTP/1.1 {status} Fake\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
     }
     match reply {
-        Reply::Status { status, body } => whole(&mut stream, status, &body)?,
-        Reply::Completion(reply) => whole(&mut stream, 200, &reply.completion().to_string())?,
+        Reply::Status { status, body } => whole(&mut stream, status, &[], &body)?,
+        Reply::StatusWith {
+            status,
+            body,
+            headers,
+        } => whole(&mut stream, status, &headers, &body)?,
+        Reply::Reset => return Ok(()),
+        Reply::Completion(reply) => whole(&mut stream, 200, &[], &reply.completion().to_string())?,
         Reply::Chat(chat) => stream_events(&mut stream, &chat.events(), chat.end)?,
         Reply::Raw(events) => stream_events(&mut stream, &events, End::Close)?,
     }

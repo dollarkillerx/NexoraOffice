@@ -1065,6 +1065,7 @@ Word 文档的工具在 `src/doc_tools.rs`（不依赖 Slint，有单元测试�
 - **页面上没有的东西**：日志只记长度，所以页面不显示任何文字内容、参数值；日志里也没有耗时，所以没有“耗时”列（简报里写了耗时，但同时要求记录格式不动；要加就要在记录里加一个可选字段，没有做）；日志里只有文档标题，没有路径。
 - **MCP 客户端列表**：每个客户端显示它自己报的名字和版本（版本是新读的 `clientInfo.version`，同样只留字母数字和几个符号，最多 32 个字符）、连接方式（都是经 stdio 桥 `aster-mcp` 连到本机套接字，所以这一行是固定的话）、连接时间、最近一次调用、调用次数、正在运行的调用数（包括在等用户回答的），和“断开”。计数在 `aster-mcp` 的连接上，用原子数，`McpServer::clients()` 现读。
 - **配置片段**：Claude Desktop（`claude_desktop_config.json` 的 `mcpServers`）、Claude Code（`claude mcp add aster-office -- <路径>`）、Cursor（`~/.cursor/mcp.json` 的 `mcpServers`）、Codex（`~/.codex/config.toml` 的 `[mcp_servers.aster-office]`，另有 `codex mcp add` 命令），路径用应用自己算的 `aster-mcp` 位置，每段一个复制按钮；JSON 和 TOML 在单元测试里解析验证（TOML 没有加依赖，测试里按这几行的写法手工解析；路径含单引号等字符时改用 TOML 基本字符串转义）。格式查过的公开文档：MCP 官网“Connect to local MCP servers”（Claude Desktop 路径和格式）、Claude Code 文档的 MCP 页、OpenAI Codex 的 MCP 页（`config.toml` 和 `codex mcp add`）。Cursor 的文档地址 2026-12-05 被重定向到别处，没有读到，Cursor 的写法（`~/.cursor/mcp.json`、`mcpServers`、`command`、`args`）是凭已知格式写的，没有核对当前文档。
+- **试过什么**（只有单元测试和无窗口的界面测试，2026-12-05；没有在真窗口里试，也没有连真的 MCP 客户端）：从末尾读、分页、超长行跨块、坏行和写了一半的行、筛选、客户端列表的计数（真连一个脚本客户端，一个调用在等批准时计为“运行中”）、四种客户端的片段含桥的路径并且 JSON 能解析、TOML 按规则转义、八种语言没有空文字、窗口里页面读指定的日志并按来源和结果筛选。**留下的**：页面不会自己刷新（进入页面或点筛选时才重读，新记录要退出再进）；时间用本机时区、固定格式，不随语言变；行很多时一次画出最多 1000 行，没有做虚拟滚动；旧的 `mcp_setup_cli`、`mcp_setup_json` 两条文字不再用，还留在 `i18n.rs` 里。
 - 文字在 `src/i18n_activity.rs`（八种语言，单独一个文件，测试检查没有空的、占位符都在），界面在 `ui/activity.slint`，状态和读法在 `src/activity.rs`（不依赖 Slint，有单元测试），窗口的连接在 `src/activity_ui.rs`。
 
 ### 检查过什么

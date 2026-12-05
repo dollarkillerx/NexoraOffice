@@ -16,6 +16,7 @@ use crate::office::SheetTab;
 mod args;
 mod format;
 mod scene;
+mod structure;
 #[cfg(test)]
 mod tool_tests;
 
@@ -40,6 +41,7 @@ pub fn run(
         "get_selection" => Ok((selection(tab), Vec::new())),
         "write_cells" => write(tab, args, language),
         "format_cells" => format::run(tab, args),
+        "edit_sheet" => structure::run(tab, args, language),
         other => Err(format!(
             "`{other}` works on Markdown documents; on a spreadsheet use read_sheet and write_cells"
         )),

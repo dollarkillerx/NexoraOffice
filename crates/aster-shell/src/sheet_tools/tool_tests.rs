@@ -137,3 +137,84 @@ fn format_cells_refuses_what_it_cannot_do() {
         .unwrap_err();
     assert!(err.contains("typing"), "{err}");
 }
+
+fn rows(tab: &mut SheetTab, range: &str) -> Value {
+    call(tab, "read_sheet", json!({"sheet": "Sheet1", "range": range})).unwrap()["rows"].clone()
+}
+
+#[test]
+fn edit_sheet_inserts_deletes_and_hides_lines() {
+    let mut tab = table();
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "insert_rows", "range": "2:3"}));
+    assert_eq!(rows(&mut tab, "A1:A5"), json!([["Name"], [], [], ["Tea"], ["Cake"]]));
+    undo(&mut tab);
+    assert_eq!(rows(&mut tab, "A1:A3"), json!([["Name"], ["Tea"], ["Cake"]]));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "delete_rows", "range": "2"}));
+    assert_eq!(rows(&mut tab, "A1:A2"), json!([["Name"], ["Cake"]]));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "insert_columns", "range": "A"}));
+    assert_eq!(rows(&mut tab, "A1:B1"), json!([["", "Name"]]));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "delete_columns", "range": "A:A"}));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "hide_rows", "range": "2:3"}));
+    assert!(tab.view.sheet().unwrap().row_sizes.size(1) == 0.0);
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "unhide_rows", "range": "2:3"}));
+    assert!(tab.view.sheet().unwrap().row_sizes.size(1) > 0.0);
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "hide_columns", "range": "B"}));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "unhide_columns", "range": "B"}));
+    // Cells shift too.
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "insert_cells", "range": "A2", "shift": "down"}));
+    assert_eq!(rows(&mut tab, "A1:A3"), json!([["Name"], [], ["Cake"]]));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "delete_cells", "range": "A2", "shift": "up"}));
+    assert_eq!(rows(&mut tab, "A1:A2"), json!([["Name"], ["Cake"]]));
+    // A freeze, and no freeze.
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "freeze", "rows": 1, "columns": 1}));
+    assert_eq!(tab.view.sheet().unwrap().frozen, (1, 1));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "freeze", "rows": 0, "columns": 0}));
+}
+
+#[test]
+fn edit_sheet_works_on_whole_sheets() {
+    let mut tab = table();
+    let added = edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "add_sheet", "new_name": "Totals"}));
+    assert_eq!(added["new_sheet"], "Totals");
+    assert_eq!(tab.view.workbook().sheets.len(), 2);
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Totals", "op": "rename_sheet", "new_name": "Sums"}));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sums", "op": "copy_sheet"}));
+    assert_eq!(tab.view.workbook().sheets[2].name, "Sums (2)");
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sums (2)", "op": "move_sheet", "position": 1}));
+    assert_eq!(tab.view.workbook().sheets[0].name, "Sums (2)");
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sums (2)", "op": "delete_sheet"}));
+    assert_eq!(tab.view.workbook().sheets.len(), 2);
+    undo(&mut tab);
+    assert_eq!(tab.view.workbook().sheets.len(), 3);
+    let err = call(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "rename_sheet", "new_name": "sums"})).unwrap_err();
+    assert!(err.contains("already called"), "{err}");
+    let err = call(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "rename_sheet", "new_name": "a/b"})).unwrap_err();
+    assert!(err.contains("cannot have"), "{err}");
+}
+
+#[test]
+fn edit_sheet_sorts_and_copies() {
+    let mut tab = table();
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "sort", "range": "A1:C6",
+        "header": true, "keys": [{"column": "Amount", "order": "desc"}]}));
+    assert_eq!(
+        rows(&mut tab, "A1:B6"),
+        json!([["Name", "Amount"], ["Cake", "12"], ["Pie", "9"], ["Jam", "7"], ["Tea", "5"], ["Tea", "3"]])
+    );
+    undo(&mut tab);
+    assert_eq!(rows(&mut tab, "A2:A3"), json!([["Tea"], ["Cake"]]));
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "sort", "range": "A1:C6",
+        "header": true, "keys": [{"column": "A"}, {"column": "B", "order": "desc"}]}));
+    assert_eq!(rows(&mut tab, "A2:B3"), json!([["Cake", "12"], ["Jam", "7"]]));
+    // Copy with and without transposing; what the person copied stays.
+    tab.view.select(CellRef::parse("A1").unwrap());
+    let before = tab.clip.clone();
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "copy_range", "range": "A1:B2", "to": "E1"}));
+    assert_eq!(rows(&mut tab, "E1:F2"), json!([["Name", "Amount"], ["Cake", "12"]]));
+    assert_eq!(tab.clip.is_some(), before.is_some());
+    edit(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "copy_range", "range": "A1:B2", "to": "H1", "transpose": true}));
+    assert_eq!(rows(&mut tab, "H1:I2"), json!([["Name", "Cake"], ["Amount", "12"]]));
+    let err = call(&mut tab, "edit_sheet", json!({"sheet": "Sheet1", "op": "sort", "range": "A1:C6",
+        "keys": [{"column": "Nope"}]})).unwrap_err();
+    assert!(err.contains("no column"), "{err}");
+}

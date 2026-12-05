@@ -40,6 +40,20 @@ pub(super) fn begin(tab: &mut SheetTab, sheet: usize) -> Result<Scene, String> {
     })
 }
 
+/// Start an edit that is not about cells of the sheet in front (a new
+/// sheet): refused only while typing.
+pub(super) fn begin_anywhere(tab: &mut SheetTab, sheet: usize) -> Result<Scene, String> {
+    if tab.view.is_editing() || tab.view.is_composing() {
+        return Err("the user is typing into a cell; try again in a moment".to_owned());
+    }
+    Ok(Scene {
+        sheet,
+        depth: tab.history.depth(),
+        version: tab.history.version(),
+        changes: Vec::new(),
+    })
+}
+
 /// Show `sheet` and select `range`, as a click would.
 pub(super) fn aim(tab: &mut SheetTab, sheet: usize, range: CellRange) {
     if sheet != tab.view.sheet_index() {

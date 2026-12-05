@@ -642,6 +642,30 @@ impl SheetTab {
         true
     }
 
+    /// Copy `source` (on sheet `from`) and paste it with `options` at
+    /// `target`, as a copy and a paste special would, without touching what
+    /// the person has copied. One undo step.
+    pub fn paste_range(
+        &mut self,
+        from: usize,
+        source: CellRange,
+        target: CellRange,
+        options: &PasteOptions,
+        language: &str,
+    ) -> Result<Vec<Change>, PasteRefusal> {
+        let clip = self
+            .view
+            .workbook()
+            .copy(from, source, false)
+            .ok_or(PasteRefusal::Nothing)?;
+        let text = clip.text.clone();
+        let kept = self.clip.replace(clip);
+        self.view.select_span(target);
+        let result = self.paste_special(&text, options, language);
+        self.clip = kept;
+        result
+    }
+
     // --- Inserting and deleting cells ---
 
     /// Insert or delete the cells of the selection, moving the ones after

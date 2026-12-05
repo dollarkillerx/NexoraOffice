@@ -196,9 +196,7 @@ pub fn symbols(lang: Lang) -> Vec<Symbol> {
     };
     let mut list = vec![sym("", "", "")];
     list.push(own);
-    for other in [
-        CNY, JPY, USD, EUR, GBP, KRW, TWD, HKD, INR, CHF, RUB,
-    ] {
+    for other in [CNY, JPY, USD, EUR, GBP, KRW, TWD, HKD, INR, CHF, RUB] {
         if !list.contains(&other) {
             list.push(other);
         }
@@ -226,7 +224,8 @@ fn symbol_code(lang: Lang, symbol: &Symbol) -> String {
 /// The serial number the type lists show their samples for: 14 March 2012
 /// 13:30:55, Excel's own sample.
 pub fn sample_serial() -> f64 {
-    date_serial(2012, 3, 14, false).unwrap_or(40982.0) + (13.0 * 3600.0 + 30.0 * 60.0 + 55.0) / 86400.0
+    date_serial(2012, 3, 14, false).unwrap_or(40982.0)
+        + (13.0 * 3600.0 + 30.0 * 60.0 + 55.0) / 86400.0
 }
 
 /// The codes of the types a category lists in a language, the system's own
@@ -734,10 +733,7 @@ pub fn analyze(code: &str, lang: Lang) -> Spec {
                 ..Spec::new(Category::Percent)
             };
         }
-        if let Some(decimals) = first
-            .strip_suffix("e+00")
-            .and_then(plain_digits)
-        {
+        if let Some(decimals) = first.strip_suffix("e+00").and_then(plain_digits) {
             return Spec {
                 decimals,
                 ..Spec::new(Category::Scientific)
@@ -763,8 +759,10 @@ fn plain_digits(text: &str) -> Option<u8> {
         return Some(0);
     }
     let zeros = rest.strip_prefix('.')?;
-    (!zeros.is_empty() && zeros.len() <= usize::from(MAX_DECIMALS) && zeros.bytes().all(|b| b == b'0'))
-        .then_some(zeros.len() as u8)
+    (!zeros.is_empty()
+        && zeros.len() <= usize::from(MAX_DECIMALS)
+        && zeros.bytes().all(|b| b == b'0'))
+    .then_some(zeros.len() as u8)
 }
 
 /// `0.00` or `#,##0.00`: decimals and whether there are thousands.
@@ -986,7 +984,7 @@ fn step_section(section: &str, more: bool) -> Step {
             while end_of_fraction < body.len() && digit(&body[end_of_fraction]) {
                 end_of_fraction += 1;
             }
-            if end_of_fraction - point - 1 >= usize::from(MAX_DECIMALS) {
+            if end_of_fraction - point > usize::from(MAX_DECIMALS) {
                 return Step::Refuse;
             }
             let mut out = body.clone();
@@ -1122,7 +1120,10 @@ mod tests {
                     }
                     let codes: Vec<String> = list.iter().map(|c| (*c).to_owned()).collect();
                     for shown in type_samples(category, &codes) {
-                        assert!(!shown.is_empty() && !shown.contains('#'), "{lang:?} {shown}");
+                        assert!(
+                            !shown.is_empty() && !shown.contains('#'),
+                            "{lang:?} {shown}"
+                        );
                     }
                 }
             }
@@ -1167,7 +1168,10 @@ mod tests {
         assert_eq!((n.category, n.negative), (Category::Number, 1));
         // Currency written the way Excel does.
         let c = analyze("\"¥\"#,##0.00", l);
-        assert_eq!((c.category, c.decimals, c.symbol), (Category::Currency, 2, 1));
+        assert_eq!(
+            (c.category, c.decimals, c.symbol),
+            (Category::Currency, 2, 1)
+        );
         let c = analyze("[$¥-804]#,##0.00_);[Red]([$¥-804]#,##0.00)", l);
         assert_eq!((c.category, c.negative), (Category::Currency, 3));
         let c = analyze("#,##0.00\\ [$€-407]", Lang::De);
@@ -1176,7 +1180,10 @@ mod tests {
         assert_eq!((c.category, c.negative), (Category::Currency, 2));
         // Accounting, as Excel's built-ins 43 and 44 and the button write it.
         let a = analyze("_(* #,##0.00_);_(* \\(#,##0.00\\);_(* \"-\"??_);_(@_)", l);
-        assert_eq!((a.category, a.symbol, a.decimals), (Category::Accounting, 0, 2));
+        assert_eq!(
+            (a.category, a.symbol, a.decimals),
+            (Category::Accounting, 0, 2)
+        );
         let a = analyze(&accounting(l), l);
         assert_eq!((a.category, a.symbol), (Category::Accounting, 1));
         // The rest.
@@ -1189,7 +1196,13 @@ mod tests {
         assert_eq!(analyze("yyyy/m/d", l).category, Category::Date);
         assert_eq!(analyze("h:mm:ss", l).category, Category::Time);
         // Anything else is custom, and keeps its text.
-        for code in ["0.00\" kg\"", "000-0000", "[>100]0", "0.0,,\"M\"", "yyyy-mm-dd hh:mm:ss.000"] {
+        for code in [
+            "0.00\" kg\"",
+            "000-0000",
+            "[>100]0",
+            "0.0,,\"M\"",
+            "yyyy-mm-dd hh:mm:ss.000",
+        ] {
             let found = analyze(code, l);
             assert_eq!(found.category, Category::Custom, "{code}");
             assert_eq!(found.code, code);
@@ -1216,36 +1229,73 @@ mod tests {
             ..spec(Category::Number)
         };
         assert_eq!(show(&n, 1234.1), "1,234.10");
-        for (negative, expected) in [(0, "-1,234.10"), (1, "1,234.10"), (2, "(1,234.10)"), (3, "(1,234.10)")] {
-            let s = Spec { negative, ..n.clone() };
+        for (negative, expected) in [
+            (0, "-1,234.10"),
+            (1, "1,234.10"),
+            (2, "(1,234.10)"),
+            (3, "(1,234.10)"),
+        ] {
+            let s = Spec {
+                negative,
+                ..n.clone()
+            };
             assert_eq!(show(&s, -1234.1), expected);
         }
-        assert_eq!(Format::parse(&build(&Spec { negative: 1, ..n.clone() }, l)).color(-1.0), Some([255, 0, 0, 255]));
+        assert_eq!(
+            Format::parse(&build(
+                &Spec {
+                    negative: 1,
+                    ..n.clone()
+                },
+                l
+            ))
+            .color(-1.0),
+            Some([255, 0, 0, 255])
+        );
         assert_eq!(Format::parse(&build(&n, l)).color(-1.0), None);
-        let c = Spec { symbol: 1, ..spec(Category::Currency) };
+        let c = Spec {
+            symbol: 1,
+            ..spec(Category::Currency)
+        };
         assert_eq!(show(&c, 1234.5), "¥1,234.50");
         assert_eq!(show(&c, -1234.5), "-¥1,234.50");
-        let c = Spec { symbol: 3, ..spec(Category::Currency) };
+        let c = Spec {
+            symbol: 3,
+            ..spec(Category::Currency)
+        };
         assert_eq!(show(&c, 1234.5), "$1,234.50");
-        let c = Spec { symbol: 1, ..spec(Category::Currency) };
-        let euro = Spec { symbol: 1, ..spec(Category::Currency) };
+        let c = Spec {
+            symbol: 1,
+            ..spec(Category::Currency)
+        };
+        let euro = Spec {
+            symbol: 1,
+            ..spec(Category::Currency)
+        };
         assert_eq!(
             Format::parse(&build(&euro, Lang::De)).number(1234.5, false),
             "1,234.50 €"
         );
         let _ = c;
-        let p = Spec { decimals: 1, ..spec(Category::Percent) };
+        let p = Spec {
+            decimals: 1,
+            ..spec(Category::Percent)
+        };
         assert_eq!(show(&p, 0.256), "25.6%");
         let e = spec(Category::Scientific);
         assert_eq!(show(&e, 12345.0), "1.23E+04");
         let f = |kind: usize, v: f64| {
-            let s = Spec { kind, code: String::new(), ..spec(Category::Fraction) };
+            let s = Spec {
+                kind,
+                code: String::new(),
+                ..spec(Category::Fraction)
+            };
             Format::parse(&build(&s, l)).number(v, false)
         };
         assert_eq!(f(0, 3.5), "3 1/2");
         assert_eq!(f(0, 3.25), "3 1/4");
-        assert_eq!(f(1, 3.14159), "3 14/99");
-        assert_eq!(f(2, 3.14159), "3  16/113");
+        assert_eq!(f(1, std::f64::consts::PI), "3 14/99");
+        assert_eq!(f(2, std::f64::consts::PI), "3  16/113");
         assert_eq!(f(3, 3.4), "3 1/2");
         assert_eq!(f(4, 3.3), "3 1/4");
         assert_eq!(f(5, 3.3), "3 2/8");
@@ -1262,9 +1312,18 @@ mod tests {
     #[test]
     fn the_decimal_buttons_work_from_the_displayed_format() {
         // General: from the digits shown.
-        assert_eq!(change_decimals("General", true, Some("1234")).as_deref(), Some("0.0"));
-        assert_eq!(change_decimals("General", true, Some("3.14159")).as_deref(), Some("0.000000"));
-        assert_eq!(change_decimals("General", false, Some("3.14159")).as_deref(), Some("0.0000"));
+        assert_eq!(
+            change_decimals("General", true, Some("1234")).as_deref(),
+            Some("0.0")
+        );
+        assert_eq!(
+            change_decimals("General", true, Some("3.14159")).as_deref(),
+            Some("0.000000")
+        );
+        assert_eq!(
+            change_decimals("General", false, Some("3.14159")).as_deref(),
+            Some("0.0000")
+        );
         assert_eq!(change_decimals("General", false, Some("12")), None);
         assert_eq!(change_decimals("General", true, Some("1.5E+20")), None);
         assert_eq!(change_decimals("General", true, None), None);
@@ -1299,7 +1358,10 @@ mod tests {
         // Accounting: the zero section's `??` stays.
         let acc = accounting(Lang::ZhHans);
         let more = change_decimals(&acc, true, None).unwrap();
-        assert!(more.contains("#,##0.000") && more.contains("\"-\"??"), "{more}");
+        assert!(
+            more.contains("#,##0.000") && more.contains("\"-\"??"),
+            "{more}"
+        );
         // Dates, text and fractions: nothing.
         for code in ["yyyy/m/d", "h:mm", "@", "# ?/?", "0\" \"?/8"] {
             assert_eq!(change_decimals(code, true, None), None, "{code}");
@@ -1320,7 +1382,10 @@ mod tests {
         assert_eq!(builtin_id("\"¥\"#,##0.00"), None);
         assert_eq!(builtin_id(comma_style().1), Some(comma_style().0));
         for lang in Lang::ALL {
-            assert_eq!(analyze(&accounting(lang), lang).category, Category::Accounting);
+            assert_eq!(
+                analyze(&accounting(lang), lang).category,
+                Category::Accounting
+            );
         }
     }
 }

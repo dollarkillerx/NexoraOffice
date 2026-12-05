@@ -105,7 +105,10 @@ mod tests {
             .statistics(0, CellRange::parse("C1:D9").unwrap())
             .unwrap();
         assert_eq!(none, Stats::default());
-        assert!(book.statistics(3, CellRange::single(CellRef::new(0, 0))).is_none());
+        assert!(
+            book.statistics(3, CellRange::single(CellRef::new(0, 0)))
+                .is_none()
+        );
     }
 
     #[test]

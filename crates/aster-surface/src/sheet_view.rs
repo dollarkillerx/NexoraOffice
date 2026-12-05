@@ -14,8 +14,8 @@ use std::sync::Arc;
 use aster_sheets::chart::DrawnChart;
 use aster_sheets::cond::{Conditional, Effect, ExprEngine, NoEngine};
 use aster_sheets::{
-    Anchor, Cell, CellRange, CellRef, CellStyle, DisplayKind, HAlign, Line, LineStyle, MAX_COLUMNS, MAX_ROWS,
-    Picture, Placement, Rgba, Sheet, Spread, VAlign, Value, Workbook, column_name,
+    Anchor, Cell, CellRange, CellRef, CellStyle, DisplayKind, HAlign, Line, LineStyle, MAX_COLUMNS,
+    MAX_ROWS, Picture, Placement, Rgba, Sheet, Spread, VAlign, Value, Workbook, column_name,
 };
 use aster_text::{Align, Family, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle};
 use vello_cpu::kurbo::{Affine, Rect, Shape, Stroke};
@@ -1348,7 +1348,7 @@ impl SheetView {
             list.push((weight, at));
             // Kept bounded: twice the wanted number, then the best half.
             if list.len() >= AUTOFIT_CANDIDATES * 4 {
-                list.sort_by(|a, b| b.0.cmp(&a.0));
+                list.sort_by_key(|a| std::cmp::Reverse(a.0));
                 list.truncate(AUTOFIT_CANDIDATES);
             }
         }
@@ -1361,7 +1361,7 @@ impl SheetView {
                 out.push((col, None));
                 continue;
             };
-            list.sort_by(|a, b| b.0.cmp(&a.0));
+            list.sort_by_key(|a| std::cmp::Reverse(a.0));
             list.truncate(AUTOFIT_CANDIDATES);
             let mut best: Option<f64> = None;
             for (_, at) in list {

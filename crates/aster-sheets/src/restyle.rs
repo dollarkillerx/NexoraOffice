@@ -8,9 +8,7 @@ use std::sync::Arc;
 use crate::address::{CellRange, CellRef, MAX_COLUMNS, MAX_ROWS};
 use crate::format::Format;
 use crate::model::{Cell, Value, Workbook};
-use crate::style::{
-    Borders, CellStyle, HAlign, Line, LineStyle, Rgba, Spread, VAlign, VSpread,
-};
+use crate::style::{Borders, CellStyle, HAlign, Line, LineStyle, Rgba, Spread, VAlign, VSpread};
 
 /// One change to cell formatting.
 #[derive(Clone, Debug, PartialEq)]
@@ -506,7 +504,12 @@ mod tests {
         }))
         .apply(&plain);
         assert_eq!(only_spread.spread, Spread::Fill);
-        assert_eq!(StyleEdit::Align(Some(HAlign::Left)).apply(&only_spread).spread, Spread::None);
+        assert_eq!(
+            StyleEdit::Align(Some(HAlign::Left))
+                .apply(&only_spread)
+                .spread,
+            Spread::None
+        );
         assert!(Patch::default().is_empty());
         let none = book.restyle(
             0,
@@ -519,20 +522,29 @@ mod tests {
     #[test]
     fn reset_goes_back_to_the_first_style_and_takes_line_formats_off() {
         let mut book = book();
-        let cells = book.restyle(0, CellRange::parse("A1:B2").unwrap(), &StyleEdit::Bold(true));
+        let cells = book.restyle(
+            0,
+            CellRange::parse("A1:B2").unwrap(),
+            &StyleEdit::Bold(true),
+        );
         book.set_cells(0, cells);
         let reset = book.restyle(0, CellRange::parse("A1:B2").unwrap(), &StyleEdit::Reset);
         // The empty places go; the cells with values are back to style 0.
         assert_eq!(reset.iter().filter(|(_, c)| c.is_none()).count(), 2);
-        assert!(reset
-            .iter()
-            .filter_map(|(_, c)| c.as_ref())
-            .all(|c| c.style == 0));
+        assert!(
+            reset
+                .iter()
+                .filter_map(|(_, c)| c.as_ref())
+                .all(|c| c.style == 0)
+        );
         let column = CellRange::new(CellRef::new(0, 0), CellRef::new(MAX_ROWS - 1, 0));
         let (lines, _) = book.restyle_lines(0, column, &StyleEdit::Italic(true));
         assert_eq!(lines.len(), 1);
         assert!(book.sheets[0].column_style(0).is_some());
         let (lines, _) = book.restyle_lines(0, column, &StyleEdit::Reset);
-        assert_eq!((lines[0].after, book.sheets[0].column_style(0)), (None, None));
+        assert_eq!(
+            (lines[0].after, book.sheets[0].column_style(0)),
+            (None, None)
+        );
     }
 }

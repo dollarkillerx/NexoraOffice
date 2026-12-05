@@ -34,6 +34,12 @@ impl Axis {
         }
     }
 
+    /// Change the size of the lines that have none of their own.
+    pub fn set_default(&mut self, size: f64) {
+        self.default = if size.is_finite() { size.max(0.0) } else { 0.0 };
+        self.reindex();
+    }
+
     /// Give lines `start..end` their own size. Later calls win where they
     /// overlap earlier ones.
     pub fn set(&mut self, start: u32, end: u32, size: f64) {

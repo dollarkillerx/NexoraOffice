@@ -1148,7 +1148,9 @@ fn render_fraction(spec: &FractionSpec, value: f64) -> (String, bool) {
         out.push_str(&spec.gap);
     }
     let any = whole != 0.0 || numerator != 0.0;
-    if numerator == 0.0 && spec.whole.is_some() && matches!(spec.denominator, Denominator::Digits(_))
+    if numerator == 0.0
+        && spec.whole.is_some()
+        && matches!(spec.denominator, Denominator::Digits(_))
     {
         // A whole number: the fraction's place stays empty.
         out.push_str(&" ".repeat(spec.numerator.len() + 1 + denominator_digits));
@@ -1767,7 +1769,7 @@ mod tests {
         assert_eq!(show("# ?/?", 3.0), "3    ");
         assert_eq!(show("# ?/?", 0.25), " 1/4");
         assert_eq!(show("# ?/?", -3.5), "-3 1/2");
-        assert_eq!(show("# ??/??", 3.14159), "3 14/99");
+        assert_eq!(show("# ??/??", std::f64::consts::PI), "3 14/99");
         assert_eq!(show("# ?/8", 3.3), "3 2/8");
         assert_eq!(show("# ?/4", 3.9), "4 0/4");
         assert_eq!(show("?/?", 3.5), "7/2");
@@ -1789,7 +1791,10 @@ mod tests {
         assert_eq!(red.color(1.0), None);
         assert_eq!(red.number(-1.0, false), "1.00");
         assert_eq!(Format::parse("[Blue]0").color(5.0), Some([0, 0, 255, 255]));
-        assert_eq!(Format::parse("[Color3]0").color(5.0).map(|c| c[3]), Some(255));
+        assert_eq!(
+            Format::parse("[Color3]0").color(5.0).map(|c| c[3]),
+            Some(255)
+        );
         assert_eq!(Format::parse("0").color(f64::NAN), None);
         assert_eq!(Format::builtin(43).number(1234.5, false).trim(), "1,234.50");
         assert_eq!(Format::builtin(39).number(-5.0, false), "(5.00)");
@@ -1798,11 +1803,23 @@ mod tests {
     #[test]
     fn month_and_day_names_follow_the_locale() {
         let date = 40_982.0;
-        assert_eq!(show("[$-40C]dddd d mmmm yyyy", date), "mercredi 14 mars 2012");
+        assert_eq!(
+            show("[$-40C]dddd d mmmm yyyy", date),
+            "mercredi 14 mars 2012"
+        );
         assert_eq!(show("[$-40C]ddd d mmm", date), "mer. 14 mars");
-        assert_eq!(show("[$-407]dddd, d. mmmm yyyy", date), "Mittwoch, 14. März 2012");
-        assert_eq!(show("[$-C0A]dddd, d\" de \"mmmm", date), "miércoles, 14 de marzo");
-        assert_eq!(show("[$-411]yyyy\"年\"m\"月\"d\"日\" aaaa", date), "2012年3月14日 水曜日");
+        assert_eq!(
+            show("[$-407]dddd, d. mmmm yyyy", date),
+            "Mittwoch, 14. März 2012"
+        );
+        assert_eq!(
+            show("[$-C0A]dddd, d\" de \"mmmm", date),
+            "miércoles, 14 de marzo"
+        );
+        assert_eq!(
+            show("[$-411]yyyy\"年\"m\"月\"d\"日\" aaaa", date),
+            "2012年3月14日 水曜日"
+        );
         assert_eq!(show("[$-804]aaa", date), "周三");
         assert_eq!(show("[$-404]aaa", date), "週三");
         assert_eq!(show("[$-412]aaaa", date), "수요일");

@@ -55,7 +55,5 @@ pub use model::{
 };
 pub use restyle::StyleEdit;
 pub use sheets::NameProblem;
-pub use style::{
-    Borders, CellStyle, Font, HAlign, Line, LineStyle, Rgba, Spread, VAlign, VSpread,
-};
+pub use style::{Borders, CellStyle, Font, HAlign, Line, LineStyle, Rgba, Spread, VAlign, VSpread};
 pub use validation::{ErrorStyle, ListSource, Validation};

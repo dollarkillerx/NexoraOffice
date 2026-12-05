@@ -561,6 +561,35 @@ fn resized_columns_and_rows_are_written_where_they_belong() {
     assert_eq!(s.cell(at("C3")), book.sheets[0].cell(at("C3")));
 }
 
+#[test]
+fn a_new_default_column_width_is_written_into_the_sheets_format_and_read_back() {
+    let source = g4();
+    let mut book = Xlsx.read(source.clone()).unwrap();
+    let before = book.sheets[0].columns.default_size();
+    // 等线 counts 8 pixels a digit: 120 pixels is 15.
+    book.sheets[0].columns.set_default(120.0);
+    let mut changes = Changes::default();
+    changes.columns.insert((0, u32::MAX));
+    let saved = save(source.clone(), &book, &changes).unwrap();
+    assert_eq!(
+        differences(&source, &saved),
+        BTreeSet::from(["xl/worksheets/sheet1.xml".to_owned()])
+    );
+    let sheet = part(&saved, "xl/worksheets/sheet1.xml");
+    assert!(sheet.contains(r#"defaultColWidth="15""#), "{sheet}");
+    let again = Xlsx.read(saved.clone()).unwrap();
+    let s = &again.sheets[0];
+    assert_eq!(s.columns.default_size(), 120.0, "was {before}");
+    // A column of its own width keeps it.
+    assert_eq!(s.columns.size(0), book.sheets[0].columns.size(0));
+    // Saving the same state again changes nothing more.
+    let twice = save(saved.clone(), &again, &changes).unwrap();
+    assert_eq!(
+        part(&twice, "xl/worksheets/sheet1.xml"),
+        part(&saved, "xl/worksheets/sheet1.xml")
+    );
+}
+
 /// Two sheets: 数据 with formulas, a merged area, a conditional format,
 /// validations and a page break; 汇总 with formulas on 数据; names for a
 /// range and 数据's print area.
@@ -1622,12 +1651,25 @@ fn the_format_cells_dialog_writes_number_formats_and_every_alignment() {
     );
     let styles = part(&saved, "xl/styles.xml");
     // The built-in code needs no entry; the code of its own gets one.
-    assert_eq!(styles.matches("<numFmt ").count(), part(&source, "xl/styles.xml").matches("<numFmt ").count() + 1);
-    assert!(styles.contains(r#"formatCode="0.000&quot; kg&quot;""#), "{styles}");
-    assert!(styles.contains(r#"<alignment horizontal="fill" vertical="justify" shrinkToFit="1"/>"#), "{styles}");
+    assert_eq!(
+        styles.matches("<numFmt ").count(),
+        part(&source, "xl/styles.xml").matches("<numFmt ").count() + 1
+    );
+    assert!(
+        styles.contains(r#"formatCode="0.000&quot; kg&quot;""#),
+        "{styles}"
+    );
+    assert!(
+        styles.contains(r#"<alignment horizontal="fill" vertical="justify" shrinkToFit="1"/>"#),
+        "{styles}"
+    );
     assert!(styles.contains(r#"<alignment horizontal="centerContinuous" vertical="center" textRotation="120" indent="2"/>"#), "{styles}");
     assert!(styles.contains(r#"<alignment horizontal="distributed" vertical="distributed" textRotation="45" wrapText="1"/>"#), "{styles}");
-    assert!(styles.contains(r#"<alignment horizontal="justify" vertical="center" textRotation="255"/>"#), "{styles}");
+    assert!(
+        styles
+            .contains(r#"<alignment horizontal="justify" vertical="center" textRotation="255"/>"#),
+        "{styles}"
+    );
 
     let again = Xlsx.read(saved.clone()).unwrap();
     let style = |c: &str| again.style(again.sheets[0].style_at(at(c)));
@@ -1656,7 +1698,10 @@ fn the_format_cells_dialog_writes_number_formats_and_every_alignment() {
         (Spread::Distributed, VSpread::Distributed, 45, true)
     );
     let d2 = style("D2");
-    assert_eq!((d2.spread, d2.stacked, d2.rotation), (Spread::Justify, true, 0));
+    assert_eq!(
+        (d2.spread, d2.stacked, d2.rotation),
+        (Spread::Justify, true, 0)
+    );
     // The cells keep their values; saving again changes nothing more.
     assert_eq!(
         again.sheets[0].cell(at("B2")).map(|c| &c.value),
@@ -1673,8 +1718,9 @@ fn a_file_with_every_alignment_reads_them_as_the_dialog_shows_them() {
     let book = Xlsx.read(source.clone()).unwrap();
     // The g4 workbook uses only plain ones; the others are written and
     // read again in the test above, so here: nothing odd is added.
-    assert!(book
-        .styles
-        .iter()
-        .all(|s| s.spread == aster_sheets::Spread::None && s.rotation == 0 && !s.shrink));
+    assert!(
+        book.styles
+            .iter()
+            .all(|s| s.spread == aster_sheets::Spread::None && s.rotation == 0 && !s.shrink)
+    );
 }

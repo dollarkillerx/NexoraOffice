@@ -82,9 +82,12 @@ pub struct Changes {
 /// The widths and heights to write for sheet `index`, from the model's
 /// sizes in pixels.
 fn sizes_of(sheet: &aster_sheets::Sheet, index: usize, changes: &Changes, digit: f64) -> Sizes {
+    // The entry `u32::MAX` of the changed columns stands for the sheet's
+    // default width.
     let in_sheet = |set: &BTreeSet<(usize, u32)>| -> Vec<u32> {
         set.range((index, 0)..=(index, u32::MAX))
             .map(|&(_, i)| i)
+            .filter(|i| *i != u32::MAX)
             .collect()
     };
     let styled = |columns: bool| -> Vec<u32> {
@@ -95,6 +98,10 @@ fn sizes_of(sheet: &aster_sheets::Sheet, index: usize, changes: &Changes, digit:
             .collect()
     };
     Sizes {
+        default_width: changes
+            .columns
+            .contains(&(index, u32::MAX))
+            .then(|| sheet.columns.default_size() / digit),
         widths: in_sheet(&changes.columns)
             .into_iter()
             .map(|col| (col, sheet.columns.size(col) / digit))
@@ -1260,6 +1267,10 @@ fn rewrite_sheet(
         let (start, end, text) = columns_xml(xml, &p, sizes, data.start);
         push(&mut ops, start, end, text);
     }
+    if let Some(width) = sizes.default_width {
+        let (start, end, text) = default_width_xml(xml, &p, width, data.start);
+        push(&mut ops, start, end, text);
+    }
     // What is inserted at a place goes before what is replaced from there:
     // `<cols>` before an empty `<sheetData/>` written out with rows.
     ops.sort_by_key(|(start, end, order, _)| (*start, end != start, *order));
@@ -1282,6 +1293,8 @@ fn rewrite_sheet(
 /// set here, by index.
 #[derive(Clone, Debug, Default)]
 pub struct Sizes {
+    /// The width of the columns that have none of their own, in digits.
+    pub default_width: Option<f64>,
     pub widths: Vec<(u32, f64)>,
     pub heights: BTreeMap<u32, f64>,
     /// Columns whose own format changed: index, format (`None` for none),
@@ -1296,11 +1309,34 @@ pub struct Sizes {
 
 impl Sizes {
     pub fn is_empty(&self) -> bool {
-        self.widths.is_empty()
+        self.default_width.is_none()
+            && self.widths.is_empty()
             && self.heights.is_empty()
             && self.column_styles.is_empty()
             && self.row_styles.is_empty()
     }
+}
+
+/// The sheet's `<sheetFormatPr>` with a new default column width (digits);
+/// a sheet without one gets it before `<cols>` or `<sheetData>`.
+fn default_width_xml(xml: &[u8], p: &str, width: f64, data_start: usize) -> (usize, usize, String) {
+    let value = format!("{}", (width * 1e6).round() / 1e6);
+    let top = top_level(xml);
+    if let Some((_, start, end)) = top.iter().find(|(name, _, _)| name == "sheetFormatPr") {
+        let element = String::from_utf8_lossy(&xml[*start..*end]).into_owned();
+        let (open, _) = start_tag(&element);
+        let changed = set_attribute(open, "defaultColWidth", &value);
+        return (*start, *end, format!("{changed}{}", &element[open.len()..]));
+    }
+    let at = top
+        .iter()
+        .find(|(name, _, _)| name == "cols" || name == "sheetData")
+        .map_or(data_start, |(_, start, _)| *start);
+    (
+        at,
+        at,
+        format!("<{p}sheetFormatPr defaultColWidth=\"{value}\" defaultRowHeight=\"15\"/>"),
+    )
 }
 
 /// A `<col>` element: the columns it covers (from 1) and its other

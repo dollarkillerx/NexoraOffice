@@ -47,6 +47,7 @@ import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
 import { PictureDialog, ReshapeItem } from "pic_dialog.slint";
 import { FormRow, SlideForm, SlideFormDialog, SlideMenu } from "slide_form.slint";
 import { ContextEntry, ContextForm, ContextMenu } from "context_menu.slint";
+import { InlineAi, InlineAiCard } from "inline_ai.slint";
 import { CopyDialog } from "copy_dialog.slint";
 import { EncodingDialog } from "encoding_dialog.slint";
 import { RecoveryDialog } from "recovery.slint";
@@ -63,6 +64,7 @@ export { PresenterForm, PvThumb, ShowSetForm }
 export { FillText }
 export { AnimForm, AnimRow, AnimChoice }
 export { ContextEntry, ContextForm }
+export { InlineAi }
 
 export component AppWindow inherits Window {
     title: root.active-title == "" ? "Aster Office" : root.active-title + " — Aster Office";
@@ -106,6 +108,11 @@ export component AppWindow inherits Window {
     in property <bool> current-has-file;
     in-out property <bool> sidebar-open: true;
     in-out property <bool> assistant-open;
+    // Text to put in the assistant panel's input (the selection of "Ask
+    // AI…" in the right-click menu): taken whenever the count changes.
+    in property <string> ai-seed-text;
+    in property <int> ai-seed-count;
+    in property <int> ai-settings-count;
     // The assistant panel and MCP; see assistant.slint.
     in property <[ChatItem]> ai-items;
     in property <[ApprovalItem]> ai-approvals;
@@ -824,7 +831,7 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open;
+    property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1458,6 +1465,8 @@ export component AppWindow inherits Window {
             root.edit-copy();
         } else if (action == 3) {
             root.edit-paste();
+        } else if (action == 900) {
+            InlineAi.ask-in-panel();
         } else if (action >= 2000) {
             root.format(action - 2000);
             root.menu-marks();
@@ -1905,6 +1914,19 @@ export component AppWindow inherits Window {
                 enabled: root.editing;
                 activated => {
                     root.menu-go-to-line();
+                }
+            }
+
+            MenuSeparator { }
+
+            // AI at the caret: the small prompt under the caret or the cell
+            // (Cmd+I is italic, so Shift is added).
+            MenuItem {
+                title: InlineAi.menu-title;
+                shortcut: @keys(Control + Shift + I);
+                enabled: (root.editing || root.viewer == 1 || root.viewer == 4) && root.can-save && !root.dialog-text;
+                activated => {
+                    InlineAi.ask();
                 }
             }
         }
@@ -9478,7 +9500,7 @@ export component AppWindow inherits Window {
                                         if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
                                             root.pointer-up();
                                         }
-                                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && root.viewer == 2) {
+                                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && (root.viewer == 2 || root.viewer == 4 || root.viewer == 0)) {
                                             scope.focus();
                                             root.context-requested(self.mouse-x, self.mouse-y);
                                         }
@@ -9524,6 +9546,12 @@ export component AppWindow inherits Window {
                                 run(action) => {
                                     root.context-run(action);
                                 }
+                            }
+
+                            // The prompt of AI at the caret, over the text.
+                            if InlineAi.state != 0: InlineAiCard {
+                                pane-width: parent.width;
+                                pane-height: parent.height;
                             }
 
                             dropdown-popup := PopupWindow {
@@ -9946,6 +9974,9 @@ export component AppWindow inherits Window {
                 protocol: root.ai-protocol;
                 context-choice: root.ai-context-choice;
                 context-note: root.ai-context-note;
+                seed-text: root.ai-seed-text;
+                seed-count: root.ai-seed-count;
+                settings-count: root.ai-settings-count;
                 test-state: root.ai-test-state;
                 test-busy: root.ai-test-busy;
                 add-provider(kind) => {

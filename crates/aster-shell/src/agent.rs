@@ -582,17 +582,22 @@ fn save_settings(ai: &Assistant) {
     }
 }
 
-/// A provider's name as the list shows it: the ready-made ones by their
-/// product names, a Custom entry in the language of the interface unless
-/// the user named it, and a mark when its connection was tested.
-fn provider_label(provider: &ProviderConfig, strings: &i18n::Strings) -> String {
-    let name = match provider.preset {
+/// A provider's name without the mark of a tested connection.
+fn provider_name(provider: &ProviderConfig, strings: &i18n::Strings) -> String {
+    match provider.preset {
         Preset::Anthropic if provider.name == "Anthropic" => "Claude".to_owned(),
         Preset::Custom if provider.name.starts_with("Custom") => {
             provider.name.replacen("Custom", strings.provider_custom, 1)
         }
         _ => provider.name.clone(),
-    };
+    }
+}
+
+/// A provider's name as the list shows it: the ready-made ones by their
+/// product names, a Custom entry in the language of the interface unless
+/// the user named it, and a mark when its connection was tested.
+fn provider_label(provider: &ProviderConfig, strings: &i18n::Strings) -> String {
+    let name = provider_name(provider, strings);
     if provider.verified {
         format!("{name} · {}", strings.ai_verified_mark)
     } else {
@@ -1107,6 +1112,35 @@ pub fn set_redact(ui: &AppWindow, shell: &mut Shell, on: bool) {
         save_settings(ai);
     }
     refresh(ui, shell);
+}
+
+/// What the inline prompt (`inline_ai_ui`) takes from the assistant's
+/// settings: the selected provider and its key (when the key store has
+/// one), whether secrets are masked, and the provider's name for the notice.
+pub(crate) struct InlineSetup {
+    pub provider: Option<ProviderConfig>,
+    pub key: Option<String>,
+    pub redact: bool,
+    pub name: String,
+}
+
+/// The settings the inline prompt uses; `None` without an assistant.
+pub(crate) fn inline_setup(shell: &Shell) -> Option<InlineSetup> {
+    let strings = shell.language.strings();
+    let ai = shell.ai.as_ref()?;
+    let provider = ai.settings.selected_provider().cloned();
+    let key = provider
+        .as_ref()
+        .and_then(|p| ai.keys.get(&p.id).ok().flatten());
+    Some(InlineSetup {
+        name: provider
+            .as_ref()
+            .map(|p| provider_name(p, strings))
+            .unwrap_or_default(),
+        provider,
+        key,
+        redact: ai.settings.redact,
+    })
 }
 
 // --- Conversation ----------------------------------------------------------

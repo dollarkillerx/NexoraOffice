@@ -469,6 +469,21 @@ export component AssistantPanel inherits Rectangle {
     // 0 automatic, then 4k, 8k, 16k, 32k, 128k.
     in property <int> context-choice;
     in property <string> context-note;
+    // Text the window puts in the input (a selection sent with "Ask AI…"),
+    // with the caret after it: taken whenever `seed-count` changes.
+    in property <string> seed-text;
+    in property <int> seed-count;
+    property <int> seed-taken;
+    changed seed-count => {
+        root.page = 0;
+    }
+    // The window opens the settings page (from the inline prompt's "open
+    // assistant settings"): taken whenever the count changes.
+    in property <int> settings-count;
+    changed settings-count => {
+        root.page = 1;
+        root.settings-opened();
+    }
     in property <string> test-state;
     in property <bool> test-busy;
     callback add-provider(int);
@@ -629,6 +644,21 @@ export component AssistantPanel inherits Rectangle {
         // --- The conversation -------------------------------------------
         if root.page == 0: VerticalLayout {
             vertical-stretch: 1;
+            property <int> seed: root.seed-count;
+            function take-seed() {
+                if (root.seed-count != root.seed-taken) {
+                    root.seed-taken = root.seed-count;
+                    prompt.text = root.seed-text;
+                    prompt.set-selection-offsets(prompt.text.character-count, prompt.text.character-count);
+                    prompt.focus();
+                }
+            }
+            init => {
+                self.take-seed();
+            }
+            changed seed => {
+                self.take-seed();
+            }
 
             chat := Flickable {
                 vertical-stretch: 1;

@@ -21,10 +21,12 @@ pub mod i18n_anim;
 #[cfg(test)]
 mod i18n_anim_tests;
 pub mod i18n_fill;
+pub mod i18n_inline;
 pub mod i18n_shapes;
 #[cfg(test)]
 mod i18n_shapes_tests;
 pub mod icons;
+pub mod inline_ai;
 pub mod list_forms;
 pub mod office;
 pub mod page_form;

@@ -2326,6 +2326,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     slides_presenter::install_text(ui, strings);
     slides_fill_text::install_text(ui, language);
     inline_ai_ui::install_text(ui, language);
+    agent::install_panel_text(ui, language);
     slides_anim::install_text(ui, language);
     slides_context::install_text(ui, strings);
     s.set_menu_export_pictures(strings.menu_export_pictures.into());
@@ -2716,6 +2717,10 @@ fn format_label(format: &TextFormat) -> String {
 }
 
 fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
+    // The assistant's chips follow the selection in the document in front.
+    if ui.get_assistant_open() {
+        agent::refresh_chips(ui, shell);
+    }
     let strings = shell.language.strings();
     let kind = shell.tabs.active().map(|tab| tab.kind);
     let ime = shell.ime;
@@ -7524,6 +7529,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
 
     agent::Assistant::start(&ui, &mut shell.borrow_mut());
     inline_ai_ui::connect_callbacks(&ui, &shell);
+    agent::connect_panel(&ui, &shell);
     ui.on_link_bookmark_chosen(handler!(|ui, shell, index| {
         writer_nav::link_bookmark_chosen(&ui, shell, index);
     }));
@@ -14546,6 +14552,7 @@ mod ui_tests {
     mod activity_tests;
     mod assistant_daily_tests;
     mod assistant_local_tests;
+    mod assistant_panel_tests;
     mod dialog_stability_tests;
     mod format_mark_tests;
     mod frame_tests;

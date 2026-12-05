@@ -1,0 +1,571 @@
+// The rows of the assistant's conversation: the person's messages with what
+// went with them, the assistant's answers as Markdown (headings, lists,
+// quotes, tables, code with a copy button, links), tool calls as one quiet
+// row each, the card that asks for access to a document, and notices.
+//
+// An answer arrives from Rust as a short list of blocks (src/chat_view.rs);
+// the text inside a block is Slint's styled text, which wraps, can be
+// selected and reports a click on a link. Nothing here opens a link: the
+// click goes to Rust, which opens it only if it is a web or mail address.
+
+import { Tokens, Strings, ChatItem, MdBlock } from "../tokens.slint";
+import { TextButton } from "../widgets.slint";
+import { ReadText, ReplyLink, ChatDetail } from "parts.slint";
+import { PanelState, PanelText } from "state.slint";
+
+// Styled text in the colours and sizes of the panel.
+component MdText inherits StyledText {
+    default-color: Tokens.text;
+    default-font-size: Tokens.font-md;
+    link-color: Tokens.accent;
+    selectable: true;
+    selection-background-color: Tokens.selection;
+    selection-foreground-color: Tokens.text;
+    link-clicked(url) => {
+        PanelState.open-link(url);
+    }
+}
+
+// A code block: its language, a "Copy" link, and the text in a box.
+component CodeBox inherits Rectangle {
+    in property <MdBlock> block;
+    in property <length> available;
+    border-radius: Tokens.radius-md;
+    background: Tokens.fill;
+    border-width: 1px;
+    border-color: Tokens.hairline;
+    clip: true;
+    height: code-text.y + code-text.preferred-height + Tokens.space-sm;
+
+    Text {
+        x: Tokens.space-md;
+        y: 4px;
+        height: 18px;
+        width: parent.width - 100px;
+        text: root.block.language;
+        font-size: Tokens.font-xs;
+        color: Tokens.text-tertiary;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ReplyLink {
+        x: parent.width - self.preferred-width - Tokens.space-md;
+        y: 4px;
+        height: 18px;
+        text: Strings.ai-reply-copy;
+        vertical-alignment: center;
+        clicked => {
+            PanelState.copy-code(root.block.full);
+        }
+    }
+
+    code-text := ReadText {
+        x: Tokens.space-md;
+        y: 24px;
+        width: parent.width - 2 * Tokens.space-md;
+        text: root.block.code;
+        font-family: "Menlo";
+        font-size: Tokens.font-sm;
+    }
+}
+
+// A table as a simple grid: columns of equal width, the head row in bold.
+component MdTable inherits Rectangle {
+    in property <MdBlock> block;
+    in property <length> available;
+    property <int> columns: max(1, root.block.columns);
+    property <int> rows: Math.floor(root.block.cells.length / root.columns);
+    height: grid.preferred-height;
+    border-width: 1px;
+    border-color: Tokens.hairline;
+    border-radius: Tokens.radius-sm;
+    clip: true;
+    grid := VerticalLayout {
+        for row in root.rows: Rectangle {
+            property <length> cell-width: root.available / root.columns;
+            background: row == 0 ? Tokens.fill : transparent;
+            preferred-height: row-layout.preferred-height;
+            row-layout := HorizontalLayout {
+                for column in root.columns: Rectangle {
+                    preferred-height: cell.preferred-height + 2 * Tokens.space-xs;
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    border-width: 0.5px;
+                    border-color: Tokens.hairline;
+                    cell := MdText {
+                        x: Tokens.space-xs + 2px;
+                        y: Tokens.space-xs;
+                        width: parent.width - 2 * Tokens.space-xs - 4px;
+                        text: root.block.cells[row * root.columns + column];
+                        default-font-size: Tokens.font-sm;
+                        horizontal-alignment: root.block.right[column] ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One block of an answer, with the bars of the quotes it sits in and the
+// bullet or number of the list item it starts.
+component MdBlockView inherits Rectangle {
+    in property <MdBlock> block;
+    in property <length> available;
+    property <length> lead: root.block.quote * 10px + root.block.indent * 20px;
+    property <length> inner: max(60px, root.available - root.lead);
+    height: content.preferred-height;
+
+    for bar in root.block.quote: Rectangle {
+        x: bar * 10px;
+        width: 3px;
+        height: 100%;
+        border-radius: 1.5px;
+        background: Tokens.outline;
+    }
+
+    if root.block.marker != "": Text {
+        x: root.lead - 24px;
+        y: 0px;
+        width: 20px;
+        text: root.block.marker;
+        font-size: Tokens.font-md;
+        color: Tokens.text-secondary;
+        horizontal-alignment: right;
+    }
+
+    content := VerticalLayout {
+        x: root.lead;
+        width: root.inner;
+        if root.block.kind == 0: MdText {
+            width: root.inner;
+            text: root.block.styled;
+        }
+        if root.block.kind == 1: MdText {
+            width: root.inner;
+            text: root.block.styled;
+            default-font-size: root.block.level <= 1 ? Tokens.font-xl : root.block.level == 2 ? Tokens.font-lg : Tokens.font-md;
+        }
+        if root.block.kind == 2: CodeBox {
+            block: root.block;
+            available: root.inner;
+        }
+        if root.block.kind == 3: MdTable {
+            block: root.block;
+            available: root.inner;
+        }
+        if root.block.kind == 4: Rectangle {
+            height: 9px;
+            Rectangle {
+                y: 4px;
+                height: 1px;
+                background: Tokens.hairline;
+            }
+        }
+    }
+}
+
+// An answer: its blocks one under the other.
+component MdView inherits VerticalLayout {
+    in property <[MdBlock]> blocks;
+    in property <length> available;
+    spacing: 6px;
+    for block in root.blocks: MdBlockView {
+        block: block;
+        available: root.available;
+    }
+}
+
+// The dot at the start of a row, and its colour for each state of a call:
+// 0 running, 1 done, 2 failed, 3 waiting for an answer, 4 declined.
+component StateDot inherits Rectangle {
+    in property <int> state;
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: root.state == 0 ? Tokens.accent : root.state == 1 ? Tokens.text-disabled : root.state == 2 ? #d1242f : root.state == 3 ? #bf8700 : Tokens.text-tertiary;
+}
+
+// A call's state in words, coloured like its dot.
+component StateTag inherits Text {
+    in property <int> state;
+    font-size: Tokens.font-xs;
+    color: root.state == 2 ? #d1242f : root.state == 3 ? #bf8700 : root.state == 0 ? Tokens.accent : Tokens.text-tertiary;
+}
+
+// One entry of the conversation, as tall as what it shows.
+export component ChatRow inherits VerticalLayout {
+    in property <ChatItem> item;
+    in property <int> row-index;
+    in property <length> available;
+    // The answer can go into the document in front.
+    in property <bool> can-insert;
+    // This is the last answer, which can be asked again.
+    in property <bool> last;
+    in property <bool> running;
+    // The thinking row is opened.
+    in-out property <bool> thought-open;
+    // The technical detail of an error or notice is opened.
+    in-out property <bool> detail-open;
+    // The result of a tool call, or the calls of a folded group, are opened.
+    in-out property <bool> tool-open;
+    // 0 copy, 1 insert at the caret, 2 replace the selection, 3 ask again.
+    callback act(int);
+
+    // The user's message: on the right, tinted, with what went with it.
+    if root.item.kind == 0: Rectangle {
+        height: bubble.height;
+        bubble := Rectangle {
+            // A little slack: the last glyph must not touch the edge.
+            width: min(root.available * 0.85, max(user-text.preferred-width, root.item.labels.length > 0 ? 170px : 0px) + 2 * Tokens.space-md + 4px);
+            x: root.available - self.width;
+            height: user-text.y + user-text.preferred-height + (root.item.labels.length > 0 ? 4px + root.item.labels.length * 15px : 0px) + Tokens.space-sm;
+            border-radius: Tokens.radius-lg;
+            background: Tokens.accent-soft;
+            user-text := ReadText {
+                x: Tokens.space-md;
+                y: Tokens.space-sm;
+                width: parent.width - 2 * Tokens.space-md;
+                text: root.item.text;
+            }
+
+            for label[index] in root.item.labels: Text {
+                x: Tokens.space-md;
+                y: user-text.y + user-text.preferred-height + 4px + index * 15px;
+                width: parent.width - 2 * Tokens.space-md;
+                height: 15px;
+                text: label;
+                font-size: Tokens.font-xs;
+                color: Tokens.text-secondary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    // The assistant's answer: Markdown across the panel, and what can be
+    // done with it.
+    if root.item.kind == 1: VerticalLayout {
+        spacing: 2px;
+        if root.item.blocks.length > 0: MdView {
+            blocks: root.item.blocks;
+            available: root.available;
+        }
+
+        if root.item.blocks.length == 0: ReadText {
+            width: root.available;
+            text: root.item.text;
+        }
+
+        if root.item.text != "": HorizontalLayout {
+            alignment: start;
+            spacing: Tokens.space-md;
+            ReplyLink {
+                text: Strings.ai-reply-copy;
+                clicked => {
+                    root.act(0);
+                }
+            }
+
+            if root.can-insert: ReplyLink {
+                text: Strings.ai-reply-insert;
+                clicked => {
+                    root.act(1);
+                }
+            }
+
+            if root.can-insert: ReplyLink {
+                text: Strings.ai-reply-replace;
+                clicked => {
+                    root.act(2);
+                }
+            }
+
+            if root.last && !root.running: ReplyLink {
+                text: Strings.ai-reply-retry;
+                clicked => {
+                    root.act(3);
+                }
+            }
+        }
+    }
+
+    // A tool call: its title, how it stands, what it is about, and the
+    // result behind a disclosure.
+    if root.item.kind == 2: VerticalLayout {
+        spacing: 2px;
+        Rectangle {
+            height: tool-head.preferred-height;
+            tool-head := HorizontalLayout {
+                spacing: Tokens.space-sm;
+                VerticalLayout {
+                    alignment: center;
+                    StateDot {
+                        state: root.item.state;
+                    }
+                }
+
+                Text {
+                    text: root.item.title;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    color: Tokens.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                StateTag {
+                    text: root.item.tag;
+                    state: root.item.state;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                if root.item.result != "": Text {
+                    text: root.tool-open ? "▾" : "▸";
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-tertiary;
+                    vertical-alignment: center;
+                }
+            }
+
+            // The whole line opens and closes the result.
+            TouchArea {
+                enabled: root.item.result != "";
+                clicked => {
+                    root.tool-open = !root.tool-open;
+                }
+            }
+        }
+
+        if root.item.summary != "": Text {
+            width: root.available;
+            text: root.item.summary;
+            font-size: Tokens.font-sm;
+            color: Tokens.text-tertiary;
+            overflow: elide;
+        }
+
+        if root.tool-open && root.item.result != "": VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: PanelText.tool-result;
+                font-size: Tokens.font-xs;
+                color: Tokens.text-tertiary;
+            }
+
+            ReadText {
+                width: root.available;
+                text: root.item.result;
+                font-family: "Menlo";
+                font-size: Tokens.font-sm;
+                color: Tokens.text-secondary;
+            }
+        }
+    }
+
+    // Several reads in a row, folded into one line that opens.
+    if root.item.kind == 6: VerticalLayout {
+        spacing: 2px;
+        Rectangle {
+            height: group-head.preferred-height;
+            group-head := HorizontalLayout {
+                spacing: Tokens.space-sm;
+                VerticalLayout {
+                    alignment: center;
+                    StateDot {
+                        state: root.item.state;
+                    }
+                }
+
+                Text {
+                    text: root.item.title;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    color: Tokens.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                StateTag {
+                    text: root.item.tag;
+                    state: root.item.state;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: root.tool-open ? "▾" : "▸";
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-tertiary;
+                    vertical-alignment: center;
+                }
+            }
+
+            TouchArea {
+                clicked => {
+                    root.tool-open = !root.tool-open;
+                }
+            }
+        }
+
+        if root.tool-open: VerticalLayout {
+            spacing: 2px;
+            padding-left: Tokens.space-md;
+            for line in root.item.lines: HorizontalLayout {
+                spacing: Tokens.space-sm;
+                VerticalLayout {
+                    alignment: center;
+                    StateDot {
+                        state: line.state;
+                    }
+                }
+
+                Text {
+                    text: line.title + (line.summary == "" ? "" : " · " + line.summary);
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-tertiary;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+    }
+
+    // An error or a notice, in one quiet style: a dot, a sentence, what to
+    // do about it as a button where there is something to do, and the raw
+    // message behind "Details".
+    if root.item.kind == 3 || root.item.kind == 4: VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: Tokens.space-sm;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 6px;
+                Rectangle {
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: root.item.kind == 3 ? #d1242f : Tokens.text-disabled;
+                }
+            }
+
+            Text {
+                text: root.item.text;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-secondary;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+
+        if root.item.action != 0: HorizontalLayout {
+            padding-left: 13px;
+            alignment: start;
+            ReplyLink {
+                text: root.item.action-text;
+                color: Tokens.accent;
+                clicked => {
+                    PanelState.notice-action(root.item.action);
+                }
+            }
+        }
+
+        if root.item.detail != "": ChatDetail {
+            text: root.item.detail;
+            width: root.available;
+            open <=> root.detail-open;
+        }
+    }
+
+    // The model's thinking: dim, two lines until opened.
+    if root.item.kind == 5: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: (thought-open ? "▾ " : "▸ ") + Strings.ai-thought;
+            font-size: Tokens.font-sm;
+            color: Tokens.text-tertiary;
+            accessible-role: button;
+            accessible-label: self.text;
+            accessible-expanded: root.thought-open;
+            TouchArea {
+                clicked => {
+                    root.thought-open = !root.thought-open;
+                }
+            }
+        }
+
+        Rectangle {
+            height: root.thought-open ? thought-text.preferred-height : min(thought-text.preferred-height, 34px);
+            clip: true;
+            thought-text := Text {
+                width: root.available;
+                text: root.item.text;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-tertiary;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // The question about a document the assistant may not read yet.
+    if root.item.kind == 7: Rectangle {
+        border-radius: Tokens.radius-lg;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        background: Tokens.surface;
+        height: card.preferred-height;
+        card := VerticalLayout {
+            padding: Tokens.space-md;
+            spacing: Tokens.space-sm;
+            Text {
+                text: root.item.title;
+                font-size: Tokens.font-md;
+                font-weight: 600;
+                color: Tokens.text;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.item.detail;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-tertiary;
+                wrap: word-wrap;
+            }
+
+            // One under the other: a long word in another language is never
+            // pushed out of the panel.
+            VerticalLayout {
+                spacing: Tokens.space-xs;
+                alignment: start;
+                TextButton {
+                    text: PanelText.card-read;
+                    primary: true;
+                    clicked => {
+                        PanelState.card-answer(root.row-index, 0);
+                    }
+                }
+
+                TextButton {
+                    text: PanelText.card-ask;
+                    clicked => {
+                        PanelState.card-answer(root.row-index, 1);
+                    }
+                }
+
+                TextButton {
+                    text: PanelText.card-no;
+                    clicked => {
+                        PanelState.card-answer(root.row-index, 2);
+                    }
+                }
+            }
+        }
+    }
+}

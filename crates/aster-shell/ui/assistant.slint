@@ -1,296 +1,10 @@
 import { Tokens, Icons, Strings, ChatItem, ApprovalItem } from "tokens.slint";
 import { Icon, IconButton, TextButton, VHairline, Hairline, MenuFrame, MenuRow } from "widgets.slint";
 import { ActivityPage, ActivityState, McpClientList, McpSnippets } from "activity.slint";
+import { LevelPicker, ReadText, ReplyLink, ChatDetail, TextBlock, Field, Section, Switch } from "assistant/parts.slint";
+import { ChatRow } from "assistant/chat.slint";
+import { ChipItem, PanelState, PanelText } from "assistant/state.slint";
 
-// Five access levels in a row: Off, Read, Ask, Trusted, Full.
-component LevelPicker inherits HorizontalLayout {
-    in property <int> level;
-    in property <bool> enabled: true;
-    callback picked(int);
-    spacing: 2px;
-    for name[index] in [Strings.level-off, Strings.level-read-only, Strings.level-ask, Strings.level-trusted, Strings.level-full]: Rectangle {
-        height: 24px;
-        horizontal-stretch: 1;
-        border-radius: Tokens.radius-sm;
-        background: root.level == index ? Tokens.accent-soft : touch.has-hover && root.enabled ? Tokens.hover : Tokens.fill;
-        accessible-role: button;
-        accessible-label: name;
-        accessible-checked: root.level == index;
-        Text {
-            text: name;
-            font-size: Tokens.font-sm;
-            font-weight: root.level == index ? 600 : 400;
-            color: !root.enabled ? Tokens.text-disabled : root.level == index ? Tokens.accent : Tokens.text-secondary;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-
-        touch := TouchArea {
-            enabled: root.enabled;
-            clicked => {
-                root.picked(index);
-            }
-        }
-    }
-}
-
-// Text that can be selected and copied but not edited.
-component ReadText inherits TextInput {
-    read-only: true;
-    single-line: false;
-    wrap: word-wrap;
-    font-size: Tokens.font-md;
-    color: Tokens.text;
-    selection-background-color: Tokens.selection;
-    selection-foreground-color: Tokens.text;
-}
-
-// A small text button under an answer.
-component ReplyLink inherits Text {
-    callback clicked;
-    font-size: Tokens.font-sm;
-    color: link-touch.has-hover ? Tokens.accent : Tokens.text-tertiary;
-    accessible-role: button;
-    accessible-label: self.text;
-    link-touch := TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
-// The "Details" disclosure under an error or a notice: the raw message of
-// the server or the library, secrets masked.
-component ChatDetail inherits VerticalLayout {
-    in property <string> text;
-    in-out property <bool> open;
-    spacing: 2px;
-    Text {
-        text: (root.open ? "▾ " : "▸ ") + Strings.ai-details;
-        font-size: Tokens.font-sm;
-        color: Tokens.text-tertiary;
-        accessible-role: button;
-        accessible-label: self.text;
-        accessible-expanded: root.open;
-        TouchArea {
-            clicked => {
-                root.open = !root.open;
-            }
-        }
-    }
-
-    if root.open: Text {
-        text: root.text;
-        font-size: Tokens.font-sm;
-        font-family: "Menlo";
-        color: Tokens.text-tertiary;
-        wrap: word-wrap;
-    }
-}
-
-// One entry of the conversation, as tall as what it shows.
-component ChatRow inherits VerticalLayout {
-    in property <ChatItem> item;
-    in property <length> available;
-    // The answer can go into the document in front.
-    in property <bool> can-insert;
-    // This is the last answer, which can be asked again.
-    in property <bool> last;
-    in property <bool> running;
-    // The thinking row is opened.
-    in-out property <bool> thought-open;
-    // The technical detail of an error or notice is opened.
-    in-out property <bool> detail-open;
-    // 0 copy, 1 insert at the caret, 2 replace the selection, 3 ask again.
-    callback act(int);
-
-    // The user's message: on the right, tinted.
-    if root.item.kind == 0: Rectangle {
-        height: bubble.height;
-        bubble := Rectangle {
-            // A little slack: the last glyph must not touch the edge.
-            width: min(root.available * 0.85, user-text.preferred-width + 2 * Tokens.space-md + 4px);
-            x: root.available - self.width;
-            height: user-text.preferred-height + 2 * Tokens.space-sm;
-            border-radius: Tokens.radius-lg;
-            background: Tokens.accent-soft;
-            user-text := ReadText {
-                x: Tokens.space-md;
-                y: Tokens.space-sm;
-                width: parent.width - 2 * Tokens.space-md;
-                text: root.item.text;
-            }
-        }
-    }
-
-    // The assistant's answer: plain text across the panel, and what can be
-    // done with it.
-    if root.item.kind == 1: VerticalLayout {
-        spacing: 2px;
-        ReadText {
-            width: root.available;
-            text: root.item.text;
-        }
-
-        if root.item.text != "": HorizontalLayout {
-            alignment: start;
-            spacing: Tokens.space-md;
-            ReplyLink {
-                text: Strings.ai-reply-copy;
-                clicked => {
-                    root.act(0);
-                }
-            }
-
-            if root.can-insert: ReplyLink {
-                text: Strings.ai-reply-insert;
-                clicked => {
-                    root.act(1);
-                }
-            }
-
-            if root.can-insert: ReplyLink {
-                text: Strings.ai-reply-replace;
-                clicked => {
-                    root.act(2);
-                }
-            }
-
-            if root.last && !root.running: ReplyLink {
-                text: Strings.ai-reply-retry;
-                clicked => {
-                    root.act(3);
-                }
-            }
-        }
-    }
-
-    // A tool call: one quiet line.
-    if root.item.kind == 2: HorizontalLayout {
-        spacing: Tokens.space-xs;
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
-                background: root.item.state == 0 ? Tokens.accent : root.item.state == 1 ? Tokens.text-tertiary : #d1242f;
-            }
-        }
-
-        Text {
-            text: root.item.text + (root.item.detail == "" ? "" : " · " + root.item.detail);
-            font-size: Tokens.font-sm;
-            font-family: "Menlo";
-            color: root.item.state == 2 ? #d1242f : Tokens.text-tertiary;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-    }
-
-    // An error, in words that say what to do; the raw message is behind
-    // "Details".
-    if root.item.kind == 3: VerticalLayout {
-        spacing: 2px;
-        Text {
-            width: root.available;
-            text: root.item.text;
-            font-size: Tokens.font-md;
-            color: #d1242f;
-            wrap: word-wrap;
-        }
-
-        if root.item.detail != "": ChatDetail {
-            text: root.item.detail;
-            width: root.available;
-            open <=> root.detail-open;
-        }
-    }
-
-    // The model's thinking: dim, two lines until opened.
-    if root.item.kind == 5: VerticalLayout {
-        spacing: 2px;
-        Text {
-            text: (thought-open ? "▾ " : "▸ ") + Strings.ai-thought;
-            font-size: Tokens.font-sm;
-            color: Tokens.text-tertiary;
-            accessible-role: button;
-            accessible-label: self.text;
-            accessible-expanded: root.thought-open;
-            TouchArea {
-                clicked => {
-                    root.thought-open = !root.thought-open;
-                }
-            }
-        }
-
-        Rectangle {
-            height: root.thought-open ? thought-text.preferred-height : min(thought-text.preferred-height, 34px);
-            clip: true;
-            thought-text := Text {
-                width: root.available;
-                text: root.item.text;
-                font-size: Tokens.font-sm;
-                color: Tokens.text-tertiary;
-                wrap: word-wrap;
-            }
-        }
-    }
-
-    if root.item.kind == 4: VerticalLayout {
-        spacing: 2px;
-        Text {
-            width: root.available;
-            text: root.item.text;
-            font-size: Tokens.font-sm;
-            color: Tokens.text-tertiary;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-        }
-
-        if root.item.detail != "": ChatDetail {
-            text: root.item.detail;
-            width: root.available;
-            open <=> root.detail-open;
-        }
-    }
-}
-
-// A labelled block of text on an approval card, with a coloured edge.
-component TextBlock inherits VerticalLayout {
-    in property <string> label;
-    in property <string> text;
-    in property <brush> tint;
-    spacing: 4px;
-    Text {
-        text: root.label;
-        font-size: Tokens.font-xs;
-        color: Tokens.text-tertiary;
-    }
-
-    Rectangle {
-        border-radius: Tokens.radius-sm;
-        background: Tokens.fill;
-        height: min(block.preferred-height, 120px) + 2 * Tokens.space-sm;
-        clip: true;
-        Rectangle {
-            x: 0;
-            width: 3px;
-            background: root.tint;
-        }
-
-        block := Text {
-            x: Tokens.space-sm + 3px;
-            y: Tokens.space-sm;
-            width: parent.width - 2 * Tokens.space-sm - 3px;
-            text: root.text;
-            font-size: Tokens.font-sm;
-            font-family: "Menlo";
-            color: Tokens.text-secondary;
-            wrap: word-wrap;
-        }
-    }
-}
 
 component ApprovalCard inherits Rectangle {
     in property <ApprovalItem> item;
@@ -374,103 +88,6 @@ component ApprovalCard inherits Rectangle {
     }
 }
 
-// A labelled one-line text field.
-component Field inherits VerticalLayout {
-    in property <string> label;
-    in property <string> placeholder;
-    in-out property <string> text;
-    in property <InputType> input-type: InputType.text;
-    callback accepted(string);
-    spacing: 4px;
-    Text {
-        text: root.label;
-        font-size: Tokens.font-sm;
-        color: Tokens.text-secondary;
-    }
-
-    Rectangle {
-        height: Tokens.control-height;
-        border-radius: Tokens.radius-md;
-        border-width: 1px;
-        border-color: input.has-focus ? Tokens.accent : Tokens.hairline;
-        background: Tokens.surface;
-        Text {
-            x: Tokens.space-sm;
-            width: parent.width - 2 * Tokens.space-sm;
-            height: parent.height;
-            text: root.placeholder;
-            visible: input.text == "" && !input.has-focus;
-            color: Tokens.text-tertiary;
-            font-size: Tokens.font-md;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-
-        input := TextInput {
-            x: Tokens.space-sm;
-            width: parent.width - 2 * Tokens.space-sm;
-            height: parent.height;
-            vertical-alignment: center;
-            single-line: true;
-            input-type: root.input-type;
-            font-size: Tokens.font-md;
-            color: Tokens.text;
-            text <=> root.text;
-            selection-background-color: Tokens.selection;
-            selection-foreground-color: Tokens.text;
-            accepted => {
-                root.accepted(self.text);
-            }
-        }
-    }
-}
-
-component Section inherits Text {
-    font-size: Tokens.font-md;
-    font-weight: 600;
-    color: Tokens.text;
-}
-
-// A switch with its label.
-component Switch inherits HorizontalLayout {
-    in property <string> label;
-    in property <bool> checked;
-    callback toggled(bool);
-    spacing: Tokens.space-sm;
-    Rectangle {
-        width: 30px;
-        height: 18px;
-        border-radius: 9px;
-        background: root.checked ? Tokens.accent : Tokens.text-disabled;
-        accessible-role: switch;
-        accessible-checked: root.checked;
-        accessible-label: root.label;
-        Rectangle {
-            x: root.checked ? parent.width - self.width - 2px : 2px;
-            y: 2px;
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
-            background: white;
-            animate x { duration: Tokens.quick; }
-        }
-
-        TouchArea {
-            clicked => {
-                root.toggled(!root.checked);
-            }
-        }
-    }
-
-    Text {
-        text: root.label;
-        font-size: Tokens.font-md;
-        color: Tokens.text;
-        vertical-alignment: center;
-        wrap: word-wrap;
-        horizontal-stretch: 1;
-    }
-}
 
 // The built-in assistant: a conversation, the questions waiting for the
 // user, the access of the document in front, and a settings page for the
@@ -520,14 +137,16 @@ export component AssistantPanel inherits Rectangle {
     // 0 automatic, then 4k, 8k, 16k, 32k, 128k.
     in property <int> context-choice;
     in property <string> context-note;
-    // Text the window puts in the input (a selection sent with "Ask AI…"),
-    // with the caret after it: taken whenever `seed-count` changes.
-    in property <string> seed-text;
-    in property <int> seed-count;
-    property <int> seed-taken;
-    changed seed-count => {
+    // The window asks for the conversation and its input: whenever
+    // `focus-count` changes (the shortcut, or "Ask AI…" with a selection).
+    in property <int> focus-count;
+    property <int> focus-taken;
+    changed focus-count => {
         root.page = 0;
     }
+    // Esc in an empty input: the focus goes back to the document.
+    callback escape();
+    property <[string]> quick-names: [Strings.ai-quick-rewrite, Strings.ai-quick-proofread, Strings.ai-quick-summarize, Strings.ai-quick-continue, Strings.ai-quick-translate];
     // The window opens the settings page (from the inline prompt's "open
     // assistant settings"): taken whenever the count changes.
     in property <int> settings-count;
@@ -701,20 +320,31 @@ export component AssistantPanel inherits Rectangle {
         // --- The conversation -------------------------------------------
         if root.page == 0: VerticalLayout {
             vertical-stretch: 1;
-            property <int> seed: root.seed-count;
-            function take-seed() {
-                if (root.seed-count != root.seed-taken) {
-                    root.seed-taken = root.seed-count;
-                    prompt.text = root.seed-text;
+            property <int> want-focus: root.focus-count;
+            function take-focus() {
+                if (root.focus-count != root.focus-taken) {
+                    root.focus-taken = root.focus-count;
+                    prompt.focus();
+                }
+            }
+            property <int> restore: PanelState.restore-count;
+            property <int> restore-taken;
+            function take-restore() {
+                if (PanelState.restore-count != self.restore-taken) {
+                    self.restore-taken = PanelState.restore-count;
+                    prompt.text = PanelState.restore-text;
                     prompt.set-selection-offsets(prompt.text.character-count, prompt.text.character-count);
                     prompt.focus();
                 }
             }
-            init => {
-                self.take-seed();
+            changed restore => {
+                self.take-restore();
             }
-            changed seed => {
-                self.take-seed();
+            init => {
+                self.take-focus();
+            }
+            changed want-focus => {
+                self.take-focus();
             }
 
             chat := Flickable {
@@ -734,8 +364,59 @@ export component AssistantPanel inherits Rectangle {
                         wrap: word-wrap;
                     }
 
+                    // No provider yet: one button to the place that adds it.
+                    if root.items.length == 0 && !root.configured: HorizontalLayout {
+                        alignment: start;
+                        TextButton {
+                            text: PanelText.empty-add-provider;
+                            primary: true;
+                            clicked => {
+                                root.page = 1;
+                                root.settings-opened();
+                            }
+                        }
+                    }
+
+                    // A provider and nothing said yet: three requests that
+                    // fit the document in front.
+                    if root.items.length == 0 && root.configured && PanelState.suggestions.length > 0: VerticalLayout {
+                        spacing: Tokens.space-xs;
+                        Text {
+                            text: PanelText.empty-try;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-tertiary;
+                        }
+
+                        for which in PanelState.suggestions: Rectangle {
+                            height: 28px;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Tokens.hairline;
+                            background: suggest-touch.has-hover ? Tokens.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: root.quick-names[which];
+                            Text {
+                                x: Tokens.space-md;
+                                width: parent.width - 2 * Tokens.space-md;
+                                height: parent.height;
+                                text: root.quick-names[which];
+                                font-size: Tokens.font-sm;
+                                color: Tokens.text-secondary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            suggest-touch := TouchArea {
+                                clicked => {
+                                    root.quick(which);
+                                }
+                            }
+                        }
+                    }
+
                     for item[row] in root.items: ChatRow {
                         item: item;
+                        row-index: row;
                         available: root.panel-width - 1px - 2 * Tokens.space-lg;
                         can-insert: root.can-insert;
                         last: row == root.last-reply;
@@ -802,7 +483,7 @@ export component AssistantPanel inherits Rectangle {
                 padding-left: Tokens.space-md;
                 padding-right: Tokens.space-md;
                 spacing: Tokens.space-xs;
-                for name[index] in [Strings.ai-quick-rewrite, Strings.ai-quick-proofread, Strings.ai-quick-summarize, Strings.ai-quick-continue, Strings.ai-quick-translate]: quick-button := Rectangle {
+                for name[index] in root.quick-names: quick-button := Rectangle {
                     property <bool> usable: root.configured && !root.running && root.access-level > 0 && Math.mod(Math.floor(root.quick-mask / Math.pow(2, index)), 2) == 1;
                     height: 24px;
                     horizontal-stretch: 1;
@@ -850,6 +531,127 @@ export component AssistantPanel inherits Rectangle {
                 }
             }
 
+            // What the next message will carry, each part removable for that
+            // message alone.
+            if PanelState.chips.length > 0: HorizontalLayout {
+                padding-left: Tokens.space-md;
+                padding-right: Tokens.space-md;
+                padding-top: Tokens.space-xs;
+                spacing: Tokens.space-xs;
+                for chip[index] in PanelState.chips: Rectangle {
+                    height: 24px;
+                    min-width: 0px;
+                    horizontal-stretch: 0;
+                    preferred-width: chip-row.preferred-width + 2 * Tokens.space-sm;
+                    border-radius: 12px;
+                    background: Tokens.accent-soft;
+                    accessible-role: text;
+                    accessible-label: PanelText.chip-label + " " + chip.label + (chip.level-name != "" ? " (" + chip.level-name + ")" : "");
+                    chip-row := HorizontalLayout {
+                        padding-left: Tokens.space-sm;
+                        padding-right: 2px;
+                        spacing: 4px;
+                        if chip.level > 0: HorizontalLayout {
+                            spacing: 1px;
+                            alignment: center;
+                            for bar in 4: VerticalLayout {
+                                alignment: end;
+                                padding-bottom: 7px;
+                                Rectangle {
+                                    width: 3px;
+                                    height: 3px + bar * 2px;
+                                    background: bar < chip.level ? Tokens.accent : Tokens.text-disabled;
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: chip.label;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text-secondary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                        }
+
+                        Rectangle {
+                            width: 20px;
+                            border-radius: 10px;
+                            background: chip-x.has-hover ? Tokens.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: PanelText.chip-remove + " " + chip.label;
+                            Text {
+                                text: "×";
+                                font-size: Tokens.font-md;
+                                color: Tokens.text-tertiary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            chip-x := TouchArea {
+                                clicked => {
+                                    PanelState.remove-chip(index);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+
+            // The first message to a provider: where the words go.
+            if PanelState.first-use-open: VerticalLayout {
+                padding: Tokens.space-md;
+                padding-bottom: 0px;
+                Rectangle {
+                    border-radius: Tokens.radius-lg;
+                    border-width: 1px;
+                    border-color: Tokens.accent;
+                    background: Tokens.surface;
+                    height: first-card.preferred-height;
+                    first-card := VerticalLayout {
+                        padding: Tokens.space-md;
+                        spacing: Tokens.space-sm;
+                        Text {
+                            text: PanelState.first-use-text;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text;
+                            wrap: word-wrap;
+                        }
+
+                        VerticalLayout {
+                            spacing: Tokens.space-xs;
+                            alignment: start;
+                            TextButton {
+                                text: PanelText.first-continue;
+                                primary: true;
+                                clicked => {
+                                    PanelState.first-use-answer(0);
+                                }
+                            }
+
+                            TextButton {
+                                text: PanelText.first-never;
+                                clicked => {
+                                    PanelState.first-use-answer(1);
+                                }
+                            }
+
+                            TextButton {
+                                text: PanelText.first-cancel;
+                                clicked => {
+                                    PanelState.first-use-answer(2);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // The prompt.
             HorizontalLayout {
                 padding: Tokens.space-md;
@@ -876,6 +678,10 @@ export component AssistantPanel inherits Rectangle {
                     keys := FocusScope {
                         // Return sends; Shift+Return is a new line.
                         capture-key-pressed(event) => {
+                            if (event.text == Key.Escape && prompt.text == "") {
+                                root.escape();
+                                return accept;
+                            }
                             if (event.text == Key.Return && !event.modifiers.shift) {
                                 if (!root.running && prompt.text != "" && root.configured) {
                                     root.send(prompt.text);
@@ -1084,6 +890,125 @@ export component AssistantPanel inherits Rectangle {
                     }
                 }
 
+                // How the key is sent, for servers that speak the OpenAI
+                // format: as a bearer token, or in a header of its own.
+                if PanelState.key-send-shown: key-send-box := VerticalLayout {
+                    property <string> typed: PanelState.key-header;
+                    spacing: Tokens.space-xs;
+                    Text {
+                        text: PanelText.key-send-title;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 2px;
+                        for name[index] in [PanelText.key-send-bearer, PanelText.key-send-header]: Rectangle {
+                            height: 24px;
+                            horizontal-stretch: 1;
+                            border-radius: Tokens.radius-sm;
+                            background: PanelState.key-send == index ? Tokens.accent-soft : send-touch.has-hover ? Tokens.hover : Tokens.fill;
+                            accessible-role: button;
+                            accessible-label: PanelText.key-send-title + " " + name;
+                            accessible-checked: PanelState.key-send == index;
+                            Text {
+                                text: name;
+                                font-size: Tokens.font-sm;
+                                font-weight: PanelState.key-send == index ? 600 : 400;
+                                color: PanelState.key-send == index ? Tokens.accent : Tokens.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            send-touch := TouchArea {
+                                clicked => {
+                                    PanelState.set-key-send(index, key-send-box.typed);
+                                }
+                            }
+                        }
+                    }
+
+                    if PanelState.key-send == 1: Field {
+                        label: PanelText.key-header-hint;
+                        text <=> key-send-box.typed;
+                        accepted(text) => {
+                            PanelState.set-key-send(1, text);
+                        }
+                    }
+                }
+
+                // Extra request headers of the provider: only the names are
+                // listed; a value, once saved, is never shown again.
+                if PanelState.key-send-shown || PanelState.headers.length > 0 || root.provider-custom-selected: VerticalLayout {
+                    spacing: Tokens.space-xs;
+                    Text {
+                        text: PanelText.headers-title;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Text {
+                        text: PanelText.headers-note;
+                        font-size: Tokens.font-xs;
+                        color: Tokens.text-tertiary;
+                        wrap: word-wrap;
+                    }
+
+                    for header[index] in PanelState.headers: HorizontalLayout {
+                        spacing: Tokens.space-sm;
+                        Text {
+                            text: header + ": " + PanelText.header-hidden;
+                            font-size: Tokens.font-sm;
+                            color: Tokens.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+
+                        TextButton {
+                            text: PanelText.header-remove;
+                            clicked => {
+                                PanelState.remove-header(index);
+                            }
+                        }
+                    }
+
+                    header-name-field := Field {
+                        label: PanelText.header-name;
+                        accepted(text) => {
+                        }
+                    }
+
+                    header-value-field := Field {
+                        label: PanelText.header-value;
+                        input-type: InputType.password;
+                        accepted(text) => {
+                        }
+                    }
+
+                    if PanelState.header-error != "": Text {
+                        text: PanelState.header-error;
+                        font-size: Tokens.font-sm;
+                        color: #d1242f;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        TextButton {
+                            text: PanelText.header-add;
+                            clicked => {
+                                PanelState.add-header(header-name-field.text, header-value-field.text);
+                                if (PanelState.header-error == "") {
+                                    header-name-field.text = "";
+                                    header-value-field.text = "";
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Field {
                     label: Strings.ai-model;
                     text <=> root.model;
@@ -1171,6 +1096,22 @@ export component AssistantPanel inherits Rectangle {
                     toggled(on) => {
                         root.set-allow-insecure(on);
                     }
+                }
+
+                Field {
+                    label: PanelText.max-steps;
+                    text: PanelState.max-steps;
+                    accepted(text) => {
+                        PanelState.set-max-steps(text.to-float() > 0 ? Math.round(text.to-float()) : 0);
+                        self.text = PanelState.max-steps;
+                    }
+                }
+
+                Text {
+                    text: PanelText.max-steps-note;
+                    font-size: Tokens.font-xs;
+                    color: Tokens.text-tertiary;
+                    wrap: word-wrap;
                 }
 
                 // How much one request may hold.

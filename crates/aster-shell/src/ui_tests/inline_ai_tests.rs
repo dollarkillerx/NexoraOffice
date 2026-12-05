@@ -566,7 +566,7 @@ fn switching_tabs_closes_the_prompt() {
 }
 
 #[test]
-fn ask_ai_in_the_right_click_menu_opens_the_panel_with_the_selection_quoted() {
+fn ask_ai_in_the_right_click_menu_opens_the_panel_with_the_selection_as_a_chip() {
     let app = app_opening(DocKind::Markdown);
     let server = FakeServer::start(vec![]);
     let _dir = setup(&app, &server);
@@ -577,19 +577,16 @@ fn ask_ai_in_the_right_click_menu_opens_the_panel_with_the_selection_quoted() {
     let rows = app.ui.global::<ContextForm>().get_entries();
     let labels: Vec<String> = rows.iter().map(|row| row.label.to_string()).collect();
     assert!(labels.contains(&strings.menu_ask.to_string()), "{labels:?}");
-    let before = app.ui.get_ai_seed_count();
+    let before = app.ui.get_ai_focus_count();
     assert!(!app.ui.get_assistant_open());
     app.ui.invoke_context_run(900);
     assert!(app.ui.get_assistant_open());
-    assert_eq!(app.ui.get_ai_seed_count(), before + 1);
-    assert_eq!(app.ui.get_ai_seed_text(), "> Second paragraph here.\n\n");
-}
-
-#[test]
-fn the_quote_for_the_panel_is_bounded_and_quoted_line_by_line() {
-    assert_eq!(inline_ai_ui::quote_of(""), "");
-    assert_eq!(inline_ai_ui::quote_of("  \n"), "");
-    assert_eq!(inline_ai_ui::quote_of("a\nb\n"), "> a\n> b\n\n");
-    let long = inline_ai_ui::quote_of(&"x".repeat(5000));
-    assert!(long.chars().count() < 2010 && long.contains('…'));
+    assert_eq!(app.ui.get_ai_focus_count(), before + 1);
+    // The input is not seeded; the selection is a chip above it.
+    let chips: Vec<_> = app.ui.global::<PanelState>().get_chips().iter().collect();
+    let selection = chips
+        .iter()
+        .find(|chip| chip.kind == 1)
+        .expect("a selection chip");
+    assert_eq!(selection.label, "选中的 22 个字");
 }

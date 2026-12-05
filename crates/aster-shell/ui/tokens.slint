@@ -919,6 +919,33 @@ export struct RecoveryItem {
     readable: bool,
 }
 
+// One call inside a folded group of reads.
+export struct ToolLine {
+    title: string,
+    summary: string,
+    state: int,
+}
+
+// One block of an answer, ready to draw (src/agent/view.rs makes it from
+// src/chat_view.rs).
+export struct MdBlock {
+    // 0 paragraph, 1 heading, 2 code, 3 table, 4 rule.
+    kind: int,
+    level: int,
+    indent: int,
+    quote: int,
+    marker: string,
+    styled: styled-text,
+    // Code: what is shown, and all of it for the copy button.
+    code: string,
+    full: string,
+    language: string,
+    // Tables: the cells row by row, and which columns are right-aligned.
+    columns: int,
+    cells: [styled-text],
+    right: [bool],
+}
+
 // One entry in the assistant's conversation.
 export struct ChatItem {
     // 0 the user, 1 the assistant, 2 a tool call, 3 an error, 4 a notice.
@@ -926,8 +953,24 @@ export struct ChatItem {
     text: string,
     // Tool calls: the document or target, shown after the tool's name.
     detail: string,
-    // Tool calls: 0 running, 1 done, 2 failed.
+    // Tool calls: 0 running, 1 done, 2 failed, 3 waiting for an answer,
+    // 4 declined.
     state: int,
+    // Tool calls and cards: the title in the person's language, the state in
+    // words, a one-line summary of what it is about, and the clipped result.
+    title: string,
+    tag: string,
+    summary: string,
+    result: string,
+    // A folded group of reads: the calls inside.
+    lines: [ToolLine],
+    // An answer as blocks (empty: show the text as it is).
+    blocks: [MdBlock],
+    // Small labels under the person's message: what went with it.
+    labels: [string],
+    // A button on a notice: 0 none, 1 continue.
+    action: int,
+    action-text: string,
 }
 
 // A question waiting for the user: may the assistant or an MCP client do

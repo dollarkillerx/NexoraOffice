@@ -1,0 +1,227 @@
+// Small parts the assistant panel is made of: the level picker, selectable
+// text, a link under an answer, a field with its label, a section title and a
+// switch. They were part of assistant.slint; the file was split when the panel
+// grew past what is easy to read in one.
+
+import { Tokens, Strings } from "../tokens.slint";
+
+// Five access levels in a row: Off, Read, Ask, Trusted, Full.
+export component LevelPicker inherits HorizontalLayout {
+    in property <int> level;
+    in property <bool> enabled: true;
+    callback picked(int);
+    spacing: 2px;
+    for name[index] in [Strings.level-off, Strings.level-read-only, Strings.level-ask, Strings.level-trusted, Strings.level-full]: Rectangle {
+        height: 24px;
+        horizontal-stretch: 1;
+        border-radius: Tokens.radius-sm;
+        background: root.level == index ? Tokens.accent-soft : touch.has-hover && root.enabled ? Tokens.hover : Tokens.fill;
+        accessible-role: button;
+        accessible-label: name;
+        accessible-checked: root.level == index;
+        Text {
+            text: name;
+            font-size: Tokens.font-sm;
+            font-weight: root.level == index ? 600 : 400;
+            color: !root.enabled ? Tokens.text-disabled : root.level == index ? Tokens.accent : Tokens.text-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.picked(index);
+            }
+        }
+    }
+}
+
+// Text that can be selected and copied but not edited.
+export component ReadText inherits TextInput {
+    read-only: true;
+    single-line: false;
+    wrap: word-wrap;
+    font-size: Tokens.font-md;
+    color: Tokens.text;
+    selection-background-color: Tokens.selection;
+    selection-foreground-color: Tokens.text;
+}
+
+// A small text button under an answer.
+export component ReplyLink inherits Text {
+    callback clicked;
+    font-size: Tokens.font-sm;
+    color: link-touch.has-hover ? Tokens.accent : Tokens.text-tertiary;
+    accessible-role: button;
+    accessible-label: self.text;
+    link-touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The "Details" disclosure under an error or a notice: the raw message of
+// the server or the library, secrets masked.
+export component ChatDetail inherits VerticalLayout {
+    in property <string> text;
+    in-out property <bool> open;
+    spacing: 2px;
+    Text {
+        text: (root.open ? "▾ " : "▸ ") + Strings.ai-details;
+        font-size: Tokens.font-sm;
+        color: Tokens.text-tertiary;
+        accessible-role: button;
+        accessible-label: self.text;
+        accessible-expanded: root.open;
+        TouchArea {
+            clicked => {
+                root.open = !root.open;
+            }
+        }
+    }
+
+    if root.open: Text {
+        text: root.text;
+        font-size: Tokens.font-sm;
+        font-family: "Menlo";
+        color: Tokens.text-tertiary;
+        wrap: word-wrap;
+    }
+}
+
+// A labelled block of text on an approval card, with a coloured edge.
+export component TextBlock inherits VerticalLayout {
+    in property <string> label;
+    in property <string> text;
+    in property <brush> tint;
+    spacing: 4px;
+    Text {
+        text: root.label;
+        font-size: Tokens.font-xs;
+        color: Tokens.text-tertiary;
+    }
+
+    Rectangle {
+        border-radius: Tokens.radius-sm;
+        background: Tokens.fill;
+        height: min(block.preferred-height, 120px) + 2 * Tokens.space-sm;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: 3px;
+            background: root.tint;
+        }
+
+        block := Text {
+            x: Tokens.space-sm + 3px;
+            y: Tokens.space-sm;
+            width: parent.width - 2 * Tokens.space-sm - 3px;
+            text: root.text;
+            font-size: Tokens.font-sm;
+            font-family: "Menlo";
+            color: Tokens.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A labelled one-line text field.
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <InputType> input-type: InputType.text;
+    callback accepted(string);
+    spacing: 4px;
+    Text {
+        text: root.label;
+        font-size: Tokens.font-sm;
+        color: Tokens.text-secondary;
+    }
+
+    Rectangle {
+        height: Tokens.control-height;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: input.has-focus ? Tokens.accent : Tokens.hairline;
+        background: Tokens.surface;
+        Text {
+            x: Tokens.space-sm;
+            width: parent.width - 2 * Tokens.space-sm;
+            height: parent.height;
+            text: root.placeholder;
+            visible: input.text == "" && !input.has-focus;
+            color: Tokens.text-tertiary;
+            font-size: Tokens.font-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        input := TextInput {
+            x: Tokens.space-sm;
+            width: parent.width - 2 * Tokens.space-sm;
+            height: parent.height;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: root.input-type;
+            font-size: Tokens.font-md;
+            color: Tokens.text;
+            text <=> root.text;
+            selection-background-color: Tokens.selection;
+            selection-foreground-color: Tokens.text;
+            accepted => {
+                root.accepted(self.text);
+            }
+        }
+    }
+}
+
+export component Section inherits Text {
+    font-size: Tokens.font-md;
+    font-weight: 600;
+    color: Tokens.text;
+}
+
+// A switch with its label.
+export component Switch inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled(bool);
+    spacing: Tokens.space-sm;
+    Rectangle {
+        width: 30px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.checked ? Tokens.accent : Tokens.text-disabled;
+        accessible-role: switch;
+        accessible-checked: root.checked;
+        accessible-label: root.label;
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 2px : 2px;
+            y: 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: white;
+            animate x { duration: Tokens.quick; }
+        }
+
+        TouchArea {
+            clicked => {
+                root.toggled(!root.checked);
+            }
+        }
+    }
+
+    Text {
+        text: root.label;
+        font-size: Tokens.font-md;
+        color: Tokens.text;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+

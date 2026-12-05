@@ -1,0 +1,85 @@
+// What the assistant panel shows besides the conversation's own rows: the
+// chips above the input, the suggestions of an empty conversation, the
+// first-use notice, and the settings the panel gained (the step limit, extra
+// request headers, how the key is sent). Rust fills the state in and answers
+// the callbacks (src/agent/view.rs); the words are set in the language of the
+// interface from src/i18n_panel.rs.
+
+// One chip above the input: something the next message will carry.
+export struct ChipItem {
+    // 0 the document, 1 the selection, 2 the PDF page.
+    kind: int,
+    label: string,
+    // The document's access level as bars: 1 read, 2 ask, 3 trusted, 4 full;
+    // 0 for the other chips.
+    level: int,
+    // The access level in words, for screen readers.
+    level-name: string,
+}
+
+export global PanelText {
+    in property <string> chip-label;
+    in property <string> chip-remove;
+    in property <string> tool-result;
+    in property <string> card-read;
+    in property <string> card-ask;
+    in property <string> card-no;
+    in property <string> empty-add-provider;
+    in property <string> empty-try;
+    in property <string> first-continue;
+    in property <string> first-never;
+    in property <string> first-cancel;
+    in property <string> max-steps;
+    in property <string> max-steps-note;
+    in property <string> headers-title;
+    in property <string> headers-note;
+    in property <string> header-name;
+    in property <string> header-value;
+    in property <string> header-add;
+    in property <string> header-remove;
+    in property <string> header-hidden;
+    in property <string> key-send-title;
+    in property <string> key-send-bearer;
+    in property <string> key-send-header;
+    in property <string> key-header-hint;
+    in property <string> menu-toggle;
+}
+
+export global PanelState {
+    in property <[ChipItem]> chips;
+    // The quick actions (0 rewrite, 1 proofread, ...) offered as suggestions
+    // in an empty conversation, at most three, fitting the document in front.
+    in property <[int]> suggestions;
+    // The notice before the first message to a provider.
+    in property <bool> first-use-open;
+    in property <string> first-use-text;
+    // Settings.
+    in property <int> max-steps: 12;
+    // The names of the extra request headers of the selected provider (their
+    // values are never shown), and why the last one added was refused.
+    in property <[string]> headers;
+    in property <string> header-error;
+    // How the key is sent (OpenAI protocol only): 0 Authorization: Bearer,
+    // 1 a header of the given name.
+    in property <int> key-send;
+    in property <string> key-header;
+    in property <bool> key-send-shown;
+    // Text that goes back into the input (a message that was held for an
+    // answer and then cancelled), whenever the count changes.
+    in-out property <string> restore-text;
+    in-out property <int> restore-count;
+    callback remove-chip(int);
+    // The access card of a row: 0 read-only, 1 ask before changes, 2 no.
+    callback card-answer(int, int);
+    // The button of a notice row (1 continue).
+    callback notice-action(int);
+    // 0 continue, 1 do not ask again, 2 cancel.
+    callback first-use-answer(int);
+    callback set-max-steps(int);
+    callback add-header(string, string);
+    callback remove-header(int);
+    callback set-key-send(int, string);
+    // A link of an answer, clicked by the person.
+    callback open-link(string);
+    callback copy-code(string);
+}

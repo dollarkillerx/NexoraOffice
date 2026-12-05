@@ -40,8 +40,10 @@ use crate::{AppWindow, Content, ContextEntry, ContextForm, InlineAi, Shell, agen
 /// The Ask AI row of the context menu (`context-run` in `app.slint`).
 pub(crate) const ASK_ROW: i32 = 900;
 
-/// The longest selection quoted into the assistant's input, in characters.
-const MAX_QUOTE_CHARS: usize = 2000;
+/// The most of a selection that goes to the assistant as a chip, in
+/// characters (the context block shows fewer; the model reads the rest
+/// with `get_selection`).
+const MAX_QUOTE_CHARS: usize = 20_000;
 
 /// What the prompt shows (the numbers of `InlineAi.state`).
 const CLOSED: i32 = 0;
@@ -319,6 +321,18 @@ fn fingerprint_call(
         ),
         _ => ("replace_selection", json!({})),
     }
+}
+
+/// Whether the first-use notice is off for a provider (the answer "do not
+/// ask again", shared by the prompt under the caret and the panel).
+pub(crate) fn notice_is_off(shell: &mut Shell, provider: &str) -> bool {
+    notices(&mut shell.inline_ai).is_off(provider)
+}
+
+/// Stop asking the first-use question for a provider.
+pub(crate) fn turn_notice_off(shell: &mut Shell, provider: &str) {
+    let file = shell.inline_ai.notices_file.clone().flatten();
+    notices(&mut shell.inline_ai).turn_off(provider, file.as_deref());
 }
 
 fn notices(inline: &mut Inline) -> &mut Notices {
@@ -758,8 +772,8 @@ pub(crate) fn strings_ask(shell: &Shell) -> &'static str {
 }
 
 /// "Ask AI…" of the right-click menu: the assistant's panel opens with the
-/// selection quoted in its input and the caret after it. The panel has no
-/// chips, so the selection is quoted text the person can edit or delete.
+/// selection as a chip above its input (the person can take it off), and
+/// the input stays empty for the question.
 fn ask_in_panel(ui: &AppWindow, shell: &mut Shell) {
     let selected = match shell.active_content() {
         Some(Content::Markdown(editor)) => {
@@ -777,34 +791,8 @@ fn ask_in_panel(ui: &AppWindow, shell: &mut Shell) {
         _ => String::new(),
     };
     ui.set_assistant_open(true);
-    let quote = quote_of(&selected);
-    if quote.is_empty() {
-        return;
-    }
-    ui.set_ai_seed_text(quote.into());
-    ui.set_ai_seed_count(ui.get_ai_seed_count() + 1);
-}
-
-/// The selection as quoted text for the assistant's input: each line after
-/// `> `, a blank line, so the person types under it.
-pub(crate) fn quote_of(selected: &str) -> String {
-    let selected = selected.trim_matches(['\n', '\r']);
-    if selected.trim().is_empty() {
-        return String::new();
-    }
-    let count = selected.chars().count();
-    let mut shown: String = selected.chars().take(MAX_QUOTE_CHARS).collect();
-    if count > MAX_QUOTE_CHARS {
-        shown.push('…');
-    }
-    let mut quote = String::new();
-    for line in shown.lines() {
-        quote.push_str("> ");
-        quote.push_str(line);
-        quote.push('\n');
-    }
-    quote.push('\n');
-    quote
+    crate::agent::pin_selection(ui, shell, &selected);
+    ui.set_ai_focus_count(ui.get_ai_focus_count() + 1);
 }
 
 // --- Word ------------------------------------------------------------------------

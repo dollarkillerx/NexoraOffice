@@ -48,7 +48,7 @@ fn ask(provider: &dyn Provider) -> Result<TurnEnd, AiError> {
 }
 
 fn answer() -> Reply {
-    Reply::stream(openai(&[Block::Text("ok".into())], "stop"))
+    Reply::stream(openai(&[Block::Text("ok")], "stop"))
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn the_key_can_go_in_a_header_of_its_own() {
 #[test]
 fn the_anthropic_protocol_keeps_its_own_key_header() {
     let server = MockServer::start(vec![Reply::stream(anthropic(
-        &[Block::Text("ok".into())],
+        &[Block::Text("ok")],
         "end_turn",
     ))]);
     let mut config = ProviderConfig::from_preset("claude-gw", Preset::Anthropic);

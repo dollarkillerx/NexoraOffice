@@ -9,8 +9,8 @@
 //! text of a paragraph, heading or table cell is written out as *markup*
 //! for Slint's styled text (bold, italic, inline code, links), with every
 //! punctuation mark of the original escaped, so that nothing the model
-//! wrote can become markup of its own; a test checks that every block
-//! parses. Links are shown for what they are, and only `http`, `https` and
+//! wrote can become markup of its own (a test in the window's binary checks
+//! that every block parses with Slint). Links are shown for what they are, and only `http`, `https` and
 //! `mailto` addresses are links at all; opening one is the person's click
 //! (see [`link_target`]).
 //!
@@ -200,7 +200,7 @@ fn walk(blocks: &[Block], context: Context, run: &mut Run) {
                         (Some(true), _) => "[x]".to_owned(),
                         (Some(false), _) => "[ ]".to_owned(),
                         (None, Some(first)) => format!("{}.", first + index as u64),
-                        (None, None) if context.indent % 2 == 0 => "•".to_owned(),
+                        (None, None) if context.indent.is_multiple_of(2) => "•".to_owned(),
                         (None, None) => "–".to_owned(),
                     };
                     list_item(item, marker, context, run);
@@ -295,9 +295,8 @@ fn table(
         .collect();
     let cell = |inline: Option<&Inline>, bold: bool, run: &mut Run| {
         let mut block = DisplayBlock::new(Kind::Paragraph, context);
-        match inline {
-            Some(inline) => fill_text(&mut block, inline, bold, run),
-            None => {}
+        if let Some(inline) = inline {
+            fill_text(&mut block, inline, bold, run);
         }
         (block.markup, block.plain)
     };
@@ -466,7 +465,10 @@ fn escape(text: &str) -> String {
 
 /// Inline code: the fence is longer than any run of backticks inside.
 fn code_span(text: &str) -> String {
-    let text: String = text.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
+    let text: String = text
+        .chars()
+        .map(|c| if c == '\n' { ' ' } else { c })
+        .collect();
     let mut longest = 0;
     let mut current = 0;
     for c in text.chars() {
@@ -500,7 +502,7 @@ pub fn link_target(address: &str) -> Option<String> {
         .any(|scheme| lower.starts_with(scheme));
     // Something must follow the scheme.
     let rest = address.split_once(':').map_or("", |(_, rest)| rest);
-    (allowed && rest.trim_start_matches('/').len() > 0).then(|| address.to_owned())
+    (allowed && !rest.trim_start_matches('/').is_empty()).then(|| address.to_owned())
 }
 
 /// A link destination in markup: the characters that could end it early
@@ -598,9 +600,15 @@ pub fn summarize_args(args: &Value, document: Option<&str>) -> String {
         parts.push(one_line(title, 24));
     }
     let number = |name: &str| args.get(name).and_then(Value::as_u64);
-    let text = |name: &str| args.get(name).and_then(Value::as_str).filter(|t| !t.is_empty());
+    let text = |name: &str| {
+        args.get(name)
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+    };
     if let Some(sheet) = text("sheet") {
-        let range = text("range").or_else(|| text("start")).or_else(|| text("cell"));
+        let range = text("range")
+            .or_else(|| text("start"))
+            .or_else(|| text("cell"));
         parts.push(match range {
             Some(range) => format!("{}!{}", one_line(sheet, 14), one_line(range, 14)),
             None => one_line(sheet, 20),
@@ -623,15 +631,17 @@ pub fn summarize_args(args: &Value, document: Option<&str>) -> String {
     {
         parts.push(format!("#{span}"));
     }
-    let words = ["text", "replace", "find", "query", "phrase", "title", "path", "body"]
-        .iter()
-        .find_map(|name| text(name))
-        .or_else(|| {
-            args.get("paragraphs")
-                .and_then(Value::as_array)
-                .and_then(|list| list.first())
-                .and_then(Value::as_str)
-        });
+    let words = [
+        "text", "replace", "find", "query", "phrase", "title", "path", "body",
+    ]
+    .iter()
+    .find_map(|name| text(name))
+    .or_else(|| {
+        args.get("paragraphs")
+            .and_then(Value::as_array)
+            .and_then(|list| list.first())
+            .and_then(Value::as_str)
+    });
     if let Some(words) = words {
         parts.push(format!("“{}”", one_line(words, 28)));
     }
@@ -730,7 +740,10 @@ mod tests {
              [file](file:///etc/passwd) [rel](../x.md) [tel](tel:123) [sp](http://a b)",
         );
         let markup = &rendered.blocks[0].markup;
-        assert!(markup.contains("[web](https://example.com/a_b)"), "{markup}");
+        assert!(
+            markup.contains("[web](https://example.com/a_b)"),
+            "{markup}"
+        );
         assert!(markup.contains("[mail](mailto:a@example.com)"), "{markup}");
         for gone in ["javascript", "file:", "../x.md", "tel:"] {
             assert!(!markup.contains(&format!("]({gone}")), "{gone}: {markup}");
@@ -738,8 +751,14 @@ mod tests {
         }
         // The words of a link that is not one stay.
         assert!(rendered.blocks[0].plain.contains("bad"));
-        assert_eq!(link_target("https://example.com"), Some("https://example.com".into()));
-        assert_eq!(link_target("HTTP://EXAMPLE.COM"), Some("HTTP://EXAMPLE.COM".into()));
+        assert_eq!(
+            link_target("https://example.com"),
+            Some("https://example.com".into())
+        );
+        assert_eq!(
+            link_target("HTTP://EXAMPLE.COM"),
+            Some("HTTP://EXAMPLE.COM".into())
+        );
         for no in [
             "javascript:alert(1)",
             "data:text/html,x",
@@ -756,13 +775,18 @@ mod tests {
 
     #[test]
     fn what_the_model_writes_cannot_become_markup() {
-        let rendered = render_markdown("1\\. not a list <u>x</u> <font color=\"red\">y</font> &amp; \\* \\_ \\[ ] # 1. a\\\nb");
+        let rendered = render_markdown(
+            "1\\. not a list <u>x</u> <font color=\"red\">y</font> &amp; \\* \\_ \\[ ] # 1. a\\\nb",
+        );
         let block = &rendered.blocks[0];
         // Raw tags are shown as code, never read as tags.
         assert!(block.markup.contains("`<u>`"), "{}", block.markup);
-        assert!(block.markup.contains("`<font color=\"red\">`"), "{}", block.markup);
+        assert!(
+            block.markup.contains("`<font color=\"red\">`"),
+            "{}",
+            block.markup
+        );
     }
-
 
     #[test]
     fn a_busy_reply_is_read_into_blocks() {
@@ -809,8 +833,14 @@ mod tests {
         assert!(rendered.blocks.len() <= MAX_BLOCKS);
         assert!(rendered.clipped);
 
-        let wide: String = format!("|{}|\n|{}|\n{}", "a|".repeat(9), "-|".repeat(9),
-            (0..400).map(|_| format!("|{}\n", "x|".repeat(9))).collect::<String>());
+        let wide: String = format!(
+            "|{}|\n|{}|\n{}",
+            "a|".repeat(9),
+            "-|".repeat(9),
+            (0..400)
+                .map(|_| format!("|{}\n", "x|".repeat(9)))
+                .collect::<String>()
+        );
         let rendered = render_markdown(&wide);
         assert!(rendered.blocks[0].cells.len() <= MAX_TABLE_CELLS);
         assert!(rendered.clipped);
@@ -865,7 +895,10 @@ mod tests {
         ];
         for call in &calls {
             let summary = one_summary(call, Some(&huge));
-            assert!(summary.chars().count() <= MAX_SUMMARY_CHARS + 1, "{summary}");
+            assert!(
+                summary.chars().count() <= MAX_SUMMARY_CHARS + 1,
+                "{summary}"
+            );
             assert!(!summary.contains('\n'));
         }
         assert_eq!(
@@ -892,7 +925,9 @@ mod tests {
 
     #[test]
     fn a_result_is_clipped_and_its_secrets_are_masked() {
-        let long: String = (0..200).map(|n| format!("line {n} of the result\n")).collect();
+        let long: String = (0..200)
+            .map(|n| format!("line {n} of the result\n"))
+            .collect();
         let shown = clip_result(&long);
         assert!(shown.lines().count() <= MAX_RESULT_LINES + 1);
         assert!(shown.chars().count() <= MAX_RESULT_CHARS + MAX_RESULT_LINES + 1);

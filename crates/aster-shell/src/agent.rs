@@ -11,6 +11,10 @@
 //! What the user allows is kept in `assistant.json` in the data folder:
 //! folder rules, the level of new documents, and whether MCP is on.
 //! Per-document grants last until the program quits.
+//!
+//! What the panel draws besides the conversation (answers as Markdown, tool
+//! rows, the chips of what the next message carries, the access card, the
+//! first-use notice and the settings of batch 2) is in `view.rs`.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -115,8 +119,9 @@ pub struct Assistant {
     has_key: HashMap<String, bool>,
     /// The assistant's reply being streamed, by row.
     streaming: Option<usize>,
-    /// Tool calls on screen, by call id.
-    tool_rows: HashMap<String, usize>,
+    /// What the panel shows besides the conversation: tool calls, chips,
+    /// the access card, notices (see `view.rs`).
+    view: view::View,
     /// Events from the running turn, applied in order.
     inbox: Arc<Mutex<Vec<AgentEvent>>>,
     /// A drain of the inbox is on its way to the interface thread: the
@@ -239,7 +244,7 @@ impl Assistant {
             cancel: None,
             has_key: HashMap::new(),
             streaming: None,
-            tool_rows: HashMap::new(),
+            view: Default::default(),
             inbox: Arc::new(Mutex::new(Vec::new())),
             drain_posted: Arc::new(AtomicBool::new(false)),
             streaming_text: String::new(),
@@ -296,6 +301,7 @@ impl Assistant {
             text: text.into(),
             detail: detail.into(),
             state,
+            ..Default::default()
         });
     }
 }
@@ -589,6 +595,8 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
     ui.set_mcp_status(status.into());
     crate::activity_ui::show_mcp(ui, shell_language, &connected, bridge.as_deref());
     crate::activity_ui::refresh_labels_of(ui, shell_language, &ai.activity);
+    view::show_settings(ui, ai);
+    view::refresh_chips(ui, shell);
 }
 
 /// Whether the key store holds a key for a provider, asked once.
@@ -816,6 +824,7 @@ pub fn remove_provider(ui: &AppWindow, shell: &mut Shell) {
         return;
     }
     let _ = ai.keys.delete(&provider.id);
+    aster_ai::forget_header_values(&*ai.keys, &provider.id);
     ai.has_key.remove(&provider.id);
     ai.models.remove(&provider.id);
     ai.tests.remove(&provider.id);
@@ -906,6 +915,7 @@ pub fn test_connection(ui: &AppWindow, shell: &mut Shell) {
     if matches!(ai.tests.get(&provider.id), Some(TestState::Running)) {
         return;
     }
+    let provider = aster_ai::with_header_values(&provider, &*ai.keys);
     let key = ai.keys.get(&provider.id).ok().flatten();
     ai.tests.insert(provider.id.clone(), TestState::Running);
     let id = provider.id.clone();
@@ -1015,6 +1025,10 @@ pub fn set_base_url(ui: &AppWindow, shell: &mut Shell, url: &str) {
             // cannot follow the address; saving a key again binds it anew.
             provider.key_host = provider.key_host.take().or(old_origin);
             provider.allow_insecure = false;
+            // Extra headers are for the old address, like the key: they are
+            // forgotten, and entered again for the new one.
+            provider.extra_headers.clear();
+            aster_ai::forget_header_values(&*ai.keys, &id);
             if key_known(ai, &id) {
                 let _ = ai.keys.delete(&id);
                 ai.has_key.insert(id.clone(), false);
@@ -1108,6 +1122,7 @@ pub fn list_models(ui: &AppWindow, shell: &mut Shell) {
     let Some(provider) = ai.settings.selected_provider().cloned() else {
         return;
     };
+    let provider = aster_ai::with_header_values(&provider, &*ai.keys);
     let key = ai.keys.get(&provider.id).ok().flatten();
     if key.is_none() && provider.preset.needs_key() {
         ai.models.remove(&provider.id);
@@ -1266,6 +1281,7 @@ pub(crate) fn inline_setup(shell: &Shell) -> Option<InlineSetup> {
     let strings = shell.language.strings();
     let ai = shell.ai.as_ref()?;
     let provider = ai.settings.selected_provider().cloned();
+    let provider = provider.map(|p| aster_ai::with_header_values(&p, &*ai.keys));
     let key = provider
         .as_ref()
         .and_then(|p| ai.keys.get(&p.id).ok().flatten());
@@ -1284,7 +1300,27 @@ pub(crate) fn inline_setup(shell: &Shell) -> Option<InlineSetup> {
 
 /// What the user is looking at, for the model: the document in front if the
 /// assistant may see it, and the selection in it.
+#[cfg(test)]
 pub(crate) fn context(shell: &mut Shell) -> TurnContext {
+    gather(shell, &view::Omit::default()).0
+}
+
+/// The context of the next message, and what the panel shows as chips for
+/// it: what is in front, less what the person took off.
+fn gather(shell: &mut Shell, omit: &view::Omit) -> (TurnContext, view::Gathered) {
+    let mut gathered = view::Gathered::default();
+    let mut context = gather_document(shell, omit, &mut gathered);
+    if let Some(ai) = &shell.ai {
+        view::apply(ai, omit, &mut context, &mut gathered);
+    }
+    (context, gathered)
+}
+
+fn gather_document(
+    shell: &mut Shell,
+    omit: &view::Omit,
+    gathered: &mut view::Gathered,
+) -> TurnContext {
     let mut context = TurnContext::default();
     let Some((id, title)) = shell
         .tabs
@@ -1311,9 +1347,15 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
     else {
         return context;
     };
-    if policy.level_of(&id.0.to_string(), path.as_deref()) == Level::Off {
+    let level = policy.level_of(&id.0.to_string(), path.as_deref());
+    if level == Level::Off {
+        gathered.off = Some((id, title));
         return context;
     }
+    gathered.doc = Some(view::DocChip {
+        title: title.clone(),
+        level,
+    });
     context.document_id = Some(id.0.to_string());
     context.document_title = Some(title);
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
@@ -1325,6 +1367,7 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
         }
         let selected = tab.view.selected_text();
         if !selected.is_empty() {
+            gathered.selection = Some(selected.chars().count());
             context.selection = Some(selected);
         }
         return context;
@@ -1332,7 +1375,10 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
     if let Some(Content::Pdf(tab)) = shell.contents.get(&id) {
         // The page in front and the selected text; the pages themselves are
         // read with read_pdf.
-        if let Some(title) = &mut context.document_title {
+        gathered.page = Some(tab.view.current() + 1);
+        if !omit.page
+            && let Some(title) = &mut context.document_title
+        {
             title.push_str(&format!(
                 " (PDF, page {} of {})",
                 tab.view.current() + 1,
@@ -1341,6 +1387,7 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
         }
         let selected = tab.view.selected_text();
         if !selected.is_empty() {
+            gathered.selection = Some(selected.chars().count());
             context.selection = Some(selected);
         }
         return context;
@@ -1353,6 +1400,7 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
             title.push_str(&format!(" ({place})"));
         }
         if !selected.is_empty() {
+            gathered.selection = Some(selected.chars().count());
             context.selection = Some(selected);
         }
         return context;
@@ -1361,7 +1409,9 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
         // Where the user is in the workbook; the cells themselves are read
         // with read_sheet.
         let sheet = tab.view.sheet().map_or("", |sheet| sheet.name.as_str());
-        context.selected_cells = Some(format!("{sheet}!{}", tab.view.selection()));
+        let cells = format!("{sheet}!{}", tab.view.selection());
+        gathered.cells = Some(cells.clone());
+        context.selected_cells = Some(cells);
         return context;
     }
     let Some(editor) = shell.markdown(id) else {
@@ -1369,27 +1419,57 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
     };
     let range = editor.document.selection().range();
     if !range.is_empty() {
-        context.selection = Some(editor.document.text().byte_slice(range).to_string());
+        let selected = editor.document.text().byte_slice(range).to_string();
+        gathered.selection = Some(selected.chars().count());
+        context.selection = Some(selected);
     }
     context
 }
 
-/// Send what the user typed and run a turn on a thread of its own.
+/// Send what the user typed and run a turn on a thread of its own. The
+/// first message to a provider, and a question about a document the
+/// assistant may not read, wait for the person's answer first.
 pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
     let text = text.trim().to_owned();
     if text.is_empty() {
         return;
     }
-    let mut context = context(shell);
+    if view::gate(ui, shell, &text) {
+        return;
+    }
+    begin(ui, shell, &text, false);
+}
+
+/// Start the turn for a message: what it carries (less what the person took
+/// off), its bubble (unless the access card already put it on screen), and
+/// the request on a thread of its own.
+fn begin(ui: &AppWindow, shell: &mut Shell, text: &str, bubble_shown: bool) {
+    let text = text.to_owned();
+    let language = shell.language;
+    let omit = shell
+        .ai
+        .as_mut()
+        .map(|ai| std::mem::take(&mut ai.view.omit))
+        .unwrap_or_default();
+    let (mut context, gathered) = gather(shell, &omit);
     let Some(ai) = &mut shell.ai else {
         return;
     };
     if ai.cancel.is_some() {
+        ai.view.omit = omit;
         return;
     }
     let Some(mut provider) = ai.settings.selected_provider().cloned() else {
+        ai.view.omit = omit;
         return;
     };
+    provider = aster_ai::with_header_values(&provider, &*ai.keys);
+    ai.view.last_omit = omit;
+    ai.view.pinned = None;
+    ai.view.redacted_row = None;
+    ai.view.redacted = 0;
+    ai.view.reply_clipped = false;
+    ai.view.read_run = None;
     // A server that refused tools earlier in this run, or was found not to
     // take them, is asked without. Then the message carries only what the
     // user has put in front of the model: the title and the selected text
@@ -1404,7 +1484,19 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
     context.no_tools = !provider.capabilities.tools;
     ai.turn_provider = Some((provider.id.clone(), provider.model.clone()));
     let key = ai.keys.get(&provider.id).ok().flatten();
-    ai.push(0, text.clone(), String::new(), 0);
+    if !bubble_shown {
+        ai.items.push(ChatItem {
+            kind: 0,
+            text: text.as_str().into(),
+            labels: ModelRc::new(VecModel::from(
+                view::labels_of(language, &gathered)
+                    .into_iter()
+                    .map(SharedString::from)
+                    .collect::<Vec<_>>(),
+            )),
+            ..Default::default()
+        });
+    }
     ai.conversation.push(user_message(&text, &context));
     ai.streaming = None;
     let cancel = Arc::new(AtomicBool::new(false));
@@ -1484,6 +1576,7 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
                             ai.cancel = None;
                             ai.turn_chat = None;
                             ai.turn_stop = None;
+                            view::flush_reply(ai, true);
                             ai.streaming = None;
                         }
                         refresh(ui, shell);
@@ -1524,15 +1617,11 @@ fn flush_thinking(ai: &mut Assistant) {
 /// The most of the thinking kept on screen, in bytes: the end of it.
 const MAX_THINKING_SHOWN: usize = 40_000;
 
-/// Put the streamed text into its row.
-fn flush_stream(ai: &mut Assistant) {
+/// Put the streamed text into its row, read as Markdown at most a few times
+/// a second unless `force`.
+fn flush_stream(ai: &mut Assistant, force: bool) {
     flush_thinking(ai);
-    if let Some(row) = ai.streaming
-        && let Some(mut item) = ai.items.row_data(row)
-    {
-        item.text = ai.streaming_text.as_str().into();
-        ai.items.set_row_data(row, item);
-    }
+    view::flush_reply(ai, force);
 }
 
 /// For the UI tests, which have no event loop: keep the assistant's
@@ -1542,6 +1631,15 @@ pub(crate) fn isolate(shell: &mut Shell) {
     if let Some(ai) = &mut shell.ai {
         ai.settings_file = None;
         ai.keys = Arc::new(aster_ai::MemoryKeyStore::default());
+        ai.view.skip_first_use = true;
+    }
+}
+
+/// For the test of the first-use notice, which `isolate` turns off.
+#[cfg(test)]
+pub(crate) fn expect_first_use(shell: &mut Shell) {
+    if let Some(ai) = &mut shell.ai {
+        ai.view.skip_first_use = false;
     }
 }
 
@@ -1557,7 +1655,8 @@ pub(crate) fn feed(ui: &AppWindow, shell: &mut Shell, events: Vec<AgentEvent>) {
 
 /// Show the events that have come in from the running turn, in order.
 fn drain(ui: &AppWindow, shell: &mut Shell) {
-    let strings = shell.language.strings();
+    let language = shell.language;
+    let strings = language.strings();
     let titles: HashMap<String, String> = shell
         .tabs
         .tabs()
@@ -1585,7 +1684,7 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
             event,
             AgentEvent::TextDelta(_) | AgentEvent::ThinkingDelta(_)
         ) {
-            flush_stream(ai);
+            flush_stream(ai, true);
         }
         // A retry note is rewritten only by the retry right after it.
         if !matches!(event, AgentEvent::Retrying { .. }) {
@@ -1639,25 +1738,19 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
                     ai.push(1, String::new(), String::new(), 0);
                     ai.streaming = Some(ai.items.row_count() - 1);
                     ai.streaming_text = delta;
+                    ai.view.last_parse = None;
+                    ai.view.read_run = None;
                 }
             },
             AgentEvent::ToolCallStarted { id, name, input } => {
                 ai.streaming = None;
-                let target = input["document"]
+                let document = input["document"]
                     .as_str()
-                    .and_then(|doc| titles.get(doc).cloned())
-                    .or_else(|| input["path"].as_str().map(str::to_owned))
-                    .unwrap_or_default();
-                ai.push(2, name, target, 0);
-                ai.tool_rows.insert(id, ai.items.row_count() - 1);
+                    .and_then(|doc| titles.get(doc).map(String::as_str));
+                view::tool_started(ai, language, id, name, &input, document);
             }
             AgentEvent::ToolCallFinished { id, result, .. } => {
-                if let Some(row) = ai.tool_rows.remove(&id)
-                    && let Some(mut item) = ai.items.row_data(row)
-                {
-                    item.state = if result.is_error { 2 } else { 1 };
-                    ai.items.set_row_data(row, item);
-                }
+                view::tool_finished(ai, language, &id, &result);
             }
             AgentEvent::Retrying {
                 attempt,
@@ -1690,8 +1783,13 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
             }
             AgentEvent::Done { end } => {
                 ai.streaming = None;
+                view::finish_reply(ai, language);
                 if let Some((text, detail)) = end_notice(&end, strings) {
-                    ai.push(4, text, detail, 0);
+                    if matches!(end, TurnEnd::StepLimit) {
+                        view::notice_with_action(ai, language, text, detail);
+                    } else {
+                        ai.push(4, text, detail, 0);
+                    }
                 }
             }
             AgentEvent::Error(AiError::Cancelled) => {
@@ -1706,13 +1804,32 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
                     .and_then(|(id, _)| ai.settings.provider(id))
                     .map(|provider| provider.base_url.clone());
                 let message = explain_error(&error, base_url.as_deref(), strings);
-                ai.push(3, message, error_detail(&error), 0);
+                let mut detail = error_detail(&error);
+                // What the person saved as a secret (the key, a header's
+                // value) is masked wherever it would be shown.
+                if let Some(provider) = ai
+                    .turn_provider
+                    .as_ref()
+                    .and_then(|(id, _)| ai.settings.provider(id))
+                {
+                    let filled = aster_ai::with_header_values(provider, &*ai.keys);
+                    let mut secrets: Vec<String> = filled
+                        .extra_headers
+                        .iter()
+                        .map(|header| header.value.clone())
+                        .collect();
+                    secrets.extend(ai.keys.get(&provider.id).ok().flatten());
+                    let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
+                    detail = aster_ai::redact_secrets(&detail, &secrets).text;
+                }
+                ai.push(3, message, detail, 0);
             }
-            AgentEvent::Redacted { .. } | AgentEvent::StepFinished { .. } => {}
+            AgentEvent::Redacted { count } => view::redacted(ai, language, count),
+            AgentEvent::StepFinished { .. } => {}
         }
     }
-    flush_stream(ai);
-    let _ = ui;
+    flush_stream(ai, false);
+    view::arm_reparse(ui, ai);
 }
 
 /// The kind of document the tools know a tab as; `None` for a tab the
@@ -1816,7 +1933,7 @@ impl Assistant {
         }
         self.conversation.clear();
         self.items.clear();
-        self.tool_rows.clear();
+        self.view.reset_chat();
         self.streaming = None;
         self.usage = None;
         self.retry_row = None;
@@ -1918,7 +2035,9 @@ fn retry(ui: &AppWindow, shell: &mut Shell) {
         ai.items.remove(ai.items.row_count() - 1);
     }
     aster_ai::back_to_last_request(&mut ai.conversation);
-    ai.tool_rows.clear();
+    ai.view.calls.clear();
+    ai.view.read_run = None;
+    ai.view.omit = ai.view.last_omit;
     ai.streaming = None;
     send(ui, shell, &request);
 }
@@ -2374,6 +2493,7 @@ fn show_card(
     };
     ai.approval_items.push(item.clone());
     ai.approvals.push((item, answer, mcp));
+    view::tool_asked(ai, shell.language, request.tool.name, 3);
     // Open the panel for the question without moving the keyboard.
     ui.set_assistant_open(true);
     true
@@ -2395,7 +2515,17 @@ fn take_card(_ui: &AppWindow, shell: &mut Shell, id: i32) -> Option<mpsc::Sender
 
 /// The user answered a card: 0 deny, 1 allow, 2 allow for this chat.
 pub fn answer(ui: &AppWindow, shell: &mut Shell, id: i32, choice: i32) {
+    let language = shell.language;
+    let tool = shell.ai.as_ref().and_then(|ai| {
+        ai.approvals
+            .iter()
+            .find(|(item, _, _)| item.id == id)
+            .and_then(|(item, _, _)| item.detail.split(" · ").next().map(str::to_owned))
+    });
     if let Some(answer) = take_card(ui, shell, id) {
+        if let (Some(ai), Some(tool)) = (&mut shell.ai, tool) {
+            view::tool_asked(ai, language, &tool, if choice == 0 { 4 } else { 0 });
+        }
         let _ = answer.send(match choice {
             1 => Approval::Allow,
             2 => Approval::AllowSession,
@@ -3092,6 +3222,12 @@ mod tests {
         }
     }
 }
+
+mod view;
+
+pub(crate) use view::{
+    connect as connect_panel, install_text as install_panel_text, pin_selection, refresh_chips,
+};
 
 #[cfg(test)]
 mod slide_tests;

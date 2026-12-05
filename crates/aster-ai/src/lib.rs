@@ -26,6 +26,8 @@ pub mod provider;
 pub mod redact;
 pub mod settings;
 mod sse;
+#[cfg(feature = "testing")]
+pub mod testing;
 
 pub use agent::{
     AgentEvent, AgentOptions, DEFAULT_MAX_STEPS, InvokerExecutor, ToolExecutor, TurnEnd, TurnStop,

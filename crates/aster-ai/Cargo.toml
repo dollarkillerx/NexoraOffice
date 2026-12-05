@@ -14,5 +14,10 @@ ureq = { workspace = true }
 rustls = { workspace = true }
 keyring = { workspace = true }
 
+[features]
+# A scripted fake model server for tests (see `testing`).
+testing = []
+
 [dev-dependencies]
 tempfile = { workspace = true }
+aster-ai = { path = ".", features = ["testing"] }

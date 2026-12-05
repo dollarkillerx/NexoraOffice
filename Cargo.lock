@@ -345,6 +345,7 @@ dependencies = [
 name = "aster-ai"
 version = "0.0.1"
 dependencies = [
+ "aster-ai",
  "aster-tools",
  "keyring",
  "rustls",

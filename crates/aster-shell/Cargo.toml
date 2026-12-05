@@ -31,6 +31,8 @@ serde_json = { workspace = true }
 slint = { workspace = true }
 
 [dev-dependencies]
+# The scripted fake model server of `aster_ai::testing`.
+aster-ai = { workspace = true, features = ["testing"] }
 tempfile = { workspace = true }
 zip = { workspace = true }
 # Slint's headless backend for the UI tests. It follows no semver: its

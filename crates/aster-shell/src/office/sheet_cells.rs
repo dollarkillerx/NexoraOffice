@@ -74,8 +74,28 @@ impl Step {
         self.comments.extend(other.comments);
         self.line_formats.extend(other.line_formats);
         self.print_areas.extend(other.print_areas);
-        if self.filter.is_none() {
-            self.filter = other.filter;
+        self.data.extend(other.data);
+        self.pictures.extend(other.pictures);
+        // The filter of the sheet: from how it was first to how it ended.
+        match (&mut self.filter, other.filter) {
+            (None, filter) => self.filter = filter,
+            (Some(mine), Some(theirs)) if mine.0 == theirs.0 => mine.2 = theirs.2,
+            _ => {}
+        }
+        // A step that did not note how many styles there were (a chart, a
+        // rule) leaves it to the one that did.
+        if self.styles_before == 0 {
+            self.styles_before = other.styles_before;
+        }
+        // A call changes the structure of one sheet at most once.
+        if self.lines.is_none() {
+            self.lines = other.lines;
+        }
+        if self.sheets.is_none() {
+            self.sheets = other.sheets;
+        }
+        if self.extra.is_none() {
+            self.extra = other.extra;
         }
     }
 }
@@ -83,12 +103,14 @@ impl Step {
 impl SheetTab {
     /// Make the steps pushed since the history was `depth` deep one.
     pub(crate) fn join_steps(&mut self, depth: usize) {
-        while self.history.undo.len() > depth + 1 {
-            let Some(last) = self.history.undo.pop() else {
-                break;
-            };
-            if let Some(first) = self.history.undo.get_mut(depth) {
-                first.absorb(last);
+        if self.history.undo.len() <= depth + 1 {
+            return;
+        }
+        // In the order they were done: redo applies them in that order.
+        let later: Vec<Step> = self.history.undo.drain(depth + 1..).collect();
+        if let Some(first) = self.history.undo.get_mut(depth) {
+            for step in later {
+                first.absorb(step);
             }
         }
     }

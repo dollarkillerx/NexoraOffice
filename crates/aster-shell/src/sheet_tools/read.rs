@@ -96,7 +96,7 @@ pub(super) fn add(
                 let items: Vec<Value> = sheet
                     .pictures
                     .iter()
-                    .map(|p| object(tab, p))
+                    .map(|p| object_json(tab, p))
                     .collect();
                 let value = capped(items, "objects", result);
                 result.insert("objects".into(), value);
@@ -296,7 +296,7 @@ fn row_runs(rows: &BTreeMap<u32, Vec<u32>>) -> Vec<String> {
         .collect()
 }
 
-fn object(tab: &SheetTab, picture: &aster_sheets::Picture) -> Value {
+pub(super) fn object_json(tab: &SheetTab, picture: &aster_sheets::Picture) -> Value {
     let mut o = Map::new();
     o.insert("name".into(), json!(picture.name));
     o.insert(

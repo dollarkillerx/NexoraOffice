@@ -610,3 +610,50 @@ fn search_document_finds_text_in_every_sheet() {
     assert!(err.contains("literally"), "{err}");
     assert_eq!(call(&mut tab, "search_document", json!({"query": "zzz"})).unwrap()["matches"], 0);
 }
+
+#[test]
+fn each_call_is_its_own_step_and_undo_takes_back_only_the_last() {
+    let mut tab = table();
+    edit(&mut tab, "format_cells", json!({"sheet": "Sheet1", "range": "A1:B1", "bold": true, "fill": "#FFFF00"}));
+    edit(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "insert", "type": "column", "data": "A1:B4", "place": "D2"}));
+    edit(&mut tab, "conditional_format", json!({"sheet": "Sheet1", "op": "add", "range": "B2:B4", "kind": "compare", "test": "greater", "value": 5}));
+    undo(&mut tab);
+    undo(&mut tab);
+    let read = call(&mut tab, "read_sheet", json!({"include": ["formats", "objects"]})).unwrap();
+    assert_eq!(read["objects"], json!([]));
+    assert!(read["formats"].to_string().contains("#FFFF00"), "{read}");
+}
+
+#[test]
+fn a_call_of_several_commands_undoes_and_redoes_as_one() {
+    let mut tab = table();
+    // A chart with a title, a legend and labels: four commands.
+    edit(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "insert", "type": "column", "data": "A1:B6",
+        "title": "Sold", "legend": "top", "data_labels": true}));
+    let (_, chart) = charts(&tab).remove(0);
+    assert_eq!(chart.title.as_deref(), Some("Sold"));
+    undo(&mut tab);
+    assert!(charts(&tab).is_empty());
+    tab.redo();
+    let (_, chart) = charts(&tab).remove(0);
+    assert_eq!(chart.title.as_deref(), Some("Sold"));
+    assert_eq!(chart.legend, Some(aster_sheets::chart::LegendPos::Top));
+    // A filter on two columns.
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_on", "range": "A1:C6"}));
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set", "conditions": [
+        {"column": "A", "values": ["Tea", "Jam"]}, {"column": "B", "test": "greater", "value": 3}]}));
+    let hidden = |tab: &SheetTab| tab.view.sheet().unwrap().auto_filter.as_ref().unwrap().hidden.len();
+    assert_eq!(hidden(&tab), 3);
+    undo(&mut tab);
+    assert_eq!(hidden(&tab), 0);
+    tab.redo();
+    assert_eq!(hidden(&tab), 3);
+    let filter = tab.view.sheet().unwrap().auto_filter.clone().unwrap();
+    assert_eq!((filter.columns.len(), filter.rules.len()), (1, 1));
+    // Formats and a fill in one call keep their styles through undo, redo.
+    edit(&mut tab, "format_cells", json!({"sheet": "Sheet1", "range": "A1:C1", "bold": true, "fill": "#00FF00", "border": "all"}));
+    undo(&mut tab);
+    tab.redo();
+    assert!(style_of(&tab, "B1").font.bold);
+    assert!(style_of(&tab, "B1").borders.left.is_some());
+}

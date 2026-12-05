@@ -37,7 +37,12 @@ struct Script {
 impl Script {
     fn new(steps: Vec<Vec<ContentBlock>>) -> Self {
         Self {
-            config: ProviderConfig::from_preset("script", Preset::Custom),
+            config: {
+                // A model with room for every tool of the kinds in view.
+                let mut config = ProviderConfig::from_preset("script", Preset::Custom);
+                config.context = aster_ai::ContextBudget::Tokens(65_536);
+                config
+            },
             steps: Mutex::new(steps.into()),
             offered: Mutex::new(Vec::new()),
             results: Mutex::new(Vec::new()),
@@ -98,7 +103,7 @@ impl Provider for Script {
     }
 }
 
-fn call_of(name: &str, input: Value) -> Vec<ContentBlock> {
+pub(super) fn call_of(name: &str, input: Value) -> Vec<ContentBlock> {
     vec![ContentBlock::ToolUse {
         id: "call-1".into(),
         name: name.into(),
@@ -107,14 +112,15 @@ fn call_of(name: &str, input: Value) -> Vec<ContentBlock> {
     }]
 }
 
-fn says(text: &str) -> Vec<ContentBlock> {
+pub(super) fn says(text: &str) -> Vec<ContentBlock> {
     vec![ContentBlock::text(text)]
 }
 
 /// The user's answer to every question; the questions are kept.
-struct Answers {
+pub(super) struct Answers {
     answer: Approval,
     asked: Mutex<Vec<(&'static str, Reason)>>,
+    requests: Mutex<Vec<ApprovalRequest>>,
 }
 
 impl Approver for Answers {
@@ -123,25 +129,28 @@ impl Approver for Answers {
             .lock()
             .unwrap()
             .push((request.tool.name, request.reason));
+        self.requests.lock().unwrap().push(request);
         self.answer
     }
 }
 
-struct Outcome {
-    end: Result<TurnEnd, AiError>,
-    text: String,
-    asked: Vec<(&'static str, Reason)>,
+pub(super) struct Outcome {
+    pub(super) end: Result<TurnEnd, AiError>,
+    pub(super) text: String,
+    pub(super) asked: Vec<(&'static str, Reason)>,
     /// What the model was sent back for its tool calls: text, is_error.
-    results: Vec<(String, bool)>,
+    pub(super) results: Vec<(String, bool)>,
     /// The tool names offered with each request.
-    offered: Vec<Vec<String>>,
-    audit: Vec<AuditRecord>,
+    pub(super) offered: Vec<Vec<String>>,
+    pub(super) audit: Vec<AuditRecord>,
+    /// The questions as the approver was shown them.
+    pub(super) requests: Vec<ApprovalRequest>,
 }
 
 /// One user turn. `levels` are the documents the user has opened to the
 /// assistant, `background` runs alongside (it is what the PDF worker would
 /// send).
-fn turn(
+pub(super) fn turn(
     shell: &mut Shell,
     levels: &[(TabId, Level)],
     steps: Vec<Vec<ContentBlock>>,
@@ -160,6 +169,7 @@ fn turn(
     let approver = Arc::new(Answers {
         answer,
         asked: Mutex::new(Vec::new()),
+        requests: Mutex::new(Vec::new()),
     });
     let audit = Arc::new(Audit::in_memory());
     let invoker = Invoker::new(
@@ -206,17 +216,18 @@ fn turn(
         results,
         offered,
         audit: audit.recent(),
+        requests: approver.requests.lock().unwrap().clone(),
     }
 }
 
-fn read(ui: &AppWindow, shell: &mut Shell, id: TabId, tool: &str, args: Value) -> Value {
+pub(super) fn read(ui: &AppWindow, shell: &mut Shell, id: TabId, tool: &str, args: Value) -> Value {
     let mut args = args;
     args["document"] = json!(id.0.to_string());
     let text = run_on_document(ui, shell, id, tool, &args, None).expect("a read");
     serde_json::from_str(&text).unwrap_or(Value::String(text))
 }
 
-fn undo(shell: &mut Shell) {
+pub(super) fn undo(shell: &mut Shell) {
     assert!(
         shell.run(Command::Undo),
         "one undo step takes the edit back"

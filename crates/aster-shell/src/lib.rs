@@ -29,6 +29,7 @@ pub mod i18n_data;
 pub mod i18n_fill;
 pub mod i18n_inline;
 pub mod i18n_panel;
+pub mod i18n_sheet_tools;
 pub mod i18n_shapes;
 #[cfg(test)]
 mod i18n_shapes_tests;

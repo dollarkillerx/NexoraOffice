@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::office::SheetTab;
 
 mod args;
+mod card;
 mod chart;
 mod data;
 mod format;
@@ -31,6 +32,8 @@ pub const MAX_WRITE: usize = 10_000;
 /// Without a range, at most this many rows and columns of the used range.
 const DEFAULT_ROWS: u32 = 200;
 const DEFAULT_COLUMNS: u32 = 26;
+
+pub use card::{card, is_sheet_edit};
 
 /// Run a workbook tool. Returns the result for the caller and the cells that
 /// changed (empty for reads), which the shell recalculates.

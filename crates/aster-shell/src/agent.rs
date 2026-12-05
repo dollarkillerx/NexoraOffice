@@ -2381,6 +2381,13 @@ fn effect(shell: &mut Shell, request: &ApprovalRequest) -> (String, String, Stri
         let (facts, removed, new) = slide_tools::card(tab, request.tool.name, args, strings);
         return (facts, shortened(&removed, SHOWN, strings), written(new));
     }
+    if sheet_tools::is_sheet_edit(request.tool.name)
+        && let Some(Content::Sheet(tab)) = id.and_then(|id| shell.contents.get(&id))
+    {
+        let (facts, removed, new) =
+            sheet_tools::card(tab, request.tool.name, args, shell.language);
+        return (facts, shortened(&removed, SHOWN, strings), written(new));
+    }
     if request.tool.name == "write_cells" {
         let Some(Content::Sheet(tab)) = id.and_then(|id| shell.contents.get(&id)) else {
             return (String::new(), String::new(), String::new());
@@ -2904,8 +2911,9 @@ pub(crate) fn fingerprint_of(
             "write_cells" => sheet_tools::fingerprint(tab, args),
             // Saving also checks where to: see the Markdown case below.
             _ => format!(
-                "d{}:{}:{}",
+                "d{}:{}:{}:{}",
                 tab.history.depth(),
+                tab.history.version(),
                 tab.edited.len(),
                 tab.path
                     .as_deref()
@@ -3353,6 +3361,9 @@ mod pdf_tests;
 
 #[cfg(test)]
 mod e2e_tests;
+
+#[cfg(test)]
+mod sheet_tests;
 
 #[cfg(test)]
 mod words_tests;

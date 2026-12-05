@@ -1762,7 +1762,14 @@ impl SheetTab {
         self.undo_extra(&step);
         // The formats the step added go with it: no cell uses them now,
         // since every later step was undone first.
-        step.added = self.drop_styles(step.styles_before);
+        // A step that did not note how many styles there were (a chart, a
+        // rule, a filter) added none, and must not take away the ones the
+        // steps before it made.
+        step.added = if step.styles_before == 0 {
+            Vec::new()
+        } else {
+            self.drop_styles(step.styles_before)
+        };
         self.note(&inverse);
         self.show(&inverse);
         self.history.redo.push(step);

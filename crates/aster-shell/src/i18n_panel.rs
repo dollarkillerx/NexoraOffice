@@ -629,15 +629,20 @@ static KO: PanelText = PanelText {
 
 // --- Titles of the tools -------------------------------------------------------
 
-const TOOLS_ZH_HANS: [(&str, &str); 31] = [
+const TOOLS_ZH_HANS: [(&str, &str); 36] = [
     ("add_shape", "添加形状"),
     ("add_slide", "添加幻灯片"),
+    ("conditional_format", "条件格式"),
     ("create_document", "新建文档"),
     ("delete_blocks", "删除段落"),
     ("delete_shape", "删除形状"),
+    ("edit_chart", "编辑图表"),
+    ("edit_data", "筛选、批注、链接和规则"),
+    ("edit_sheet", "编辑工作表"),
     ("edit_slides", "编辑幻灯片"),
     ("edit_table", "编辑表格"),
     ("find_and_replace", "替换文字"),
+    ("format_cells", "设置单元格格式"),
     ("format_slide_text", "设置幻灯片文字格式"),
     ("format_text", "设置文字格式"),
     ("get_outline", "读取大纲"),
@@ -663,15 +668,20 @@ const TOOLS_ZH_HANS: [(&str, &str); 31] = [
     ("write_cells", "写入单元格"),
 ];
 
-const TOOLS_ZH_HANT: [(&str, &str); 31] = [
+const TOOLS_ZH_HANT: [(&str, &str); 36] = [
     ("add_shape", "新增圖形"),
     ("add_slide", "新增投影片"),
+    ("conditional_format", "設定格式化的條件"),
     ("create_document", "新增文件"),
     ("delete_blocks", "刪除段落"),
     ("delete_shape", "刪除圖形"),
+    ("edit_chart", "編輯圖表"),
+    ("edit_data", "篩選、註解、連結與規則"),
+    ("edit_sheet", "編輯工作表"),
     ("edit_slides", "編輯投影片"),
     ("edit_table", "編輯表格"),
     ("find_and_replace", "取代文字"),
+    ("format_cells", "設定儲存格格式"),
     ("format_slide_text", "設定投影片文字格式"),
     ("format_text", "設定文字格式"),
     ("get_outline", "讀取大綱"),
@@ -697,15 +707,20 @@ const TOOLS_ZH_HANT: [(&str, &str); 31] = [
     ("write_cells", "寫入儲存格"),
 ];
 
-const TOOLS_JA: [(&str, &str); 31] = [
+const TOOLS_JA: [(&str, &str); 36] = [
     ("add_shape", "図形を追加"),
     ("add_slide", "スライドを追加"),
+    ("conditional_format", "条件付き書式"),
     ("create_document", "文書を作成"),
     ("delete_blocks", "段落を削除"),
     ("delete_shape", "図形を削除"),
+    ("edit_chart", "グラフを編集"),
+    ("edit_data", "フィルター・コメント・リンク・入力規則"),
+    ("edit_sheet", "シートを編集"),
     ("edit_slides", "スライドを編集"),
     ("edit_table", "表を編集"),
     ("find_and_replace", "文字を置換"),
+    ("format_cells", "セルの書式設定"),
     ("format_slide_text", "スライドの書式設定"),
     ("format_text", "文字の書式設定"),
     ("get_outline", "アウトラインを読む"),
@@ -731,15 +746,20 @@ const TOOLS_JA: [(&str, &str); 31] = [
     ("write_cells", "セルに書き込み"),
 ];
 
-const TOOLS_EN: [(&str, &str); 31] = [
+const TOOLS_EN: [(&str, &str); 36] = [
     ("add_shape", "Add shape"),
     ("add_slide", "Add slide"),
+    ("conditional_format", "Conditional formatting"),
     ("create_document", "New document"),
     ("delete_blocks", "Delete paragraphs"),
     ("delete_shape", "Delete shape"),
+    ("edit_chart", "Edit chart"),
+    ("edit_data", "Filters, notes and rules"),
+    ("edit_sheet", "Edit sheet"),
     ("edit_slides", "Edit slides"),
     ("edit_table", "Edit table"),
     ("find_and_replace", "Replace text"),
+    ("format_cells", "Format cells"),
     ("format_slide_text", "Format slide text"),
     ("format_text", "Format text"),
     ("get_outline", "Read outline"),
@@ -765,15 +785,20 @@ const TOOLS_EN: [(&str, &str); 31] = [
     ("write_cells", "Write cells"),
 ];
 
-const TOOLS_FR: [(&str, &str); 31] = [
+const TOOLS_FR: [(&str, &str); 36] = [
     ("add_shape", "Ajouter une forme"),
     ("add_slide", "Ajouter une diapositive"),
+    ("conditional_format", "Format conditionnel"),
     ("create_document", "Nouveau document"),
     ("delete_blocks", "Supprimer des paragraphes"),
     ("delete_shape", "Supprimer une forme"),
+    ("edit_chart", "Modifier le graphique"),
+    ("edit_data", "Filtres, notes et règles"),
+    ("edit_sheet", "Modifier la feuille"),
     ("edit_slides", "Modifier les diapositives"),
     ("edit_table", "Modifier le tableau"),
     ("find_and_replace", "Remplacer du texte"),
+    ("format_cells", "Format des cellules"),
     ("format_slide_text", "Mettre en forme le texte"),
     ("format_text", "Mettre en forme"),
     ("get_outline", "Lire le plan"),
@@ -799,15 +824,20 @@ const TOOLS_FR: [(&str, &str); 31] = [
     ("write_cells", "Écrire des cellules"),
 ];
 
-const TOOLS_DE: [(&str, &str); 31] = [
+const TOOLS_DE: [(&str, &str); 36] = [
     ("add_shape", "Form hinzufügen"),
     ("add_slide", "Folie hinzufügen"),
+    ("conditional_format", "Bedingte Formatierung"),
     ("create_document", "Neues Dokument"),
     ("delete_blocks", "Absätze löschen"),
     ("delete_shape", "Form löschen"),
+    ("edit_chart", "Diagramm bearbeiten"),
+    ("edit_data", "Filter, Notizen, Regeln"),
+    ("edit_sheet", "Blatt bearbeiten"),
     ("edit_slides", "Folien bearbeiten"),
     ("edit_table", "Tabelle bearbeiten"),
     ("find_and_replace", "Text ersetzen"),
+    ("format_cells", "Zellen formatieren"),
     ("format_slide_text", "Folientext formatieren"),
     ("format_text", "Text formatieren"),
     ("get_outline", "Gliederung lesen"),
@@ -833,15 +863,20 @@ const TOOLS_DE: [(&str, &str); 31] = [
     ("write_cells", "Zellen schreiben"),
 ];
 
-const TOOLS_ES: [(&str, &str); 31] = [
+const TOOLS_ES: [(&str, &str); 36] = [
     ("add_shape", "Añadir forma"),
     ("add_slide", "Añadir diapositiva"),
+    ("conditional_format", "Formato condicional"),
     ("create_document", "Nuevo documento"),
     ("delete_blocks", "Eliminar párrafos"),
     ("delete_shape", "Eliminar forma"),
+    ("edit_chart", "Editar gráfico"),
+    ("edit_data", "Filtros, notas y reglas"),
+    ("edit_sheet", "Editar hoja"),
     ("edit_slides", "Editar diapositivas"),
     ("edit_table", "Editar tabla"),
     ("find_and_replace", "Reemplazar texto"),
+    ("format_cells", "Dar formato a celdas"),
     ("format_slide_text", "Dar formato al texto"),
     ("format_text", "Dar formato"),
     ("get_outline", "Leer el esquema"),
@@ -867,15 +902,20 @@ const TOOLS_ES: [(&str, &str); 31] = [
     ("write_cells", "Escribir celdas"),
 ];
 
-const TOOLS_KO: [(&str, &str); 31] = [
+const TOOLS_KO: [(&str, &str); 36] = [
     ("add_shape", "도형 추가"),
     ("add_slide", "슬라이드 추가"),
+    ("conditional_format", "조건부 서식"),
     ("create_document", "새 문서"),
     ("delete_blocks", "문단 삭제"),
     ("delete_shape", "도형 삭제"),
+    ("edit_chart", "차트 편집"),
+    ("edit_data", "필터, 메모, 링크, 규칙"),
+    ("edit_sheet", "시트 편집"),
     ("edit_slides", "슬라이드 편집"),
     ("edit_table", "표 편집"),
     ("find_and_replace", "텍스트 바꾸기"),
+    ("format_cells", "셀 서식"),
     ("format_slide_text", "슬라이드 글자 서식"),
     ("format_text", "글자 서식"),
     ("get_outline", "개요 읽기"),

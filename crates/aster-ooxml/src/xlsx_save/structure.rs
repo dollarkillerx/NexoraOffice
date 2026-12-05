@@ -7,6 +7,7 @@
 //! breaks) move with the cells. What a sheet holds that is not moved here
 //! makes [`blocker`] refuse the change before it is made.
 
+use aster_sheets::shift::{CellShift, adjust_shift};
 use aster_sheets::structure::{Lines, adjust};
 use aster_sheets::{CellRange, CellRef};
 use quick_xml::Reader;
@@ -68,19 +69,141 @@ pub(crate) fn blocker(bytes: &[u8]) -> Option<String> {
     None
 }
 
+/// One change to the places of a sheet's cells, as it happened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Op {
+    /// Rows or columns inserted or deleted.
+    Lines(Lines),
+    /// Cells shifted in a band (inserting or deleting cells).
+    Shift(CellShift),
+}
+
+/// The changes to sheet `file` in the order they were made: lines and
+/// shifts, a shift having been made after the first `at` of all lines.
+pub(super) fn ops_of(
+    structure: &[(usize, Lines)],
+    shifts: &[(usize, usize, CellShift)],
+    file: usize,
+) -> Vec<Op> {
+    let mut out = Vec::new();
+    for k in 0..=structure.len() {
+        out.extend(
+            shifts
+                .iter()
+                .filter(|(sheet, at, _)| *sheet == file && *at == k)
+                .map(|(_, _, shift)| Op::Shift(*shift)),
+        );
+        if let Some((sheet, lines)) = structure.get(k)
+            && *sheet == file
+        {
+            out.push(Op::Lines(*lines));
+        }
+    }
+    out
+}
+
 /// The worksheet with `changes` applied in order. `name` is the sheet's
 /// name, for the formulas of conditional formats and validations.
 pub(super) fn restructure_sheet(
     bytes: &[u8],
     part: &str,
     name: &str,
-    changes: &[Lines],
+    changes: &[Op],
 ) -> Result<Vec<u8>> {
     let mut out = bytes.to_vec();
-    for lines in changes {
-        out = apply(&out, part, name, lines)?;
+    for op in changes {
+        out = match op {
+            Op::Lines(lines) => apply(&out, part, name, lines)?,
+            Op::Shift(shift) => apply_shift(&out, name, shift),
+        };
     }
     Ok(out)
+}
+
+/// A worksheet after cells were shifted: the places conditional formats,
+/// list rules and ignored errors name move with the cells. The cells and
+/// merged areas are written from the model, links and the filter too.
+fn apply_shift(bytes: &[u8], name: &str, shift: &CellShift) -> Vec<u8> {
+    let (bom, xml) = split_bom(bytes);
+    let text = |start: usize, end: usize| String::from_utf8_lossy(&xml[start..end]).into_owned();
+    let mut ops: Vec<(usize, usize, String)> = Vec::new();
+    for (child, start, end) in top_level(xml) {
+        let element = text(start, end);
+        let new = match child.as_str() {
+            "conditionalFormatting" => conditional_shifted(&element, name, shift),
+            "dataValidations" => Some(listed(&element, "dataValidation", |item| {
+                let item = kept_shifted(item, "sqref", shift)?;
+                Some(map_texts(&item, &["formula1", "formula2"], |f| {
+                    adjust_shift(f, Some(name), name, shift)
+                }))
+            })),
+            "ignoredErrors" => Some(listed(&element, "ignoredError", |item| {
+                kept_shifted(item, "sqref", shift)
+            })),
+            _ => None,
+        };
+        if let Some(new) = new
+            && new != element
+        {
+            ops.push((start, end, new));
+        }
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(bom);
+    let mut at = 0;
+    for (start, end, text) in ops {
+        out.extend_from_slice(&xml[at..start]);
+        out.extend_from_slice(text.as_bytes());
+        at = end;
+    }
+    out.extend_from_slice(&xml[at..]);
+    out
+}
+
+/// A space-separated list of ranges after a shift: the pieces the cells
+/// end up in; `None` if all are deleted.
+fn shifted_ranges(value: &str, shift: &CellShift) -> Option<String> {
+    let kept: Vec<String> = value
+        .split_whitespace()
+        .flat_map(|item| match CellRange::parse(item) {
+            Some(range) => shift
+                .moved_ranges(range)
+                .into_iter()
+                .map(|r| r.to_string())
+                .collect(),
+            None => vec![item.to_owned()],
+        })
+        .collect();
+    (!kept.is_empty()).then(|| kept.join(" "))
+}
+
+fn kept_shifted(element: &str, name: &str, shift: &CellShift) -> Option<String> {
+    let (tag, _) = start_tag(element);
+    let Some(value) = super::attribute(tag.as_bytes(), name) else {
+        return Some(element.to_owned());
+    };
+    let moved = shifted_ranges(&value, shift)?;
+    Some(format!(
+        "{}{}",
+        set_attribute(tag, name, &moved),
+        &element[tag.len()..]
+    ))
+}
+
+fn conditional_shifted(element: &str, sheet: &str, shift: &CellShift) -> Option<String> {
+    let (tag, _) = start_tag(element);
+    let sqref = super::attribute(tag.as_bytes(), "sqref")?;
+    let Some(moved) = shifted_ranges(&sqref, shift) else {
+        return Some(String::new());
+    };
+    let element = format!(
+        "{}{}",
+        set_attribute(tag, "sqref", &moved),
+        &element[tag.len()..]
+    );
+    Some(map_texts(&element, &["formula"], |f| {
+        adjust_shift(f, Some(sheet), sheet, shift)
+    }))
 }
 
 fn apply(bytes: &[u8], part: &str, name: &str, lines: &Lines) -> Result<Vec<u8>> {
@@ -613,12 +736,7 @@ fn anchors(bytes: &[u8], lines: &Lines) -> Vec<u8> {
 /// `workbook.xml` with its defined names' references moved. `sheets` are
 /// the sheet names in order, for names local to one; `target` is the
 /// sheet the lines changed on.
-pub(super) fn move_names(
-    bytes: &[u8],
-    sheets: &[String],
-    target: &str,
-    changes: &[Lines],
-) -> Vec<u8> {
+pub(super) fn move_names(bytes: &[u8], sheets: &[String], target: &str, changes: &[Op]) -> Vec<u8> {
     let (bom, xml) = split_bom(bytes);
     let Ok(text) = std::str::from_utf8(xml) else {
         return bytes.to_vec();
@@ -646,8 +764,13 @@ pub(super) fn move_names(
                 if let Some((sheet, start)) = host.take() {
                     let written = unescape(&text[start..before]);
                     let mut formula = written.clone();
-                    for lines in changes {
-                        formula = adjust(&formula, sheet.as_deref(), target, lines);
+                    for op in changes {
+                        formula = match op {
+                            Op::Lines(lines) => adjust(&formula, sheet.as_deref(), target, lines),
+                            Op::Shift(shift) => {
+                                adjust_shift(&formula, sheet.as_deref(), target, shift)
+                            }
+                        };
                     }
                     if formula != written {
                         ops.push((start, before, escape(&formula)));

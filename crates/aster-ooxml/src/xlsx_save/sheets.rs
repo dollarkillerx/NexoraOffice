@@ -819,3 +819,69 @@ pub(super) fn validations_xml(bytes: &[u8], rules: &[aster_sheets::Validation]) 
         .unwrap_or_else(|| text.rfind("</").unwrap_or(text.len()));
     [bom, &xml[..at], element.as_bytes(), &xml[at..]].concat()
 }
+
+
+/// The worksheet children that come after `<sheetViews>`.
+const AFTER_VIEWS: [&str; 6] = [
+    "sheetFormatPr",
+    "cols",
+    "sheetData",
+    "sheetCalcPr",
+    "sheetProtection",
+    "mergeCells",
+];
+
+/// A worksheet whose first view has the zoom `percent`.
+pub(super) fn zoom_xml(bytes: &[u8], percent: u16) -> Vec<u8> {
+    let (bom, xml) = split_bom(bytes);
+    let text = String::from_utf8_lossy(xml).into_owned();
+    let children_of_sheet = top_level(xml);
+    let p = children_of_sheet
+        .iter()
+        .find(|(name, ..)| name == "sheetData")
+        .map(|(_, start, _)| {
+            let (_, name) = start_tag(&text[*start..]);
+            name.rsplit_once(':')
+                .map_or(String::new(), |(p, _)| format!("{p}:"))
+        })
+        .unwrap_or_default();
+    let zoom = percent.clamp(10, 400).to_string();
+    let Some(&(_, start, end)) = children_of_sheet
+        .iter()
+        .find(|(name, ..)| name == "sheetViews")
+    else {
+        let element = format!(
+            "<{p}sheetViews><{p}sheetView workbookViewId=\"0\" zoomScale=\"{zoom}\" zoomScaleNormal=\"{zoom}\"/></{p}sheetViews>"
+        );
+        let at = children_of_sheet
+            .iter()
+            .find(|(name, ..)| AFTER_VIEWS.contains(&name.as_str()))
+            .map(|(_, start, _)| *start)
+            .unwrap_or_else(|| text.rfind("</").unwrap_or(text.len()));
+        return [bom, &xml[..at], element.as_bytes(), &xml[at..]].concat();
+    };
+    let element = &text[start..end];
+    let mut out = String::with_capacity(element.len() + 40);
+    let mut first = true;
+    let (tag, name) = start_tag(element);
+    out.push_str(tag);
+    if tag.ends_with("/>") {
+        return bytes.to_vec();
+    }
+    for (child, raw) in children(element) {
+        if child == "sheetView" && first {
+            first = false;
+            let (open, _) = start_tag(&raw);
+            let mut open = set_attribute(open, "zoomScale", &zoom);
+            if open.contains(" zoomScaleNormal=") || !open.contains(" view=") {
+                open = set_attribute(&open, "zoomScaleNormal", &zoom);
+            }
+            out.push_str(&open);
+            out.push_str(&raw[start_tag(&raw).0.len()..]);
+        } else {
+            out.push_str(&raw);
+        }
+    }
+    out.push_str(&format!("</{name}>"));
+    [bom, &xml[..start], out.as_bytes(), &xml[end..]].concat()
+}

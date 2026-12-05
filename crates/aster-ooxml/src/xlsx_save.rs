@@ -34,6 +34,7 @@ use crate::xlsx::{shared_strings, workbook_entries};
 
 mod comments;
 mod drawing;
+mod links;
 mod rules;
 mod sheets;
 pub(crate) mod structure;
@@ -87,6 +88,16 @@ pub struct Changes {
     /// Sheets whose data validation rules were changed by hand: their
     /// `<dataValidations>` is written again from the model.
     pub validations: BTreeSet<usize>,
+    /// Sheets whose links changed: `<hyperlinks>` is written again from
+    /// the sheet's links, with the relationships it needs.
+    pub hyperlinks: BTreeSet<usize>,
+    /// The zoom to write into a sheet's first view, percent, for the sheets
+    /// whose zoom the person changed.
+    pub zooms: std::collections::BTreeMap<usize, u16>,
+    /// Cells inserted and deleted, in the order of the lines above: the
+    /// sheet (as the file counts it), how many of `structure` came before,
+    /// and the shift. The cells they moved are in `cells`.
+    pub shifts: Vec<(usize, usize, aster_sheets::shift::CellShift)>,
     /// Sheets whose pictures and charts changed (moved, resized, deleted,
     /// added, edited): what each picture of the sheet is, by workbook sheet
     /// number.
@@ -329,6 +340,12 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
                     sheet,
                 )?;
             }
+            if let Some(percent) = changes.zooms.get(&index) {
+                bytes = sheets::zoom_xml(&bytes, *percent);
+            }
+            if !sheet.links().is_empty() {
+                bytes = write_links(&mut package, &mut replaced, &mut added, &part, bytes, sheet)?;
+            }
             bytes.splice(0..0, XML_DECLARATION.bytes());
             added.push((part.clone(), bytes));
             new_sheets.push((index, part));
@@ -355,7 +372,8 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
             .filter(|(sheet, _)| *sheet == file_index)
             .map(|(_, lines)| *lines)
             .collect();
-        if !moves.is_empty() {
+        let ops = structure::ops_of(&changes.structure, &changes.shifts, file_index);
+        if !ops.is_empty() {
             // Formulas were moved with their cells: each is written out
             // whole, out of any shared group.
             for row in sheet.rows() {
@@ -364,8 +382,8 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
                 }
             }
         }
-        let merges = (changes.merges.contains(&index) || !moves.is_empty())
-            .then_some(sheet.merges.as_slice());
+        let merges =
+            (changes.merges.contains(&index) || !ops.is_empty()).then_some(sheet.merges.as_slice());
         let sizes = sizes_of(sheet, index, changes, digit);
         // Lines moved on other sheets, which this sheet's conditional
         // formats and validations may name, by the file's sheet names.
@@ -381,6 +399,8 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         let notes = changes.comments.contains(&index);
         let conditionals = changes.conditionals.contains(&index);
         let validations = changes.validations.contains(&index);
+        let links = changes.hyperlinks.contains(&index);
+        let zoom = changes.zooms.get(&index).copied();
         let cells_changed = !(cells.is_empty()
             && merges.is_none()
             && sizes.is_empty()
@@ -388,7 +408,9 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
             && !filter
             && !notes
             && !conditionals
-            && !validations);
+            && !validations
+            && !links
+            && zoom.is_none());
         if !cells_changed && !rules {
             continue;
         }
@@ -407,8 +429,10 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         if !touched {
             continue;
         }
+        if !ops.is_empty() {
+            bytes = structure::restructure_sheet(&bytes, &part, &entry.name, &ops)?;
+        }
         if !moves.is_empty() {
-            bytes = structure::restructure_sheet(&bytes, &part, &entry.name, &moves)?;
             for rel in package.relationships(&part)? {
                 if rel.kind == "drawing"
                     && let Some(drawing) = rel.target.clone().filter(|d| package.has(d))
@@ -457,21 +481,45 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
                 sheet,
             )?;
         }
+        if let Some(percent) = zoom {
+            rewritten = sheets::zoom_xml(&rewritten, percent);
+        }
+        if links {
+            rewritten = write_links(
+                &mut package,
+                &mut replaced,
+                &mut added,
+                &part,
+                rewritten,
+                sheet,
+            )?;
+        }
         replaced.insert(key(&part), rewritten);
     }
 
     // Defined names (print areas, filters, named ranges) follow the lines,
     // then the sheets.
-    if !changes.structure.is_empty() || plan.changed() || !changes.print_areas.is_empty() {
+    if !changes.structure.is_empty()
+        || !changes.shifts.is_empty()
+        || plan.changed()
+        || !changes.print_areas.is_empty()
+    {
         let mut bytes = package.read(&main)?;
-        for (index, lines) in &changes.structure {
-            if let Some(target) = plan.file_names.get(*index) {
-                bytes = structure::move_names(
-                    &bytes,
-                    &plan.file_names,
-                    target,
-                    std::slice::from_ref(lines),
-                );
+        for k in 0..=changes.structure.len() {
+            let shifts = changes.shifts.iter().filter(|(_, at, _)| *at == k);
+            let lines = changes.structure.get(k);
+            let ops = shifts
+                .map(|(index, _, shift)| (*index, structure::Op::Shift(*shift)))
+                .chain(lines.map(|(index, lines)| (*index, structure::Op::Lines(*lines))));
+            for (index, op) in ops {
+                if let Some(target) = plan.file_names.get(index) {
+                    bytes = structure::move_names(
+                        &bytes,
+                        &plan.file_names,
+                        target,
+                        std::slice::from_ref(&op),
+                    );
+                }
             }
         }
         // Charts plot cells: their references follow the lines too.
@@ -671,7 +719,10 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         replaced.insert(key(part), shared.append(&bytes, part)?);
     }
 
-    if (changes.formulas_changed || !changes.structure.is_empty() || plan.changed())
+    if (changes.formulas_changed
+        || !changes.structure.is_empty()
+        || !changes.shifts.is_empty()
+        || plan.changed())
         && let Some(chain) = rels
             .iter()
             .find(|rel| rel.kind == "calcChain")
@@ -719,6 +770,40 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         }
     }
     package.rewrite_adding(&replaced, &removed, &added)
+}
+
+/// Write a sheet's links (see [`links`]): the sheet's XML back, with its
+/// relationships part brought up to date in `replaced` or `added`.
+fn write_links(
+    package: &mut Package,
+    replaced: &mut HashMap<String, Vec<u8>>,
+    added: &mut Vec<(String, Vec<u8>)>,
+    part: &str,
+    sheet_xml: Vec<u8>,
+    sheet: &aster_sheets::Sheet,
+) -> Result<Vec<u8>> {
+    let rels_part = crate::package::rels_name(part);
+    let in_added = added
+        .iter()
+        .position(|(name, _)| key(name) == key(&rels_part));
+    let existing = match in_added {
+        Some(i) => Some(added[i].1.clone()),
+        None if replaced.contains_key(&key(&rels_part)) || package.has(&rels_part) => {
+            Some(current(package, replaced, &rels_part)?)
+        }
+        None => None,
+    };
+    let written = links::links_xml(&sheet_xml, existing.as_deref(), sheet.links());
+    if let Some(rels) = written.rels {
+        match in_added {
+            Some(i) => added[i].1 = rels,
+            None if existing.is_some() => {
+                replaced.insert(key(&rels_part), rels);
+            }
+            None => added.push((rels_part, rels)),
+        }
+    }
+    Ok(written.xml)
 }
 
 /// Write a sheet's notes (see [`comments`]): the sheet's XML back, the

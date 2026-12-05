@@ -13,8 +13,8 @@ use std::sync::Arc;
 use aster_sheets::style::{self, Rgba};
 use aster_sheets::{
     Anchor, AutoFilter, Axis, Borders, Cell, CellRange, CellRef, CellStyle, Comment, Font, Format,
-    HAlign, Line, LineStyle, MAX_COLUMNS, MAX_ROWS, Picture, Placement, Sheet, SheetBuilder,
-    SheetKind, Shown, Spread, VAlign, VSpread, Value, Workbook,
+    HAlign, Hyperlink, Line, LineStyle, MAX_COLUMNS, MAX_ROWS, Picture, Placement, Sheet,
+    SheetBuilder, SheetKind, Shown, Spread, VAlign, VSpread, Value, Workbook,
 };
 
 mod cond;
@@ -111,6 +111,22 @@ pub fn read_package(package: &mut Package) -> Result<Workbook> {
                 };
                 let (mut builder, drawing) = worksheet(&bytes, &target, entry.name, &context)?;
                 let rels = package.relationships(&target)?;
+                if !builder.hyperlinks.is_empty() {
+                    let external = external_targets(package, &target);
+                    builder.hyperlinks = std::mem::take(&mut builder.hyperlinks)
+                        .into_iter()
+                        .filter_map(|mut link| {
+                            if let Some(id) = link
+                                .address
+                                .as_deref()
+                                .and_then(|a| a.strip_prefix(RID_MARK))
+                            {
+                                link.address = external.get(id).cloned().filter(|a| !a.is_empty());
+                            }
+                            (link.address.is_some() || link.location.is_some()).then_some(link)
+                        })
+                        .collect();
+                }
                 if let Some(drawing) = drawing
                     && let Some(part) = rels
                         .iter()
@@ -722,6 +738,34 @@ impl SheetContext<'_> {
     }
 }
 
+/// What stands in a link's address until its relationship is looked up.
+const RID_MARK: &str = "\u{1}rid:";
+
+/// The targets of a part's external relationships (links), by id.
+pub(crate) fn external_targets(package: &mut Package, part: &str) -> HashMap<String, String> {
+    let name = crate::package::rels_name(part);
+    let mut out = HashMap::new();
+    let Ok(bytes) = package.read(&name) else {
+        return out;
+    };
+    let mut reader = XmlReader::new(&bytes, &name);
+    while let Ok(event) = reader.next() {
+        match event {
+            Ev::Open(tag) if tag.is("Relationship") => {
+                let external = tag
+                    .attr("TargetMode")
+                    .is_some_and(|mode| mode.eq_ignore_ascii_case("External"));
+                if external && let (Some(id), Some(target)) = (tag.attr("Id"), tag.attr("Target")) {
+                    out.insert(id, target);
+                }
+            }
+            Ev::Eof => break,
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The sheet and the relationship id of its drawing, if it has one.
 fn worksheet(
     bytes: &[u8],
@@ -823,6 +867,9 @@ fn worksheet(
             }
             Ev::Open(tag) if tag.is("sheetView") => {
                 builder.show_grid = tag.attr_bool("showGridLines").unwrap_or(true);
+                if let Some(zoom) = tag.attr_i64("zoomScale") {
+                    builder.zoom = zoom.clamp(10, 400) as u16;
+                }
                 each_child(&mut reader, |reader, child| {
                     if child.is("pane")
                         && matches!(
@@ -858,6 +905,21 @@ fn worksheet(
             }
             Ev::Open(tag) if tag.is("autoFilter") => {
                 builder.auto_filter = auto_filter(&mut reader, &tag)?;
+            }
+            Ev::Open(tag) if tag.is("hyperlink") => {
+                if builder.hyperlinks.len() < aster_sheets::link::MAX_LINKS
+                    && let Some(range) = tag.attr("ref").as_deref().and_then(CellRange::parse)
+                {
+                    let text = |name: &str| tag.attr(name).filter(|t| !t.is_empty());
+                    // The address is the relationship's, resolved after.
+                    builder.hyperlinks.push(Hyperlink {
+                        range,
+                        address: tag.attrs("id").pop().map(|id| format!("{RID_MARK}{id}")),
+                        location: text("location"),
+                        display: text("display"),
+                        tooltip: text("tooltip"),
+                    });
+                }
             }
             Ev::Open(tag) if tag.is("drawing") => {
                 drawing = tag.attr("id");

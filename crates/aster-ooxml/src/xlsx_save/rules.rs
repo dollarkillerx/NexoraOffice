@@ -225,9 +225,7 @@ pub(super) fn append_dxfs(styles: &[u8], table: &DxfTable) -> Vec<u8> {
         None => {
             let at = top
                 .iter()
-                .find(|(name, ..)| {
-                    ["tableStyles", "colors", "extLst"].contains(&name.as_str())
-                })
+                .find(|(name, ..)| ["tableStyles", "colors", "extLst"].contains(&name.as_str()))
                 .map(|(_, start, _)| *start)
                 .or_else(|| text.rfind("</"))
                 .unwrap_or(text.len());
@@ -310,7 +308,11 @@ fn period_formula(period: aster_sheets::cond::Period, cell: &str) -> String {
 fn rule_xml(rule: &Rule, anchor: CellRef, p: &str, dxfs: &mut DxfTable) -> Option<String> {
     let priority = rule.priority.max(1);
     if let Some(raw) = &rule.raw {
-        return Some(set_raw_attribute(raw, "priority", Some(&priority.to_string())));
+        return Some(set_raw_attribute(
+            raw,
+            "priority",
+            Some(&priority.to_string()),
+        ));
     }
     let cell = anchor.to_string();
     let mut attributes = String::new();
@@ -428,9 +430,7 @@ fn rule_xml(rule: &Rule, anchor: CellRef, p: &str, dxfs: &mut DxfTable) -> Optio
                 .iter()
                 .map(|(_, c)| format!("<{p}color rgb=\"{}\"/>", color(*c)))
                 .collect();
-            inner.push_str(&format!(
-                "<{p}colorScale>{values}{colors}</{p}colorScale>"
-            ));
+            inner.push_str(&format!("<{p}colorScale>{values}{colors}</{p}colorScale>"));
             "colorScale"
         }
         Kind::DataBar {
@@ -509,7 +509,11 @@ fn prefix_of(text: &str, top: &[(String, usize, usize)]) -> String {
 
 /// The worksheet with every `<conditionalFormatting>` taken away and the
 /// model's written at the first one's place (or where the schema has them).
-pub(super) fn conditional_xml(bytes: &[u8], formats: &[CondFormat], dxfs: &mut DxfTable) -> Vec<u8> {
+pub(super) fn conditional_xml(
+    bytes: &[u8],
+    formats: &[CondFormat],
+    dxfs: &mut DxfTable,
+) -> Vec<u8> {
     let (bom, xml) = split_bom(bytes);
     let text = String::from_utf8_lossy(xml).into_owned();
     let top = top_level(xml);
@@ -681,5 +685,12 @@ pub(super) fn validations_replace_xml(bytes: &[u8], rules: &[Validation]) -> Vec
     let top = top_level(xml);
     let p = prefix_of(&text, &top);
     let new = validations_element(rules, &p);
-    replace_elements(bom, &text, &top, "dataValidations", &AFTER_VALIDATIONS, &new)
+    replace_elements(
+        bom,
+        &text,
+        &top,
+        "dataValidations",
+        &AFTER_VALIDATIONS,
+        &new,
+    )
 }

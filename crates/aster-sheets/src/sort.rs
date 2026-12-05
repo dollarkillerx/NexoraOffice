@@ -192,13 +192,19 @@ impl Workbook {
                 if used.last.col < range.first.col {
                     return Err(SortRefusal::Empty);
                 }
-                CellRange::new(range.first, CellRef::new(range.last.row, range.last.col.min(used.last.col)))
+                CellRange::new(
+                    range.first,
+                    CellRef::new(range.last.row, range.last.col.min(used.last.col)),
+                )
             }
             Some(used) => {
                 if used.last.row < range.first.row {
                     return Err(SortRefusal::Empty);
                 }
-                CellRange::new(range.first, CellRef::new(range.last.row.min(used.last.row), range.last.col))
+                CellRange::new(
+                    range.first,
+                    CellRef::new(range.last.row.min(used.last.row), range.last.col),
+                )
             }
             None => return Err(SortRefusal::Empty),
         };
@@ -213,9 +219,15 @@ impl Workbook {
         }
         // The things that move (rows, or columns) and the cells across them.
         let (items, across) = if by_row {
-            (range.first.col..=range.last.col, range.first.row..=range.last.row)
+            (
+                range.first.col..=range.last.col,
+                range.first.row..=range.last.row,
+            )
         } else {
-            (range.first.row..=range.last.row, range.first.col..=range.last.col)
+            (
+                range.first.row..=range.last.row,
+                range.first.col..=range.last.col,
+            )
         };
         let at = |item: u32, other: u32| -> CellRef {
             if by_row {
@@ -318,10 +330,9 @@ fn compare(a: Option<&Value>, b: Option<&Value>, level: &SortLevel, case: bool) 
     let order = rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
         (Value::Text(x), Value::Text(y)) => {
-            let by_list = level
-                .custom
-                .as_ref()
-                .map_or(Ordering::Equal, |list| position(x, list).cmp(&position(y, list)));
+            let by_list = level.custom.as_ref().map_or(Ordering::Equal, |list| {
+                position(x, list).cmp(&position(y, list))
+            });
             by_list
                 .then_with(|| x.to_lowercase().cmp(&y.to_lowercase()))
                 // Lower case first, as Excel's "Case sensitive".
@@ -330,7 +341,11 @@ fn compare(a: Option<&Value>, b: Option<&Value>, level: &SortLevel, case: bool) 
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         _ => Ordering::Equal,
     });
-    if level.descending { order.reverse() } else { order }
+    if level.descending {
+        order.reverse()
+    } else {
+        order
+    }
 }
 
 #[cfg(test)]
@@ -485,7 +500,9 @@ mod tests {
         let book = book(&[&["B"], &["a"], &["A"], &["b"], &["Wed"], &["Mon"], &["Fri"]]);
         let range = CellRange::parse("A1:A4").unwrap();
         let level = [SortLevel::new(0, false)];
-        let plain = book.sort_by(0, range, &level, SortOptions::default()).unwrap();
+        let plain = book
+            .sort_by(0, range, &level, SortOptions::default())
+            .unwrap();
         // Equal letters keep their order.
         assert_eq!(cells_of(&book, &plain, "A1:A4"), ["a", "A", "B", "b"]);
         let case = SortOptions {
@@ -501,7 +518,9 @@ mod tests {
             custom: Some(days.clone()),
         }];
         let week = CellRange::parse("A5:A7").unwrap();
-        let sorted = book.sort_by(0, week, &by_day, SortOptions::default()).unwrap();
+        let sorted = book
+            .sort_by(0, week, &by_day, SortOptions::default())
+            .unwrap();
         assert_eq!(cells_of(&book, &sorted, "A5:A7"), ["Mon", "Wed", "Fri"]);
         // Alphabetically Fri comes first; the list puts it last. Names off
         // the list follow the listed ones.
@@ -518,12 +537,19 @@ mod tests {
                 SortOptions::default(),
             )
             .unwrap();
-        assert_eq!(cells_of(&mixed, &sorted, "A1:A4"), ["Mon", "Fri", "aaa", "zzz"]);
+        assert_eq!(
+            cells_of(&mixed, &sorted, "A1:A4"),
+            ["Mon", "Fri", "aaa", "zzz"]
+        );
     }
 
     #[test]
     fn columns_sort_left_to_right_by_a_row() {
-        let book = book(&[&["c", "a", "b"], &["3", "1", "2"], &["=A2*2", "=B2*2", "=C2*2"]]);
+        let book = book(&[
+            &["c", "a", "b"],
+            &["3", "1", "2"],
+            &["=A2*2", "=B2*2", "=C2*2"],
+        ]);
         let range = CellRange::parse("A1:C3").unwrap();
         let sorted = book
             .sort_by(
@@ -567,9 +593,11 @@ mod tests {
             .map(|(at, _)| *at)
             .collect();
         assert_eq!(moved, [CellRef::parse("C2").unwrap()]);
-        assert!(sorted
-            .comments
-            .iter()
-            .any(|(at, c)| *at == CellRef::parse("A2").unwrap() && c.is_none()));
+        assert!(
+            sorted
+                .comments
+                .iter()
+                .any(|(at, c)| *at == CellRef::parse("A2").unwrap() && c.is_none())
+        );
     }
 }

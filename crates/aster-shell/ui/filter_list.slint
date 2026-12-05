@@ -1,5 +1,6 @@
 import { Tokens, Strings, FilterChoice } from "tokens.slint";
 import { MenuRow, Hairline, TextButton } from "widgets.slint";
+import { DataMenu } from "data_menu.slint";
 
 // A row with a check box: on, off, or (for "select all") some on.
 component CheckRow inherits Rectangle {
@@ -75,6 +76,8 @@ export component FilterList inherits VerticalLayout {
     in property <bool> all-on;
     in property <bool> some-on;
     callback sort(/* descending */ bool);
+    // One of the condition items (see `DataMenu`, group 13).
+    callback more(int);
     // A value's check box was clicked; -1 is "select all".
     callback toggle(int);
     callback apply();
@@ -92,6 +95,49 @@ export component FilterList inherits VerticalLayout {
         text: Strings.sort-descending;
         clicked => {
             root.sort(true);
+        }
+    }
+
+    Rectangle {
+        height: Tokens.space-xs * 2 + 1px;
+        Hairline {
+            y: Tokens.space-xs;
+            width: parent.width;
+        }
+    }
+
+    MenuRow {
+        text: DataMenu.t-filter-conditions;
+        clicked => {
+            root.more(0);
+        }
+    }
+
+    if DataMenu.list-kind == 0: MenuRow {
+        text: DataMenu.t-filter-top;
+        clicked => {
+            root.more(1);
+        }
+    }
+
+    if DataMenu.list-kind == 0: MenuRow {
+        text: DataMenu.t-filter-above;
+        clicked => {
+            root.more(2);
+        }
+    }
+
+    if DataMenu.list-kind == 0: MenuRow {
+        text: DataMenu.t-filter-below;
+        clicked => {
+            root.more(3);
+        }
+    }
+
+    if DataMenu.list-filtered: MenuRow {
+        text: DataMenu.t-filter-clear-column;
+        clicked => {
+            root.more(4);
         }
     }
 

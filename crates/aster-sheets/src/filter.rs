@@ -164,14 +164,18 @@ impl DateFilter {
                 return (today, today);
             };
             let quarters = i64::from(parts[0]) * 4 + i64::from(parts[1] - 1) / 3 + by;
-            let (year, first) = (quarters.div_euclid(4), (quarters.rem_euclid(4) * 3 + 1) as u32);
+            let (year, first) = (
+                quarters.div_euclid(4),
+                (quarters.rem_euclid(4) * 3 + 1) as u32,
+            );
             let first_day = date_serial(year, first, 1, date1904).unwrap_or(today);
             let (next_year, next_month) = if first + 3 > 12 {
                 (year + 1, 1)
             } else {
                 (year, first + 3)
             };
-            let last_day = date_serial(next_year, next_month, 1, date1904).map_or(today, |n| n - 1.0);
+            let last_day =
+                date_serial(next_year, next_month, 1, date1904).map_or(today, |n| n - 1.0);
             (first_day, last_day)
         };
         let year = |by: i64| -> (f64, f64) {
@@ -220,7 +224,9 @@ pub enum ColumnRule {
         count: f64,
     },
     /// Numbers above or below the column's average.
-    Average { above: bool },
+    Average {
+        above: bool,
+    },
     Dates(DateFilter),
 }
 
@@ -238,7 +244,9 @@ impl AutoFilter {
 
     /// Whether a column is filtered, its own way or the file's.
     pub fn filters(&self, col: u32) -> bool {
-        self.columns.contains_key(&col) || self.rules.contains_key(&col) || self.others.contains(&col)
+        self.columns.contains_key(&col)
+            || self.rules.contains_key(&col)
+            || self.others.contains(&col)
     }
 
     /// The rows under the header.
@@ -299,7 +307,9 @@ pub fn wildcard_match(pattern: &str, text: &str) -> bool {
             },
         }
     }
-    parts[p.min(parts.len())..].iter().all(|part| *part == Part::Star)
+    parts[p.min(parts.len())..]
+        .iter()
+        .all(|part| *part == Part::Star)
 }
 
 fn has_wildcard(value: &str) -> bool {
@@ -313,7 +323,9 @@ impl Condition {
         let wanted = self.value.trim();
         if let Ok(w) = wanted.parse::<f64>() {
             return match value {
-                Value::Number(n) => Self::judge(self.op, n.partial_cmp(&w).unwrap_or(Ordering::Equal)),
+                Value::Number(n) => {
+                    Self::judge(self.op, n.partial_cmp(&w).unwrap_or(Ordering::Equal))
+                }
                 // Text, empty cells and the rest are not numbers: they
                 // differ from any, and are neither above nor below.
                 _ => self.op == FilterOp::NotEqual,
@@ -341,7 +353,10 @@ impl Condition {
 enum Ready<'a> {
     Custom(&'a ColumnRule),
     /// Numbers pass when they are on the right side of the limit.
-    Threshold { limit: Option<f64>, above: bool },
+    Threshold {
+        limit: Option<f64>,
+        above: bool,
+    },
     Days(f64, f64),
 }
 
@@ -431,10 +446,7 @@ impl Workbook {
                                 numbers[wanted - 1]
                             }
                         });
-                        Ready::Threshold {
-                            limit,
-                            above: *top,
-                        }
+                        Ready::Threshold { limit, above: *top }
                     }
                     ColumnRule::Average { above } => {
                         let numbers = self.column_numbers(target, filter, col);
@@ -615,17 +627,46 @@ mod tests {
 
     #[test]
     fn text_conditions_use_wildcards() {
-        let book = numbers_book(&[("东京都", 1.0), ("Osaka", 2.0), ("大阪府", 3.0), ("osaka2", 4.0)]);
-        let text = |op, v: &str| filter_on(4, 0, ColumnRule::Custom { first: cond(op, v), second: None });
+        let book = numbers_book(&[
+            ("东京都", 1.0),
+            ("Osaka", 2.0),
+            ("大阪府", 3.0),
+            ("osaka2", 4.0),
+        ]);
+        let text = |op, v: &str| {
+            filter_on(
+                4,
+                0,
+                ColumnRule::Custom {
+                    first: cond(op, v),
+                    second: None,
+                },
+            )
+        };
         // Begins with.
-        assert_eq!(book.filtered_out(0, &text(FilterOp::Equal, "osaka*")), [1, 3].into());
+        assert_eq!(
+            book.filtered_out(0, &text(FilterOp::Equal, "osaka*")),
+            [1, 3].into()
+        );
         // Ends with.
-        assert_eq!(book.filtered_out(0, &text(FilterOp::Equal, "*府")), [1, 2, 4].into());
+        assert_eq!(
+            book.filtered_out(0, &text(FilterOp::Equal, "*府")),
+            [1, 2, 4].into()
+        );
         // Contains, and does not contain.
-        assert_eq!(book.filtered_out(0, &text(FilterOp::Equal, "*阪*")), [1, 2, 4].into());
-        assert_eq!(book.filtered_out(0, &text(FilterOp::NotEqual, "*阪*")), [3].into());
+        assert_eq!(
+            book.filtered_out(0, &text(FilterOp::Equal, "*阪*")),
+            [1, 2, 4].into()
+        );
+        assert_eq!(
+            book.filtered_out(0, &text(FilterOp::NotEqual, "*阪*")),
+            [3].into()
+        );
         // Equals, without regard to case.
-        assert_eq!(book.filtered_out(0, &text(FilterOp::Equal, "OSAKA")), [1, 3, 4].into());
+        assert_eq!(
+            book.filtered_out(0, &text(FilterOp::Equal, "OSAKA")),
+            [1, 3, 4].into()
+        );
         assert!(wildcard_match("a?c*", "ABCdef"));
         assert!(wildcard_match("a~*b", "a*b"));
         assert!(!wildcard_match("a~*b", "axb"));
@@ -635,18 +676,37 @@ mod tests {
     #[test]
     fn top_ten_and_averages() {
         let book = numbers_book(&[("a", 1.0), ("b", 5.0), ("c", 9.0), ("d", 12.0), ("e", 5.0)]);
-        let top = |top, percent, count| ColumnRule::Top { top, percent, count };
+        let top = |top, percent, count| ColumnRule::Top {
+            top,
+            percent,
+            count,
+        };
         // The top two: 12 and 9.
-        assert_eq!(book.filtered_out(0, &filter_on(5, 1, top(true, false, 2.0))), [1, 2, 5].into());
+        assert_eq!(
+            book.filtered_out(0, &filter_on(5, 1, top(true, false, 2.0))),
+            [1, 2, 5].into()
+        );
         // The bottom two: 1 and 5 (and the other 5, a tie).
-        assert_eq!(book.filtered_out(0, &filter_on(5, 1, top(false, false, 2.0))), [3, 4].into());
+        assert_eq!(
+            book.filtered_out(0, &filter_on(5, 1, top(false, false, 2.0))),
+            [3, 4].into()
+        );
         // The top 40 percent of five values is two of them.
-        assert_eq!(book.filtered_out(0, &filter_on(5, 1, top(true, true, 40.0))), [1, 2, 5].into());
+        assert_eq!(
+            book.filtered_out(0, &filter_on(5, 1, top(true, true, 40.0))),
+            [1, 2, 5].into()
+        );
         // Never less than one.
-        assert_eq!(book.filtered_out(0, &filter_on(5, 1, top(true, true, 1.0))), [1, 2, 3, 5].into());
+        assert_eq!(
+            book.filtered_out(0, &filter_on(5, 1, top(true, true, 1.0))),
+            [1, 2, 3, 5].into()
+        );
         // The average is 6.4.
         let above = ColumnRule::Average { above: true };
-        assert_eq!(book.filtered_out(0, &filter_on(5, 1, above)), [1, 2, 5].into());
+        assert_eq!(
+            book.filtered_out(0, &filter_on(5, 1, above)),
+            [1, 2, 5].into()
+        );
         let below = ColumnRule::Average { above: false };
         assert_eq!(book.filtered_out(0, &filter_on(5, 1, below)), [3, 4].into());
     }
@@ -661,14 +721,35 @@ mod tests {
             ("d", today + 3.0),
         ]);
         let dates = |kind| filter_on(4, 1, ColumnRule::Dates(kind));
-        assert_eq!(book.filtered_out_on(0, &dates(DateFilter::Today), today), [2, 3, 4].into());
-        assert_eq!(book.filtered_out_on(0, &dates(DateFilter::Yesterday), today), [1, 3, 4].into());
-        assert_eq!(book.filtered_out_on(0, &dates(DateFilter::ThisMonth), today), [3].into());
-        assert_eq!(book.filtered_out_on(0, &dates(DateFilter::ThisYear), today), [].into());
+        assert_eq!(
+            book.filtered_out_on(0, &dates(DateFilter::Today), today),
+            [2, 3, 4].into()
+        );
+        assert_eq!(
+            book.filtered_out_on(0, &dates(DateFilter::Yesterday), today),
+            [1, 3, 4].into()
+        );
+        assert_eq!(
+            book.filtered_out_on(0, &dates(DateFilter::ThisMonth), today),
+            [3].into()
+        );
+        assert_eq!(
+            book.filtered_out_on(0, &dates(DateFilter::ThisYear), today),
+            [].into()
+        );
         // 26 October is still in the quarter of 5 December.
-        assert_eq!(book.filtered_out_on(0, &dates(DateFilter::ThisQuarter), today), [].into());
-        assert_eq!(book.filtered_out_on(0, &dates(DateFilter::LastQuarter), today), [1, 2, 3, 4].into());
-        assert_eq!(book.filtered_out_on(0, &dates(DateFilter::YearToDate), today), [4].into());
+        assert_eq!(
+            book.filtered_out_on(0, &dates(DateFilter::ThisQuarter), today),
+            [].into()
+        );
+        assert_eq!(
+            book.filtered_out_on(0, &dates(DateFilter::LastQuarter), today),
+            [1, 2, 3, 4].into()
+        );
+        assert_eq!(
+            book.filtered_out_on(0, &dates(DateFilter::YearToDate), today),
+            [4].into()
+        );
         // A condition on one column and a list on another both apply.
         let mut f = dates(DateFilter::ThisMonth);
         f.columns.insert(

@@ -86,6 +86,7 @@ mod colour_dialog;
 mod inline_ai_ui;
 mod sheet_cells_text;
 mod sheet_cells_ui;
+mod sheet_data;
 mod slides_anim;
 mod slides_arrange;
 mod slides_cells;
@@ -341,6 +342,9 @@ struct Shell {
     /// The form dialog of a presentation (bullets, indents, text box, border
     /// style, cell margins, character spacing, more fonts) that is open.
     slide_form: Option<slides_form::Open>,
+    /// The form dialog of a workbook's data commands (conditional formats,
+    /// data validation, sort, filter conditions) that is open.
+    data_form: Option<sheet_data::Open>,
     /// The tab that was in front when the window last looked: the dialogs
     /// of a presentation close when it changes.
     dialog_tab: Option<TabId>,
@@ -491,6 +495,7 @@ impl Shell {
             slide_table_for: None,
             shape_dialogs: slides_fill::ShapeDialogs::default(),
             slide_form: None,
+            data_form: None,
             dialog_tab: None,
             ime_off_for_show: false,
             deck: Default::default(),
@@ -2328,6 +2333,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     slides_presenter::install_text(ui, strings);
     slides_fill_text::install_text(ui, language);
     sheet_cells_text::install_text(ui, language);
+    sheet_data::install_text(ui, language);
     inline_ai_ui::install_text(ui, language);
     agent::install_panel_text(ui, language);
     slides_anim::install_text(ui, language);
@@ -2832,6 +2838,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 Some(office::Refusal::Merged) => notice = strings.sort_merged.to_owned(),
                 Some(office::Refusal::NoData) => notice = strings.filter_empty.to_owned(),
                 Some(office::Refusal::Threaded) => notice = strings.comment_threaded.to_owned(),
+                Some(office::Refusal::Data(text)) => notice = text.clone(),
                 Some(office::Refusal::NotOnList { message, kept }) => {
                     notice = if !message.is_empty() {
                         message.clone()
@@ -5621,6 +5628,31 @@ fn show_comment(ui: &AppWindow, shell: &mut Shell) {
             top as f32 / scale,
         ))
     });
+    // A cell without a note may have a rule's input message, which shows
+    // while the cell is selected, as a note does.
+    let shown = shown.or_else(|| {
+        let tab = shell.active_sheet()?;
+        if tab.view.is_editing() {
+            return None;
+        }
+        let at = tab.view.selected();
+        let rule = tab
+            .view
+            .workbook()
+            .validation_at(tab.view.sheet_index(), at)?;
+        if !rule.show_input || !rule.has_input_message() {
+            return None;
+        }
+        let (_, top, right, _) = tab.view.cell_box(at)?;
+        let text = if rule.input_title.is_empty() {
+            rule.input.clone()
+        } else if rule.input.is_empty() {
+            rule.input_title.clone()
+        } else {
+            format!("{}\n{}", rule.input_title, rule.input)
+        };
+        Some((text, right as f32 / scale, top as f32 / scale))
+    });
     match shown {
         Some((text, x, y)) => {
             ui.set_comment_x(x);
@@ -5671,6 +5703,7 @@ fn refresh_viewer(ui: &AppWindow, shell: &mut Shell) {
         writer_ui::sync_menu_marks(ui, false);
         ui.set_sheet_has_print_area(view.sheet().is_some_and(|s| !s.print_area.is_empty()));
         ui.set_cell_has_comment(tab.comment().is_some());
+        sheet_data::sync(ui, tab);
         show_comment(ui, shell);
         return;
     }
@@ -5858,6 +5891,7 @@ fn open_filter_list(ui: &AppWindow, shell: &mut Shell, col: u32) {
     ui.set_filter_y((bottom as f32) / scale + 2.0);
     show_filter_choices(ui, &list);
     shell.filter_list = Some(list);
+    sheet_data::list_opened(ui, shell, col);
     ui.invoke_show_filter_list();
 }
 
@@ -5953,6 +5987,7 @@ fn after_sheet_change(ui: &AppWindow, shell: &mut Shell, changes: Vec<aster_shee
     refresh_viewer(ui, shell);
     refresh_status(ui, shell);
     present(ui, shell);
+    sheet_data::ask_alert(ui, shell);
 }
 
 /// The toolbar commands that act on a workbook's cells.
@@ -8218,6 +8253,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         slides_text::cancel_spacing(&ui, shell);
     }));
     slides_form::wire(&ui, &shell);
+    sheet_data::wire(&ui, &shell);
     ui.on_slide_command(handler!(|ui, shell, item| {
         if slides_composing(shell) {
             return;
@@ -14583,6 +14619,7 @@ mod ui_tests {
     mod frame_tests;
     mod inline_ai_tests;
     mod sheet_cells_tests;
+    mod sheet_data_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;

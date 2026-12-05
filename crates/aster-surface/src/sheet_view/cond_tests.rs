@@ -28,6 +28,8 @@ fn rule(kind: Kind, dxf: Option<Arc<Dxf>>) -> Rule {
         stop_if_true: false,
         kind,
         dxf,
+        dxf_id: None,
+        raw: None,
     }
 }
 

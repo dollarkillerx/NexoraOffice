@@ -2357,13 +2357,15 @@ impl SheetView {
                     area.map_or((at.col, at.row), |m| (m.last.col, m.last.row));
                 let (left, top) = (x_of(at.col), y_of(at.row));
                 let (right, bottom) = (x_of(last_col_of + 1), y_of(last_row_of + 1));
-                let center = vello_cpu::kurbo::Point::new((left + right) / 2.0, (top + bottom) / 2.0);
+                let center =
+                    vello_cpu::kurbo::Point::new((left + right) / 2.0, (top + bottom) / 2.0);
                 let radii = vello_cpu::kurbo::Vec2::new(
                     (right - left) / 2.0 + 2.0 * s,
                     (bottom - top) / 2.0 + 1.0 * s,
                 );
                 let path = vello_cpu::kurbo::Ellipse::new(center, radii, 0.0);
-                self.ctx.stroke_path(&vello_cpu::kurbo::Shape::to_path(&path, 0.1));
+                self.ctx
+                    .stroke_path(&vello_cpu::kurbo::Shape::to_path(&path, 0.1));
             }
         }
 

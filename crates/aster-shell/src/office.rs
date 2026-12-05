@@ -38,7 +38,7 @@ pub use sheet_cells::{
     ClearKind, MAX_COLUMN_CHARS, MAX_ROW_POINTS, SizeKind, SizeRefusal, StatsLine,
 };
 mod data;
-pub use data::{ColumnKind, ManageOp, SortSetup};
+pub use data::{Alert, ColumnKind, ManageOp, SortSetup};
 
 pub const SHEET_EXTENSIONS: &[&str] = &["xlsx", "xlsm"];
 pub const SLIDE_EXTENSIONS: &[&str] = &["pptx", "pptm"];
@@ -545,6 +545,8 @@ pub enum Refusal {
     /// (empty for the default message), and whether the entry was kept
     /// (a warning or information rule) or is still being typed (stop).
     NotOnList { message: String, kept: bool },
+    /// What a data command says, in the interface language already.
+    Data(String),
 }
 
 impl History {
@@ -672,6 +674,9 @@ pub struct SheetTab {
     /// Why the last insert or delete of rows or columns was refused, shown
     /// until the next change.
     pub refusal: Option<Refusal>,
+    /// A warning or information alert of a validation rule the entry being
+    /// typed hit: the window asks whether to keep it (see `data.rs`).
+    pub alert: Option<Alert>,
     /// The selection a fill handle drag started from, and where it would
     /// fill now.
     filling: Option<(CellRange, CellRange)>,
@@ -742,6 +747,7 @@ impl SheetTab {
             origins: (0..sheet_count).map(Some).collect(),
             file: 0,
             refusal: None,
+            alert: None,
             resizing: None,
             filling: None,
             file_styles: view_styles,
@@ -857,8 +863,7 @@ impl SheetTab {
         else {
             return self.commit(language);
         };
-        let refused = self.refused_entry(language, at, &text);
-        let Some((style, message)) = refused else {
+        let Some((style, title, message)) = self.refused_entry(language, at, &text) else {
             return self.commit(language);
         };
         if style == aster_sheets::ErrorStyle::Stop {
@@ -868,12 +873,14 @@ impl SheetTab {
             });
             return Vec::new();
         }
-        let changes = self.commit(language);
-        self.refusal = Some(Refusal::NotOnList {
+        // A warning or an information alert asks first: the entry stays in
+        // the editor until the window has the answer.
+        self.alert = Some(Alert {
+            style,
+            title,
             message,
-            kept: true,
         });
-        changes
+        Vec::new()
     }
 
     /// Put a value chosen from a drop-down list into the active cell, as if
@@ -2576,11 +2583,7 @@ impl SheetTab {
         options: aster_sheets::sort::SortOptions,
     ) -> Result<Vec<Change>, Refusal> {
         use aster_sheets::sort::SortRefusal;
-        let sorted = match self
-            .view
-            .workbook()
-            .sort_by(sheet, range, levels, options)
-        {
+        let sorted = match self.view.workbook().sort_by(sheet, range, levels, options) {
             Ok(sorted) => sorted,
             Err(SortRefusal::Merged) => return Err(Refusal::Merged),
             Err(SortRefusal::Threaded) => return Err(Refusal::Threaded),
@@ -4068,15 +4071,15 @@ mod tests {
             "no arrow when the rule hides it"
         );
         tab.view.begin_edit(EditMode::Enter, Some("z".to_owned()));
-        let changes = tab.commit_checked("en");
+        // The warning asks first; the entry waits in the editor.
+        assert!(tab.commit_checked("en").is_empty());
+        assert!(tab.view.is_editing());
+        let alert = tab.alert.take().expect("the warning asks");
+        assert_eq!(alert.style, ErrorStyle::Warning);
+        assert_eq!(alert.message, "只能填 a 或 b");
+        // Yes keeps it.
+        let changes = tab.commit("en");
         assert!(!changes.is_empty() && !tab.view.is_editing(), "kept");
-        assert_eq!(
-            tab.refusal,
-            Some(Refusal::NotOnList {
-                message: "只能填 a 或 b".into(),
-                kept: true
-            })
-        );
         // The same rule as a stop: refused, and still being typed.
         rule.style = ErrorStyle::Stop;
         tab.view.workbook_mut().sheets[0].validations[0] = rule;

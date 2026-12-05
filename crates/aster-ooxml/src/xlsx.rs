@@ -965,7 +965,11 @@ fn data_validation(
             .as_deref()
             .and_then(Operator::parse)
             .unwrap_or(Operator::Between),
-        first: if is_list { String::new() } else { first.trim().to_owned() },
+        first: if is_list {
+            String::new()
+        } else {
+            first.trim().to_owned()
+        },
         second: second.trim().to_owned(),
         source,
         allow_blank: tag.attr_bool("allowBlank").unwrap_or(false),

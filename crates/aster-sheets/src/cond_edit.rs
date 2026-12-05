@@ -49,15 +49,9 @@ impl Preset {
             ..Dxf::default()
         };
         match self {
-            Preset::LightRedFillDarkRedText => {
-                colors(Some(rgb(0xFFC7CE)), Some(rgb(0x9C0006)))
-            }
-            Preset::YellowFillDarkYellowText => {
-                colors(Some(rgb(0xFFEB9C)), Some(rgb(0x9C5700)))
-            }
-            Preset::GreenFillDarkGreenText => {
-                colors(Some(rgb(0xC6EFCE)), Some(rgb(0x006100)))
-            }
+            Preset::LightRedFillDarkRedText => colors(Some(rgb(0xFFC7CE)), Some(rgb(0x9C0006))),
+            Preset::YellowFillDarkYellowText => colors(Some(rgb(0xFFEB9C)), Some(rgb(0x9C5700))),
+            Preset::GreenFillDarkGreenText => colors(Some(rgb(0xC6EFCE)), Some(rgb(0x006100))),
             Preset::LightRedFill => colors(Some(rgb(0xFFC7CE)), None),
             Preset::RedText => colors(None, Some(rgb(0x9C0006))),
             Preset::RedBorder => {
@@ -511,11 +505,15 @@ impl Sheet {
             .iter()
             .enumerate()
             .flat_map(|(block, format)| {
-                format.rules.iter().enumerate().map(move |(rule, r)| RuleInfo {
-                    id: RuleId { block, rule },
-                    ranges: format.ranges.clone(),
-                    rule: r.clone(),
-                })
+                format
+                    .rules
+                    .iter()
+                    .enumerate()
+                    .map(move |(rule, r)| RuleInfo {
+                        id: RuleId { block, rule },
+                        ranges: format.ranges.clone(),
+                        rule: r.clone(),
+                    })
             })
             .collect();
         list.sort_by_key(|info| info.rule.priority);
@@ -685,7 +683,11 @@ impl Sheet {
         let rule = self.rule_mut(id).ok_or(CondRefusal::Missing)?;
         rule.stop_if_true = stop;
         if let Some(raw) = &rule.raw {
-            rule.raw = Some(Arc::from(set_raw_attribute(raw, "stopIfTrue", stop.then_some("1"))));
+            rule.raw = Some(Arc::from(set_raw_attribute(
+                raw,
+                "stopIfTrue",
+                stop.then_some("1"),
+            )));
         }
         Ok(())
     }
@@ -801,8 +803,8 @@ mod tests {
 
     #[test]
     fn new_rules_go_on_top_and_the_others_move_down() {
-        let mut sheet = crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet)
-            .finish();
+        let mut sheet =
+            crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet).finish();
         let mut first = rule(Kind::Blanks(true));
         first.priority = 1;
         sheet.cond_formats.push(CondFormat {
@@ -820,14 +822,20 @@ mod tests {
 
     #[test]
     fn rules_move_in_priority_and_are_deleted() {
-        let mut sheet = crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet)
-            .finish();
+        let mut sheet =
+            crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet).finish();
         for kind in [Kind::Blanks(true), Kind::Errors(true), Kind::Blanks(false)] {
-            sheet.add_cond_rule(vec![range("A1:A5")], rule(kind)).unwrap();
+            sheet
+                .add_cond_rule(vec![range("A1:A5")], rule(kind))
+                .unwrap();
         }
         // Newest first: Blanks(false), Errors, Blanks(true).
         let order = |sheet: &Sheet| -> Vec<Kind> {
-            sheet.cond_rules().into_iter().map(|i| i.rule.kind).collect()
+            sheet
+                .cond_rules()
+                .into_iter()
+                .map(|i| i.rule.kind)
+                .collect()
         };
         assert_eq!(
             order(&sheet),
@@ -853,8 +861,8 @@ mod tests {
 
     #[test]
     fn clearing_the_selection_cuts_ranges() {
-        let mut sheet = crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet)
-            .finish();
+        let mut sheet =
+            crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet).finish();
         sheet
             .add_cond_rule(vec![range("A1:C3")], rule(Kind::Blanks(true)))
             .unwrap();
@@ -863,10 +871,7 @@ mod tests {
             .unwrap();
         assert!(sheet.clear_cond(&[range("B2")]));
         let ranges = &sheet.cond_formats[0].ranges;
-        let cells: usize = ranges
-            .iter()
-            .map(|r| (r.rows() * r.cols()) as usize)
-            .sum();
+        let cells: usize = ranges.iter().map(|r| (r.rows() * r.cols()) as usize).sum();
         assert_eq!(cells, 8, "the middle cell is cut out of A1:C3: {ranges:?}");
         assert!(ranges.iter().all(|r| !r.contains(CellRef::new(1, 1))));
         // Cutting all of a rule's cells deletes it.
@@ -879,8 +884,8 @@ mod tests {
 
     #[test]
     fn a_pinned_rule_is_moved_but_not_edited() {
-        let mut sheet = crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet)
-            .finish();
+        let mut sheet =
+            crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet).finish();
         let mut pinned = rule(Kind::Unsupported("x".into()));
         pinned.raw = Some(Arc::from("<cfRule type=\"x\" priority=\"4\"/>"));
         sheet
@@ -901,8 +906,8 @@ mod tests {
 
     #[test]
     fn a_rule_moved_to_other_cells_leaves_its_block_mates() {
-        let mut sheet = crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet)
-            .finish();
+        let mut sheet =
+            crate::model::SheetBuilder::new("s", crate::model::SheetKind::Worksheet).finish();
         sheet.cond_formats.push(CondFormat {
             ranges: vec![range("A1:A5")],
             rules: vec![rule(Kind::Blanks(true)), rule(Kind::Errors(true))],
@@ -927,7 +932,10 @@ mod tests {
         assert_eq!(Period::Last7Days.days(today, false), (today - 6.0, today));
         // The week of Sunday 29 November to Saturday 5 December.
         assert_eq!(Period::ThisWeek.days(today, false), (today - 6.0, today));
-        assert_eq!(Period::NextWeek.days(today, false), (today + 1.0, today + 7.0));
+        assert_eq!(
+            Period::NextWeek.days(today, false),
+            (today + 1.0, today + 7.0)
+        );
         let december = (
             crate::format::date_serial(2026, 12, 1, false).unwrap(),
             crate::format::date_serial(2026, 12, 31, false).unwrap(),

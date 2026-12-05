@@ -204,9 +204,7 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
         .and_then(|rel| rel.target.clone())
         .filter(|part| package.has(part));
     let mut dxfs = rules::DxfTable::new(match &styles_part {
-        Some(part) if !changes.conditionals.is_empty() => {
-            rules::dxf_count(&package.read(part)?)
-        }
+        Some(part) if !changes.conditionals.is_empty() => rules::dxf_count(&package.read(part)?),
         _ => 0,
     });
     for (index, sheet) in workbook.sheets.iter().enumerate() {

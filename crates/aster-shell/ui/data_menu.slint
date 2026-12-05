@@ -1,0 +1,51 @@
+// What the Data menu of a workbook and the filter list need for conditional
+// formats, data validation, the sort dialog and filter conditions: their
+// words (set from `i18n_data.rs`, one language at a time), the names the
+// submenus list, and what each item may do. The items call `command(group,
+// index)` and the Rust side (`sheet_data.rs`) does the rest.
+//
+// Groups: 0 highlight rule (index of `highlight`), 1 top/bottom rule, 2 data
+// bar colour, 3 colour scale, 4 icon set, 5 clear rules (0 selection, 1
+// sheet), 6 manage rules, 7 data validation, 8 circle invalid data, 9 clear
+// the circles, 10 sort dialog, 11 clear the filter, 12 reapply the filter,
+// 13 an item of the filter list (0 conditions, 1 top 10, 2 above average, 3
+// below average, 4 clear this column).
+export global DataMenu {
+    in property <string> t-cond;
+    in property <string> t-highlight;
+    in property <string> t-top;
+    in property <string> t-bars;
+    in property <string> t-scales;
+    in property <string> t-icons;
+    in property <string> t-clear;
+    in property <string> t-clear-selection;
+    in property <string> t-clear-sheet;
+    in property <string> t-manage;
+    in property <string> t-validation;
+    in property <string> t-circle;
+    in property <string> t-clear-circles;
+    in property <string> t-sort;
+    in property <string> t-filter-clear;
+    in property <string> t-filter-reapply;
+    // The filter list's own items.
+    in property <string> t-filter-conditions;
+    in property <string> t-filter-top;
+    in property <string> t-filter-above;
+    in property <string> t-filter-below;
+    in property <string> t-filter-clear-column;
+    in property <[string]> highlight;
+    in property <[string]> top;
+    in property <[string]> bars;
+    in property <[string]> scales;
+    in property <[string]> icons;
+    // The sheet has a filter, and it filters something.
+    in property <bool> filter-on;
+    in property <bool> filter-active;
+    // Circles are drawn.
+    in property <bool> circles;
+    // The open filter list's column: 0 numbers, 1 text, 2 dates; whether it
+    // is filtered by a condition or values now.
+    in property <int> list-kind;
+    in property <bool> list-filtered;
+    callback command(int, int);
+}

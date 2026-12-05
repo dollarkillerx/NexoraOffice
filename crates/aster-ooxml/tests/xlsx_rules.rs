@@ -8,9 +8,7 @@ mod common;
 use aster_ooxml::xlsx_save::{Changes, save};
 use aster_ooxml::{FormatCodec, Package, Xlsx};
 use aster_sheets::cond::{Compare, Kind, Period, Rule};
-use aster_sheets::cond_edit::{
-    Highlight, Preset, Ranking, SCALES, data_bar, icon_set, ICON_SETS,
-};
+use aster_sheets::cond_edit::{Highlight, ICON_SETS, Preset, Ranking, SCALES, data_bar, icon_set};
 use aster_sheets::filter::{ColumnRule, Condition, DateFilter, FilterOp};
 use aster_sheets::validation::{Allow, ErrorStyle, ListSource, Operator, Validation};
 use aster_sheets::{CellRange, Workbook};
@@ -136,11 +134,18 @@ fn new_rules_are_saved_with_their_looks_added_once_and_the_rest_untouched() {
         )
         .unwrap();
     sheet
-        .add_cond_rule(vec![range("H1:H9")], Rule::new(icon_set(ICON_SETS[12]), None))
+        .add_cond_rule(
+            vec![range("H1:H9")],
+            Rule::new(icon_set(ICON_SETS[12]), None),
+        )
         .unwrap();
     let saved = save_rules(&book, true, false, false);
     let styles = part(&saved, "xl/styles.xml");
-    assert_eq!(styles.matches("<dxf>").count(), 4, "two of the file, two new: {styles}");
+    assert_eq!(
+        styles.matches("<dxf>").count(),
+        4,
+        "two of the file, two new: {styles}"
+    );
     assert!(styles.contains(r#"<dxfs count="4">"#), "{styles}");
     // The file's own dxfs are where they were.
     assert!(styles.contains(r#"<dxf><font><b/><color rgb="FF9C0006"/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf><dxf><numFmt numFmtId="165" formatCode="0.0%"/></dxf>"#));
@@ -148,10 +153,17 @@ fn new_rules_are_saved_with_their_looks_added_once_and_the_rest_untouched() {
     // What was not rules, and the newer rules, are as they were.
     // Ten rules came in above: the file's priorities moved down ten, and
     // the rule the editor does not know is otherwise as it was.
-    for kept in [X14, VALIDATION, &ODD.replace("priority=\"3\"", "priority=\"13\"")] {
+    for kept in [
+        X14,
+        VALIDATION,
+        &ODD.replace("priority=\"3\"", "priority=\"13\""),
+    ] {
         assert!(xml.contains(kept), "{kept}");
     }
-    assert!(xml.contains(r#"<cfRule type="cellIs" dxfId="0" priority="12" operator="greaterThan">"#), "{xml}");
+    assert!(
+        xml.contains(r#"<cfRule type="cellIs" dxfId="0" priority="12" operator="greaterThan">"#),
+        "{xml}"
+    );
     assert!(xml.contains("<sheetData>"));
     // The rules come back as they went.
     let again = Xlsx.read(saved).unwrap();
@@ -166,7 +178,10 @@ fn new_rules_are_saved_with_their_looks_added_once_and_the_rest_untouched() {
         assert_eq!(b.rule.raw, a.rule.raw);
     }
     // A text with a quote is escaped in the formula and the attribute.
-    assert!(xml.contains("SEARCH(&quot;东&quot;&quot;京&quot;,C2)"), "{xml}");
+    assert!(
+        xml.contains("SEARCH(&quot;东&quot;&quot;京&quot;,C2)"),
+        "{xml}"
+    );
 }
 
 #[test]
@@ -186,7 +201,12 @@ fn deleting_and_moving_rules_renumbers_the_pinned_one_and_writes_nothing_else() 
     assert!(sheet.move_cond_rule(pinned, true));
     let saved = save_rules(&book, true, false, false);
     let xml = part(&saved, "xl/worksheets/sheet1.xml");
-    assert!(xml.contains(r#"<cfRule type="frobnicate" dxfId="1" priority="1" foo="bar" stopIfTrue="1">"#), "{xml}");
+    assert!(
+        xml.contains(
+            r#"<cfRule type="frobnicate" dxfId="1" priority="1" foo="bar" stopIfTrue="1">"#
+        ),
+        "{xml}"
+    );
     assert!(!xml.contains("greaterThan"));
     // No look was needed: the styles are as they were.
     assert_eq!(part(&saved, "xl/styles.xml"), STYLES);
@@ -235,7 +255,13 @@ fn validation_of_every_kind_is_read_and_written() {
         base(Allow::Date, Operator::GreaterEqual, "46023", "", "E1"),
         base(Allow::Time, Operator::Less, "0.5", "", "E2"),
         base(Allow::Length, Operator::LessEqual, "3", "", "E3"),
-        base(Allow::Custom, Operator::Between, "COUNTIF($A:$A,A1)=1", "", "E4"),
+        base(
+            Allow::Custom,
+            Operator::Between,
+            "COUNTIF($A:$A,A1)=1",
+            "",
+            "E4",
+        ),
         Validation {
             ranges: vec![range("F1:F4")],
             allow: Allow::List,
@@ -330,7 +356,12 @@ fn filter_conditions_are_written_in_excels_forms_and_read_back() {
     let saved = save_rules(&book, false, false, true);
     let xml = part(&saved, "xl/worksheets/sheet1.xml");
     assert!(xml.contains(r#"<filterColumn colId="0"><customFilters><customFilter operator="greaterThanOrEqual" val="3"/><customFilter val="东*"/></customFilters></filterColumn>"#), "{xml}");
-    assert!(xml.contains(r#"<filterColumn colId="1"><top10 top="0" percent="1" val="25"/></filterColumn>"#), "{xml}");
+    assert!(
+        xml.contains(
+            r#"<filterColumn colId="1"><top10 top="0" percent="1" val="25"/></filterColumn>"#
+        ),
+        "{xml}"
+    );
     let again = Xlsx.read(saved).unwrap();
     assert_eq!(
         again.sheets[0].auto_filter.as_ref().unwrap().rules,
@@ -339,12 +370,20 @@ fn filter_conditions_are_written_in_excels_forms_and_read_back() {
     // The date and average filters, and "and".
     let filter = book.sheets[0].auto_filter.as_mut().unwrap();
     filter.rules.clear();
-    filter.rules.insert(0, ColumnRule::Dates(DateFilter::LastQuarter));
+    filter
+        .rules
+        .insert(0, ColumnRule::Dates(DateFilter::LastQuarter));
     filter.rules.insert(1, ColumnRule::Average { above: false });
     let saved = save_rules(&book, false, false, true);
     let xml = part(&saved, "xl/worksheets/sheet1.xml");
-    assert!(xml.contains(r#"<dynamicFilter type="lastQuarter"/>"#), "{xml}");
-    assert!(xml.contains(r#"<dynamicFilter type="belowAverage"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<dynamicFilter type="lastQuarter"/>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<dynamicFilter type="belowAverage"/>"#),
+        "{xml}"
+    );
     let again = Xlsx.read(saved).unwrap();
     assert_eq!(
         again.sheets[0].auto_filter.as_ref().unwrap().rules,
@@ -393,10 +432,9 @@ fn a_styles_part_without_dxfs_gets_one_in_schema_order() {
         r#"<dxfs count="2"><dxf><font><b/><color rgb="FF9C0006"/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf><dxf><numFmt numFmtId="165" formatCode="0.0%"/></dxf></dxfs>"#,
         "",
     );
-    let sheet = sheet_xml().replace(KNOWN, "").replace(
-        &PINNED.replace("{ODD}", ODD),
-        "",
-    );
+    let sheet = sheet_xml()
+        .replace(KNOWN, "")
+        .replace(&PINNED.replace("{ODD}", ODD), "");
     let source = package(&[
         ("[Content_Types].xml", format!(r#"{CONTENT_TYPES_HEAD}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#).as_bytes()),
         ("_rels/.rels", root_rels("xl/workbook.xml").as_bytes()),
@@ -419,5 +457,8 @@ fn a_styles_part_without_dxfs_gets_one_in_schema_order() {
     let dxfs = styles.find("<dxfs count=\"1\">").expect(&styles);
     assert!(dxfs < styles.find("<tableStyles").unwrap(), "{styles}");
     let again = Xlsx.read(saved).unwrap();
-    assert_eq!(again.sheets[0].cond_formats[0].rules[0].dxf.as_deref(), Some(&Preset::RedText.dxf()));
+    assert_eq!(
+        again.sheets[0].cond_formats[0].rules[0].dxf.as_deref(),
+        Some(&Preset::RedText.dxf())
+    );
 }

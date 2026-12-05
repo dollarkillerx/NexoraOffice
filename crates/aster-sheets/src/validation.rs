@@ -421,12 +421,11 @@ impl Workbook {
         value: f64,
         engine: &mut dyn ExprEngine,
     ) -> bool {
-        let number = |text: &str, engine: &mut dyn ExprEngine| match self
-            .limit(sheet, at, text, engine)
-        {
-            Some(Value::Number(n)) => Some(n),
-            _ => None,
-        };
+        let number =
+            |text: &str, engine: &mut dyn ExprEngine| match self.limit(sheet, at, text, engine) {
+                Some(Value::Number(n)) => Some(n),
+                _ => None,
+            };
         let Some(first) = number(&rule.first, engine) else {
             return true;
         };
@@ -463,7 +462,10 @@ impl Workbook {
             && !formula.contains('(')
         {
             let target = match name {
-                Some(name) => self.sheets.iter().find(|s| s.name.eq_ignore_ascii_case(&name)),
+                Some(name) => self
+                    .sheets
+                    .iter()
+                    .find(|s| s.name.eq_ignore_ascii_case(&name)),
                 None => self.sheets.get(sheet),
             }?;
             return Some(
@@ -504,10 +506,7 @@ impl Workbook {
                     if cell.is_blank() || self.validation_at(sheet, at) != Some(rule) {
                         continue;
                     }
-                    let text = self
-                        .display(cell)
-                        .map(|d| d.text)
-                        .unwrap_or_default();
+                    let text = self.display(cell).map(|d| d.text).unwrap_or_default();
                     if !self.allows(rule, sheet, at, &text, &cell.value, engine) {
                         found.push(at);
                     }
@@ -728,7 +727,8 @@ mod tests {
         assert!(passes(&book, "7"));
         assert!(!passes(&book, "8"));
         // A limit that cannot be told lets everything through.
-        let unknown = super::tests::book(typed_rule(Allow::Whole, Operator::Equal, "INDIRECT(1)", ""));
+        let unknown =
+            super::tests::book(typed_rule(Allow::Whole, Operator::Equal, "INDIRECT(1)", ""));
         assert!(passes(&unknown, "99"));
         let any = super::tests::book(typed_rule(Allow::Any, Operator::Between, "", ""));
         assert!(passes(&any, "whatever"));
@@ -739,7 +739,13 @@ mod tests {
     struct Above5;
 
     impl ExprEngine for Above5 {
-        fn evaluate(&mut self, wb: &Workbook, sheet: usize, formula: &str, at: CellRef) -> Option<Value> {
+        fn evaluate(
+            &mut self,
+            wb: &Workbook,
+            sheet: usize,
+            formula: &str,
+            at: CellRef,
+        ) -> Option<Value> {
             assert_eq!(formula, "B3>5");
             match wb.sheets[sheet].cell(at)?.value {
                 Value::Number(n) => Some(Value::Bool(n > 5.0)),
@@ -767,9 +773,15 @@ mod tests {
         let at = CellRef::parse("B3").unwrap();
         assert!(book.check_typed(0, at, "9", &reading, &mut Above5).is_ok());
         // Without an engine a custom rule cannot be told: it lets all pass.
-        assert!(book.check_typed(0, at, "1", &reading, &mut NoEngine).is_ok());
+        assert!(
+            book.check_typed(0, at, "1", &reading, &mut NoEngine)
+                .is_ok()
+        );
         // The cell in the sheet says 9: an entry that is judged as 9.
-        assert_eq!(book.invalid_cells(0, &mut Above5, 10), Vec::<CellRef>::new());
+        assert_eq!(
+            book.invalid_cells(0, &mut Above5, 10),
+            Vec::<CellRef>::new()
+        );
     }
 
     #[test]

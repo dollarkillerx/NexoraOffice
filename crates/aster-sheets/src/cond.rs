@@ -715,12 +715,13 @@ impl Conditional {
         if target.cond_formats.is_empty() {
             return Vec::new();
         }
-        let cache = self
-            .sheets
-            .entry(sheet)
-            .or_insert_with(|| {
-                SheetCache::prepare(target, self.today.unwrap_or_else(|| today_serial(workbook.date1904)))
-            });
+        let cache = self.sheets.entry(sheet).or_insert_with(|| {
+            SheetCache::prepare(
+                target,
+                self.today
+                    .unwrap_or_else(|| today_serial(workbook.date1904)),
+            )
+        });
         // The rules that reach the window.
         let active: Vec<usize> = cache
             .rules

@@ -30,6 +30,16 @@ pub(super) struct DataStep {
     valid: Option<(Vec<Validation>, Vec<Validation>)>,
 }
 
+/// A warning or information alert of a validation rule: the window asks
+/// whether to keep the entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alert {
+    pub style: ErrorStyle,
+    pub title: String,
+    /// Empty for the default message.
+    pub message: String,
+}
+
 /// What the Manage Rules list can do with a rule.
 #[derive(Debug, Clone)]
 pub enum ManageOp {
@@ -262,7 +272,7 @@ impl SheetTab {
         language: &str,
         at: CellRef,
         text: &str,
-    ) -> Option<(ErrorStyle, String)> {
+    ) -> Option<(ErrorStyle, String, String)> {
         let sheet = self.view.sheet_index();
         let custom = self
             .view
@@ -283,7 +293,7 @@ impl SheetTab {
             .workbook()
             .check_typed(sheet, at, text, &reading, &mut engine)
             .err()
-            .map(|rule| (rule.style, rule.error.clone()));
+            .map(|rule| (rule.style, rule.error_title.clone(), rule.error.clone()));
         if !placed.is_empty() {
             let back: Vec<Change> = placed.iter().map(Change::inverse).collect();
             self.view.workbook_mut().apply(&back);

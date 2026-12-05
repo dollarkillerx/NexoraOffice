@@ -49,6 +49,7 @@ import { ShadowDialog } from "shadow_dialog.slint";
 import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
 import { PictureDialog, ReshapeItem } from "pic_dialog.slint";
 import { FormRow, SlideForm, SlideFormDialog, SlideMenu } from "slide_form.slint";
+import { DataMenu } from "data_menu.slint";
 import { ContextEntry, ContextForm, ContextMenu } from "context_menu.slint";
 import { InlineAi, InlineAiCard } from "inline_ai.slint";
 import { CopyDialog } from "copy_dialog.slint";
@@ -63,6 +64,7 @@ import { AnimForm, AnimPane, AnimRow, AnimChoice } from "anim_pane.slint";
 export { Tokens, Icons, Strings, ChatItem, MdBlock, ToolLine, ApprovalItem, DeckForm }
 export { ChipItem, PanelState, PanelText } from "assistant/state.slint";
 export { FormRow, SlideForm, SlideMenu }
+export { DataMenu }
 export { ActivityState, ActivityRow, McpClientRow, SnippetRow } from "activity.slint";
 export { PresenterForm, PvThumb, ShowSetForm }
 export { FillText }
@@ -2025,6 +2027,14 @@ export component AppWindow inherits Window {
                 }
             }
 
+            MenuItem {
+                title: DataMenu.t-sort;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    DataMenu.command(10, 0);
+                }
+            }
+
             MenuSeparator { }
 
             MenuItem {
@@ -2036,6 +2046,145 @@ export component AppWindow inherits Window {
                 activated => {
                     root.sheet-filter();
                     root.menu-marks();
+                }
+            }
+
+            MenuItem {
+                title: DataMenu.t-filter-clear;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text && DataMenu.filter-active;
+                activated => {
+                    DataMenu.command(11, 0);
+                }
+            }
+
+            MenuItem {
+                title: DataMenu.t-filter-reapply;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text && DataMenu.filter-on;
+                activated => {
+                    DataMenu.command(12, 0);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: DataMenu.t-validation;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    DataMenu.command(7, 0);
+                }
+            }
+
+            MenuItem {
+                title: DataMenu.t-circle;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    DataMenu.command(8, 0);
+                }
+            }
+
+            MenuItem {
+                title: DataMenu.t-clear-circles;
+                enabled: root.viewer == 1 && root.can-save && DataMenu.circles;
+                activated => {
+                    DataMenu.command(9, 0);
+                }
+            }
+
+            MenuSeparator { }
+
+            // Conditional formatting: the rules of Excel's Home tab.
+            Menu {
+                title: DataMenu.t-cond;
+
+                Menu {
+                    title: DataMenu.t-highlight;
+
+                    for name[index] in DataMenu.highlight: MenuItem {
+                        title: name;
+                        enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                        activated => {
+                            DataMenu.command(0, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: DataMenu.t-top;
+
+                    for name[index] in DataMenu.top: MenuItem {
+                        title: name;
+                        enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                        activated => {
+                            DataMenu.command(1, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: DataMenu.t-bars;
+
+                    for name[index] in DataMenu.bars: MenuItem {
+                        title: name;
+                        enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                        activated => {
+                            DataMenu.command(2, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: DataMenu.t-scales;
+
+                    for name[index] in DataMenu.scales: MenuItem {
+                        title: name;
+                        enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                        activated => {
+                            DataMenu.command(3, index);
+                        }
+                    }
+                }
+
+                Menu {
+                    title: DataMenu.t-icons;
+
+                    for name[index] in DataMenu.icons: MenuItem {
+                        title: name;
+                        enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                        activated => {
+                            DataMenu.command(4, index);
+                        }
+                    }
+                }
+
+                MenuSeparator { }
+
+                Menu {
+                    title: DataMenu.t-clear;
+
+                    MenuItem {
+                        title: DataMenu.t-clear-selection;
+                        enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                        activated => {
+                            DataMenu.command(5, 0);
+                        }
+                    }
+
+                    MenuItem {
+                        title: DataMenu.t-clear-sheet;
+                        enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                        activated => {
+                            DataMenu.command(5, 1);
+                        }
+                    }
+                }
+
+                MenuItem {
+                    title: DataMenu.t-manage;
+                    enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                    activated => {
+                        DataMenu.command(6, 0);
+                    }
                 }
             }
 
@@ -9747,6 +9896,11 @@ export component AppWindow inherits Window {
                                 MenuFrame { }
 
                                 FilterList {
+                                    more(item) => {
+                                        filter-popup.close();
+                                        DataMenu.command(13, item);
+                                        scope.focus();
+                                    }
                                     choices: root.filter-choices;
                                     all-on: root.filter-all-on;
                                     some-on: root.filter-some-on;

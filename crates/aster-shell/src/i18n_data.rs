@@ -75,7 +75,7 @@ pub struct DataStrings {
     pub scopes: [&'static str; 2],
     pub manage_rules: &'static str,
     pub manage_empty: &'static str,
-    pub manage_actions: [&'static str; 3],
+    pub manage_actions: [&'static str; 4],
     pub manage_applies: &'static str,
     pub manage_stop: &'static str,
     pub d_value: &'static str,
@@ -154,6 +154,7 @@ pub struct DataStrings {
 
 impl DataStrings {
     /// Every text with its field name, lists flattened (`name[0]`).
+    #[allow(clippy::vec_init_then_push)]
     pub fn all(&self) -> Vec<(String, &'static str)> {
         let mut all = Vec::new();
         all.push(("menu_cond".to_owned(), self.menu_cond));
@@ -566,7 +567,7 @@ const ZH_HANS: DataStrings = DataStrings {
     scopes: ["当前选择", "当前工作表"],
     manage_rules: "规则 (从上到下,优先级由高到低)",
     manage_empty: "没有规则。",
-    manage_actions: ["上移", "下移", "删除"],
+    manage_actions: ["上移", "下移", "删除", "编辑规则…"],
     manage_applies: "应用于",
     manage_stop: "如果为真则停止",
     d_value: "单元格值 {op} {a}",
@@ -846,7 +847,7 @@ const ZH_HANT: DataStrings = DataStrings {
     scopes: ["目前的選取範圍", "這張工作表"],
     manage_rules: "規則 (由上到下,優先順序由高到低)",
     manage_empty: "沒有規則。",
-    manage_actions: ["上移", "下移", "刪除"],
+    manage_actions: ["上移", "下移", "刪除", "編輯規則…"],
     manage_applies: "套用範圍",
     manage_stop: "為 True 時停止",
     d_value: "儲存格值 {op} {a}",
@@ -1115,7 +1116,7 @@ const JA: DataStrings = DataStrings {
     scopes: ["現在の選択範囲", "このワークシート"],
     manage_rules: "ルール (優先順位の高い順)",
     manage_empty: "ルールはありません。",
-    manage_actions: ["上へ", "下へ", "削除"],
+    manage_actions: ["上へ", "下へ", "削除", "ルールの編集…"],
     manage_applies: "適用先",
     manage_stop: "真の場合は停止",
     d_value: "セルの値 {op} {a}",
@@ -1404,7 +1405,7 @@ const EN: DataStrings = DataStrings {
     scopes: ["Current Selection", "This Worksheet"],
     manage_rules: "Rules (highest priority first)",
     manage_empty: "There are no rules.",
-    manage_actions: ["Move Up", "Move Down", "Delete"],
+    manage_actions: ["Move Up", "Move Down", "Delete", "Edit Rule…"],
     manage_applies: "Applies to",
     manage_stop: "Stop if true",
     d_value: "Cell value {op} {a}",
@@ -1690,7 +1691,7 @@ const FR: DataStrings = DataStrings {
     scopes: ["Sélection actuelle", "Cette feuille de calcul"],
     manage_rules: "Règles (priorité la plus haute en premier)",
     manage_empty: "Aucune règle.",
-    manage_actions: ["Monter", "Descendre", "Supprimer"],
+    manage_actions: ["Monter", "Descendre", "Supprimer", "Modifier la règle…"],
     manage_applies: "S’applique à",
     manage_stop: "Arrêter si vrai",
     d_value: "Valeur de la cellule {op} {a}",
@@ -1985,7 +1986,7 @@ const DE: DataStrings = DataStrings {
     scopes: ["Aktuelle Auswahl", "Dieses Arbeitsblatt"],
     manage_rules: "Regeln (höchste Priorität zuerst)",
     manage_empty: "Es gibt keine Regeln.",
-    manage_actions: ["Nach oben", "Nach unten", "Löschen"],
+    manage_actions: ["Nach oben", "Nach unten", "Löschen", "Regel bearbeiten…"],
     manage_applies: "Gilt für",
     manage_stop: "Anhalten, wenn wahr",
     d_value: "Zellwert {op} {a}",
@@ -2277,7 +2278,7 @@ const ES: DataStrings = DataStrings {
     scopes: ["Selección actual", "Esta hoja de cálculo"],
     manage_rules: "Reglas (mayor prioridad primero)",
     manage_empty: "No hay reglas.",
-    manage_actions: ["Subir", "Bajar", "Eliminar"],
+    manage_actions: ["Subir", "Bajar", "Eliminar", "Editar regla…"],
     manage_applies: "Se aplica a",
     manage_stop: "Detener si es verdadero",
     d_value: "Valor de la celda {op} {a}",
@@ -2558,7 +2559,7 @@ const KO: DataStrings = DataStrings {
     scopes: ["현재 선택 영역", "현재 워크시트"],
     manage_rules: "규칙 (우선순위가 높은 순)",
     manage_empty: "규칙이 없습니다.",
-    manage_actions: ["위로 이동", "아래로 이동", "삭제"],
+    manage_actions: ["위로 이동", "아래로 이동", "삭제", "규칙 편집…"],
     manage_applies: "적용 대상",
     manage_stop: "참이면 중지",
     d_value: "셀 값 {op} {a}",

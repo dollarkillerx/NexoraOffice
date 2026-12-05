@@ -672,14 +672,10 @@ fn filter_element(filter: &aster_sheets::AutoFilter, old: Option<&str>, p: &str)
         let inner = match rule {
             ColumnRule::Custom { first, second } => {
                 let one = |c: &aster_sheets::filter::Condition| {
-                    let operator = c
-                        .op
-                        .name()
-                        .map_or(String::new(), |name| format!(" operator=\"{name}\""));
-                    format!(
-                        "<{p}customFilter{operator} val=\"{}\"/>",
-                        escape(&c.value)
-                    )
+                    let operator =
+                        c.op.name()
+                            .map_or(String::new(), |name| format!(" operator=\"{name}\""));
+                    format!("<{p}customFilter{operator} val=\"{}\"/>", escape(&c.value))
                 };
                 let mut body = one(first);
                 let mut and = String::new();
@@ -702,7 +698,11 @@ fn filter_element(filter: &aster_sheets::AutoFilter, old: Option<&str>, p: &str)
             ),
             ColumnRule::Average { above } => format!(
                 "<{p}dynamicFilter type=\"{}\"/>",
-                if *above { "aboveAverage" } else { "belowAverage" }
+                if *above {
+                    "aboveAverage"
+                } else {
+                    "belowAverage"
+                }
             ),
             ColumnRule::Dates(kind) => {
                 format!("<{p}dynamicFilter type=\"{}\"/>", kind.name())

@@ -58,6 +58,8 @@ pub(crate) struct Row {
     pub selected: i32,
     /// A check box: 0 off, 1 on, 2 mixed.
     pub state: i32,
+    /// A text field that does not apply now (greyed out).
+    pub disabled: bool,
 }
 
 impl Row {
@@ -110,7 +112,7 @@ impl Row {
         }
     }
 
-    fn to_window(&self) -> FormRow {
+    pub(crate) fn to_window(&self) -> FormRow {
         let options: Vec<SharedString> = self.options.iter().map(SharedString::from).collect();
         FormRow {
             kind: self.kind as i32,
@@ -119,7 +121,7 @@ impl Row {
             options: ModelRc::new(VecModel::from(options)),
             selected: self.selected,
             state: self.state,
-            enabled: true,
+            enabled: !self.disabled,
             columns: if self.kind == Kind::Chips {
                 chip_columns(&self.options)
             } else {
@@ -213,6 +215,9 @@ pub(crate) fn push(ui: &AppWindow, open: &Open, index: usize) {
 
 /// A text field was typed into.
 fn edited(ui: &AppWindow, shell: &mut Shell, index: usize, text: &str) {
+    if shell.data_form.is_some() {
+        return super::sheet_data::edited(shell, index, text);
+    }
     let Some(open) = shell.slide_form.as_mut() else {
         return;
     };
@@ -227,6 +232,9 @@ fn edited(ui: &AppWindow, shell: &mut Shell, index: usize, text: &str) {
 
 /// A choice of a row of choices or a list.
 fn chose(ui: &AppWindow, shell: &mut Shell, index: usize, choice: i32) {
+    if shell.data_form.is_some() {
+        return super::sheet_data::chose(ui, shell, index, choice);
+    }
     let Some(open) = shell.slide_form.as_mut() else {
         return;
     };
@@ -247,6 +255,9 @@ fn chose(ui: &AppWindow, shell: &mut Shell, index: usize, choice: i32) {
 
 /// A check box was switched: off becomes on, on becomes off, mixed on.
 fn toggled(ui: &AppWindow, shell: &mut Shell, index: usize) {
+    if shell.data_form.is_some() {
+        return super::sheet_data::toggled(ui, shell, index);
+    }
     let Some(open) = shell.slide_form.as_mut() else {
         return;
     };
@@ -259,6 +270,9 @@ fn toggled(ui: &AppWindow, shell: &mut Shell, index: usize) {
 
 /// OK: check the values and apply them.
 pub(crate) fn accept(ui: &AppWindow, shell: &mut Shell) {
+    if shell.data_form.is_some() {
+        return super::sheet_data::accept(ui, shell);
+    }
     let Some(open) = shell.slide_form.take() else {
         close(ui, shell);
         return;
@@ -301,6 +315,9 @@ fn apply(shell: &mut Shell, open: &Open) -> Result<bool, String> {
 
 /// Escape or Cancel.
 pub(crate) fn cancel(ui: &AppWindow, shell: &mut Shell) {
+    if shell.data_form.is_some() {
+        return super::sheet_data::cancel(ui, shell);
+    }
     close(ui, shell);
     ui.invoke_focus_document();
 }

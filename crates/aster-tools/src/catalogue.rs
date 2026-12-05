@@ -21,6 +21,46 @@ pub enum Capability {
     Save,
 }
 
+/// The kinds of document the tools work on. `name` is what `list_documents`
+/// reports as the document's `kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Markdown,
+    Word,
+    Spreadsheet,
+    Presentation,
+    Pdf,
+}
+
+impl Kind {
+    pub const ALL: &'static [Kind] = &[
+        Kind::Markdown,
+        Kind::Word,
+        Kind::Spreadsheet,
+        Kind::Presentation,
+        Kind::Pdf,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Markdown => "markdown",
+            Kind::Word => "word",
+            Kind::Spreadsheet => "spreadsheet",
+            Kind::Presentation => "presentation",
+            Kind::Pdf => "pdf",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Kind> {
+        Kind::ALL.iter().copied().find(|kind| kind.name() == name)
+    }
+}
+
+/// The `kinds` of the tools that serve every kind of document and no
+/// document in particular (listing, opening, creating): they are always
+/// offered.
+const ALWAYS: &[Kind] = &[];
+
 /// The MCP tool annotations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Annotations {
@@ -59,6 +99,9 @@ pub struct ToolSpec {
     /// Whether the tool works on one document, named by its `document`
     /// argument.
     pub on_document: bool,
+    /// The kinds of document the tool works on; empty for the tools that
+    /// work on none in particular (`list_documents`, `open_file`...).
+    pub kinds: &'static [Kind],
     schema: fn() -> Value,
 }
 
@@ -139,6 +182,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: EDIT,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -169,6 +213,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: EDIT,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -190,6 +235,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Create,
         annotations: EDIT,
         on_document: false,
+        kinds: ALWAYS,
         schema: || {
             object(
                 json!({
@@ -208,6 +254,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Word],
         schema: || {
             object(
                 json!({
@@ -226,6 +273,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -244,6 +292,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -269,6 +318,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Word],
         schema: || {
             object(
                 json!({
@@ -301,6 +351,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Markdown, Kind::Word, Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -323,6 +374,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: EDIT,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -347,6 +399,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: EDIT,
         on_document: true,
+        kinds: &[Kind::Word],
         schema: || {
             object(
                 json!({
@@ -381,6 +434,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
+        kinds: &[Kind::Markdown, Kind::Word, Kind::Presentation, Kind::Pdf],
         schema: document_only,
     },
     ToolSpec {
@@ -390,6 +444,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
+        kinds: Kind::ALL,
         schema: document_only,
     },
     ToolSpec {
@@ -399,6 +454,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: EDIT,
         on_document: true,
+        kinds: &[Kind::Word],
         schema: || {
             object(
                 json!({
@@ -419,6 +475,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: EDIT,
         on_document: true,
+        kinds: &[Kind::Markdown, Kind::Word, Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -442,6 +499,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::List,
         annotations: READ,
         on_document: false,
+        kinds: ALWAYS,
         schema: || object(json!({}), &[]),
     },
     ToolSpec {
@@ -451,6 +509,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::List,
         annotations: READ,
         on_document: false,
+        kinds: ALWAYS,
         schema: || {
             object(
                 json!({ "path": { "type": "string", "description": "An absolute folder path." } }),
@@ -465,6 +524,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: EDIT,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -484,6 +544,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Read,
         annotations: READ,
         on_document: false,
+        kinds: ALWAYS,
         schema: || {
             object(
                 json!({ "path": { "type": "string", "description": "An absolute file path." } }),
@@ -498,6 +559,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
+        kinds: &[Kind::Markdown, Kind::Word, Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -516,6 +578,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
+        kinds: &[Kind::Spreadsheet],
         schema: || {
             object(
                 json!({
@@ -534,6 +597,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -556,6 +620,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
+        kinds: &[Kind::Word],
         schema: || {
             object(
                 json!({
@@ -576,6 +641,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Markdown],
         schema: || {
             object(
                 json!({
@@ -595,6 +661,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Word],
         schema: || {
             object(
                 json!({
@@ -614,6 +681,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Markdown, Kind::Word, Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -636,6 +704,12 @@ const TOOLS: &[ToolSpec] = &[
             open_world: false,
         },
         on_document: true,
+        kinds: &[
+            Kind::Markdown,
+            Kind::Word,
+            Kind::Spreadsheet,
+            Kind::Presentation,
+        ],
         schema: document_only,
     },
     ToolSpec {
@@ -645,6 +719,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
+        kinds: &[Kind::Markdown, Kind::Word, Kind::Presentation, Kind::Pdf],
         schema: || {
             object(
                 json!({
@@ -664,6 +739,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -683,6 +759,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Presentation],
         schema: || {
             object(
                 json!({
@@ -708,6 +785,7 @@ const TOOLS: &[ToolSpec] = &[
         capability: Capability::Edit,
         annotations: REPLACE,
         on_document: true,
+        kinds: &[Kind::Spreadsheet],
         schema: || {
             object(
                 json!({
@@ -733,6 +811,27 @@ pub fn tools() -> &'static [ToolSpec] {
 
 pub fn find(name: &str) -> Option<&'static ToolSpec> {
     TOOLS.iter().find(|tool| tool.name == name)
+}
+
+impl ToolSpec {
+    /// Whether the tool applies to documents of `kind`.
+    pub fn serves(&self, kind: Kind) -> bool {
+        self.kinds.contains(&kind)
+    }
+
+    /// Whether a model that can see documents of `kinds` should be offered
+    /// the tool: it works on one of them, or on none in particular.
+    pub fn applies_to(&self, kinds: &[Kind]) -> bool {
+        self.kinds.is_empty() || kinds.iter().any(|kind| self.serves(*kind))
+    }
+}
+
+/// The tools that apply when the documents the caller can see are of
+/// `kinds`: those for those kinds, and always the ones that work on none in
+/// particular. In the catalogue's order, so the list is stable for a given
+/// set of kinds. (MCP's `tools/list` does not use this: it gives them all.)
+pub fn tools_for(kinds: &[Kind]) -> Vec<&'static ToolSpec> {
+    TOOLS.iter().filter(|tool| tool.applies_to(kinds)).collect()
 }
 
 #[cfg(test)]
@@ -898,5 +997,63 @@ mod tests {
                 "{name}"
             );
         }
+    }
+    /// Every tool says which kinds of document it serves, the tools that
+    /// work on one document name at least one, and the others none.
+    #[test]
+    fn every_tool_declares_the_kinds_it_serves() {
+        for tool in tools() {
+            assert_eq!(
+                tool.kinds.is_empty(),
+                !tool.on_document || matches!(tool.name, "list_documents"),
+                "{}",
+                tool.name
+            );
+        }
+        assert!(find("read_word").unwrap().serves(Kind::Word));
+        assert!(!find("read_word").unwrap().serves(Kind::Markdown));
+        assert!(!find("write_cells").unwrap().serves(Kind::Word));
+        assert!(!find("replace_lines").unwrap().serves(Kind::Presentation));
+        assert_eq!(Kind::from_name("spreadsheet"), Some(Kind::Spreadsheet));
+        assert_eq!(Kind::from_name("other"), None);
+    }
+
+    #[test]
+    fn the_tools_for_kinds_grow_with_the_kinds() {
+        let names = |kinds: &[Kind]| -> Vec<&'static str> {
+            tools_for(kinds).iter().map(|t| t.name).collect()
+        };
+        let always = [
+            "create_document",
+            "list_documents",
+            "list_folder",
+            "open_file",
+        ];
+        // Nothing visible: only the file and app tools.
+        assert_eq!(names(&[]), always);
+        let word = names(&[Kind::Word]);
+        assert!(word.contains(&"read_word") && word.contains(&"get_selection"));
+        assert!(!word.contains(&"read_slides") && !word.contains(&"write_cells"));
+        for name in always {
+            assert!(word.contains(&name));
+        }
+        // More kinds, more tools, never fewer; the order is the catalogue's.
+        let both = names(&[Kind::Word, Kind::Spreadsheet]);
+        assert!(word.iter().all(|n| both.contains(n)));
+        assert!(both.contains(&"write_cells"));
+        let mut sorted = both.clone();
+        sorted.sort_unstable();
+        assert_eq!(both, sorted);
+        // Every kind is served by at least one tool of its own, and all
+        // kinds together are every tool.
+        assert_eq!(tools_for(Kind::ALL).len(), tools().len());
+        for kind in Kind::ALL {
+            assert!(tools_for(&[*kind]).len() > always.len(), "{kind:?}");
+        }
+        // The order the kinds come in does not change the list.
+        assert_eq!(
+            names(&[Kind::Pdf, Kind::Markdown]),
+            names(&[Kind::Markdown, Kind::Pdf])
+        );
     }
 }

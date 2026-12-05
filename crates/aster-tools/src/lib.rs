@@ -20,7 +20,7 @@ pub mod policy;
 pub mod schema;
 
 pub use audit::{Audit, AuditRecord};
-pub use catalogue::{Annotations, Capability, ToolSpec, find, tools};
+pub use catalogue::{Annotations, Capability, Kind, ToolSpec, find, tools, tools_for};
 pub use invoke::{
     Approval, ApprovalRequest, Approver, CANCELLED_BY_CALLER, CANCELLED_BY_CLIENT,
     CHANGED_WHILE_ASKING, CallToken, DocumentInfo, Host, Invoker, Origin, ToolError, ToolResult,

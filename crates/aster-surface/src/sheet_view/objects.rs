@@ -8,6 +8,8 @@
 //! object is drawn in the pane its top left corner is fastened in. Nothing
 //! walks the cells.
 
+use std::sync::Arc;
+
 use aster_sheets::object::{self, Grip, Rect as SheetRect};
 use aster_sheets::{CellRef, Placement};
 use vello_cpu::kurbo::{Rect, Stroke};
@@ -30,6 +32,24 @@ impl SheetView {
             self.object_ghost = None;
             self.revision += 1;
         }
+    }
+
+    /// The pictures and charts of a sheet, to change. Only what is drawn
+    /// from them is dropped (the charts' pixels); the laid-out texts of the
+    /// cells stay, so moving a picture on a large sheet costs no layout.
+    pub fn pictures_mut(&mut self, sheet: usize) -> Option<&mut Vec<aster_sheets::Picture>> {
+        self.charts.clear();
+        self.chart_pixels.clear();
+        self.chart_pixel_bytes = 0;
+        self.revision += 1;
+        let book = Arc::make_mut(&mut self.workbook);
+        book.sheets.get_mut(sheet).map(|s| &mut s.pictures)
+    }
+
+    /// The top left of the part of the sheet in view, sheet space.
+    pub fn visible_origin(&self) -> (f64, f64) {
+        let place = self.place();
+        (place.scroll_x, place.scroll_y)
     }
 
     /// The selected picture or chart, if it still exists.
@@ -206,8 +226,6 @@ impl SheetView {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use aster_sheets::{Anchor, CellStyle, Picture, Sheet, SheetKind, Workbook};
 
     use super::*;

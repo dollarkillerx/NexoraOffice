@@ -42,6 +42,7 @@ pub mod recovery;
 pub mod review;
 pub mod settings;
 pub mod sheet_cells_form;
+pub mod sheet_objects;
 pub mod sheet_tools;
 pub mod sidebar;
 pub mod slide_tools;

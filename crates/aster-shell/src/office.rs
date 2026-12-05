@@ -360,6 +360,26 @@ pub struct Step {
     line_formats: Vec<(usize, aster_sheets::restyle::LineFormat)>,
     /// The print area set or cleared: sheet, before, after.
     print_areas: Vec<(usize, Vec<CellRange>, Vec<CellRange>)>,
+    /// The pictures and charts of a sheet changed: sheet, before, after.
+    pub(crate) pictures: Vec<(
+        usize,
+        Vec<aster_sheets::Picture>,
+        Vec<aster_sheets::Picture>,
+    )>,
+}
+
+impl Step {
+    /// A step that only changed the pictures and charts of a sheet.
+    pub(crate) fn of_pictures(
+        sheet: usize,
+        before: Vec<aster_sheets::Picture>,
+        after: Vec<aster_sheets::Picture>,
+    ) -> Self {
+        Step {
+            pictures: vec![(sheet, before, after)],
+            ..Step::default()
+        }
+    }
 }
 
 /// An autofilter put on, changed or taken off: sheet, before, after.
@@ -550,7 +570,7 @@ pub enum Refusal {
 }
 
 impl History {
-    fn push(&mut self, step: Step) {
+    pub(crate) fn push(&mut self, step: Step) {
         if step.changes.is_empty()
             && step.merges.is_empty()
             && step.sizes.is_empty()
@@ -562,6 +582,7 @@ impl History {
             && step.filter.is_none()
             && step.data.is_empty()
             && step.comments.is_empty()
+            && step.pictures.is_empty()
         {
             return;
         }
@@ -660,6 +681,8 @@ pub struct SheetTab {
     pub conds_changed: BTreeSet<usize>,
     /// Sheets whose validation rules changed since then.
     pub validations_changed: BTreeSet<usize>,
+    /// The pictures and charts as the file has them, and a drag going on.
+    pub objects: crate::sheet_objects::ObjectState,
     /// Sheets whose notes changed since then.
     pub comments_changed: BTreeSet<usize>,
     /// Rows and columns inserted and deleted since then, in order, by the
@@ -714,6 +737,7 @@ impl SheetTab {
     ) -> Self {
         let view_styles = workbook.styles.len();
         let sheet_count = workbook.sheets.len();
+        let objects = crate::sheet_objects::ObjectState::of(&workbook);
         let disk = path
             .as_deref()
             .map(|path| aster_storage::Fingerprint::of(path, &source));
@@ -742,6 +766,7 @@ impl SheetTab {
             filter_changed: BTreeSet::new(),
             conds_changed: BTreeSet::new(),
             validations_changed: BTreeSet::new(),
+            objects,
             comments_changed: BTreeSet::new(),
             structure: Vec::new(),
             origins: (0..sheet_count).map(Some).collect(),
@@ -1311,6 +1336,7 @@ impl SheetTab {
             filter: None,
             data: Vec::new(),
             comments: Vec::new(),
+            pictures: Vec::new(),
         });
         changes
     }
@@ -1370,7 +1396,14 @@ impl SheetTab {
             comments: self.comments_changed.clone(),
             structure: self.structure.clone(),
             origins: self.origins.clone(),
+            drawings: self.objects.drawings(&self.origins, self.view.workbook()),
         }
+    }
+
+    /// What saving writes now, for the tests of the modules that add to it.
+    #[cfg(test)]
+    pub(crate) fn save_changes_for_tests(&self) -> aster_ooxml::xlsx_save::Changes {
+        self.save_changes()
     }
 
     /// The workbook as saving now would write it, made later on another
@@ -1438,6 +1471,7 @@ impl SheetTab {
             .into_iter()
             .filter_map(|(file, lines)| Some((renumber(file)?, lines)))
             .collect();
+        self.objects.saved(&job.workbook, &job.changes.origins);
         self.origins = (0..self.view.workbook().sheets.len()).map(Some).collect();
         self.file += 1;
         for cell in job.changes.cells.iter().filter(|_| !moved_since) {
@@ -1517,6 +1551,12 @@ impl SheetTab {
         for (sheet, at, before, _) in step.comments.iter().rev() {
             self.put_comment(*sheet, *at, before.clone());
         }
+        for (sheet, before, _) in step.pictures.iter().rev() {
+            self.put_pictures(*sheet, before.clone());
+        }
+        if !step.pictures.is_empty() {
+            self.objects_undone();
+        }
         // The formats the step added go with it: no cell uses them now,
         // since every later step was undone first.
         step.added = self.drop_styles(step.styles_before);
@@ -1575,6 +1615,12 @@ impl SheetTab {
         }
         for (sheet, at, _, after) in &step.comments {
             self.put_comment(*sheet, *at, after.clone());
+        }
+        for (sheet, _, after) in &step.pictures {
+            self.put_pictures(*sheet, after.clone());
+        }
+        if !step.pictures.is_empty() {
+            self.objects_undone();
         }
         self.note(&step.changes);
         self.show(&step.changes);
@@ -1789,6 +1835,7 @@ impl SheetTab {
         self.formulas_changed = true;
         self.merges_changed.insert(sheet);
         if let Some(Some(file)) = self.origins.get(sheet) {
+            self.objects.moved(*file, &lines);
             // Undoing the last move still to be saved takes it out rather
             // than adding its opposite: the file's rows keep their bytes
             // (styles, hidden, heights) and pictures their anchors. Not
@@ -2474,6 +2521,7 @@ impl SheetTab {
             filter: None,
             data: Vec::new(),
             comments: Vec::new(),
+            pictures: Vec::new(),
         });
         true
     }
@@ -3040,6 +3088,7 @@ impl SheetTab {
             filter: None,
             data: Vec::new(),
             comments: Vec::new(),
+            pictures: Vec::new(),
         });
         self.view.select(range.first);
         self.view.extend_to(range.last);

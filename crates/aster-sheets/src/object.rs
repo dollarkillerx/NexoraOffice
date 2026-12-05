@@ -354,6 +354,30 @@ pub fn moved_by_lines(picture: &mut Picture, lines: &crate::structure::Lines) {
     }
 }
 
+/// What the file holds of a sheet's pictures once `saved` was written over
+/// a file that held `base`: the pictures that were kept keep the order of
+/// their anchors, those put on the sheet since follow in the sheet's order,
+/// and every one has the place in the drawing it now has (its `origin`).
+/// Pictures `base` had and `saved` has not are gone.
+pub fn after_save(base: &[Picture], saved: &[Picture]) -> Vec<Picture> {
+    let origin_of = |id: u64| base.iter().find(|b| b.id == id).map(|b| b.origin);
+    let mut kept: Vec<(usize, &Picture)> = saved
+        .iter()
+        .filter_map(|p| origin_of(p.id).map(|o| (o.unwrap_or(usize::MAX), p)))
+        .collect();
+    kept.sort_by_key(|(o, _)| *o);
+    let added = saved.iter().filter(|p| origin_of(p.id).is_none());
+    kept.into_iter()
+        .map(|(_, p)| p)
+        .chain(added)
+        .enumerate()
+        .map(|(origin, p)| Picture {
+            origin: Some(origin),
+            ..p.clone()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -578,5 +602,30 @@ mod tests {
         };
         moved_by_lines(&mut p, &lines);
         assert_eq!(p.placement, two(1, 6, 4, 10));
+    }
+
+    #[test]
+    fn after_a_save_the_pictures_are_numbered_as_the_file_has_them() {
+        let pic = |id: u64, origin: Option<usize>| Picture {
+            id,
+            origin,
+            ..Picture::new(
+                Placement::Absolute {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 10.0,
+                },
+                None,
+                String::new(),
+                None,
+            )
+        };
+        let base = [pic(1, Some(0)), pic(2, Some(1)), pic(3, Some(2))];
+        // Two is deleted, a new one (9) is first in the sheet's order.
+        let saved = [pic(9, None), pic(3, Some(2)), pic(1, Some(0))];
+        let after = after_save(&base, &saved);
+        let ids: Vec<(u64, Option<usize>)> = after.iter().map(|p| (p.id, p.origin)).collect();
+        assert_eq!(ids, [(1, Some(0)), (3, Some(1)), (9, Some(2))]);
     }
 }

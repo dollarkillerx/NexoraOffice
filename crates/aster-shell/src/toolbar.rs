@@ -1341,7 +1341,8 @@ mod tests {
                         Command::AlignRight,
                         Command::WrapText,
                         Command::AutoSum,
-                        Command::SortRange
+                        Command::SortRange,
+                        Command::InsertChart
                     ]
                 ),
                 DocKind::Slides => assert_eq!(

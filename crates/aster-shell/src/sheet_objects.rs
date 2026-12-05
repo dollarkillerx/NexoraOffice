@@ -1091,4 +1091,33 @@ mod tests {
     }
 
     const PNG_1X1: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\0\x05\0\x01\xff\x89\x99=\x1d\0\0\0\0IEND\xaeB`\x82";
+
+    /// Not a check of speed, a way to read it: `cargo test -- --nocapture`.
+    #[test]
+    fn moving_an_object_on_a_big_sheet_costs_no_cell_work() {
+        let mut sheet = SheetBuilder::new("big", SheetKind::Worksheet);
+        for row in 0..2000u32 {
+            for col in 0..50u32 {
+                sheet.push(row, Cell::new(col, Value::Number(f64::from(row + col))));
+            }
+        }
+        let workbook = Workbook {
+            sheets: vec![sheet.finish()],
+            styles: vec![CellStyle::default()],
+            ..Workbook::default()
+        };
+        let tokens = theme::Tokens::of(theme::ThemeMode::Light);
+        let mut tab = SheetTab::new(workbook, Arc::new(Vec::new()), None, &tokens);
+        tab.view.resize(900, 600, 1.0);
+        with_picture(&mut tab);
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            tab.nudge_object(1.0, 0.0).unwrap();
+        }
+        let per = started.elapsed() / 20;
+        let started = std::time::Instant::now();
+        let _ = tab.save_changes_for_tests();
+        println!("100000 cells: a nudge {per:?}, save_changes {:?}", started.elapsed());
+        assert!(per < std::time::Duration::from_millis(250), "{per:?}");
+    }
 }

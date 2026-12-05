@@ -262,6 +262,49 @@ fn the_gradient_of_table_cells_and_of_the_background_is_set_through_the_same_dia
     form.invoke_cancel();
 }
 
+#[test]
+fn the_background_dialog_takes_the_keyboard_back_when_a_dialog_over_it_closes() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let form = ui.global::<DeckForm>();
+    let settle = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+        slint::platform::update_timers_and_animations();
+    };
+    // The gradient dialog over it, cancelled with its button or with Escape.
+    for by_key in [false, true] {
+        slide_item(ui, 300);
+        form.set_bg_mode(2);
+        settle();
+        more(ui).invoke_background_gradient();
+        assert!(ui.get_grad_open());
+        settle();
+        if by_key {
+            key(ui, Key::Escape);
+        } else {
+            ui.invoke_grad_cancel();
+        }
+        assert!(!ui.get_grad_open());
+        settle();
+        // Escape now closes the background dialog without a click.
+        assert_eq!(form.get_open(), 1);
+        key(ui, Key::Escape);
+        assert_eq!(form.get_open(), 0, "Escape (by key: {by_key})");
+    }
+    // The colour dialog over it, cancelled: the same.
+    slide_item(ui, 300);
+    form.set_bg_mode(1);
+    settle();
+    form.invoke_action(1);
+    assert!(ui.get_colour_open());
+    settle();
+    ui.invoke_colour_cancel();
+    settle();
+    assert_eq!(form.get_open(), 1);
+    key(ui, Key::Escape);
+    assert_eq!(form.get_open(), 0);
+}
+
 // --- Picture fills ---
 
 #[test]

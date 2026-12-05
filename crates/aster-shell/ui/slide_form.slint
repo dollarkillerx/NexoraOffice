@@ -106,6 +106,15 @@ export global SlideMenu {
 }
 
 export component SlideFormDialog inherits Rectangle {
+    // A dialog stands over this one (the colour or the gradient dialog):
+    // when it goes the keyboard comes back to the card, so that Escape and
+    // Return work without a click.
+    in property <bool> covered;
+    changed covered => {
+        if (!root.covered) {
+            scope.focus();
+        }
+    }
     background: #00000040;
 
     TouchArea {
@@ -114,7 +123,7 @@ export component SlideFormDialog inherits Rectangle {
         }
     }
 
-    FocusScope {
+    scope := FocusScope {
         init => {
             // Keys go to this dialog and never to the slide behind it.
             if (SlideForm.focus-row < 0) {

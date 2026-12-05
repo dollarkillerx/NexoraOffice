@@ -10335,8 +10335,12 @@ export component AppWindow inherits Window {
             root.pic-cancel();
         }
     }
-    if SlideForm.open: SlideFormDialog { }
-    if DeckForm.open != 0: DeckDialogs { }
+    if SlideForm.open: SlideFormDialog {
+        covered: root.grad-open || root.colour-open;
+    }
+    if DeckForm.open != 0: DeckDialogs {
+        covered: root.grad-open || root.colour-open;
+    }
     if ShowSetForm.open: ShowSettingsDialog { }
 
     // Over the background dialog too: its "more gradient options" opens this.

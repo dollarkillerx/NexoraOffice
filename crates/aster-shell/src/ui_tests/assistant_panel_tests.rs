@@ -522,6 +522,58 @@ fn tool_calls_are_one_row_each_and_consecutive_reads_fold_into_one() {
 }
 
 #[test]
+fn a_refused_call_reads_as_declined_and_a_failed_one_as_failed() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    start(&app, &server);
+    let call = |id: &str, name: &str| AgentEvent::ToolCallStarted {
+        id: id.into(),
+        name: name.into(),
+        input: serde_json::json!({"document": "1"}),
+    };
+    let done = |id: &str, name: &str, text: &str| AgentEvent::ToolCallFinished {
+        id: id.into(),
+        name: name.into(),
+        result: ToolResult {
+            text: text.into(),
+            is_error: true,
+        },
+        redacted: 0,
+    };
+    feed(
+        &app,
+        vec![
+            // The person said no at the card, the policy said no, and an
+            // approved edit met a document that had changed.
+            call("a", "replace_lines"),
+            done("a", "replace_lines", aster_tools::DECLINED),
+            call("b", "replace_lines"),
+            done("b", "replace_lines", "not allowed: edit"),
+            call("c", "replace_lines"),
+            done("c", "replace_lines", aster_tools::CHANGED_WHILE_ASKING),
+            // Reads fold; a refusal in the run reads as declined.
+            call("d", "read_document"),
+            done("d", "read_document", "not allowed: edit"),
+            call("e", "get_outline"),
+            done("e", "get_outline", "no match"),
+        ],
+    );
+    let all = rows(&app);
+    let w = words(&app);
+    assert_eq!(all[0].state, 4);
+    assert_eq!(all[0].tag, w.tag_denied);
+    assert_eq!(all[1].state, 4);
+    assert_eq!(all[2].state, 2);
+    assert_eq!(all[2].tag, w.tag_failed);
+    // The result text the model got is still shown as it is.
+    assert_eq!(all[0].result, aster_tools::DECLINED);
+    // A refusal and a failure in one group: the failure is what shows.
+    assert_eq!(all[3].kind, 6);
+    assert_eq!(all[3].state, 2);
+    assert_eq!(all[3].lines.row_data(0).unwrap().state, 4);
+}
+
+#[test]
 fn a_tool_result_is_clipped_and_masked_and_its_summary_stays_short() {
     let app = app_opening(DocKind::Markdown);
     let server = FakeServer::start(vec![]);

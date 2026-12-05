@@ -28,7 +28,7 @@ pub use catalogue::{
 };
 pub use invoke::{
     Approval, ApprovalRequest, Approver, CANCELLED_BY_CALLER, CANCELLED_BY_CLIENT,
-    CHANGED_WHILE_ASKING, CallToken, DocumentInfo, Host, Invoker, Origin, ToolError, ToolResult,
-    UNCHECKABLE,
+    CHANGED_WHILE_ASKING, CallToken, DECLINED, DocumentInfo, Host, Invoker, NOT_ANSWERED, Origin,
+    ToolError, ToolResult, UNCHECKABLE, is_refusal,
 };
 pub use policy::{Level, Policy, Reason, Verdict};

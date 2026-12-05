@@ -490,12 +490,10 @@ impl Invoker {
                         }
                     }
                     Approval::Deny => {
-                        return ToolResult::error("the user declined this action");
+                        return ToolResult::error(DECLINED);
                     }
                     Approval::TimedOut => {
-                        return ToolResult::error(
-                            "the user did not answer in time; the action was not taken",
-                        );
+                        return ToolResult::error(NOT_ANSWERED);
                     }
                 }
             }
@@ -577,11 +575,33 @@ fn cancelled(origin: &Origin, record: &mut AuditRecord) -> ToolResult {
     ToolResult::error(text)
 }
 
+/// What a call returns when the person answers an approval card with "no".
+pub const DECLINED: &str = "the user declined this action";
+
+/// What a call returns when the person does not answer in time.
+pub const NOT_ANSWERED: &str = "the user did not answer in time; the action was not taken";
+
+const READ_ONLY_REFUSAL: &str = "you have read-only access to this; changes are not allowed";
+const NOT_ALLOWED_PREFIX: &str = "not allowed: ";
+
 fn refusal(reason: Reason) -> String {
     match reason {
-        Reason::ReadOnly => "you have read-only access to this; changes are not allowed".to_owned(),
-        other => format!("not allowed: {}", other.key()),
+        Reason::ReadOnly => READ_ONLY_REFUSAL.to_owned(),
+        other => format!("{NOT_ALLOWED_PREFIX}{}", other.key()),
     }
+}
+
+/// Whether an error result is a refusal (the policy level said no, or the
+/// person did not allow it) rather than a failure. The interface shows the
+/// first as "declined"; the model reads the same text either way. A
+/// document that changed while the person was asked
+/// ([`CHANGED_WHILE_ASKING`]) is a failure of an approved edit, not a
+/// refusal.
+pub fn is_refusal(text: &str) -> bool {
+    text == DECLINED
+        || text == NOT_ANSWERED
+        || text == READ_ONLY_REFUSAL
+        || text.starts_with(NOT_ALLOWED_PREFIX)
 }
 
 /// An absolute path with `..` and links resolved, so that a folder rule
@@ -753,8 +773,18 @@ mod tests {
                 &json!({"document": "1", "text": "x"}),
             );
             assert!(result.is_error);
+            assert!(is_refusal(&result.text), "{}", result.text);
             assert!(host.runs.lock().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn only_refusals_read_as_refusals() {
+        assert!(is_refusal(&refusal(Reason::ReadOnly)));
+        assert!(is_refusal(&refusal(Reason::Edit)));
+        assert!(!is_refusal(CHANGED_WHILE_ASKING));
+        assert!(!is_refusal(UNCHECKABLE));
+        assert!(!is_refusal("the disk is full"));
     }
 
     #[test]

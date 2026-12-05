@@ -100,6 +100,9 @@ pub struct Assistant {
     /// an MCP client asked (those are refused when MCP stops).
     approvals: Vec<(ApprovalItem, mpsc::Sender<Approval>, bool)>,
     approval_items: Rc<VecModel<ApprovalItem>>,
+    /// The tool each card asks about, by card id (the card's own text is
+    /// translated and cannot be matched against a call).
+    approval_tools: Vec<(i32, &'static str)>,
     access_file: Option<PathBuf>,
     mcp_enabled: bool,
     mcp: Option<McpServer>,
@@ -231,6 +234,7 @@ impl Assistant {
             policy,
             items,
             approvals: Vec::new(),
+            approval_tools: Vec::new(),
             approval_items,
             access_file,
             mcp_enabled: false,
@@ -2264,6 +2268,7 @@ pub fn shut_down(shell: &mut Shell) {
         if let Some(mut server) = ai.mcp.take() {
             server.stop();
         }
+        ai.approval_tools.clear();
         for (_, answer, _) in ai.approvals.drain(..) {
             let _ = answer.send(Approval::Deny);
         }
@@ -2591,6 +2596,8 @@ fn show_card(
     };
     ai.approval_items.push(item.clone());
     ai.approvals.push((item, answer, mcp));
+    ai.approval_tools
+        .push((request.id as i32, request.tool.name));
     view::tool_asked(ai, shell.language, request.tool.name, 3);
     // Open the panel for the question without moving the keyboard.
     ui.set_assistant_open(true);
@@ -2601,6 +2608,7 @@ fn take_card(_ui: &AppWindow, shell: &mut Shell, id: i32) -> Option<mpsc::Sender
     let ai = shell.ai.as_mut()?;
     let index = ai.approvals.iter().position(|(item, _, _)| item.id == id)?;
     let (_, answer, _) = ai.approvals.remove(index);
+    ai.approval_tools.retain(|(card, _)| *card != id);
     if let Some(row) = (0..ai.approval_items.row_count()).find(|row| {
         ai.approval_items
             .row_data(*row)
@@ -2615,14 +2623,14 @@ fn take_card(_ui: &AppWindow, shell: &mut Shell, id: i32) -> Option<mpsc::Sender
 pub fn answer(ui: &AppWindow, shell: &mut Shell, id: i32, choice: i32) {
     let language = shell.language;
     let tool = shell.ai.as_ref().and_then(|ai| {
-        ai.approvals
+        ai.approval_tools
             .iter()
-            .find(|(item, _, _)| item.id == id)
-            .and_then(|(item, _, _)| item.detail.split(" · ").next().map(str::to_owned))
+            .find(|(card, _)| *card == id)
+            .map(|(_, tool)| *tool)
     });
     if let Some(answer) = take_card(ui, shell, id) {
         if let (Some(ai), Some(tool)) = (&mut shell.ai, tool) {
-            view::tool_asked(ai, language, &tool, if choice == 0 { 4 } else { 0 });
+            view::tool_asked(ai, language, tool, if choice == 0 { 4 } else { 0 });
         }
         let _ = answer.send(match choice {
             1 => Approval::Allow,

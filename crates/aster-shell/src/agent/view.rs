@@ -386,7 +386,9 @@ fn set_call(ai: &mut Assistant, language: Language, id: &str, state: i32, result
     ai.items.set_row_data(row, item);
 }
 
-/// A tool call finished: done, failed, or declined when the person said no.
+/// A tool call finished: done, failed, or declined (the person said no at
+/// the card, the policy level refused it, or nobody answered). A document
+/// that changed while the person was asked is a failure, not a refusal.
 pub(super) fn tool_finished(
     ai: &mut Assistant,
     language: Language,
@@ -394,7 +396,7 @@ pub(super) fn tool_finished(
     result: &aster_tools::ToolResult,
 ) {
     let declined = ai.view.calls.get(id).is_some_and(|call| call.state == 4);
-    let state = if declined {
+    let state = if declined || (result.is_error && aster_tools::is_refusal(&result.text)) {
         4
     } else if result.is_error {
         2

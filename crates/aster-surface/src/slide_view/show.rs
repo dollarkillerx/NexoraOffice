@@ -1202,3 +1202,7 @@ mod paint_seam_tests;
 #[cfg(test)]
 #[path = "show_back_tests.rs"]
 mod back_tests;
+
+#[cfg(test)]
+#[path = "preview_sequence_tests.rs"]
+mod preview_sequence_tests;

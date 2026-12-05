@@ -199,7 +199,11 @@ fn the_quick_buttons_follow_the_kind_of_the_tab_in_front() {
         // Only a workbook renames the buttons.
         let labels = ui.get_ai_quick_labels();
         let named = slint::Model::row_count(&labels);
-        assert_eq!(named, if kind == DocKind::Sheets { 5 } else { 0 }, "{kind:?}");
+        assert_eq!(
+            named,
+            if kind == DocKind::Sheets { 5 } else { 0 },
+            "{kind:?}"
+        );
         if kind == DocKind::Sheets {
             let third = slint::Model::row_data(&labels, 3).unwrap_or_default();
             assert_eq!(third.as_str(), "整理格式");

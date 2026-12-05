@@ -37,12 +37,7 @@ fn op_key(tool: &str, args: &Value) -> String {
     }
 }
 
-pub fn card(
-    tab: &SheetTab,
-    tool: &str,
-    a: &Value,
-    language: Language,
-) -> (String, String, String) {
+pub fn card(tab: &SheetTab, tool: &str, a: &Value, language: Language) -> (String, String, String) {
     let text = language.sheet_tool_text();
     let index = super::sheet_named(tab, a, true).ok();
     let workbook = tab.view.workbook();
@@ -156,8 +151,14 @@ fn looked_at(tab: &SheetTab, sheet: usize, a: &Value) -> Option<CellRange> {
     let target = args::target(a, "range").ok()?;
     let used = tab.view.workbook().sheets.get(sheet)?.used_range()?;
     let range = target.range;
-    let first = CellRef::new(range.first.row.max(used.first.row), range.first.col.max(used.first.col));
-    let last = CellRef::new(range.last.row.min(used.last.row), range.last.col.min(used.last.col));
+    let first = CellRef::new(
+        range.first.row.max(used.first.row),
+        range.first.col.max(used.first.col),
+    );
+    let last = CellRef::new(
+        range.last.row.min(used.last.row),
+        range.last.col.min(used.last.col),
+    );
     (first.row <= last.row && first.col <= last.col).then(|| CellRange::new(first, last))
 }
 
@@ -193,20 +194,21 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                     "font" => style.font.name.as_deref().map(str::to_owned),
                     "font_color" => style.font.color.map(read::hex),
                     "fill" => style.fill.map(read::hex),
-                    "align" => Some(
-                        style
-                            .align
-                            .map_or("general".to_owned(), |h| format!("{h:?}").to_ascii_lowercase()),
-                    ),
+                    "align" => Some(style.align.map_or("general".to_owned(), |h| {
+                        format!("{h:?}").to_ascii_lowercase()
+                    })),
                     "valign" => Some(format!("{:?}", style.valign).to_ascii_lowercase()),
                     "wrap" => Some(yes_no(text, style.wrap).to_owned()),
                     "indent" => Some(style.indent.to_string()),
                     "rotation" => Some(style.rotation.to_string()),
-                    "merge" => Some(
-                        yes_no(text, sheet_ref.merge_at(first).is_some()).to_owned(),
-                    ),
-                    "column_width" => Some(format!("{:.1}", tab.px_to_chars(sheet_ref.columns.size(first.col)))),
-                    "row_height" => Some(format!("{:.1}", sheet_ref.row_sizes.size(first.row) * 0.75)),
+                    "merge" => Some(yes_no(text, sheet_ref.merge_at(first).is_some()).to_owned()),
+                    "column_width" => Some(format!(
+                        "{:.1}",
+                        tab.px_to_chars(sheet_ref.columns.size(first.col))
+                    )),
+                    "row_height" => {
+                        Some(format!("{:.1}", sheet_ref.row_sizes.size(first.row) * 0.75))
+                    }
                     _ => None,
                 };
                 if let Some(value) = value {
@@ -232,7 +234,13 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                 looked_at(tab, sheet, a).map_or_else(String::new, |r| held(tab, sheet, r))
             }
             "delete_sheet" => {
-                let cells = workbook.sheets[sheet].cells_in(workbook.sheets[sheet].used_range().unwrap_or(CellRange::single(CellRef::new(0, 0)))).count();
+                let cells = workbook.sheets[sheet]
+                    .cells_in(
+                        workbook.sheets[sheet]
+                            .used_range()
+                            .unwrap_or(CellRange::single(CellRef::new(0, 0))),
+                    )
+                    .count();
                 format!("{} ({cells})", workbook.sheets[sheet].name)
             }
             "rename_sheet" => workbook.sheets[sheet].name.clone(),
@@ -250,7 +258,8 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                     } else {
                         (source.rows(), source.cols())
                     };
-                    let range = CellRange::new(to, super::scene::at(to.row + rows - 1, to.col + cols - 1));
+                    let range =
+                        CellRange::new(to, super::scene::at(to.row + rows - 1, to.col + cols - 1));
                     Some(held(tab, sheet, range))
                 })
                 .unwrap_or_default(),
@@ -270,7 +279,10 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                             .iter()
                             .filter(|l| l.range.intersects(&t.range))
                             .map(|l| {
-                                l.address.clone().or_else(|| l.location.clone()).unwrap_or_default()
+                                l.address
+                                    .clone()
+                                    .or_else(|| l.location.clone())
+                                    .unwrap_or_default()
                             })
                             .collect::<Vec<_>>()
                             .join("; ")
@@ -306,7 +318,8 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                 "filter_set" | "filter_clear" | "filter_off" => {
                     let mut map = Map::new();
                     read::add(tab, sheet, None, &["filter"], &mut map);
-                    map.get("filter").map_or_else(String::new, |f| flat(f, text))
+                    map.get("filter")
+                        .map_or_else(String::new, |f| flat(f, text))
                 }
                 _ => String::new(),
             }
@@ -347,7 +360,9 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                         .enumerate()
                         .filter(|(i, r)| {
                             indexes.contains(&(i + 1))
-                                || at.is_some_and(|t| r.ranges.iter().any(|x| x.intersects(&t.range)))
+                                || at.is_some_and(|t| {
+                                    r.ranges.iter().any(|x| x.intersects(&t.range))
+                                })
                         })
                         .map(|(i, r)| read::rule_json(i + 1, r))
                         .collect()

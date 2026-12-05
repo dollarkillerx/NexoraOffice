@@ -38,7 +38,9 @@ pub(super) fn run(tab: &mut SheetTab, a: &Value) -> Result<(String, Vec<Change>)
                 None => CellRange::single(tab.view.selected()),
             };
             if tab.view.workbook().sheets[sheet].auto_filter.is_some() {
-                return Err("the sheet already has a filter; use filter_set or filter_clear".into());
+                return Err(
+                    "the sheet already has a filter; use filter_set or filter_clear".into(),
+                );
             }
             scene::aim(tab, sheet, range);
             tab.refusal = None;
@@ -131,7 +133,10 @@ fn filter_column(tab: &SheetTab, range: CellRange, text: &str) -> Result<u32, St
 /// What one comparison of a filter stands for: `*` and `?` are wildcards
 /// in a filter's text, so what is typed is escaped first.
 fn condition(test: &str, value: &str) -> Result<Condition, String> {
-    let escaped = value.replace('~', "~~").replace('*', "~*").replace('?', "~?");
+    let escaped = value
+        .replace('~', "~~")
+        .replace('*', "~*")
+        .replace('?', "~?");
     let (op, value) = match test.to_ascii_lowercase().as_str() {
         "equal" => (FilterOp::Equal, value.to_owned()),
         "not_equal" => (FilterOp::NotEqual, value.to_owned()),
@@ -191,7 +196,9 @@ fn filter_set(
     }
     let mut plan = Vec::new();
     for item in list {
-        let column = item["column"].as_str().ok_or("each condition needs a `column`")?;
+        let column = item["column"]
+            .as_str()
+            .ok_or("each condition needs a `column`")?;
         let col = filter_column(tab, range, column)?;
         let set = if item["none"].as_bool() == Some(true) {
             Set::Off
@@ -211,19 +218,25 @@ fn filter_set(
             }
             Set::Values(shown)
         } else if let Some(test) = args::text(item, "test") {
-            let value = item["value"].as_str().map(str::to_owned).or_else(|| {
-                item["value"].is_number().then(|| item["value"].to_string())
-            });
+            let value = item["value"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| item["value"].is_number().then(|| item["value"].to_string()));
             let first = condition(test, &value.ok_or("`value` is needed with `test`")?)?;
             let second = match args::text(item, "test2") {
                 None => None,
                 Some(test2) => {
                     let value2 = item["value2"].as_str().map(str::to_owned).or_else(|| {
-                        item["value2"].is_number().then(|| item["value2"].to_string())
+                        item["value2"]
+                            .is_number()
+                            .then(|| item["value2"].to_string())
                     });
                     let and = args::word(item, "join", &["and", "or"])?
                         .is_none_or(|j| j.eq_ignore_ascii_case("and"));
-                    Some((and, condition(test2, &value2.ok_or("`value2` is needed with `test2`")?)?))
+                    Some((
+                        and,
+                        condition(test2, &value2.ok_or("`value2` is needed with `test2`")?)?,
+                    ))
                 }
             };
             Set::Rule(ColumnRule::Custom { first, second })
@@ -234,9 +247,15 @@ fn filter_set(
             if count < 1.0 || count > if percent { 100.0 } else { 1000.0 } {
                 return Err("`top` or `bottom` is from 1 to 1000 items, or to 100 percent".into());
             }
-            Set::Rule(ColumnRule::Top { top, percent, count })
+            Set::Rule(ColumnRule::Top {
+                top,
+                percent,
+                count,
+            })
         } else if let Some(av) = args::word(item, "average", &["above", "below"])? {
-            Set::Rule(ColumnRule::Average { above: av.eq_ignore_ascii_case("above") })
+            Set::Rule(ColumnRule::Average {
+                above: av.eq_ignore_ascii_case("above"),
+            })
         } else if let Some(date) = args::text(item, "date") {
             Set::Rule(ColumnRule::Dates(date_filter(date)?))
         } else {
@@ -307,7 +326,9 @@ fn link(
     };
     let changes = tab.set_link(&edit).map_err(|r| match r {
         LinkRefusal::Empty => "`url` or `place` is needed".to_owned(),
-        LinkRefusal::NoPlace => "`place` is not a cell or range of this workbook, like Sheet2!B3".to_owned(),
+        LinkRefusal::NoPlace => {
+            "`place` is not a cell or range of this workbook, like Sheet2!B3".to_owned()
+        }
         LinkRefusal::Formula => "the cell holds a formula; its text would be lost".to_owned(),
     })?;
     scene.changes.extend(changes);
@@ -323,7 +344,9 @@ fn limit(tab: &SheetTab, text: &str, name: &str) -> Result<String, String> {
         return Err(format!("`{name}` is needed"));
     }
     if let Some(why) = super::reaches_outside(text.trim_start_matches('=')) {
-        return Err(format!("`{name}` could reach outside the workbook ({why}); only the user enters formulas like that"));
+        return Err(format!(
+            "`{name}` could reach outside the workbook ({why}); only the user enters formulas like that"
+        ));
     }
     if let Some(formula) = text.strip_prefix('=') {
         return Ok(formula.to_owned());
@@ -355,34 +378,61 @@ fn validation(tab: &SheetTab, a: &Value) -> Result<Validation, String> {
         .get("validation")
         .filter(|v| v.is_object())
         .ok_or("`validation` is needed: an object with `allow`")?;
-    let allow = args::word(v, "allow", &["whole", "decimal", "list", "date", "time", "length", "custom"])?
-        .ok_or("`validation.allow` is needed")?
-        .to_ascii_lowercase();
-    let mut rule = Validation::default();
-    rule.allow = match allow.as_str() {
-        "whole" => Allow::Whole,
-        "decimal" => Allow::Decimal,
-        "list" => Allow::List,
-        "date" => Allow::Date,
-        "time" => Allow::Time,
-        "length" => Allow::Length,
-        _ => Allow::Custom,
+    let allow = args::word(
+        v,
+        "allow",
+        &[
+            "whole", "decimal", "list", "date", "time", "length", "custom",
+        ],
+    )?
+    .ok_or("`validation.allow` is needed")?
+    .to_ascii_lowercase();
+    let mut rule = Validation {
+        allow: match allow.as_str() {
+            "whole" => Allow::Whole,
+            "decimal" => Allow::Decimal,
+            "list" => Allow::List,
+            "date" => Allow::Date,
+            "time" => Allow::Time,
+            "length" => Allow::Length,
+            _ => Allow::Custom,
+        },
+        ..Validation::default()
     };
-    let text_of = |name: &str| v[name].as_str().or(v[name].is_number().then_some("")).map(|s| {
-        if s.is_empty() { v[name].to_string() } else { s.to_owned() }
-    });
+    let text_of = |name: &str| {
+        v[name]
+            .as_str()
+            .or(v[name].is_number().then_some(""))
+            .map(|s| {
+                if s.is_empty() {
+                    v[name].to_string()
+                } else {
+                    s.to_owned()
+                }
+            })
+    };
     match rule.allow {
         Allow::List => {
             if let Some(items) = v["items"].as_array().filter(|i| !i.is_empty()) {
                 let items: Vec<String> = items
                     .iter()
-                    .map(|i| i.as_str().map(str::to_owned).unwrap_or_else(|| i.to_string()))
+                    .map(|i| {
+                        i.as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| i.to_string())
+                    })
                     .collect();
                 if items.iter().any(|i| i.contains(',') || i.contains('"')) {
-                    return Err("list `items` cannot hold commas or quotes; use `source` cells instead".into());
+                    return Err(
+                        "list `items` cannot hold commas or quotes; use `source` cells instead"
+                            .into(),
+                    );
                 }
                 if items.iter().map(|i| i.chars().count() + 1).sum::<usize>() > 255 {
-                    return Err("the list `items` are longer than 255 characters; use `source` cells".into());
+                    return Err(
+                        "the list `items` are longer than 255 characters; use `source` cells"
+                            .into(),
+                    );
                 }
                 rule.source = ListSource::Items(items);
             } else if let Some(source) = args::text(v, "source") {
@@ -400,7 +450,16 @@ fn validation(tab: &SheetTab, a: &Value) -> Result<Validation, String> {
             rule.operator = match args::word(
                 v,
                 "operator",
-                &["between", "not_between", "equal", "not_equal", "greater", "less", "greater_equal", "less_equal"],
+                &[
+                    "between",
+                    "not_between",
+                    "equal",
+                    "not_equal",
+                    "greater",
+                    "less",
+                    "greater_equal",
+                    "less_equal",
+                ],
             )?
             .unwrap_or("between")
             .to_ascii_lowercase()

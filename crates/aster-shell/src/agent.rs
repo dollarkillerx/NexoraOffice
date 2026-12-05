@@ -2396,8 +2396,7 @@ fn effect(shell: &mut Shell, request: &ApprovalRequest) -> (String, String, Stri
     if sheet_tools::is_sheet_edit(request.tool.name)
         && let Some(Content::Sheet(tab)) = id.and_then(|id| shell.contents.get(&id))
     {
-        let (facts, removed, new) =
-            sheet_tools::card(tab, request.tool.name, args, shell.language);
+        let (facts, removed, new) = sheet_tools::card(tab, request.tool.name, args, shell.language);
         return (facts, shortened(&removed, SHOWN, strings), written(new));
     }
     if request.tool.name == "write_cells" {

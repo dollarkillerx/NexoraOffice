@@ -20,9 +20,10 @@ pub(super) struct Target {
     pub span: Span,
 }
 
+#[cfg(test)]
 impl Target {
     /// The columns or rows it covers, as first and last index.
-    pub fn lines(&self) -> (u32, u32) {
+    fn lines(&self) -> (u32, u32) {
         match self.span {
             Span::Columns => (self.range.first.col, self.range.last.col),
             _ => (self.range.first.row, self.range.last.row),
@@ -128,17 +129,14 @@ pub(super) fn number(args: &Value, name: &str) -> Result<Option<f64>, String> {
 }
 
 /// A whole number within `min..=max`.
-pub(super) fn integer(
-    args: &Value,
-    name: &str,
-    min: i64,
-    max: i64,
-) -> Result<Option<i64>, String> {
+pub(super) fn integer(args: &Value, name: &str, min: i64, max: i64) -> Result<Option<i64>, String> {
     let Some(value) = number(args, name)? else {
         return Ok(None);
     };
     if value.fract() != 0.0 || value < min as f64 || value > max as f64 {
-        return Err(format!("`{name}` must be a whole number from {min} to {max}"));
+        return Err(format!(
+            "`{name}` must be a whole number from {min} to {max}"
+        ));
     }
     Ok(Some(value as i64))
 }
@@ -187,7 +185,10 @@ mod tests {
     #[test]
     fn ranges_name_cells_columns_and_rows() {
         let t = parse_target("$b$2:d9").unwrap();
-        assert_eq!((t.range.to_string().as_str(), t.span), ("B2:D9", Span::Cells));
+        assert_eq!(
+            (t.range.to_string().as_str(), t.span),
+            ("B2:D9", Span::Cells)
+        );
         let t = parse_target("b3").unwrap();
         assert_eq!(t.range.to_string(), "B3");
         let t = parse_target("A:C").unwrap();
@@ -197,7 +198,10 @@ mod tests {
         assert_eq!((t.span, t.lines()), (Span::Rows, (2, 4)));
         assert_eq!(parse_target("7").unwrap().lines(), (6, 6));
         for bad in ["", "A0", "0:3", "1:2000000", "ZZZZZ:A", "B2:", "x y"] {
-            assert!(parse_target(bad).unwrap_err().contains("not a range"), "{bad}");
+            assert!(
+                parse_target(bad).unwrap_err().contains("not a range"),
+                "{bad}"
+            );
         }
     }
 

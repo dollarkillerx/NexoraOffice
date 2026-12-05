@@ -36,7 +36,8 @@ pub(super) fn run(
     a: &Value,
     language: &str,
 ) -> Result<(String, Vec<Change>), String> {
-    let op = args::word(a, "op", OPS)?.ok_or_else(|| format!("`op` is needed: one of {}", OPS.join(", ")))?;
+    let op = args::word(a, "op", OPS)?
+        .ok_or_else(|| format!("`op` is needed: one of {}", OPS.join(", ")))?;
     let op = op.to_ascii_lowercase();
     let sheet = if op == "add_sheet" {
         match a["sheet"].as_str() {
@@ -99,7 +100,9 @@ pub(super) fn run(
         }
         "add_sheet" => {
             let base = crate::office::sheet_base(language);
-            let index = tab.add_sheet(base).ok_or("the workbook is being saved; try again in a moment")?;
+            let index = tab
+                .add_sheet(base)
+                .ok_or("the workbook is being saved; try again in a moment")?;
             if let Some(name) = args::text(a, "new_name") {
                 tab.rename_sheet(index, name)
                     .map_err(|p| name_problem(&p, name))?;
@@ -113,7 +116,8 @@ pub(super) fn run(
             extra.insert("new_name".into(), json!(name));
         }
         "delete_sheet" => {
-            tab.delete_sheet(sheet).map_err(|r| scene::refusal_text(&r))?;
+            tab.delete_sheet(sheet)
+                .map_err(|r| scene::refusal_text(&r))?;
         }
         "move_sheet" => {
             let count = tab.view.workbook().sheets.len() as i64;
@@ -222,22 +226,23 @@ fn sort(
     let mut levels = Vec::new();
     match keys {
         None => levels.push(SortLevel::new(
-            if by_row { range.first.row } else { range.first.col },
+            if by_row {
+                range.first.row
+            } else {
+                range.first.col
+            },
             false,
         )),
         Some(keys) => {
             for key in keys {
-                let column = key["column"]
-                    .as_str()
-                    .ok_or("each key needs a `column`")?;
+                let column = key["column"].as_str().ok_or("each key needs a `column`")?;
                 let order = args::word(key, "order", &["asc", "desc"])?
                     .unwrap_or("asc")
                     .eq_ignore_ascii_case("desc");
                 let index = if by_row {
-                    let row: u32 = column
-                        .trim()
-                        .parse()
-                        .map_err(|_| format!("with `by_rows`, a key's `column` is a row number, not {column:?}"))?;
+                    let row: u32 = column.trim().parse().map_err(|_| {
+                        format!("with `by_rows`, a key's `column` is a row number, not {column:?}")
+                    })?;
                     if row == 0 || !(range.first.row + 1..=range.last.row + 1).contains(&row) {
                         return Err(format!("row {row} is not in {range}"));
                     }
@@ -250,7 +255,15 @@ fn sort(
         }
     }
     let changes = tab
-        .sort_by_levels(range, header, &levels, SortOptions { case_sensitive: false, by_row })
+        .sort_by_levels(
+            range,
+            header,
+            &levels,
+            SortOptions {
+                case_sensitive: false,
+                by_row,
+            },
+        )
         .map_err(|r| scene::refusal_text(&r))?;
     scene.changes.extend(changes);
     extra.insert("range".into(), json!(range.to_string()));
@@ -271,7 +284,15 @@ fn copy_range(
     let what = match args::word(
         a,
         "paste",
-        &["all", "values", "formulas", "formats", "comments", "validation", "column_widths"],
+        &[
+            "all",
+            "values",
+            "formulas",
+            "formats",
+            "comments",
+            "validation",
+            "column_widths",
+        ],
     )?
     .map(str::to_ascii_lowercase)
     .as_deref()
@@ -311,4 +332,3 @@ fn copy_range(
     extra.insert("to".into(), json!(to.to_string()));
     Ok(())
 }
-

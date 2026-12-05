@@ -93,11 +93,8 @@ pub(super) fn add(
                 result.insert("merges".into(), value);
             }
             "objects" => {
-                let items: Vec<Value> = sheet
-                    .pictures
-                    .iter()
-                    .map(|p| object_json(tab, p))
-                    .collect();
+                let items: Vec<Value> =
+                    sheet.pictures.iter().map(|p| object_json(tab, p)).collect();
                 let value = capped(items, "objects", result);
                 result.insert("objects".into(), value);
             }
@@ -174,7 +171,10 @@ fn formats(
     for (at, cell) in sheet.cells_in(area) {
         seen += 1;
         if seen > MAX_FORMAT_CELLS {
-            result.insert("formats_note".into(), json!("only part of the cells were looked at"));
+            result.insert(
+                "formats_note".into(),
+                json!("only part of the cells were looked at"),
+            );
             break;
         }
         if cell.style != 0 {
@@ -229,7 +229,10 @@ fn formats(
             look.insert("align".into(), json!(format!("{a:?}").to_ascii_lowercase()));
         }
         if s.valign != plain.valign {
-            look.insert("valign".into(), json!(format!("{:?}", s.valign).to_ascii_lowercase()));
+            look.insert(
+                "valign".into(),
+                json!(format!("{:?}", s.valign).to_ascii_lowercase()),
+            );
         }
         if s.wrap && !plain.wrap {
             look.insert("wrap".into(), json!(true));
@@ -248,7 +251,14 @@ fn formats(
         ];
         let borders: Map<String, Value> = sides
             .iter()
-            .filter_map(|(n, l)| l.map(|l| ((*n).to_owned(), json!(format!("{:?}", l.style).to_ascii_lowercase()))))
+            .filter_map(|(n, l)| {
+                l.map(|l| {
+                    (
+                        (*n).to_owned(),
+                        json!(format!("{:?}", l.style).to_ascii_lowercase()),
+                    )
+                })
+            })
             .collect();
         if !borders.is_empty() {
             look.insert("borders".into(), Value::Object(borders));
@@ -301,12 +311,20 @@ pub(super) fn object_json(tab: &SheetTab, picture: &aster_sheets::Picture) -> Va
     o.insert("name".into(), json!(picture.name));
     o.insert(
         "kind".into(),
-        json!(if picture.chart.is_some() { "chart" } else { "picture" }),
+        json!(if picture.chart.is_some() {
+            "chart"
+        } else {
+            "picture"
+        }),
     );
     let place = match picture.placement {
-        Placement::TwoCell { from, to } => {
-            Some(CellRange::new(from.cell, CellRef::new(to.cell.row.max(from.cell.row), to.cell.col.max(from.cell.col))))
-        }
+        Placement::TwoCell { from, to } => Some(CellRange::new(
+            from.cell,
+            CellRef::new(
+                to.cell.row.max(from.cell.row),
+                to.cell.col.max(from.cell.col),
+            ),
+        )),
         Placement::OneCell { from, .. } => Some(CellRange::single(from.cell)),
         Placement::Absolute { .. } => None,
     };
@@ -328,15 +346,13 @@ pub(super) fn object_json(tab: &SheetTab, picture: &aster_sheets::Picture) -> Va
 }
 
 fn compare_word(op: aster_sheets::cond::Compare) -> String {
-    format!("{op:?}")
-        .chars()
-        .fold(String::new(), |mut s, c| {
-            if c.is_ascii_uppercase() && !s.is_empty() {
-                s.push('_');
-            }
-            s.push(c.to_ascii_lowercase());
-            s
-        })
+    format!("{op:?}").chars().fold(String::new(), |mut s, c| {
+        if c.is_ascii_uppercase() && !s.is_empty() {
+            s.push('_');
+        }
+        s.push(c.to_ascii_lowercase());
+        s
+    })
 }
 
 fn period_word(p: Period) -> &'static str {
@@ -360,15 +376,26 @@ pub(super) fn rule_json(index: usize, info: &aster_sheets::cond_edit::RuleInfo) 
     o.insert("index".into(), json!(index));
     o.insert(
         "ranges".into(),
-        json!(info.ranges.iter().map(ToString::to_string).collect::<Vec<_>>()),
+        json!(
+            info.ranges
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        ),
     );
     match &info.rule.kind {
         Kind::CellIs { op, first, second } => {
             o.insert("kind".into(), json!("compare"));
             o.insert("test".into(), json!(compare_word(*op)));
-            o.insert("value".into(), json!(aster_sheets::cond_edit::operand_text(first)));
+            o.insert(
+                "value".into(),
+                json!(aster_sheets::cond_edit::operand_text(first)),
+            );
             if let Some(second) = second {
-                o.insert("value2".into(), json!(aster_sheets::cond_edit::operand_text(second)));
+                o.insert(
+                    "value2".into(),
+                    json!(aster_sheets::cond_edit::operand_text(second)),
+                );
             }
         }
         Kind::Expression(f) => {
@@ -377,20 +404,33 @@ pub(super) fn rule_json(index: usize, info: &aster_sheets::cond_edit::RuleInfo) 
         }
         Kind::Text { test, text } => {
             o.insert("kind".into(), json!("text"));
-            o.insert("test".into(), json!(format!("{test:?}").to_ascii_lowercase()));
+            o.insert(
+                "test".into(),
+                json!(format!("{test:?}").to_ascii_lowercase()),
+            );
             o.insert("value".into(), json!(&**text));
         }
         Kind::Blanks(b) => {
-            o.insert("kind".into(), json!(if *b { "blanks" } else { "no_blanks" }));
+            o.insert(
+                "kind".into(),
+                json!(if *b { "blanks" } else { "no_blanks" }),
+            );
         }
         Kind::Errors(b) => {
-            o.insert("kind".into(), json!(if *b { "errors" } else { "no_errors" }));
+            o.insert(
+                "kind".into(),
+                json!(if *b { "errors" } else { "no_errors" }),
+            );
         }
         Kind::Duplicates { unique } => {
             o.insert("kind".into(), json!("duplicates"));
             o.insert("unique".into(), json!(unique));
         }
-        Kind::Top { rank, percent, bottom } => {
+        Kind::Top {
+            rank,
+            percent,
+            bottom,
+        } => {
             o.insert("kind".into(), json!("rank"));
             o.insert("rank".into(), json!(rank));
             o.insert("bottom".into(), json!(bottom));
@@ -402,7 +442,10 @@ pub(super) fn rule_json(index: usize, info: &aster_sheets::cond_edit::RuleInfo) 
         }
         Kind::ColorScale(stops) => {
             o.insert("kind".into(), json!("color_scale"));
-            o.insert("colors".into(), json!(stops.iter().map(|(_, c)| hex(*c)).collect::<Vec<_>>()));
+            o.insert(
+                "colors".into(),
+                json!(stops.iter().map(|(_, c)| hex(*c)).collect::<Vec<_>>()),
+            );
         }
         Kind::DataBar { color, .. } => {
             o.insert("kind".into(), json!("data_bar"));
@@ -537,12 +580,19 @@ fn filter(tab: &SheetTab, sheet_index: usize, f: &aster_sheets::AutoFilter) -> V
                     o.insert("join".into(), json!(if *and { "and" } else { "or" }));
                 }
             }
-            ColumnRule::Top { top, percent, count } => {
+            ColumnRule::Top {
+                top,
+                percent,
+                count,
+            } => {
                 o.insert(if *top { "top" } else { "bottom" }.into(), json!(count));
                 o.insert("percent".into(), json!(percent));
             }
             ColumnRule::Average { above } => {
-                o.insert("average".into(), json!(if *above { "above" } else { "below" }));
+                o.insert(
+                    "average".into(),
+                    json!(if *above { "above" } else { "below" }),
+                );
             }
             ColumnRule::Dates(d) => {
                 o.insert("date".into(), json!(date_word(*d)));
@@ -586,7 +636,11 @@ fn layout(tab: &SheetTab, sheet_index: usize) -> Value {
     for (start, end, size) in sheet.row_sizes.runs() {
         let range = format!("{}:{}", start + 1, end);
         if size == 0.0 {
-            hidden_rows.push(if end == start + 1 { (start + 1).to_string() } else { range });
+            hidden_rows.push(if end == start + 1 {
+                (start + 1).to_string()
+            } else {
+                range
+            });
         } else {
             tall.push(json!({"rows": range, "points": (size * 0.75 * 10.0).round() / 10.0}));
         }
@@ -602,19 +656,44 @@ fn layout(tab: &SheetTab, sheet_index: usize) -> Value {
         if size == 0.0 {
             hidden_columns.push(range);
         } else {
-            wide.push(json!({"columns": range, "chars": (tab.px_to_chars(size) * 10.0).round() / 10.0}));
+            wide.push(
+                json!({"columns": range, "chars": (tab.px_to_chars(size) * 10.0).round() / 10.0}),
+            );
         }
     }
     let mut o = Map::new();
     o.insert("frozen_rows".into(), json!(sheet.frozen.0));
     o.insert("frozen_columns".into(), json!(sheet.frozen.1));
-    o.insert("hidden_rows".into(), json!(hidden_rows.into_iter().take(MAX_ITEMS).collect::<Vec<_>>()));
-    o.insert("hidden_columns".into(), json!(hidden_columns.into_iter().take(MAX_ITEMS).collect::<Vec<_>>()));
-    o.insert("row_heights".into(), json!(tall.into_iter().take(MAX_ITEMS).collect::<Vec<_>>()));
-    o.insert("column_widths".into(), json!(wide.into_iter().take(MAX_ITEMS).collect::<Vec<_>>()));
+    o.insert(
+        "hidden_rows".into(),
+        json!(hidden_rows.into_iter().take(MAX_ITEMS).collect::<Vec<_>>()),
+    );
+    o.insert(
+        "hidden_columns".into(),
+        json!(
+            hidden_columns
+                .into_iter()
+                .take(MAX_ITEMS)
+                .collect::<Vec<_>>()
+        ),
+    );
+    o.insert(
+        "row_heights".into(),
+        json!(tall.into_iter().take(MAX_ITEMS).collect::<Vec<_>>()),
+    );
+    o.insert(
+        "column_widths".into(),
+        json!(wide.into_iter().take(MAX_ITEMS).collect::<Vec<_>>()),
+    );
     o.insert(
         "print_area".into(),
-        json!(sheet.print_area.iter().map(ToString::to_string).collect::<Vec<_>>()),
+        json!(
+            sheet
+                .print_area
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        ),
     );
     Value::Object(o)
 }
@@ -630,7 +709,11 @@ pub(super) fn search(tab: &SheetTab, a: &Value) -> Result<String, String> {
     }
     let query = args::text(a, "query").ok_or("nothing to look for")?;
     let sensitive = a["case_sensitive"].as_bool().unwrap_or(false);
-    let needle = if sensitive { query.to_owned() } else { query.to_lowercase() };
+    let needle = if sensitive {
+        query.to_owned()
+    } else {
+        query.to_lowercase()
+    };
     let workbook = tab.view.workbook();
     let mut found = Vec::new();
     let mut total = 0usize;
@@ -647,9 +730,7 @@ pub(super) fn search(tab: &SheetTab, a: &Value) -> Result<String, String> {
             if looked > MAX_SEARCHED {
                 break 'sheets;
             }
-            let shown = workbook
-                .display(cell)
-                .map_or_else(String::new, |d| d.text);
+            let shown = workbook.display(cell).map_or_else(String::new, |d| d.text);
             let held = workbook.input_text(cell);
             let hit = |text: &str| {
                 if sensitive {
@@ -664,9 +745,15 @@ pub(super) fn search(tab: &SheetTab, a: &Value) -> Result<String, String> {
                     let mut o = Map::new();
                     o.insert("sheet".into(), json!(sheet.name));
                     o.insert("cell".into(), json!(at.to_string()));
-                    o.insert("value".into(), json!(shown.chars().take(FOUND_CHARS).collect::<String>()));
+                    o.insert(
+                        "value".into(),
+                        json!(shown.chars().take(FOUND_CHARS).collect::<String>()),
+                    );
                     if cell.formula.is_some() {
-                        o.insert("formula".into(), json!(held.chars().take(FOUND_CHARS).collect::<String>()));
+                        o.insert(
+                            "formula".into(),
+                            json!(held.chars().take(FOUND_CHARS).collect::<String>()),
+                        );
                     }
                     found.push(Value::Object(o));
                 }
@@ -677,10 +764,16 @@ pub(super) fn search(tab: &SheetTab, a: &Value) -> Result<String, String> {
     result.insert("matches".into(), json!(total));
     result.insert("found".into(), Value::Array(found));
     if total > MAX_FOUND {
-        result.insert("note".into(), json!(format!("{} more matches are not listed", total - MAX_FOUND)));
+        result.insert(
+            "note".into(),
+            json!(format!("{} more matches are not listed", total - MAX_FOUND)),
+        );
     }
     if looked > MAX_SEARCHED {
-        result.insert("note".into(), json!("the workbook is large; only part of it was searched"));
+        result.insert(
+            "note".into(),
+            json!("the workbook is large; only part of it was searched"),
+        );
     }
     Ok(Value::Object(result).to_string())
 }

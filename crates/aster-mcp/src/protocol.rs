@@ -1391,6 +1391,38 @@ mod tests {
         }
     }
 
+    /// The tools for workbooks are listed with hints too: reading and
+    /// searching are read-only, the five editors are not, and every schema
+    /// refuses unknown fields.
+    #[test]
+    fn the_workbook_tools_are_in_the_list_with_their_hints() {
+        let list = tool_list()["tools"].as_array().unwrap();
+        let entry = |name: &str| {
+            list.iter()
+                .find(|entry| entry["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is listed"))
+        };
+        for name in ["read_sheet", "search_document"] {
+            assert_eq!(entry(name)["annotations"]["readOnlyHint"], true, "{name}");
+        }
+        for name in [
+            "format_cells",
+            "edit_sheet",
+            "edit_data",
+            "edit_chart",
+            "conditional_format",
+        ] {
+            assert_eq!(entry(name)["annotations"]["readOnlyHint"], false, "{name}");
+            assert_eq!(
+                entry(name)["inputSchema"]["additionalProperties"],
+                false,
+                "{name}"
+            );
+            assert_eq!(entry(name)["inputSchema"]["type"], "object", "{name}");
+        }
+        assert!(entry("read_sheet")["inputSchema"]["properties"]["include"].is_object());
+    }
+
     #[test]
     fn the_tool_list_follows_the_catalogue() {
         let list = tool_list()["tools"].as_array().unwrap();

@@ -10,13 +10,10 @@ use serde_json::{Map, Value};
 
 use super::args::{self, Span};
 use super::scene::{self, Scene};
-use crate::office::SheetTab;
 use crate::office::ClearKind;
+use crate::office::SheetTab;
 
-pub(super) fn run(
-    tab: &mut SheetTab,
-    args_: &Value,
-) -> Result<(String, Vec<Change>), String> {
+pub(super) fn run(tab: &mut SheetTab, args_: &Value) -> Result<(String, Vec<Change>), String> {
     let sheet = super::sheet_index(tab, args_)?;
     let target = args::target(args_, "range")?;
     let mut scene = scene::begin(tab, sheet)?;
@@ -130,12 +127,14 @@ impl Plan {
             edits.push(StyleEdit::Fill(args::colour(color)?));
         }
         if let Some(align) = args::word(a, "align", &["general", "left", "center", "right"])? {
-            edits.push(StyleEdit::Align(match align.to_ascii_lowercase().as_str() {
-                "left" => Some(HAlign::Left),
-                "center" => Some(HAlign::Center),
-                "right" => Some(HAlign::Right),
-                _ => None,
-            }));
+            edits.push(StyleEdit::Align(
+                match align.to_ascii_lowercase().as_str() {
+                    "left" => Some(HAlign::Left),
+                    "center" => Some(HAlign::Center),
+                    "right" => Some(HAlign::Right),
+                    _ => None,
+                },
+            ));
         }
         let mut patch = Patch::default();
         if let Some(v) = args::word(a, "valign", &["top", "center", "bottom"])? {
@@ -158,7 +157,9 @@ impl Plan {
         let border = match args::word(
             a,
             "border",
-            &["outline", "inside", "all", "none", "top", "bottom", "left", "right"],
+            &[
+                "outline", "inside", "all", "none", "top", "bottom", "left", "right",
+            ],
         )? {
             None => None,
             Some(word) => {
@@ -178,7 +179,9 @@ impl Plan {
                 let style = match args::word(
                     a,
                     "border_style",
-                    &["thin", "medium", "thick", "double", "dashed", "dotted", "hair"],
+                    &[
+                        "thin", "medium", "thick", "double", "dashed", "dotted", "hair",
+                    ],
                 )?
                 .map(str::to_ascii_lowercase)
                 .as_deref()
@@ -195,7 +198,10 @@ impl Plan {
                     Some(text) => args::colour(text)?,
                     None => None,
                 };
-                Some((which, (which != Border::None).then_some(Line { style, color })))
+                Some((
+                    which,
+                    (which != Border::None).then_some(Line { style, color }),
+                ))
             }
         };
         let merge = match args::word(a, "merge", &["merge", "unmerge"])? {
@@ -229,22 +235,22 @@ impl Plan {
             Some(w) => {
                 let w = w.to_ascii_lowercase();
                 let wants = (w != "rows", w != "columns");
-                if (wants.0 && target.span == Span::Rows) || (wants.1 && target.span == Span::Columns)
+                if (wants.0 && target.span == Span::Rows)
+                    || (wants.1 && target.span == Span::Columns)
                 {
                     return Err("`autofit` does not fit what the range names".into());
                 }
                 Some(wants)
             }
         };
-        let clear = match args::word(a, "clear", &["all", "formats", "contents", "comments"])? {
-            None => None,
-            Some(w) => Some(match w.to_ascii_lowercase().as_str() {
+        let clear = args::word(a, "clear", &["all", "formats", "contents", "comments"])?.map(|w| {
+            match w.to_ascii_lowercase().as_str() {
                 "all" => ClearKind::All,
                 "formats" => ClearKind::Formats,
                 "contents" => ClearKind::Contents,
                 _ => ClearKind::Comments,
-            }),
-        };
+            }
+        });
         let plan = Plan {
             clear,
             edits,
@@ -283,19 +289,35 @@ fn borders(
     line: Option<Line>,
 ) {
     let sheet = scene.sheet;
-    let (r0, r1, c0, c1) = (range.first.row, range.last.row, range.first.col, range.last.col);
-    let part = |r0: u32, r1: u32, c0: u32, c1: u32| {
-        CellRange::new(scene::at(r0, c0), scene::at(r1, c1))
-    };
+    let (r0, r1, c0, c1) = (
+        range.first.row,
+        range.last.row,
+        range.first.col,
+        range.last.col,
+    );
+    let part =
+        |r0: u32, r1: u32, c0: u32, c1: u32| CellRange::new(scene::at(r0, c0), scene::at(r1, c1));
     let mut apply = |tab: &mut SheetTab, area: CellRange, edges: Edges| {
         scene::aim(tab, sheet, area);
         scene.changes.extend(tab.format(&StyleEdit::Edges(edges)));
     };
     let on = Some(line);
-    let top = Edges { top: on, ..Edges::default() };
-    let bottom = Edges { bottom: on, ..Edges::default() };
-    let left = Edges { left: on, ..Edges::default() };
-    let right = Edges { right: on, ..Edges::default() };
+    let top = Edges {
+        top: on,
+        ..Edges::default()
+    };
+    let bottom = Edges {
+        bottom: on,
+        ..Edges::default()
+    };
+    let left = Edges {
+        left: on,
+        ..Edges::default()
+    };
+    let right = Edges {
+        right: on,
+        ..Edges::default()
+    };
     match which {
         Border::None => apply(
             tab,

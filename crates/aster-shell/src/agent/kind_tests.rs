@@ -115,6 +115,56 @@ fn the_tools_for_every_kind_leave_room_in_a_local_servers_default_context() {
     println!("none: {} tokens", fixed_cost(&[], None, LOCAL.0, LOCAL.1));
 }
 
+/// The workbook tools are many, so a small context gets the main ones:
+/// prompt and tools together stay under the line, with the note saying so,
+/// and nothing about editing the workbook's look is lost at a large context.
+#[test]
+fn the_spreadsheet_at_a_local_default_stays_under_the_line() {
+    let offer = aster_ai::offer(
+        &[Kind::Spreadsheet],
+        Some(Kind::Spreadsheet),
+        LOCAL.0,
+        LOCAL.1,
+    );
+    let cost = offer.fixed_tokens();
+    println!("Spreadsheet at 8192: {cost} tokens");
+    assert!(cost < 4_096, "{cost}");
+    assert!(
+        offer.note.is_some(),
+        "the model is told it has the main tools"
+    );
+    let names: Vec<&str> = offer.tools.iter().map(|t| t.name.as_str()).collect();
+    for main in [
+        "read_sheet",
+        "write_cells",
+        "search_document",
+        "format_cells",
+        "edit_sheet",
+    ] {
+        assert!(names.contains(&main), "{main}");
+    }
+    for extra in ["edit_chart", "edit_data", "conditional_format"] {
+        assert!(
+            !names.contains(&extra),
+            "{extra} waits for a larger context"
+        );
+    }
+    let large = aster_ai::offer(&[Kind::Spreadsheet], Some(Kind::Spreadsheet), 32_768, 4_096);
+    let names: Vec<&str> = large.tools.iter().map(|t| t.name.as_str()).collect();
+    for name in [
+        "format_cells",
+        "edit_chart",
+        "edit_sheet",
+        "edit_data",
+        "conditional_format",
+    ] {
+        assert!(names.contains(&name), "{name}");
+    }
+    println!("Spreadsheet at 32768: {} tokens", large.fixed_tokens());
+    let all = aster_ai::offer(Kind::ALL, Some(Kind::Spreadsheet), 131_072, 16_384);
+    println!("every tool at 131072: {} tokens", all.fixed_tokens());
+}
+
 #[test]
 fn a_large_context_still_offers_the_whole_set_for_the_kinds_in_view() {
     for kinds in [&[Kind::Word][..], &[Kind::Presentation], Kind::ALL] {

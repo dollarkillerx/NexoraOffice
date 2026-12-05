@@ -886,7 +886,10 @@ mod tests {
                 assert_ne!(text.prop("bold"), "bold");
             }
         }
-        assert_eq!(Language::En.sheet_tool_text().op("no_such_op"), "no_such_op");
+        assert_eq!(
+            Language::En.sheet_tool_text().op("no_such_op"),
+            "no_such_op"
+        );
     }
 
     #[test]

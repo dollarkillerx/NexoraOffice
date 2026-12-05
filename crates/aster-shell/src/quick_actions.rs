@@ -222,13 +222,7 @@ static ZH_HANS: Words = Words {
     slides_read: "用 read_slides 读，演讲者备注也算。",
     pdf_read: "用 read_pdf 读，太长就按页范围读。",
     pdf_translate: "PDF 不能修改，所以译文直接写在对话里：翻译我选中的文字（在上下文里）；没有选中文字时，翻译前几页（用 read_pdf 读）。",
-    sheet_labels: [
-        "总结数据",
-        "解释公式",
-        "建图表",
-        "整理格式",
-        "找异常值",
-    ],
+    sheet_labels: ["总结数据", "解释公式", "建图表", "整理格式", "找异常值"],
     sheet_requests: [
         "这是工作簿。总结这些数据：用 read_sheet 读我选中的单元格（范围在上下文里），没有选中范围时读工作表已用的部分。说明表里是什么、要紧的合计和范围，以及不寻常的地方。不要改任何内容。",
         "这是工作簿。用通俗的话解释光标所在单元格的公式（地址在上下文里）：用 read_sheet 读它（公式单独列出），顺着它引用的单元格看下去，一步一步说明它算什么。不要改任何内容。",
@@ -253,13 +247,7 @@ static ZH_HANT: Words = Words {
     slides_read: "用 read_slides 讀，講者備忘稿也算。",
     pdf_read: "用 read_pdf 讀，太長就按頁範圍讀。",
     pdf_translate: "PDF 不能修改，所以譯文直接寫在對話裡：翻譯我選取的文字（在上下文裡）；沒有選取文字時，翻譯前幾頁（用 read_pdf 讀）。",
-    sheet_labels: [
-        "總結資料",
-        "解釋公式",
-        "建圖表",
-        "整理格式",
-        "找異常值",
-    ],
+    sheet_labels: ["總結資料", "解釋公式", "建圖表", "整理格式", "找異常值"],
     sheet_requests: [
         "這是活頁簿。總結這些資料：用 read_sheet 讀我選取的儲存格（範圍在上下文裡），沒有選取範圍時讀工作表已使用的部分。說明表裡是什麼、重要的合計和範圍，以及不尋常的地方。不要更動任何內容。",
         "這是活頁簿。用淺顯的話解釋游標所在儲存格的公式（位址在上下文裡）：用 read_sheet 讀它（公式另外列出），順著它參照的儲存格看下去，一步一步說明它計算什麼。不要更動任何內容。",
@@ -532,8 +520,17 @@ mod tests {
             assert!(ask(Quick::Translate).contains("conditional_format"));
             // The two that only read do not offer to write.
             for action in [Quick::Rewrite, Quick::Proofread] {
-                for tool in ["write_cells", "format_cells", "edit_sheet", "edit_chart", "conditional_format"] {
-                    assert!(!ask(action).contains(tool), "{language:?} {action:?} {tool}");
+                for tool in [
+                    "write_cells",
+                    "format_cells",
+                    "edit_sheet",
+                    "edit_chart",
+                    "conditional_format",
+                ] {
+                    assert!(
+                        !ask(action).contains(tool),
+                        "{language:?} {action:?} {tool}"
+                    );
                 }
             }
         }
@@ -602,7 +599,10 @@ mod tests {
             let mut seen = std::collections::BTreeSet::new();
             for label in w.sheet_labels {
                 assert!(seen.insert(label), "{language:?}: {label}");
-                assert!(!label.is_empty() && label.chars().count() <= 16, "{language:?}: {label}");
+                assert!(
+                    !label.is_empty() && label.chars().count() <= 16,
+                    "{language:?}: {label}"
+                );
             }
         }
     }

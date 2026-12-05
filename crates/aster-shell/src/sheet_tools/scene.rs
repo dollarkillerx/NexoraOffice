@@ -30,7 +30,10 @@ pub(super) fn begin(tab: &mut SheetTab, sheet: usize) -> Result<Scene, String> {
         .get(sheet)
         .is_none_or(|s| s.kind != aster_sheets::SheetKind::Worksheet)
     {
-        return Err("that sheet is a chart sheet or a dialog sheet; only worksheets can be edited".to_owned());
+        return Err(
+            "that sheet is a chart sheet or a dialog sheet; only worksheets can be edited"
+                .to_owned(),
+        );
     }
     Ok(Scene {
         sheet,
@@ -98,7 +101,9 @@ pub(super) fn finish(
 /// The rows or columns of a target that must be cells (not whole lines).
 pub(super) fn cells_only(target: Target, what: &str) -> Result<CellRange, String> {
     if target.span != Span::Cells {
-        return Err(format!("{what} needs cells like B2:D9, not whole columns or rows"));
+        return Err(format!(
+            "{what} needs cells like B2:D9, not whole columns or rows"
+        ));
     }
     Ok(target.range)
 }
@@ -129,13 +134,10 @@ pub(super) fn refusal_text(refusal: &Refusal) -> String {
             }
         }
         Refusal::Data(text) => text.clone(),
-        Refusal::Object(err) => format!("the picture or chart command was not carried out ({err:?})"),
+        Refusal::Object(err) => {
+            format!("the picture or chart command was not carried out ({err:?})")
+        }
     }
-}
-
-/// A cell range as `B2` or `B2:D9`.
-pub(super) fn range_text(range: CellRange) -> String {
-    range.to_string()
 }
 
 /// The cell at row/column, clamped to the sheet.

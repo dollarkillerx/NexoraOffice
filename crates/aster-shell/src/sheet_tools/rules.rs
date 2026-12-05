@@ -1,11 +1,9 @@
 //! `conditional_format`: add rules that colour cells by their values, or
 //! take them away.
 
-use aster_sheets::cond::{
-    Cfvo, CfvoKind, Compare, Dxf, IconSet, Kind, Period, TextTest,
-};
-use aster_sheets::cond_edit::{self, CondRefusal, Preset, operand_formula};
 use aster_sheets::Change;
+use aster_sheets::cond::{Cfvo, CfvoKind, Compare, Dxf, IconSet, Kind, Period, TextTest};
+use aster_sheets::cond_edit::{self, CondRefusal, Preset, operand_formula};
 use serde_json::{Map, Value, json};
 
 use super::args;
@@ -58,7 +56,9 @@ fn refusal(r: CondRefusal) -> String {
     match r {
         CondRefusal::TooMany => "the sheet holds as many rules as it may".to_owned(),
         CondRefusal::Missing => "no such rule: read the sheet again".to_owned(),
-        CondRefusal::Pinned => "the rule has the file's own text and is not changed here".to_owned(),
+        CondRefusal::Pinned => {
+            "the rule has the file's own text and is not changed here".to_owned()
+        }
         CondRefusal::NoRange => "there are no cells to put the rule on".to_owned(),
     }
 }
@@ -89,7 +89,8 @@ fn delete(
         // From the last block and rule, so that the places of the others
         // stay true.
         for id in ids.into_iter().rev() {
-            tab.manage_cond_rule(ManageOp::Delete(id)).map_err(refusal)?;
+            tab.manage_cond_rule(ManageOp::Delete(id))
+                .map_err(refusal)?;
         }
         tab.join_steps(depth);
         return Ok(());
@@ -165,7 +166,10 @@ fn look(a: &Value) -> Result<Dxf, String> {
         });
     }
     let word = args::word(a, "look", LOOKS)?.unwrap_or(LOOKS[0]);
-    let at = LOOKS.iter().position(|l| l.eq_ignore_ascii_case(word)).unwrap_or(0);
+    let at = LOOKS
+        .iter()
+        .position(|l| l.eq_ignore_ascii_case(word))
+        .unwrap_or(0);
     Ok(Preset::ALL[at].dxf())
 }
 
@@ -179,7 +183,16 @@ fn rule(a: &Value) -> Result<(Kind, Option<Dxf>), String> {
             let test = args::word(
                 a,
                 "test",
-                &["greater", "greater_equal", "less", "less_equal", "equal", "not_equal", "between", "not_between"],
+                &[
+                    "greater",
+                    "greater_equal",
+                    "less",
+                    "less_equal",
+                    "equal",
+                    "not_equal",
+                    "between",
+                    "not_between",
+                ],
             )?
             .ok_or("`test` is needed for compare")?;
             let op = match test.to_ascii_lowercase().as_str() {
@@ -199,7 +212,14 @@ fn rule(a: &Value) -> Result<(Kind, Option<Dxf>), String> {
             } else {
                 None
             };
-            (Kind::CellIs { op, first: first.into(), second }, dxf()?)
+            (
+                Kind::CellIs {
+                    op,
+                    first: first.into(),
+                    second,
+                },
+                dxf()?,
+            )
         }
         "text" => {
             let test = match args::word(
@@ -217,20 +237,39 @@ fn rule(a: &Value) -> Result<(Kind, Option<Dxf>), String> {
                 _ => TextTest::Contains,
             };
             let text = args::text(a, "value").ok_or("`value` is needed: the text to find")?;
-            (Kind::Text { test, text: text.into() }, dxf()?)
+            (
+                Kind::Text {
+                    test,
+                    text: text.into(),
+                },
+                dxf()?,
+            )
         }
         "dates" => {
             let word = args::word(
                 a,
                 "period",
-                &["yesterday", "today", "tomorrow", "last_7_days", "last_week", "this_week", "next_week", "last_month", "this_month", "next_month"],
+                &[
+                    "yesterday",
+                    "today",
+                    "tomorrow",
+                    "last_7_days",
+                    "last_week",
+                    "this_week",
+                    "next_week",
+                    "last_month",
+                    "this_month",
+                    "next_month",
+                ],
             )?
             .ok_or("`period` is needed for dates")?;
             let period = period(&word.to_ascii_lowercase()).ok_or("unknown `period`")?;
             (Kind::TimePeriod(period), dxf()?)
         }
         "duplicates" => (
-            Kind::Duplicates { unique: args::flag(a, "unique")?.unwrap_or(false) },
+            Kind::Duplicates {
+                unique: args::flag(a, "unique")?.unwrap_or(false),
+            },
             dxf()?,
         ),
         "rank" => {
@@ -298,4 +337,3 @@ fn rule(a: &Value) -> Result<(Kind, Option<Dxf>), String> {
         }
     })
 }
-

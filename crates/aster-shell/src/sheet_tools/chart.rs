@@ -124,17 +124,16 @@ fn scene_cells(target: args::Target) -> Result<CellRange, String> {
 
 fn place_range(a: &Value, data: CellRange, same_sheet: bool) -> Result<CellRange, String> {
     let (w, h) = SIZE;
-    let clamp = |at: CellRef| {
-        CellRange::new(
-            at,
-            scene::at(at.row + h - 1, at.col + w - 1),
-        )
-    };
+    let clamp = |at: CellRef| CellRange::new(at, scene::at(at.row + h - 1, at.col + w - 1));
     match args::text(a, "place") {
         Some(text) => {
             let target = args::parse_target(text)?;
             let range = scene::cells_only(target, "`place`")?;
-            Ok(if range.first == range.last { clamp(range.first) } else { range })
+            Ok(if range.first == range.last {
+                clamp(range.first)
+            } else {
+                range
+            })
         }
         None => {
             let col = if same_sheet { data.last.col + 2 } else { 0 };
@@ -158,12 +157,11 @@ pub(super) fn run(tab: &mut SheetTab, a: &Value) -> Result<(String, Vec<Change>)
             let kind = args::word(a, "type", KINDS)?
                 .and_then(kind_of)
                 .ok_or_else(|| format!("`type` is needed: one of {}", KINDS.join(", ")))?;
-            let data = args::text(a, "data").ok_or("`data` is needed: the cells to plot, like A1:C6")?;
+            let data =
+                args::text(a, "data").ok_or("`data` is needed: the cells to plot, like A1:C6")?;
             let (data_sheet, range) = data_range(tab, data, sheet)?;
-            let by_rows = match args::word(a, "series_in", &["columns", "rows"])? {
-                Some(w) => Some(w.eq_ignore_ascii_case("rows")),
-                None => None,
-            };
+            let by_rows = args::word(a, "series_in", &["columns", "rows"])?
+                .map(|w| w.eq_ignore_ascii_case("rows"));
             let place = place_range(a, range, data_sheet == sheet)?;
             tab.insert_chart_placed(kind, "Chart", data_sheet, range, by_rows, place)
                 .map_err(|e| object_problem(&e))?;
@@ -174,7 +172,8 @@ pub(super) fn run(tab: &mut SheetTab, a: &Value) -> Result<(String, Vec<Change>)
             extra.insert("place".into(), json!(place.to_string()));
         }
         "change" | "delete" => {
-            let name = args::text(a, "name").ok_or("`name` is needed: the chart's name from read_sheet")?;
+            let name = args::text(a, "name")
+                .ok_or("`name` is needed: the chart's name from read_sheet")?;
             select_chart(tab, name)?;
             if op == "delete" {
                 tab.delete_object().map_err(|e| object_problem(&e))?;
@@ -210,7 +209,9 @@ fn select_chart(tab: &mut SheetTab, name: &str) -> Result<(), String> {
         .pictures
         .iter()
         .position(|p| p.chart.is_some() && p.name.eq_ignore_ascii_case(name))
-        .ok_or_else(|| format!("no chart named {name:?} on this sheet; the charts are {charts:?}"))?;
+        .ok_or_else(|| {
+            format!("no chart named {name:?} on this sheet; the charts are {charts:?}")
+        })?;
     tab.view.select_object(Some(index));
     Ok(())
 }
@@ -258,9 +259,15 @@ fn options(tab: &mut SheetTab, a: &Value, needed: bool) -> Result<(), String> {
     if let Some(on) = args::flag(a, "data_labels")? {
         ops.push(ChartOp::DataLabels(on));
     }
-    for (name, role) in [("x_title", AxisRole::Horizontal), ("y_title", AxisRole::Vertical)] {
+    for (name, role) in [
+        ("x_title", AxisRole::Horizontal),
+        ("y_title", AxisRole::Vertical),
+    ] {
         if let Some(text) = args::text_or_empty(a, name)? {
-            ops.push(ChartOp::AxisTitle(role, (!text.is_empty()).then(|| text.to_owned())));
+            ops.push(ChartOp::AxisTitle(
+                role,
+                (!text.is_empty()).then(|| text.to_owned()),
+            ));
         }
     }
     if let Some(w) = args::text(a, "colors") {

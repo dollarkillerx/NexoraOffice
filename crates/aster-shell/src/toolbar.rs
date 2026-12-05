@@ -78,6 +78,7 @@ pub enum Command {
     Comma,
     DecimalMore,
     DecimalLess,
+    FormatPainter,
 }
 
 impl Command {
@@ -146,6 +147,7 @@ impl Command {
         Command::Comma,
         Command::DecimalMore,
         Command::DecimalLess,
+        Command::FormatPainter,
     ];
 
     /// Stable number, used to hand the command to the UI layer and back.
@@ -242,6 +244,10 @@ impl Command {
                     | Command::AutoSum
                     | Command::SortRange
                     | Command::InsertChart
+                    | Command::ZoomOut
+                    | Command::ZoomReset
+                    | Command::ZoomIn
+                    | Command::FormatPainter
             ),
             DocKind::Slides => matches!(
                 self,
@@ -504,6 +510,8 @@ pub struct CellLook {
     pub size: f32,
     /// Index into [`number_formats`], or `None` for another format.
     pub format: Option<usize>,
+    /// The format painter holds formats, waiting for a target.
+    pub painter: bool,
 }
 
 impl Default for CellLook {
@@ -522,6 +530,7 @@ impl Default for CellLook {
             font_color: None,
             size: 11.0,
             format: Some(0),
+            painter: false,
         }
     }
 }
@@ -626,6 +635,7 @@ impl ViewState {
             Command::MergeCells => cell.merged,
             Command::FillColor => cell.filled,
             Command::Borders => cell.bordered,
+            Command::FormatPainter => cell.painter,
             Command::BulletList => self.slide_list == 1,
             Command::NumberedList => self.slide_list == 2,
             _ => false,
@@ -970,6 +980,7 @@ pub fn toolbar_for(kind: DocKind, view: ViewState, doc: &DocLook, strings: &Stri
         DocKind::Sheets => {
             b.history()
                 .icon(Icon::Print, Command::Print)
+                .icon(Icon::Painter, Command::FormatPainter)
                 .sep()
                 .zoom(view)
                 .sep()

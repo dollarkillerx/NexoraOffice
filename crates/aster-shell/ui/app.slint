@@ -49,6 +49,8 @@ import { GradientDialog, GradRow } from "gradient_dialog.slint";
 import { AlphaDialog } from "alpha_dialog.slint";
 import { FillText } from "fill_text.slint";
 import { ChartUi } from "chart_menu.slint";
+import { CellsText, CellsState } from "cells_text.slint";
+import { CellsDialogs } from "cells_dialogs.slint";
 import { ShadowDialog } from "shadow_dialog.slint";
 import { AdjustDialog, AdjRow } from "adjust_dialog.slint";
 import { PictureDialog, ReshapeItem } from "pic_dialog.slint";
@@ -75,6 +77,7 @@ export { FillText }
 export { CellForm, CellText }
 export { ChartUi }
 export { CsvText }
+export { CellsText, CellsState }
 export { AnimForm, AnimRow, AnimChoice }
 export { ContextEntry, ContextForm }
 export { InlineAi }
@@ -853,7 +856,7 @@ export component AppWindow inherits Window {
     // Answer text of the assistant is selected and has the keyboard: Copy
     // copies it (Cut and Paste stay off with `dialog-text`).
     out property <bool> reply-selected: root.assistant-open && PanelState.selected-texts > 0;
-    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || CellForm.open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0) || root.reply-selected || root.csv-import-open || root.sheet-pdf-open;
+    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || CellForm.open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0) || CellsState.ps-open || CellsState.lk-open || CellsState.ic-open || root.reply-selected || root.csv-import-open || root.sheet-pdf-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1521,7 +1524,7 @@ export component AppWindow inherits Window {
         } else if (action == 901) {
             InlineAi.ask();
         } else if (action >= 3000) {
-            ChartUi.act(action - 3000);
+            CellsState.context(action - 4000);
         } else if (action >= 2000) {
             root.format(action - 2000);
             root.menu-marks();
@@ -1874,6 +1877,34 @@ export component AppWindow inherits Window {
             }
 
             MenuSeparator { }
+
+            // Paste special, links and cells of a workbook.
+            if root.viewer == 1: MenuItem {
+                title: CellsText.t-menu-paste-special;
+                shortcut: @keys(Control + Meta + V);
+                enabled: !root.dialog-text && root.can-save;
+                activated => {
+                    CellsState.paste-special();
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellsText.t-menu-insert-cells;
+                enabled: !root.dialog-text && root.can-save;
+                activated => {
+                    CellsState.insert-cells();
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellsText.t-menu-delete-cells;
+                enabled: !root.dialog-text && root.can-save;
+                activated => {
+                    CellsState.delete-cells();
+                }
+            }
+
+            if root.viewer == 1: MenuSeparator { }
 
             // Rows and columns of a workbook: those the selection spans.
             MenuItem {
@@ -2601,6 +2632,32 @@ export component AppWindow inherits Window {
         Menu {
             title: Strings.menu-view;
 
+            if root.viewer == 1: MenuItem {
+                title: CellsText.t-menu-zoom-in;
+                enabled: !root.dialog-text;
+                activated => {
+                    CellsState.zoom(1);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellsText.t-menu-zoom-out;
+                enabled: !root.dialog-text;
+                activated => {
+                    CellsState.zoom(-1);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellsText.t-menu-zoom-reset;
+                enabled: !root.dialog-text;
+                activated => {
+                    CellsState.zoom(0);
+                }
+            }
+
+            if root.viewer == 1: MenuSeparator { }
+
             MenuItem {
                 title: Strings.menu-freeze-panes;
                 enabled: root.viewer == 1 && root.can-save;
@@ -2864,6 +2921,18 @@ export component AppWindow inherits Window {
         // screen. Shortcuts as in Typora.
         Menu {
             title: Strings.menu-format;
+
+            if root.viewer == 1: MenuItem {
+                title: CellsText.t-menu-painter;
+                checkable: true;
+                checked: CellsState.painter != 0;
+                enabled: !root.dialog-text && root.can-save;
+                activated => {
+                    CellsState.toggle-painter(false);
+                }
+            }
+
+            if root.viewer == 1: MenuSeparator { }
 
             MenuItem {
                 title: Strings.format-bold;
@@ -3892,9 +3961,13 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.format-link;
                 shortcut: @keys(Control + K);
-                enabled: root.formatting || root.doc-editing || (root.viewer == 2 && DeckForm.can-link);
+                enabled: root.formatting || root.doc-editing || (root.viewer == 2 && DeckForm.can-link) || (root.viewer == 1 && root.can-save && !root.dialog-text);
                 activated => {
-                    root.format(8);
+                    if (root.viewer == 1) {
+                        CellsState.insert-link();
+                    } else {
+                        root.format(8);
+                    }
                 }
             }
 
@@ -10933,6 +11006,13 @@ export component AppWindow inherits Window {
         dismissed => {
             root.table-cancel();
         }
+    }
+
+    CellsDialogs {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
     }
 
     if root.link-open: LinkDialog {

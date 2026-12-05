@@ -18,6 +18,9 @@ use aster_sheets::structure::Lines;
 use aster_sheets::{HAlign, MAX_COLUMNS, MAX_ROWS, StyleEdit};
 use aster_surface::cell_editor::EditMode;
 
+#[path = "sheet_clip.rs"]
+pub mod cells;
+
 use crate::toolbar::{CellLook, Command, font_size_step};
 use aster_sheets::{
     AutoFilter, CalcEngine, CalcError, Cancel, CellRange, CellRef, Change, Comment, Computed,
@@ -391,6 +394,8 @@ pub struct Step {
     line_formats: Vec<(usize, aster_sheets::restyle::LineFormat)>,
     /// The print area set or cleared: sheet, before, after.
     print_areas: Vec<(usize, Vec<CellRange>, Vec<CellRange>)>,
+    /// Links, list rules and shifted cells (see `sheet_clip.rs`).
+    extra: Option<Box<cells::Extra>>,
     /// The pictures and charts of a sheet changed: sheet, before, after.
     pub(crate) pictures: Vec<(
         usize,
@@ -592,6 +597,10 @@ pub enum Refusal {
     /// A threaded comment, which changes (and moves with a sort) only in
     /// Excel.
     Threaded,
+    /// Inserting or deleting cells would cut a merged area in two.
+    CellsMerged,
+    /// It would cut the autofilter in two, or the filter hides rows.
+    CellsFilter,
     /// An entry the cell's list rule does not allow: what the rule says
     /// (empty for the default message), and whether the entry was kept
     /// (a warning or information rule) or is still being typed (stop).
@@ -616,6 +625,7 @@ impl History {
             && step.data.is_empty()
             && step.comments.is_empty()
             && step.pictures.is_empty()
+            && step.extra.is_none()
         {
             return;
         }
@@ -748,6 +758,14 @@ pub struct SheetTab {
     pub objects: crate::sheet_objects::ObjectState,
     /// Sheets whose notes changed since then.
     pub comments_changed: BTreeSet<usize>,
+    /// Sheets whose links changed since then, and whose list rules did.
+    pub links_changed: BTreeSet<usize>,
+    pub rules_changed: BTreeSet<usize>,
+    /// Cells inserted and deleted since then: the sheet as the file counts
+    /// it, how many of `structure` came before, and the shift.
+    pub shifted: Vec<(usize, usize, aster_sheets::shift::CellShift)>,
+    /// The format painter, while it waits for a target.
+    pub painter: Option<cells::Painter>,
     /// Rows and columns inserted and deleted since then, in order, by the
     /// file's sheet numbers.
     pub structure: Vec<(usize, Lines)>,
@@ -847,6 +865,10 @@ impl SheetTab {
             validations_changed: BTreeSet::new(),
             objects,
             comments_changed: BTreeSet::new(),
+            links_changed: BTreeSet::new(),
+            rules_changed: BTreeSet::new(),
+            shifted: Vec::new(),
+            painter: None,
             structure: Vec::new(),
             origins: (0..sheet_count).map(Some).collect(),
             file: 0,
@@ -1417,6 +1439,7 @@ impl SheetTab {
             data: Vec::new(),
             comments: Vec::new(),
             pictures: Vec::new(),
+            extra: None,
         });
         changes
     }
@@ -1510,6 +1533,10 @@ impl SheetTab {
             structure: self.structure.clone(),
             origins: self.origins.clone(),
             drawings: self.objects.drawings(&self.origins, self.view.workbook()),
+            hyperlinks: self.links_changed.clone(),
+            validations: self.rules_changed.clone(),
+            zooms: self.view.changed_zooms().into_iter().collect(),
+            shifts: self.shifted.clone(),
         }
     }
 
@@ -1598,12 +1625,24 @@ impl SheetTab {
             self.view.workbook_mut().styles.extend(missing);
         }
         self.file_styles = self.file_styles.max(written_styles.len());
+        // The zoom written is the file's now.
+        for (&sheet, &zoom) in &job.changes.zooms {
+            if let Some(target) = self.view.workbook_mut().sheets.get_mut(sheet) {
+                target.zoom = zoom;
+            }
+        }
         let unchanged_since = self.history.depth() == job.depth;
         // What moved since the save started was not written; cells written
         // were where they are now only if nothing moved since.
-        let moved_since = self.structure.len() > job.changes.structure.len();
-        self.structure
-            .drain(..job.changes.structure.len().min(self.structure.len()));
+        let moved_since = self.structure.len() > job.changes.structure.len()
+            || self.shifted.len() > job.changes.shifts.len();
+        let written = job.changes.structure.len().min(self.structure.len());
+        let kept = job.changes.shifts.len().min(self.shifted.len());
+        self.shifted.drain(..kept);
+        for shift in &mut self.shifted {
+            shift.1 = shift.1.saturating_sub(written);
+        }
+        self.structure.drain(..written);
         // The written file has the job's sheets in the job's order. Sheets
         // cannot change while a save runs, so they are the ones here now.
         let renumber = |file: usize| job.changes.origins.iter().position(|o| *o == Some(file));
@@ -1640,6 +1679,8 @@ impl SheetTab {
             self.conds_changed.clear();
             self.validations_changed.clear();
             self.comments_changed.clear();
+            self.links_changed.clear();
+            self.rules_changed.clear();
         }
         self.history.mark_saved_at(job.depth);
     }
@@ -1697,6 +1738,7 @@ impl SheetTab {
         if !step.pictures.is_empty() {
             self.objects_undone();
         }
+        self.undo_extra(&step);
         // The formats the step added go with it: no cell uses them now,
         // since every later step was undone first.
         step.added = self.drop_styles(step.styles_before);
@@ -1762,6 +1804,7 @@ impl SheetTab {
         if !step.pictures.is_empty() {
             self.objects_undone();
         }
+        self.redo_extra(&step);
         self.note(&step.changes);
         self.show(&step.changes);
         let applied = step.changes.clone();
@@ -2662,6 +2705,7 @@ impl SheetTab {
             data: Vec::new(),
             comments: Vec::new(),
             pictures: Vec::new(),
+            extra: None,
         });
         true
     }
@@ -3229,6 +3273,7 @@ impl SheetTab {
             data: Vec::new(),
             comments: Vec::new(),
             pictures: Vec::new(),
+            extra: None,
         });
         self.view.select(range.first);
         self.view.extend_to(range.last);
@@ -3319,6 +3364,7 @@ impl SheetTab {
             bordered: !style.borders.is_empty(),
             size: style.font.size,
             format,
+            painter: self.painter.is_some(),
         }
     }
 

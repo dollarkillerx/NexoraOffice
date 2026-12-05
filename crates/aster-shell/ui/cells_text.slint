@@ -1,0 +1,131 @@
+// Texts and state of the Sheets clipboard, link and cell commands: the texts
+// are set from Rust for the language (see `i18n_cells.rs`).
+
+export global CellsText {
+    in property <string> t-ok;
+    in property <string> t-cancel;
+    in property <string> t-menu-paste-special;
+    in property <string> t-menu-paste-values;
+    in property <string> t-menu-paste-formats;
+    in property <string> t-menu-paste-transpose;
+    in property <string> t-menu-painter;
+    in property <string> t-menu-link;
+    in property <string> t-menu-link-edit;
+    in property <string> t-menu-link-remove;
+    in property <string> t-menu-link-open;
+    in property <string> t-menu-insert-cells;
+    in property <string> t-menu-delete-cells;
+    in property <string> t-ps-title;
+    in property <string> t-ps-paste;
+    in property <string> t-ps-what;
+    in property <string> t-ps-all;
+    in property <string> t-ps-formulas;
+    in property <string> t-ps-values;
+    in property <string> t-ps-formats;
+    in property <string> t-ps-comments;
+    in property <string> t-ps-validation;
+    in property <string> t-ps-widths;
+    in property <string> t-ps-formulas-nf;
+    in property <string> t-ps-values-nf;
+    in property <string> t-ps-all-but-borders;
+    in property <string> t-ps-operation;
+    in property <string> t-ps-op-none;
+    in property <string> t-ps-op-add;
+    in property <string> t-ps-op-sub;
+    in property <string> t-ps-op-mul;
+    in property <string> t-ps-op-div;
+    in property <string> t-ps-skip-blanks;
+    in property <string> t-ps-transpose;
+    in property <string> t-ps-external;
+    in property <string> t-ps-merged;
+    in property <string> t-ps-nothing;
+    in property <string> t-lk-title-insert;
+    in property <string> t-lk-title-edit;
+    in property <string> t-lk-kind-address;
+    in property <string> t-lk-kind-place;
+    in property <string> t-lk-address;
+    in property <string> t-lk-sheet;
+    in property <string> t-lk-cell;
+    in property <string> t-lk-display;
+    in property <string> t-lk-tooltip;
+    in property <string> t-lk-empty;
+    in property <string> t-lk-no-place;
+    in property <string> t-lk-formula;
+    in property <string> t-lk-refused;
+    in property <string> t-lk-missing;
+    in property <string> t-ic-insert;
+    in property <string> t-ic-delete;
+    in property <string> t-ic-shift-right;
+    in property <string> t-ic-shift-down;
+    in property <string> t-ic-shift-left;
+    in property <string> t-ic-shift-up;
+    in property <string> t-ic-row;
+    in property <string> t-ic-column;
+    in property <string> t-ic-merged;
+    in property <string> t-ic-filter;
+    in property <string> t-painter-on;
+    in property <string> t-painter-sticky;
+    in property <string> t-link-tip-open;
+    in property <string> t-menu-zoom-in;
+    in property <string> t-menu-zoom-out;
+    in property <string> t-menu-zoom-reset;
+}
+
+// What the Sheets dialogs hold and what their menus ask for. The Rust side
+// reads the fields when a dialog is accepted (see `sheet_cells_ui.rs`).
+export global CellsState {
+    // Paste special: open, what is pasted (the order of the dialog), the
+    // operation (none, add, subtract, multiply, divide), the two ticks, and
+    // whether the clipboard holds text from another program (only values).
+    in-out property <bool> ps-open;
+    in-out property <int> ps-what;
+    in-out property <int> ps-op;
+    in-out property <bool> ps-skip;
+    in-out property <bool> ps-transpose;
+    in property <bool> ps-external;
+    in property <string> ps-error;
+    callback ps-accept();
+    callback ps-cancel();
+    // The link dialog: open, editing one, address (0) or place (1), the
+    // fields, the sheets to pick from and what is wrong.
+    in-out property <bool> lk-open;
+    in property <bool> lk-edit;
+    in-out property <int> lk-kind;
+    in-out property <string> lk-address;
+    in-out property <int> lk-sheet;
+    in property <[string]> lk-sheets;
+    in-out property <string> lk-cell;
+    in-out property <string> lk-display;
+    in-out property <string> lk-tooltip;
+    in property <string> lk-error;
+    callback lk-accept();
+    callback lk-cancel();
+    // Insert or delete cells: open, deleting, and the choice (shift along
+    // the row, shift along the column, entire row, entire column).
+    in-out property <bool> ic-open;
+    in property <bool> ic-delete;
+    in-out property <int> ic-choice;
+    callback ic-accept();
+    callback ic-cancel();
+    // The format painter: 0 off, 1 once, 2 stays on.
+    in property <int> painter;
+    // Menu commands.
+    callback paste-special();
+    callback paste-values();
+    callback paste-formats();
+    callback paste-transposed();
+    callback toggle-painter(bool);
+    callback insert-link();
+    callback edit-link();
+    callback remove-link();
+    callback open-link();
+    callback insert-cells();
+    callback delete-cells();
+    callback zoom(int);
+    // A row of the cell context menu was chosen.
+    callback context(int);
+    // Whether the active cell has a link, and whether the sheet can take
+    // these commands.
+    in property <bool> has-link;
+    in property <bool> active;
+}

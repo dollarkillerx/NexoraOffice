@@ -433,7 +433,7 @@ pub(crate) fn context_requested(ui: &AppWindow, shell: &mut Shell, x: f32, y: f3
         enabled: false,
         rule: true,
     };
-    let rows = vec![
+    let mut rows = vec![
         row(strings.menu_cut, 1, editable),
         row(strings.menu_copy, 2, true),
         row(strings.menu_paste, 3, editable),
@@ -441,6 +441,7 @@ pub(crate) fn context_requested(ui: &AppWindow, shell: &mut Shell, x: f32, y: f3
         row(words.menu_format_cells, 800, editable),
         row(words.clear_contents, 822, editable),
     ];
+    rows.extend(super::sheet_clip_ui::context_rows(ui, shell));
     let form = ui.global::<ContextForm>();
     form.set_entries(ModelRc::new(VecModel::from(rows)));
     form.set_x(x);

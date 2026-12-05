@@ -85,6 +85,9 @@ mod agent;
 mod colour_dialog;
 mod inline_ai_ui;
 mod sheet_cells_text;
+mod sheet_cells_text;
+mod sheet_clip_text;
+mod sheet_clip_ui;
 mod sheet_cells_ui;
 mod sheet_data;
 mod sheet_files;
@@ -1287,6 +1290,19 @@ impl Shell {
             }
             (Some(Content::Markdown(editor)), Command::Undo) => editor.undo(),
             (Some(Content::Markdown(editor)), Command::Redo) => editor.redo(),
+            (Some(Content::Sheet(tab)), Command::FormatPainter) => tab.paint_toggle(),
+            (
+                Some(Content::Sheet(tab)),
+                Command::ZoomIn | Command::ZoomOut | Command::ZoomReset,
+            ) => {
+                let up = match command {
+                    Command::ZoomIn => Some(true),
+                    Command::ZoomOut => Some(false),
+                    _ => None,
+                };
+                let percent = office::cells::sheet_zoom_step(tab.view.zoom_percent(), up);
+                tab.view.set_zoom(percent)
+            }
             (Some(Content::Sheet(_)), command) if sheet_formats(command) => {
                 let language = self.language.tag();
                 let Some(tab) = self.active_sheet() else {
@@ -2389,6 +2405,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     sheet_data::install_text(ui, language);
     sheet_objects_ui::install_text(ui, language);
     sheet_files_text::install_text(ui, language);
+    sheet_clip_text::install_text(ui, language);
     inline_ai_ui::install_text(ui, language);
     agent::install_panel_text(ui, language);
     slides_anim::install_text(ui, language);
@@ -2644,9 +2661,12 @@ fn refresh_toolbar(ui: &AppWindow, shell: &mut Shell) {
     let view = ViewState {
         zoom_percent: match shell.active_pdf().map(|tab| tab.view.zoom_percent()) {
             Some(percent) => percent as u32,
-            None => shell
-                .active_doc()
-                .map_or(100, |tab| tab.view.zoom_percent() as u32),
+            None => match shell.active_sheet() {
+                Some(tab) => u32::from(tab.view.zoom_percent()),
+                None => shell
+                    .active_doc()
+                    .map_or(100, |tab| tab.view.zoom_percent() as u32),
+            },
         },
         page: shell
             .active_pdf()
@@ -2794,6 +2814,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         agent::refresh_chips(ui, shell);
     }
     let strings = shell.language.strings();
+    let words = shell.language.cells_strings();
     let kind = shell.tabs.active().map(|tab| tab.kind);
     let ime = shell.ime;
     ui.set_status_kind(
@@ -2866,8 +2887,8 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
             ui.set_status_notice(notice.into());
         }
         Some(Content::Sheet(tab)) => {
-            ui.set_status_zoom(SharedString::new());
-            ui.set_zoom_enabled(false);
+            ui.set_status_zoom(format!("{}%", tab.view.zoom_percent()).into());
+            ui.set_zoom_enabled(true);
             let csv = sheet_files::status(language, tab);
             ui.set_csv_tab(csv.is_some());
             ui.set_status_format(csv.as_ref().map_or("XLSX", |(label, _)| label).into());
@@ -2908,6 +2929,12 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 Some(office::Refusal::Object(err)) => {
                     notice = sheet_objects_ui::refusal_text(language, err);
                 }
+                Some(office::Refusal::CellsMerged) => {
+                    notice = words.ic_merged.to_owned();
+                }
+                Some(office::Refusal::CellsFilter) => {
+                    notice = words.ic_filter.to_owned();
+                }
                 Some(office::Refusal::NotOnList { message, kept }) => {
                     notice = if !message.is_empty() {
                         message.clone()
@@ -2923,6 +2950,15 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                     } else if let Some(text) = sheet_objects_ui::status(language, tab) {
                         notice = text;
                     }
+                    if let Some(painter) = &tab.painter {
+                        notice = if painter.sticky {
+                            words.painter_sticky.to_owned()
+                        } else {
+                            words.painter_on.to_owned()
+                        };
+                    } else if let Some(link) = tab.active_link() {
+                        notice = format!("{} ({})", link.shown(), words.link_tip_open);
+                    }
                 }
             }
             if notice.is_empty()
@@ -2931,6 +2967,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 notice = note;
             }
             ui.set_status_notice(notice.into());
+            sheet_clip_ui::sync(ui, shell);
         }
         Some(Content::Slides(tab)) => {
             ui.set_status_zoom(SharedString::new());
@@ -6082,6 +6119,10 @@ fn sheet_formats(command: Command) -> bool {
     command != Command::Undo
         && command != Command::Redo
         && command != Command::NumberFormat
+        && !matches!(
+            command,
+            Command::ZoomIn | Command::ZoomOut | Command::ZoomReset | Command::FormatPainter
+        )
         && command.is_available(DocKind::Sheets)
 }
 
@@ -6189,6 +6230,13 @@ fn sheet_key_pressed(
     let Some(tab) = shell.active_sheet() else {
         return false;
     };
+    if is(Key::Escape) && tab.painter.is_some() {
+        return sheet_clip_ui::escape(ui, shell);
+    }
+    if primary && !tab.view.is_editing() && matches!(text, "k" | "K") {
+        sheet_clip_ui::open_link_dialog(ui, shell);
+        return true;
+    }
     if primary && !tab.view.is_editing() {
         let command = match text {
             "b" | "B" => Some(Command::Bold),
@@ -6957,7 +7005,21 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_key_pressed(handler!(|ui, shell, text, shift, primary, alt| {
         let zooms = shell.active_doc().is_some()
             || shell.active_markdown().is_some()
-            || shell.active_pdf().is_some();
+            || shell.active_pdf().is_some()
+            || shell.active_sheet().is_some();
+        // On a workbook Cmd+Shift+= inserts cells and Cmd+Shift+- deletes
+        // them; Cmd+= and Cmd+- zoom.
+        if primary && shell.active_sheet().is_some() && ui.get_dialog_kind() == 0 {
+            let opens = match text.as_str() {
+                "+" if shift => Some(false),
+                "_" if shift => Some(true),
+                _ => None,
+            };
+            if let Some(delete) = opens {
+                sheet_clip_ui::open_cells_dialog(&ui, shell, delete);
+                return true;
+            }
+        }
         if zooms && let Some(command) = shell_shortcut(text.as_str(), primary) {
             if shell.run(command) {
                 refresh_toolbar(&ui, shell);
@@ -7080,6 +7142,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 };
                 tab.view.press(x, y, shift);
                 after_sheet_change(&ui, shell, changes);
+                if ui.get_pointer_primary() && !shift {
+                    sheet_clip_ui::follow_link_at_pointer(&ui, shell, x, y);
+                }
                 return;
             }
             Some(Content::Slides(_)) => {
@@ -7173,6 +7238,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             after_sheet_change(&ui, shell, changes);
             return;
         }
+        if sheet_clip_ui::pointer_released(&ui, shell) {
+            return;
+        }
         if let Some(tab) = shell.active_sheet()
             && tab.end_resize()
         {
@@ -7209,6 +7277,8 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 Some(aster_surface::sheet_view::Resize::Column(_)) => 1,
                 Some(aster_surface::sheet_view::Resize::Row(_)) => 2,
                 None if tab.view.fill_handle_hit(x, y) => 3,
+                // The painter shows as the cross hair.
+                None if tab.painter.is_some() => 3,
                 None => sheet_objects_ui::hover_cursor(tab, x, y),
             });
         if cursor != ui.get_resize_cursor() {
@@ -8537,6 +8607,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     slides_presenter::connect(&ui, &shell);
     slides_anim::connect(&ui, &shell);
     activity_ui::connect(&ui, &shell);
+    sheet_clip_ui::connect(&ui, &shell);
     ui.on_sheet_format(handler!(|ui, shell, code| {
         if slides_composing(shell) {
             return;

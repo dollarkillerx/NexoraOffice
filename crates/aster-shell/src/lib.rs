@@ -28,6 +28,8 @@ pub mod office;
 pub mod page_form;
 pub mod para_border_form;
 pub mod pdf;
+pub mod pdf_tools;
+pub mod quick_actions;
 pub mod recovery;
 pub mod review;
 pub mod settings;

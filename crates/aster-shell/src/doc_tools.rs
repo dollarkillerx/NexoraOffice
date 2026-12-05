@@ -77,6 +77,8 @@ pub const COMPOSING: &str = "the user is typing with an input method; try again 
 
 /// The names of the tools this module carries out on Word documents.
 pub const WRITE_TOOLS: &[&str] = &[
+    "replace_selection",
+    "insert_text",
     "replace_paragraphs",
     "insert_paragraphs",
     "delete_blocks",
@@ -92,7 +94,8 @@ pub fn run(tab: &mut DocTab, tool: &str, args: &Value) -> Result<(String, bool),
         "read_word" => {
             read(tab.view.document(), args, tab.view.is_tracking()).map(|text| (text, false))
         }
-        "read_document" | "search_document" | "get_selection" | "get_outline" => {
+        "get_selection" => Ok((selection(tab), false)),
+        "read_document" | "search_document" | "get_outline" => {
             let text = tab.view.document().plain_text().replace(OBJECT, "");
             let headings = outline(tab);
             assistant::run_on_word(&text, &tab.view.selected_text(), headings, tool, args)
@@ -100,11 +103,39 @@ pub fn run(tab: &mut DocTab, tool: &str, args: &Value) -> Result<(String, bool),
         }
         name if WRITE_TOOLS.contains(&name) => write(tab, name, args),
         other => Err(format!(
-            "`{other}` works on Markdown documents; on a Word document use read_word, \
-             replace_paragraphs, insert_paragraphs, delete_blocks, find_and_replace, \
+            "`{other}` does not work on a Word document; use read_word, replace_selection, \
+             insert_text, replace_paragraphs, insert_paragraphs, delete_blocks, find_and_replace, \
              format_text and edit_table"
         )),
     }
+}
+
+/// The block (from 1) the caret is in, and the first and last block of a
+/// selection.
+pub fn caret_blocks(tab: &DocTab) -> Option<(usize, usize, usize)> {
+    let caret = tab.view.caret().filter(|c| c.path.story == StoryId::Body)?;
+    let caret = caret.path.top() + 1;
+    let (first, last) = match tab.view.selection() {
+        Some((a, b)) => (a.path.top() + 1, b.path.top() + 1),
+        None => (caret, caret),
+    };
+    Some((caret, first.min(last), first.max(last)))
+}
+
+/// `get_selection` on a Word document: the selected text, and where the
+/// caret and the selection are, by the block numbers `read_word` gives (the
+/// block of a place in a header or a note is not a body block: it is left
+/// out).
+fn selection(tab: &DocTab) -> String {
+    let text: String = tab.view.selected_text().chars().take(20_000).collect();
+    let mut result = json!({ "text": text });
+    if let Some((caret, first, last)) = caret_blocks(tab) {
+        result["caret_block"] = json!(caret);
+        if first != last || !text.is_empty() {
+            result["selection_blocks"] = json!({ "first": first, "last": last });
+        }
+    }
+    result.to_string()
 }
 
 /// The headings of the outline, with the block each is.
@@ -638,7 +669,7 @@ fn write(tab: &mut DocTab, tool: &str, args: &Value) -> Result<(String, bool), S
     let mut outcome: Option<Result<Applied, String>> = None;
     let tracked = tab.view.is_tracking();
     let changed = tab.edit_document_recorded(|doc, selection, who| {
-        let done = apply(doc, who, tool, args);
+        let done = apply(doc, selection, who, tool, args);
         let next = match &done {
             Ok(applied) => Some(match &applied.caret {
                 Some(caret) => Selection::caret(caret.clone()),
@@ -664,11 +695,14 @@ fn write(tab: &mut DocTab, tool: &str, args: &Value) -> Result<(String, bool), S
 
 fn apply(
     doc: &mut Document,
+    selection: &Selection,
     who: Option<&Reviewer>,
     tool: &str,
     args: &Value,
 ) -> Result<Applied, String> {
     match tool {
+        "replace_selection" => replace_selection(doc, selection, who, args),
+        "insert_text" => insert_text(doc, selection, who, args),
         "replace_paragraphs" => replace_paragraphs(doc, who, args),
         "insert_paragraphs" => insert_paragraphs(doc, who, args),
         "delete_blocks" => delete_blocks(doc, who, args),
@@ -677,6 +711,103 @@ fn apply(
         "edit_table" => edit_table(doc, who, args),
         other => Err(format!("`{other}` is not a Word editing tool")),
     }
+}
+
+/// Whether the text between two places holds a picture, a note reference or
+/// another object: taking it out would lose what the model cannot see.
+fn range_has_object(doc: &Document, from: &Pos, to: &Pos) -> bool {
+    if from.path.story != to.path.story {
+        return true;
+    }
+    doc.paragraphs_in(from.path.story)
+        .into_iter()
+        .filter(|(path, _)| *path >= from.path && *path <= to.path)
+        .any(|(path, paragraph)| {
+            let text = paragraph.text();
+            let start = if path == from.path { from.offset } else { 0 };
+            let end = if path == to.path {
+                to.offset
+            } else {
+                text.len()
+            };
+            let (start, end) = (start.min(text.len()), end.min(text.len()));
+            // `text` has one U+FFFC per object, at the object's place.
+            text.get(start..end).is_some_and(|s| s.contains(OBJECT))
+        })
+}
+
+/// `replace_selection` on a Word document: the text the user selected in
+/// one story (usually the body) is replaced, the new text taking the look of
+/// the first text it replaces; with only a caret the text is inserted there.
+fn replace_selection(
+    doc: &mut Document,
+    selection: &Selection,
+    who: Option<&Reviewer>,
+    args: &Value,
+) -> Result<Applied, String> {
+    let text = text_arg(args, "text", MAX_TEXT)?;
+    if lines_of(&text) > MAX_LINES {
+        return Err(format!(
+            "at most {MAX_LINES} paragraphs can be written at once"
+        ));
+    }
+    let (from, to) = selection.ordered();
+    if doc.paragraph(&from.path).is_none() || doc.paragraph(&to.path).is_none() {
+        return Err("the selection is not in text; ask the user to select the words, or use replace_paragraphs".to_owned());
+    }
+    let look = doc
+        .paragraph(&from.path)
+        .map(|p| p.look_at(from.offset).clone());
+    let replaced = !selection.is_caret();
+    if replaced {
+        if range_has_object(doc, &from, &to) {
+            return Err("the selection holds a picture, a note reference or another object that would be lost; select only text, or use find_and_replace".to_owned());
+        }
+        if who.is_none() {
+            edit::remove_covered(doc, &from, &to);
+        }
+        record::delete(doc, who, &from, &to);
+    }
+    let caret = record::insert_text(doc, who, &from, &text, look.as_ref());
+    applied(
+        json!({ "ok": true, "replaced_selection": replaced }),
+        Some(caret),
+    )
+}
+
+/// `insert_text` on a Word document: at the caret (after the selection, if
+/// there is one), at the start or at the end of the body.
+fn insert_text(
+    doc: &mut Document,
+    selection: &Selection,
+    who: Option<&Reviewer>,
+    args: &Value,
+) -> Result<Applied, String> {
+    let text = text_arg(args, "text", MAX_TEXT)?;
+    if lines_of(&text) > MAX_LINES {
+        return Err(format!(
+            "at most {MAX_LINES} paragraphs can be written at once"
+        ));
+    }
+    let at = match args["position"].as_str().unwrap_or("cursor") {
+        "cursor" => selection.ordered().1,
+        "start" => doc.start().ok_or("the document has no paragraph")?,
+        "end" => doc.end().ok_or("the document has no paragraph")?,
+        _ => {
+            return Err(
+                "in a Word document `position` is cursor, start or end; to insert before a paragraph use insert_paragraphs"
+                    .to_owned(),
+            );
+        }
+    };
+    if doc.paragraph(&at.path).is_none() {
+        return Err("the caret is not in text; use insert_paragraphs".to_owned());
+    }
+    let look = doc
+        .paragraph(&at.path)
+        .map(|p| p.look_at(at.offset).clone());
+    let caret = record::insert_text(doc, who, &at, &text, look.as_ref());
+    applied(json!({ "ok": true }), Some(caret))
 }
 
 /// The look text typed in place of a paragraph's text gets: that of its

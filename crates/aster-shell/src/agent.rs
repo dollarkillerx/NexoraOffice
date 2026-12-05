@@ -30,6 +30,9 @@ use aster_mcp::{McpClient, McpConfig, McpEvents, McpServer};
 use aster_shell::assistant;
 use aster_shell::doc_tools;
 use aster_shell::i18n;
+use aster_shell::office;
+use aster_shell::pdf;
+use aster_shell::pdf_tools;
 use aster_shell::sheet_tools;
 use aster_shell::slide_tools;
 use aster_shell::tabs::{DocKind, TabId};
@@ -43,28 +46,44 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use crate::{
     AfterSave, AppWindow, ApprovalItem, ChatItem, Content, Shell, after_edit, after_sheet_change,
     after_tab_change, deliver, refresh_tabs, slides_ui, spawn_save, start_load, start_sheet_save,
+    writer_ui,
 };
 
 /// How long a tool waits for the interface thread before giving up.
 const UI_WAIT: Duration = Duration::from_secs(20);
 
+/// Work for the interface thread.
+pub(crate) type UiJob = Box<dyn FnOnce(&AppWindow, &mut Shell) + Send>;
+
+/// Where work for the interface thread is posted: the window in the
+/// program, a test's own loop in the tests of the whole chain.
+pub(crate) trait UiLink: Send + Sync + 'static {
+    /// Have `job` run with the shell on the interface thread. False if it
+    /// cannot be posted (the window is gone).
+    fn post(&self, job: UiJob) -> bool;
+}
+
+impl UiLink for slint::Weak<AppWindow> {
+    fn post(&self, job: UiJob) -> bool {
+        self.upgrade_in_event_loop(move |ui| deliver(ui, job))
+            .is_ok()
+    }
+}
+
 /// Run `job` with the shell on the interface thread and wait for its
 /// answer. `None` if the window is gone or it took longer than `wait`.
-fn on_ui<R: Send + 'static>(
-    weak: &slint::Weak<AppWindow>,
+fn on_ui<L: UiLink + ?Sized, R: Send + 'static>(
+    link: &L,
     wait: Duration,
     job: impl FnOnce(&AppWindow, &mut Shell) -> R + Send + 'static,
 ) -> Option<R> {
     let (sender, answer) = mpsc::channel();
-    weak.upgrade_in_event_loop(move |ui| {
-        deliver(
-            ui,
-            Box::new(move |ui, shell| {
-                let _ = sender.send(job(ui, shell));
-            }),
-        );
-    })
-    .ok()?;
+    let posted = link.post(Box::new(move |ui, shell| {
+        let _ = sender.send(job(ui, shell));
+    }));
+    if !posted {
+        return None;
+    }
     answer.recv_timeout(wait).ok()
 }
 
@@ -304,6 +323,7 @@ fn level_at(index: i32) -> Level {
 /// Bring the panel up to date: the document in front and its access, the
 /// settings page, MCP's state.
 pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
+    let shell_language = shell.language;
     let strings = shell.language.strings();
     let active = shell
         .tabs
@@ -323,20 +343,23 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
     match active {
         Some((
             id,
-            kind @ (DocKind::Markdown | DocKind::Sheets | DocKind::Writer | DocKind::Slides),
+            kind @ (DocKind::Markdown
+            | DocKind::Sheets
+            | DocKind::Writer
+            | DocKind::Slides
+            | DocKind::Pdf),
             title,
         )) => {
             let level = policy.level_of(&id.0.to_string(), path.as_deref());
             ui.set_ai_access_level(level_index(level));
-            // Rewrite, proofread, continue and translate act on selected
-            // text or at a caret with tools of Markdown and Word; a
-            // presentation has the summary only.
-            ui.set_ai_quick_limited(kind == DocKind::Slides);
+            // The quick actions that make sense on this kind of document;
+            // the dimmed ones say why.
+            set_quick_state(ui, shell_language, Some(kind));
             ui.set_ai_access_label(i18n::fill(strings.ai_access_label, "name", &title).into());
         }
         _ => {
             ui.set_ai_access_level(-1);
-            ui.set_ai_quick_limited(false);
+            set_quick_state(ui, shell_language, None);
         }
     }
     match &folder {
@@ -1113,7 +1136,11 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
         .filter(|tab| {
             matches!(
                 tab.kind,
-                DocKind::Markdown | DocKind::Sheets | DocKind::Writer | DocKind::Slides
+                DocKind::Markdown
+                    | DocKind::Sheets
+                    | DocKind::Writer
+                    | DocKind::Slides
+                    | DocKind::Pdf
             )
         })
         .map(|tab| (tab.id, tab.title.clone()))
@@ -1134,6 +1161,28 @@ pub(crate) fn context(shell: &mut Shell) -> TurnContext {
     context.document_id = Some(id.0.to_string());
     context.document_title = Some(title);
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
+        // Where the caret is, by the block numbers read_word gives.
+        if let Some((caret, ..)) = doc_tools::caret_blocks(tab)
+            && let Some(title) = &mut context.document_title
+        {
+            title.push_str(&format!(" (Word document, caret in block {caret})"));
+        }
+        let selected = tab.view.selected_text();
+        if !selected.is_empty() {
+            context.selection = Some(selected);
+        }
+        return context;
+    }
+    if let Some(Content::Pdf(tab)) = shell.contents.get(&id) {
+        // The page in front and the selected text; the pages themselves are
+        // read with read_pdf.
+        if let Some(title) = &mut context.document_title {
+            title.push_str(&format!(
+                " (PDF, page {} of {})",
+                tab.view.current() + 1,
+                tab.info.pages.len()
+            ));
+        }
         let selected = tab.view.selected_text();
         if !selected.is_empty() {
             context.selection = Some(selected);
@@ -1215,11 +1264,17 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
     let inbox = ai.inbox.clone();
     let posted = ai.drain_posted.clone();
     let weak = ui.as_weak();
+    let tools_weak = ui.as_weak();
+    let tools_policy = ai.policy.clone();
     let started = std::thread::Builder::new()
         .name("aster-assistant".into())
         .spawn(move || {
             let model = connect(provider.clone(), key);
-            let tools = tool_defs(aster_tools::tools());
+            // The tools that fit what the assistant can see now, asked for
+            // again before every request: a tool call that opens a document
+            // of a new kind makes the next list grow. If the interface does
+            // not answer, the whole catalogue is offered.
+            let tools = || offered_tools(&tools_weak, &tools_policy, &conversation_id);
             let executor = InvokerExecutor::new(&invoker, &provider, &conversation_id, stop);
             let mut sink = |event: AgentEvent| {
                 if let Ok(mut inbox) = inbox.lock() {
@@ -1231,7 +1286,7 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
                     });
                 }
             };
-            let result = aster_ai::run(
+            let result = aster_ai::run_with_tools(
                 &*model,
                 &mut conversation,
                 &tools,
@@ -1469,19 +1524,56 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
     let _ = ui;
 }
 
-/// A quick action from the panel: a request ready-made in the interface
-/// language, sent like one the user typed (0 rewrite, 1 proofread, 2
-/// summarise, 3 continue writing at the caret, 4 translate).
-pub fn quick(ui: &AppWindow, shell: &mut Shell, action: i32) {
-    let strings = shell.language.strings();
-    let prompt = match action {
-        0 => strings.ai_prompt_rewrite,
-        1 => strings.ai_prompt_proofread,
-        2 => strings.ai_prompt_summarize,
-        3 => strings.ai_prompt_continue,
-        _ => strings.ai_prompt_translate,
+/// The kind of document the tools know a tab as; `None` for a tab the
+/// assistant has no tools for.
+pub(crate) fn tool_kind(kind: DocKind) -> Option<aster_tools::Kind> {
+    use aster_tools::Kind;
+    Some(match kind {
+        DocKind::Markdown => Kind::Markdown,
+        DocKind::Writer => Kind::Word,
+        DocKind::Sheets => Kind::Spreadsheet,
+        DocKind::Slides => Kind::Presentation,
+        DocKind::Pdf => Kind::Pdf,
+    })
+}
+
+/// Which quick action buttons the panel offers on the tab in front, and why
+/// the others are dimmed.
+fn set_quick_state(ui: &AppWindow, language: i18n::Language, kind: Option<DocKind>) {
+    use aster_shell::quick_actions::{Quick, availability, mask, note};
+    let Some(kind) = kind.and_then(tool_kind) else {
+        ui.set_ai_quick_mask(mask(aster_tools::Kind::Markdown));
+        ui.set_ai_quick_notes(ModelRc::new(VecModel::<SharedString>::default()));
+        return;
     };
-    send(ui, shell, prompt);
+    ui.set_ai_quick_mask(mask(kind));
+    let notes: Vec<SharedString> = Quick::ALL
+        .iter()
+        .map(|action| match availability(kind, *action) {
+            Ok(()) => SharedString::new(),
+            Err(why) => note(language, why).into(),
+        })
+        .collect();
+    ui.set_ai_quick_notes(ModelRc::new(VecModel::from(notes)));
+}
+
+/// A quick action from the panel: a request ready-made for the kind of
+/// document in front, in the interface language, sent like one the user
+/// typed (0 rewrite, 1 proofread, 2 summarise, 3 continue writing, 4
+/// translate). The words are in `quick_actions`; an action the kind does not
+/// have sends nothing.
+pub fn quick(ui: &AppWindow, shell: &mut Shell, action: i32) {
+    let Some(action) = aster_shell::quick_actions::Quick::from_index(action) else {
+        return;
+    };
+    let kind = shell
+        .tabs
+        .active()
+        .and_then(|tab| tool_kind(tab.kind))
+        .unwrap_or(aster_tools::Kind::Markdown);
+    if let Some(prompt) = aster_shell::quick_actions::prompt(shell.language, kind, action) {
+        send(ui, shell, &prompt);
+    }
 }
 
 pub fn stop(ui: &AppWindow, shell: &mut Shell) {
@@ -1698,6 +1790,8 @@ impl McpWatch {
     }
 }
 
+/// Turn the MCP server on or off, and remember the choice. Turning it off
+/// refuses the questions its clients have on screen.
 pub fn set_mcp(ui: &AppWindow, shell: &mut Shell, on: bool) {
     let Some(ai) = &mut shell.ai else {
         return;
@@ -1734,7 +1828,6 @@ pub fn set_mcp(ui: &AppWindow, shell: &mut Shell, on: bool) {
     refresh(ui, shell);
 }
 
-/// Stop the MCP server before the program ends, so the socket goes.
 /// Close one MCP client's connection, from the settings page. Its
 /// questions on screen are withdrawn.
 pub fn disconnect_client(ui: &AppWindow, shell: &mut Shell, index: i32) {
@@ -1749,6 +1842,7 @@ pub fn disconnect_client(ui: &AppWindow, shell: &mut Shell, index: i32) {
     refresh(ui, shell);
 }
 
+/// Stop the MCP server before the program ends, so the socket goes.
 pub fn shut_down(shell: &mut Shell) {
     if let Some(ai) = &mut shell.ai {
         if let Some(cancel) = &ai.cancel {
@@ -2010,8 +2104,8 @@ fn effect(shell: &mut Shell, request: &ApprovalRequest) -> (String, String, Stri
         "create_document" => (
             i18n::fill(strings.approval_new_title, "title", &text_arg("title")),
             String::new(),
-            // A blank presentation has no text to show.
-            if args["kind"].as_str() == Some("presentation") {
+            // A blank document of another kind has no text to show.
+            if !matches!(args["kind"].as_str(), None | Some("markdown")) {
                 String::new()
             } else {
                 written(text_arg("text"))
@@ -2110,8 +2204,8 @@ pub fn answer(ui: &AppWindow, shell: &mut Shell, id: i32, choice: i32) {
 
 // --- Tools on the shell ------------------------------------------------------
 
-struct ShellHost {
-    ui: slint::Weak<AppWindow>,
+pub(crate) struct ShellHost<L: UiLink = slint::Weak<AppWindow>> {
+    pub(crate) ui: L,
 }
 
 fn kind_name(kind: DocKind) -> &'static str {
@@ -2120,8 +2214,46 @@ fn kind_name(kind: DocKind) -> &'static str {
         DocKind::Writer => "word",
         DocKind::Sheets => "spreadsheet",
         DocKind::Slides => "presentation",
-        _ => "other",
+        DocKind::Pdf => "pdf",
     }
+}
+
+/// The tools to offer the model for its next request: those that fit the
+/// kinds of document it can see now. If the interface does not answer, the
+/// whole catalogue.
+pub(crate) fn offered_tools<L: UiLink + ?Sized>(
+    link: &L,
+    policy: &Mutex<Policy>,
+    session: &str,
+) -> Vec<aster_ai::ToolDef> {
+    let kinds = on_ui(link, UI_WAIT, |_, shell| documents(shell)).and_then(|documents| {
+        let policy = policy.lock().ok()?;
+        Some(visible_kinds(&documents, &policy, session))
+    });
+    match kinds {
+        Some(kinds) => tool_defs(aster_tools::tools_for(&kinds)),
+        None => tool_defs(aster_tools::tools()),
+    }
+}
+
+/// The kinds of the documents a conversation may see: those whose level for
+/// it is above Off, which is what `list_documents` lists. The tools offered
+/// to the model follow these.
+pub(crate) fn visible_kinds(
+    documents: &[DocumentInfo],
+    policy: &Policy,
+    session: &str,
+) -> Vec<aster_tools::Kind> {
+    let mut kinds: Vec<aster_tools::Kind> = documents
+        .iter()
+        .filter(|document| {
+            policy.level_for(session, &document.id, document.path.as_deref()) != Level::Off
+        })
+        .filter_map(|document| aster_tools::Kind::from_name(&document.kind))
+        .collect();
+    kinds.sort_by_key(|kind| kind.name());
+    kinds.dedup();
+    kinds
 }
 
 fn documents(shell: &mut Shell) -> Vec<DocumentInfo> {
@@ -2149,7 +2281,9 @@ fn document_path(shell: &mut Shell, id: TabId) -> Option<PathBuf> {
         Content::Sheet(tab) => tab.path.clone(),
         Content::Doc(tab) => tab.path.clone(),
         Content::Slides(tab) => tab.path.clone(),
-        _ => None,
+        // A PDF opened from a file has its path like the others, so the
+        // folder rules and the grants apply to it.
+        Content::Pdf(tab) => Some(tab.path.clone()),
     }
 }
 
@@ -2162,7 +2296,7 @@ fn tab_id(document: Option<&DocumentInfo>) -> Result<TabId, String> {
 
 const NO_ANSWER: &str = "Aster Office did not answer in time; try again";
 
-impl Host for ShellHost {
+impl<L: UiLink> Host for ShellHost<L> {
     fn documents(&self) -> Vec<DocumentInfo> {
         on_ui(&self.ui, UI_WAIT, |_, shell| documents(shell)).unwrap_or_default()
     }
@@ -2179,10 +2313,18 @@ impl Host for ShellHost {
             "list_folder" => list_folder(Path::new(args["path"].as_str().unwrap_or_default())),
             "open_file" => self.open_file(PathBuf::from(args["path"].as_str().unwrap_or_default())),
             "create_document" => on_ui(&self.ui, UI_WAIT, move |ui, shell| {
-                let kind = if args["kind"].as_str() == Some("presentation") {
-                    DocKind::Slides
-                } else {
-                    DocKind::Markdown
+                // The same blank documents as the New menu makes.
+                let kind = match args["kind"].as_str() {
+                    Some("presentation") => DocKind::Slides,
+                    Some("word") => DocKind::Writer,
+                    Some("spreadsheet") => DocKind::Sheets,
+                    None | Some("markdown") => DocKind::Markdown,
+                    Some(other) => {
+                        let shown: String = other.chars().take(32).collect();
+                        return Err(format!(
+                            "no kind `{shown}`: use markdown, word, spreadsheet or presentation"
+                        ));
+                    }
                 };
                 if kind == DocKind::Markdown && args["text"].as_str().is_none() {
                     return Err("`text` is needed for a Markdown document".to_owned());
@@ -2201,7 +2343,9 @@ impl Host for ShellHost {
                 Ok(json!({ "document": id.0.to_string() }).to_string())
             })
             .unwrap_or_else(|| Err(NO_ANSWER.to_owned())),
+            "save_document" if is_pdf(document) => Err(pdf_tools::refuse(name)),
             "save_document" => self.save(tab_id(document)?, None),
+            _ if is_pdf(document) => self.pdf(tab_id(document)?, name, &args),
             _ => self.on_document(tab_id(document)?, name, args, None),
         }
     }
@@ -2232,12 +2376,26 @@ impl Host for ShellHost {
             return self.run(tool, document, args);
         };
         match tool.name {
+            name if is_pdf(document) && tool.on_document => self.pdf(tab_id(document)?, name, args),
             "save_document" => self.save(tab_id(document)?, Some(expect)),
             name if tool.on_document => {
                 self.on_document(tab_id(document)?, name, args.clone(), Some(expect))
             }
             _ => self.run(tool, document, args),
         }
+    }
+}
+
+fn is_pdf(document: Option<&DocumentInfo>) -> bool {
+    document.is_some_and(|d| d.kind == aster_tools::Kind::Pdf.name())
+}
+
+impl<L: UiLink> ShellHost<L> {
+    /// A tool on a PDF tab: the text comes from the tab's worker process, so
+    /// this thread waits for it (see `pdf_host`), the interface thread never.
+    fn pdf(&self, id: TabId, name: &str, args: &Value) -> Result<String, String> {
+        let access = pdf_host::TabAccess { link: &self.ui, id };
+        pdf_host::run(&access, name, args)
     }
 }
 
@@ -2250,8 +2408,29 @@ pub(crate) fn fingerprint_of(
     tool: &str,
     args: &Value,
 ) -> Option<String> {
+    if let Some(Content::Pdf(_)) = shell.contents.get(&id) {
+        // A PDF is only read, and the file does not change under the tab.
+        return Some("pdf".to_owned());
+    }
     if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
-        return Some(format!("r{}", tab.view.revision()));
+        // The tools that act at the selection also see it move.
+        return Some(match tool {
+            "replace_selection" | "insert_text" => format!(
+                "r{}:{:?}:{:?}",
+                tab.view.revision(),
+                tab.view.selection(),
+                tab.view.caret()
+            ),
+            // Where it would be saved too, as for the other kinds.
+            "save_document" => format!(
+                "r{}:{}",
+                tab.view.revision(),
+                tab.path
+                    .as_deref()
+                    .map_or_else(String::new, |path| path.display().to_string())
+            ),
+            _ => format!("r{}", tab.view.revision()),
+        });
     }
     if let Some(Content::Slides(tab)) = shell.contents.get(&id) {
         return Some(slide_tools::fingerprint(tab, tool));
@@ -2290,7 +2469,7 @@ pub(crate) fn fingerprint_of(
     })
 }
 
-impl ShellHost {
+impl<L: UiLink> ShellHost<L> {
     /// Run a document tool on the interface thread. With `expect`, only if
     /// the document is still as the user was shown it, checked in the same
     /// step as the change so that nothing can come in between.
@@ -2390,14 +2569,25 @@ fn tool_reads_only(name: &str) -> bool {
     aster_tools::find(name).is_some_and(|tool| tool.annotations.read_only)
 }
 
-impl ShellHost {
+/// Whether `open_file` takes a file of this name: those File > Open takes.
+fn openable(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt"))
+        || office::kind_of(path).is_some()
+        || pdf::is_pdf(path)
+}
+
+impl<L: UiLink> ShellHost<L> {
     fn open_file(&self, path: PathBuf) -> Result<String, String> {
-        let opens = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt"));
+        // Every file File > Open takes: text, Word, workbook, presentation
+        // and PDF files.
+        let opens = openable(&path);
         if !opens || !path.is_file() {
-            return Err("only Markdown and text files can be opened this way".to_owned());
+            return Err(
+                "only Markdown, text, Word, Excel, PowerPoint and PDF files can be opened this way"
+                    .to_owned(),
+            );
         }
         let wanted = path.clone();
         let found = on_ui(&self.ui, UI_WAIT, move |ui, shell| {
@@ -2452,8 +2642,19 @@ impl ShellHost {
                 slides_ui::start_save(ui, shell, id, path, AfterSave::Nothing);
                 return Ok(());
             }
+            if let Some(Content::Doc(tab)) = shell.contents.get(&id) {
+                let path = tab
+                    .path
+                    .clone()
+                    .ok_or("this document was never saved; ask the user to save it first")?;
+                if tab.saving {
+                    return Err("a save of this document is already running");
+                }
+                writer_ui::start_save(ui, shell, id, path, AfterSave::Nothing);
+                return Ok(());
+            }
             let editor = shell.markdown(id).ok_or(
-                "only Markdown documents, workbooks and presentations can be saved this way",
+                "only Markdown, Word documents, workbooks and presentations can be saved this way",
             )?;
             let path = editor
                 .path
@@ -2475,6 +2676,7 @@ impl ShellHost {
                 match shell.contents.get(&id)? {
                     Content::Sheet(tab) => Some((tab.saving, tab.is_modified())),
                     Content::Slides(tab) => Some((tab.saving, tab.is_modified())),
+                    Content::Doc(tab) => Some((tab.saving, tab.is_modified())),
                     Content::Markdown(editor) => Some((editor.saving, editor.is_modified())),
                     _ => None,
                 }
@@ -2665,3 +2867,16 @@ mod tests {
 
 #[cfg(test)]
 mod slide_tests;
+
+#[cfg(test)]
+mod bridge;
+mod pdf_host;
+
+#[cfg(test)]
+mod kind_tests;
+
+#[cfg(test)]
+mod pdf_tests;
+
+#[cfg(test)]
+mod e2e_tests;

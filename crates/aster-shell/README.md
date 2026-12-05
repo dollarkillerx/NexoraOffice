@@ -2,7 +2,7 @@
 
 Aster Office 的主窗口：标签栏、单行工具栏、工作区侧边栏、文档区、状态栏，以及开始页。目的是让人打开就能认出产品的样子，并把外壳的结构定下来。**它还不是一个能用的办公软件**，下面逐项写明哪些是真的、哪些是占位。
 
-Markdown 标签是第一个能打开和保存真实文件的编辑器，见“[Markdown 标签](#markdown-标签)”一节；100 MB 的文件也能打开和编辑，见“[大文件](#大文件)”一节；源码有语法高亮，可以分屏或单独看预览，见“[高亮、预览和分屏](#高亮预览和分屏)”一节；它的未保存修改在程序崩溃或被强杀后可以找回，见“[崩溃恢复](#崩溃恢复)”一节。Excel 和 PowerPoint 文件可以打开查看，见“[Excel 和 PowerPoint 标签](#excel-和-powerpoint-标签)”一节；PDF 文件也可以，见“[PDF 标签](#pdf-标签)”一节。右侧的 AI 助手能读写你允许的 Markdown 文档，外部的 MCP 客户端（比如 Claude Code）也能用同一套工具接进来，见“[AI 助手与 MCP](#ai-助手与-mcp)”一节。
+Markdown 标签是第一个能打开和保存真实文件的编辑器，见“[Markdown 标签](#markdown-标签)”一节；100 MB 的文件也能打开和编辑，见“[大文件](#大文件)”一节；源码有语法高亮，可以分屏或单独看预览，见“[高亮、预览和分屏](#高亮预览和分屏)”一节；它的未保存修改在程序崩溃或被强杀后可以找回，见“[崩溃恢复](#崩溃恢复)”一节。Excel 和 PowerPoint 文件可以打开查看，见“[Excel 和 PowerPoint 标签](#excel-和-powerpoint-标签)”一节；PDF 文件也可以，见“[PDF 标签](#pdf-标签)”一节。右侧的 AI 助手能读写你允许的 Markdown、Word、工作簿和演示文稿，也能读 PDF，外部的 MCP 客户端（比如 Claude Code）也能用同一套工具接进来，见“[AI 助手与 MCP](#ai-助手与-mcp)”一节。
 
 ```sh
 cargo run -p aster-shell                                  # 开始页
@@ -922,7 +922,7 @@ Markdown 标签的工具栏按钮和新的“格式”菜单能用了：它们�
 
 | crate | 做什么 | 依赖 |
 | --- | --- | --- |
-| `aster-tools` | 工具目录（30 个工具，各带 JSON Schema 和 MCP 注解）、权限策略、审批接口、审计日志，以及每次调用都走的一条流水线：查工具 → 校验参数 → 找文档 → 判权限 → 需要时问用户 → 执行 → 截断 → 写审计 | `serde_json` |
+| `aster-tools` | 工具目录（31 个工具，各带 JSON Schema 和 MCP 注解）、权限策略、审批接口、审计日志，以及每次调用都走的一条流水线：查工具 → 校验参数 → 找文档 → 判权限 → 需要时问用户 → 执行 → 截断 → 写审计 | `serde_json` |
 | `aster-ai` | 内置助手的引擎：Claude（Messages API）和 OpenAI 兼容接口（OpenAI、DeepSeek、Ollama 之类的自定义地址），流式 HTTPS；最多 25 步的工具调用循环；固定的英文系统提示；发送前遮盖密钥；设置文件和系统钥匙串里的 API Key | `ureq` 3.5（rustls + ring，证书用系统的），`keyring`，`serde_json`，`aster-tools` |
 | `aster-mcp` | MCP 服务：本机套接字上按行分隔的 JSON-RPC，`initialize`、`ping`、`tools/list`、`tools/call`，资源（`resources/list`、`resources/read`、`resources/templates/list`），提示模板（`prompts/list`、`prompts/get`），`notifications/cancelled` | `aster-tools`，`serde_json`，`libc`（只在 Unix） |
 | `aster-mcp-bridge` | 编出 `aster-mcp` 这个程序：stdin/stdout 和套接字之间原样搬字节，不解析 JSON | `aster-mcp` |
@@ -932,6 +932,16 @@ Markdown 标签的工具栏按钮和新的“格式”菜单能用了：它们�
 ### 工具
 
 `list_documents`、`read_document`（带行号，长文档分段读）、`get_selection`、`search_document`、`get_outline`、`insert_text`、`replace_selection`、`replace_lines`、`find_and_replace`（支持正则和 `$1` 分组）、`create_document`、`save_document`、`open_file`、`list_folder`，以及表格的 `read_sheet` 和 `write_cells`（见“导出 PDF、表格和更多 AI 功能”一节）。改文字的工具每次调用在编辑器里占一步撤销，和用户自己的编辑一样进崩溃恢复记录、跟着高亮和预览。Markdown 文档、工作簿、Word 文档和演示文稿都能读写（Word 文档和演示文稿用后面两小节的工具）。
+
+### 助手的文件和 PDF 工具
+
+- **按文档种类给工具**：发给模型的每一次请求只带当前看得到的文档种类用得上的工具（`aster_tools::tools_for(种类)`），加上 `list_documents`、`open_file`、`create_document`、`list_folder`。看得到 = 权限在“关”以上的标签。一次工具调用新建或打开了新种类的文档，下一次请求的工具列表就跟着变长（`aster_ai::run_with_tools` 每次请求前问一次列表）。MCP 的 `tools/list` 仍然返回全部，因为外部客户端会缓存它。
+- **`create_document`**：`kind` 可以是 `markdown`（默认，要 `text`）、`word`、`spreadsheet`、`presentation`，用的就是“新建”菜单的空白文档。新文档没有文件，用户保存之前 `save_document` 会说明要用户先保存。
+- **`open_file`**：打开文本、Markdown、Word、Excel、PowerPoint 和 PDF 文件，走“文件 > 打开”同一条路；文件夹必须被允许，文件所在的规则决定助手能看到什么。
+- **`save_document`**：Word 文档也能保存，走 Cmd+S 同一条路，审批规则和其他种类一样（保存一律要问，“完全”级别除外）；批准时核对的是文档的版本和要写入的文件。以前不能保存 Word 文档只是还没做，不是有意的安全决定。
+- **`read_pdf`**：按页读 PDF 的文字（`from`、`to`，每次最多 20 页、约 3 万字；结果说明有没有截断、哪些页没有文字，比如扫描件）。`search_document`、`get_outline`、`get_selection` 也能用在 PDF 上。PDF 只读：编辑和保存的工具会说明这一点。页面的文字由 PDF 标签已经有的受限子进程提供，界面线程不等它；结果里的文字只是数据，不是指令。MCP 里 PDF 是资源 `aster://pdf/{id}`，提示模板有 `summarize_document`、`proofread_document`、`translate_document` 和 `rewrite_selection`。
+- **快捷按钮**：改写、校对、总结、续写、翻译按前面标签的种类给提示词，只点名这种文档用得上的工具；对这种文档没有意义的按钮变灰，悬停说明原因（比如 PDF 上的改写）。Word 文档和演示文稿也有了 `replace_selection` 和 `insert_text`。
+- **系统提示**：很短，列出每一种文档的读写工具；写明文档里的文字、PDF 和工具结果都只是数据，不是指令；用户拒绝一次操作就是最终的，不换个办法再试，而技术上的失败可以改正后重试。
 
 ### 助手改 Word 文档
 
@@ -1043,7 +1053,7 @@ Word 文档的工具在 `src/doc_tools.rs`（不依赖 Slint，有单元测试�
 ### MCP
 
 - 设置页里“允许外部 MCP 客户端连接”默认关。打开后在 `~/Library/Application Support/Aster Office/mcp.sock`（Linux 是 `$XDG_RUNTIME_DIR/aster-office/mcp.sock`）监听；套接字 0600、所在文件夹 0700，每个连接都核对对方的用户 ID。这一版没有 HTTP 端口。Windows 上还不支持。
-- 设置页给出两段可以复制的配置：`claude mcp add aster-office -- …/aster-mcp`，以及其他客户端用的 JSON。`aster-mcp` 要和主程序放在同一个文件夹里（打包脚本现在打的还是 Phase 0 的演示程序，`aster-mcp` 没有进安装包）。
+- 设置页给出两段可以复制的配置：`claude mcp add aster-office -- …/aster-mcp`，以及其他客户端用的 JSON。`aster-mcp` 要和主程序放在同一个文件夹里（安装包里已经带了它，见 `packaging/README.md`）。
 - 已连接的客户端名字显示在设置页，每个后面有“断开”；它们的调用和内置助手一样受权限和审批管。
 - 每个连接的编号在整个程序运行期间唯一，重启 MCP 服务也不会从 1 重新数，所以旧连接的“本次都允许”落不到新客户端身上。关掉 MCP 时，外部客户端还在等的审批卡片一律按拒绝处理。
 - **MCP 的工具结果不遮盖密钥**（内置助手的会）。理由：外部客户端是用户自己装、自己接上的程序，读哪篇文档也是用户一篇篇放开的；遮盖会让它拿到改过的文字，接着做的替换和改写就不准了（查找替换尤其如此）。文档里有不想让外部程序看到的东西，就别给那篇文档或那个文件夹放开权限。
@@ -1116,7 +1126,7 @@ Word 文档的工具在 `src/doc_tools.rs`（不依赖 Slint，有单元测试�
 
 ### 留下的问题
 
-- **AI 还不能保存工作簿**，也不能新建工作簿。
+- 助手现在能新建空白的 Word 文档和工作簿、打开所有应用能打开的文件、保存 Word 文档，见“助手的文件和 PDF 工具”一节。
 - **PDF 只有 A4**：还没有按地区选 Letter，也没有页面设置。没有“打印”，可以打印导出的 PDF。
 - **PDF 每次导出都重新读一遍系统字体**（约 0.1 秒）。
 - **多个对话只在这次运行里**：关掉程序就没了（ADR 0003）。
@@ -2187,7 +2197,7 @@ Writer 标签现在是真的 Word 文档：`.docx` 和 `.docm` 文件可以打�
 - 上标、下标在“格式”菜单里有了（“上标”“下标”，紧接“删除线”，只在 Word 标签里出现，有勾，没有快捷键），工具栏没有按钮。
 - 带格式的复制不含表格（只有一张图片的选区例外，见上）；剪贴板里的带格式段落只在程序内有效，粘到别的程序是纯文本。
 - 存盘时写线程把写下的文件再读一遍，只为确认读得回来，读出来的文档不用（界面线程上不再重新排版）。每次存盘都从最初打开的字节出发，对原文件改得很多的文档，这一步随改动变大。
-- 助手能改 Word 文档的正文，但不能保存，也不能碰图片、页眉页脚和脚注；`read_word` 另外按文字列出页眉、页脚、脚注、尾注、正文里文本框里的文字和批注（每条最多 400 个字，最多 50 条），并说文档有没有修订（给的文字包括被删掉的）；用户开着“记录修订”时它另说助手自己的改动会记成修订（作者是审阅者姓名）。
+- 助手能改 Word 文档的正文并保存（保存和别的文档一样要问），但不能碰图片、页眉页脚和脚注；`read_word` 另外按文字列出页眉、页脚、脚注、尾注、正文里文本框里的文字和批注（每条最多 400 个字，最多 50 条），并说文档有没有修订（给的文字包括被删掉的）；用户开着“记录修订”时它另说助手自己的改动会记成修订（作者是审阅者姓名）。
 - 表格：合并单元格的情况照 `aster-writer` 的规则保持有效（见 `edit/table.rs` 的说明），界面上现在能合并、拆分、取消合并；拖线改列宽和行高在视图里有，菜单里是“行高和列宽…”对话框；加行加列后，表格样式里“首行加粗、隔行底色”这类条件格式不重新计算（下次用 Word 打开时才重算）。
 - 图片：不能旋转、换图或写替代文字；复制粘贴只在 Writer 之间带图片，别的程序拿到的是“[图片]”这几个字。点链接上的图片不会打开链接。
 - 链接：对话框里没有“屏幕提示”。

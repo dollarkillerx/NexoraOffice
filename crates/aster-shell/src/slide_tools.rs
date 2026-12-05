@@ -61,6 +61,8 @@ pub const PRESENTING: &str = "a slide show is running; try again when it has end
 /// The tools of this module that change the presentation (`find_and_replace`
 /// among them, which the tool of that name carries out here).
 pub const WRITE_TOOLS: &[&str] = &[
+    "replace_selection",
+    "insert_text",
     "add_slide",
     "set_slide_text",
     "edit_slides",
@@ -135,8 +137,8 @@ pub fn run(tab: &mut SlidesTab, tool: &str, args: &Value) -> Result<(String, boo
             Ok((result, tab.view.version() != before))
         }
         other => Err(format!(
-            "`{other}` works on Markdown documents; on a presentation use read_slides, \
-             add_slide, set_slide_text, edit_slides, add_shape, delete_shape, move_shape, \
+            "`{other}` does not work on a presentation; use read_slides, replace_selection, \
+             insert_text, add_slide, set_slide_text, edit_slides, add_shape, delete_shape, move_shape, \
              format_slide_text, set_table_cells, find_and_replace, search_document, \
              get_outline and get_selection"
         )),
@@ -1214,6 +1216,7 @@ fn write(tab: &mut SlidesTab, tool: &str, args: &Value) -> Result<String, String
         return Err("the presentation has no slides; add one with add_slide".to_owned());
     }
     match tool {
+        "replace_selection" | "insert_text" => selection_text(tab, tool, args),
         "add_slide" => add_slide(tab, args),
         "set_slide_text" => set_slide_text(tab, args),
         "edit_slides" => edit_slides(tab, args),
@@ -1226,6 +1229,26 @@ fn write(tab: &mut SlidesTab, tool: &str, args: &Value) -> Result<String, String
         other => Err(format!("`{other}` is not a presentation tool")),
     }
 }
+
+/// `replace_selection` and `insert_text` on a presentation: they act on the
+/// text the user selected, or has the caret in, in a shape or a table cell.
+fn selection_text(tab: &mut SlidesTab, tool: &str, args: &Value) -> Result<String, String> {
+    let text = args["text"].as_str().ok_or("`text` must be text")?;
+    if text.chars().nth(MAX_SELECTION_TEXT).is_some() {
+        return Err(format!(
+            "`text` is too long: at most {MAX_SELECTION_TEXT} characters"
+        ));
+    }
+    if tool == "insert_text" && args["position"].as_str().is_some_and(|p| p != "cursor") {
+        return Err("in a presentation `insert_text` puts text at the caret in a shape's text; to change a shape's whole text use set_slide_text, to add one use add_shape".to_owned());
+    }
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let replaced = tab.view.assist_type(&text).map_err(str::to_owned)?;
+    Ok(json!({ "ok": true, "replaced_selection": replaced }).to_string())
+}
+
+/// The longest text `replace_selection` and `insert_text` take.
+const MAX_SELECTION_TEXT: usize = 20_000;
 
 /// The error for a refused edit that gave no better reason.
 fn refused(tab: &SlidesTab) -> String {
@@ -2498,6 +2521,13 @@ pub fn fingerprint(tab: &SlidesTab, tool: &str) -> String {
             tab.path
                 .as_deref()
                 .map_or_else(String::new, |path| path.display().to_string())
+        ),
+        // The tools that act at the selection also see it move.
+        "replace_selection" | "insert_text" => format!(
+            "v{}:{}:{:?}",
+            tab.view.version(),
+            tab.view.current(),
+            tab.view.selection()
         ),
         _ => format!("v{}", tab.view.version()),
     }

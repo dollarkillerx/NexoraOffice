@@ -468,9 +468,9 @@ pub struct ToolDef {
 /// The tool list for the model, sorted by name. Built once and reused, it is
 /// byte for byte the same on every request, which keeps the providers'
 /// prompt caches valid.
-pub fn tool_defs(specs: &[ToolSpec]) -> Vec<ToolDef> {
+pub fn tool_defs<'a>(specs: impl IntoIterator<Item = &'a ToolSpec>) -> Vec<ToolDef> {
     let mut tools: Vec<ToolDef> = specs
-        .iter()
+        .into_iter()
         .map(|spec| ToolDef {
             name: spec.name.to_string(),
             description: spec.description.to_string(),

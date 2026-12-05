@@ -12,6 +12,10 @@
 //! is done they show the result the file was saved with. This first version
 //! is read-only.
 //!
+//! [`csv`] reads and writes comma-, semicolon-, tab- and pipe-separated text
+//! as a one-sheet workbook; [`page_setup`] is what a file says about printing a
+//! sheet.
+//!
 //! Nothing here reads files; `aster-ooxml` turns XLSX packages into this
 //! model. Nothing here knows about the GUI toolkit either.
 

@@ -1151,6 +1151,7 @@ mod tests {
         let started = std::time::Instant::now();
         let parsed = parse(&text, "S", ',');
         let took = started.elapsed();
+        eprintln!("1,000,000 rows of two fields read in {took:?}");
         assert_eq!(parsed.report.rows, 1_000_000);
         assert_eq!(parsed.report.cells, 2_000_000);
         // Generous: debug builds, loaded machines.

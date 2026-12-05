@@ -76,23 +76,6 @@ export component SheetPdfDialog inherits Rectangle {
                 VerticalLayout {
                     spacing: 4px;
                     Text {
-                        text: CsvText.t-pdf-orientation;
-                        font-size: Tokens.font-sm;
-                        color: Tokens.text-secondary;
-                    }
-
-                    Chips {
-                        items: [CsvText.t-pdf-portrait, CsvText.t-pdf-landscape];
-                        selected: root.orientation;
-                        chosen(index) => {
-                            root.orientation = index;
-                        }
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 4px;
-                    Text {
                         text: CsvText.t-pdf-scale;
                         font-size: Tokens.font-sm;
                         color: Tokens.text-secondary;
@@ -104,6 +87,25 @@ export component SheetPdfDialog inherits Rectangle {
                         columns: 1;
                         chosen(index) => {
                             root.scale = index;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Tokens.space-md;
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: CsvText.t-pdf-orientation;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                    }
+
+                    Chips {
+                        items: [CsvText.t-pdf-portrait, CsvText.t-pdf-landscape];
+                        selected: root.orientation;
+                        chosen(index) => {
+                            root.orientation = index;
                         }
                     }
                 }
@@ -123,6 +125,8 @@ export component SheetPdfDialog inherits Rectangle {
                             root.paper = index;
                         }
                     }
+                }
+
                 }
 
                 CheckLine {

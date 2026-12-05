@@ -136,3 +136,37 @@ fn a_csv_tab_exports_its_sheet_too() {
     let squeezed: String = texts[0].chars().filter(|c| !c.is_whitespace()).collect();
     assert!(squeezed.contains("苹果"), "{texts:?}");
 }
+
+#[test]
+fn the_sheet_dialogs_fit_the_smallest_window_in_every_language() {
+    let app = app();
+    app.ui.window().set_size(LogicalSize::new(640.0, 420.0));
+    type_into(&app, "A1", "x");
+    let (_dir, _path, _id) = open_csv(&app, "t.csv", b"a,b\n1,2\n");
+    for language in aster_shell::i18n::Language::ALL {
+        apply_language(&app.ui, language);
+        app.shell.borrow_mut().language = language;
+        app.ui.invoke_file_export_pdf();
+        app.ui.invoke_menu_csv_import();
+        for (id, open) in [
+            ("SheetPdfDialog::card", app.ui.get_sheet_pdf_open()),
+            ("CsvImportDialog::card", app.ui.get_csv_import_open()),
+        ] {
+            assert!(open, "{id} did not open in {language:?}");
+            slint::platform::update_timers_and_animations();
+            let card = ElementHandle::find_by_element_id(&app.ui, id)
+                .next()
+                .expect("the dialog's card");
+            let (at, size) = (card.absolute_position(), card.size());
+            assert!(
+                at.x >= 0.0
+                    && at.y >= 0.0
+                    && at.x + size.width <= 640.0
+                    && at.y + size.height <= 420.0,
+                "{id} in {language:?}: {at:?} {size:?}"
+            );
+        }
+        app.ui.invoke_sheet_pdf_cancel();
+        app.ui.invoke_csv_import_cancel();
+    }
+}

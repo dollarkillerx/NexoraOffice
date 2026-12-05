@@ -5,6 +5,9 @@
 //! million rows costs the same as a small one. Laid-out cell texts are kept
 //! between frames and dropped when the scale changes.
 //!
+//! [`export_sheet_pdf`] (in `sheet_view/pdf_export.rs`) writes a sheet as a PDF,
+//! page by page, with the same layout of cell texts as the screen has.
+//!
 //! Geometry is in logical pixels (the sheet's own units: a default column is
 //! 64 wide); the pixel buffer and pointer positions are physical pixels.
 

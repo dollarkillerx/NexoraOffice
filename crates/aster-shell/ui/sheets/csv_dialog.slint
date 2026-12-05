@@ -74,7 +74,7 @@ export component CsvImportDialog inherits Rectangle {
                     ChipGrid {
                         items: root.delimiters;
                         selected: root.delimiter;
-                        columns: 2;
+                        columns: 4;
                         chosen(index) => {
                             root.delimiter = index;
                             root.changed();
@@ -93,7 +93,7 @@ export component CsvImportDialog inherits Rectangle {
                     ChipGrid {
                         items: root.encodings;
                         selected: root.encoding;
-                        columns: 3;
+                        columns: 4;
                         chosen(index) => {
                             root.encoding = index;
                             root.changed();
@@ -110,7 +110,7 @@ export component CsvImportDialog inherits Rectangle {
                     }
 
                     Rectangle {
-                        height: 132px;
+                        height: 84px;
                         border-radius: Tokens.radius-md;
                         background: Tokens.sunken;
                         clip: true;

@@ -472,7 +472,7 @@ fn preview_text(sample: &[u8], encoding: Encoding, delimiter: char) -> String {
     let Some(text) = sample_text(sample, encoding) else {
         return String::new();
     };
-    fields::preview(&text, delimiter, 8, 8)
+    fields::preview(&text, delimiter, 6, 8)
         .into_iter()
         .map(|row| row.join(" │ "))
         .collect::<Vec<_>>()

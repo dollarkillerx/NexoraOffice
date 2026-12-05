@@ -14893,6 +14893,7 @@ mod ui_tests {
     mod sheet_data_tests;
     mod sheet_object_tests;
     mod sheet_csv_tests;
+    mod sheet_data_tests;
     mod sheet_pdf_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;

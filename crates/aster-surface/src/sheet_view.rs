@@ -128,6 +128,9 @@ struct Place {
     end: CellRef,
     scroll_x: f64,
     scroll_y: f64,
+    /// The zoom the person chose, percent; 0 until they do (the sheet's
+    /// own, from its file, is shown then).
+    zoom: u16,
 }
 
 /// What a render depends on.
@@ -166,8 +169,15 @@ fn filter_button(right: f64, bottom: f64, width: f64, height: f64) -> Option<Rec
 /// The ellipse around a cell with invalid data.
 const INVALID_MARK: Rgba8 = [0xe0, 0x1b, 0x24, 0xff];
 
+/// The colour of a link in a cell with no format of its own.
+pub const LINK_COLOR: Rgba8 = [0x05, 0x63, 0xc1, 0xff];
+
 /// The corner that marks a cell with a note.
 const COMMENT_MARK: Rgba8 = [0xd9, 0x2d, 0x20, 0xff];
+
+/// The zoom the sheet view allows, percent.
+pub const MIN_ZOOM: u16 = 10;
+pub const MAX_ZOOM: u16 = 400;
 
 /// The smallest size a drag leaves, logical pixels.
 pub const MIN_SIZE: f64 = 4.0;
@@ -192,7 +202,11 @@ pub struct SheetView {
     fill_preview: Option<CellRange>,
     width: u16,
     height: u16,
+    /// Physical pixels per logical pixel as drawn: the window's scale
+    /// times the zoom of the sheet in front.
     scale: f32,
+    /// The window's own scale.
+    dpi: f32,
     style: SheetStyle,
     shaper: Shaper,
     /// Laid-out cell texts by sheet and cell; `None` for nothing to draw.
@@ -367,6 +381,7 @@ impl SheetView {
             width: 0,
             height: 0,
             scale: 1.0,
+            dpi: 1.0,
             style: SheetStyle::default(),
             shaper,
             cells: HashMap::new(),
@@ -423,6 +438,7 @@ impl SheetView {
         self.decorated = decorations(&self.workbook);
         self.any_decorated = self.decorated.contains(&true);
         self.cells_changed();
+        self.apply_scale();
         self.drawn = None;
     }
 
@@ -501,6 +517,7 @@ impl SheetView {
         self.sheet = index;
         self.object = None;
         self.object_ghost = None;
+        self.apply_scale();
         true
     }
 
@@ -667,6 +684,7 @@ impl SheetView {
         self.places
             .insert(index.min(self.places.len()), Place::default());
         self.cells_changed();
+        self.apply_scale();
         self.revision += 1;
     }
 
@@ -679,6 +697,7 @@ impl SheetView {
             self.sheet = self.workbook.sheets.len().saturating_sub(1);
         }
         self.cells_changed();
+        self.apply_scale();
         self.revision += 1;
     }
 
@@ -704,25 +723,77 @@ impl SheetView {
     }
 
     pub fn resize(&mut self, width: u16, height: u16, scale: f32) {
-        if (width, height) == (self.width, self.height) && scale == self.scale {
+        if (width, height) == (self.width, self.height) && scale == self.dpi {
             return;
         }
-        if scale != self.scale {
-            self.cells.clear();
-            self.headers.clear();
-            self.hashes = None;
-        }
+        self.dpi = scale;
         self.width = width;
         self.height = height;
-        self.scale = scale;
         self.ctx = crate::render_context(width.max(1), height.max(1));
         self.pixmap = Pixmap::new(width.max(1), height.max(1));
         self.drawn = None;
+        self.apply_scale();
         self.clamp();
     }
 
+    /// The window's size in physical pixels and its scale (the zoom of the
+    /// sheet is not part of it).
     pub fn size(&self) -> (u16, u16, f32) {
-        (self.width, self.height, self.scale)
+        (self.width, self.height, self.dpi)
+    }
+
+    /// The zoom a sheet is shown at, percent: the one the person chose, or
+    /// the one its file was saved with.
+    pub fn zoom_of(&self, sheet: usize) -> u16 {
+        let chosen = self.places.get(sheet).map_or(0, |p| p.zoom);
+        let zoom = if chosen != 0 {
+            chosen
+        } else {
+            self.workbook.sheets.get(sheet).map_or(100, |s| s.zoom)
+        };
+        zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    }
+
+    /// The zoom of the sheet in front, percent.
+    pub fn zoom_percent(&self) -> u16 {
+        self.zoom_of(self.sheet)
+    }
+
+    /// Zoom the sheet in front (10 to 400 percent); the scroll position
+    /// and the selection stay. Returns whether the zoom changed.
+    pub fn set_zoom(&mut self, percent: u16) -> bool {
+        let percent = percent.clamp(MIN_ZOOM, MAX_ZOOM);
+        if percent == self.zoom_percent() {
+            return false;
+        }
+        self.place_mut().zoom = percent;
+        self.apply_scale();
+        self.revision += 1;
+        true
+    }
+
+    /// The sheets whose zoom the person changed from what their file has:
+    /// sheet and percent.
+    pub fn changed_zooms(&self) -> Vec<(usize, u16)> {
+        (0..self.workbook.sheets.len())
+            .filter(|&i| self.places.get(i).is_some_and(|p| p.zoom != 0))
+            .map(|i| (i, self.zoom_of(i)))
+            .filter(|&(i, zoom)| self.workbook.sheets[i].zoom != zoom)
+            .collect()
+    }
+
+    /// The scale to draw the sheet in front at: the window's times its
+    /// zoom. What was laid out at another scale is dropped.
+    fn apply_scale(&mut self) {
+        let scale = self.dpi * f32::from(self.zoom_percent()) / 100.0;
+        if scale != self.scale {
+            self.scale = scale;
+            self.cells.clear();
+            self.headers.clear();
+            self.hashes = None;
+            self.drawn = None;
+        }
+        self.clamp();
     }
 
     fn s(&self) -> f64 {
@@ -1568,6 +1639,10 @@ impl SheetView {
                     &self.style,
                 ),
             };
+            // A cell with a link and no format of its own looks like a
+            // link: blue and underlined.
+            let linked = cell.style == 0 && self.workbook.is_link(self.sheet, at);
+            let color = if linked { LINK_COLOR } else { color };
             let mut indent = f64::from(style.indent) * INDENT;
             // An icon sits at the left edge: text that starts there makes
             // room.
@@ -1602,7 +1677,7 @@ impl SheetView {
                 color,
                 bold: over.and_then(|d| d.bold).unwrap_or(font.bold),
                 italic: over.and_then(|d| d.italic).unwrap_or(font.italic),
-                underline: over.and_then(|d| d.underline).unwrap_or(font.underline),
+                underline: linked || over.and_then(|d| d.underline).unwrap_or(font.underline),
                 strike: over.and_then(|d| d.strike).unwrap_or(font.strike),
                 rise: 0.0,
             };
@@ -3045,6 +3120,7 @@ mod chart_tests;
 mod cond_tests;
 #[cfg(test)]
 mod pdf_export_tests;
+mod zoom_tests;
 
 #[cfg(test)]
 mod tests {

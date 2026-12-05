@@ -47,6 +47,9 @@ mod show_preview;
 mod show_transition;
 mod styling;
 mod table_layout;
+mod thumbs;
+#[cfg(test)]
+mod thumbs_tests;
 mod turned;
 
 use std::collections::HashMap;
@@ -297,6 +300,9 @@ pub struct SlideView {
     pending: editing::PendingFormat,
     /// The text box just made from the menu (see `editing/fresh_box.rs`).
     fresh_box: editing::FreshBox,
+    /// The thumbnails of the strip, drawn once and kept while their slide
+    /// stays as it is (see `thumbs.rs`).
+    thumbs: HashMap<usize, thumbs::Thumb>,
 }
 
 impl SlideView {
@@ -352,6 +358,7 @@ impl SlideView {
             snap: Default::default(),
             pending: Default::default(),
             fresh_box: Default::default(),
+            thumbs: HashMap::new(),
         }
     }
 
@@ -391,12 +398,14 @@ impl SlideView {
     /// The words charts write themselves, in the interface language.
     pub fn set_chart_words(&mut self, words: crate::sheet_view::ChartWords) {
         self.charts.set_words(words);
+        self.thumbs.clear();
         self.drawn = None;
     }
 
     pub fn set_style(&mut self, style: SlideStyle) {
         if style != self.style {
             self.style = style;
+            self.thumbs.clear();
             self.laid.clear();
             self.numbers.clear();
             self.drawn = None;
@@ -662,7 +671,7 @@ impl SlideView {
                     (thumb_x + THUMB_WIDTH * s).round(),
                     (y + thumb_h).round(),
                 );
-                self.draw_slide(index, rect, false);
+                self.draw_thumb(index, rect);
                 let selected = index == self.current;
                 let in_group = !selected && self.slides_selected.contains(&index);
                 if selected || in_group {

@@ -80,6 +80,11 @@ pub trait Surface {
     fn set_caret_on(&mut self, on: bool);
     /// Draw and return the pixels, premultiplied RGBA8.
     fn render(&mut self) -> &Pixmap;
+    /// Whether [`render`](Surface::render) would draw something other than
+    /// the pixels it drew last. A surface that does not track this says yes.
+    fn needs_render(&self) -> bool {
+        true
+    }
     /// Scroll by physical pixels; returns whether the view moved.
     fn scroll_by(&mut self, delta: f64) -> bool;
     /// Scroll offset and its upper bound, physical pixels.
@@ -142,6 +147,9 @@ macro_rules! viewer {
             fn render(&mut self) -> &Pixmap {
                 <$type>::render(self)
             }
+            fn needs_render(&self) -> bool {
+                <$type>::needs_render(self)
+            }
             fn scroll_by(&mut self, delta: f64) -> bool {
                 #[allow(clippy::redundant_closure_call)]
                 ($scroll)(self, delta)
@@ -175,6 +183,9 @@ impl Surface for sheet_view::SheetView {
     fn render(&mut self) -> &Pixmap {
         sheet_view::SheetView::render(self)
     }
+    fn needs_render(&self) -> bool {
+        sheet_view::SheetView::needs_render(self)
+    }
     fn scroll_by(&mut self, delta: f64) -> bool {
         sheet_view::SheetView::scroll_by(self, 0.0, delta)
     }
@@ -207,6 +218,9 @@ impl Surface for slide_view::SlideView {
     fn render(&mut self) -> &Pixmap {
         slide_view::SlideView::render(self)
     }
+    fn needs_render(&self) -> bool {
+        slide_view::SlideView::needs_render(self)
+    }
     fn scroll_by(&mut self, delta: f64) -> bool {
         let x = f64::from(self.size().0);
         self.wheel(x, delta)
@@ -237,6 +251,9 @@ impl Surface for doc_view::DocView {
     }
     fn render(&mut self) -> &Pixmap {
         doc_view::DocView::render(self)
+    }
+    fn needs_render(&self) -> bool {
+        doc_view::DocView::needs_render(self)
     }
     fn scroll_by(&mut self, delta: f64) -> bool {
         doc_view::DocView::scroll_by(self, delta)

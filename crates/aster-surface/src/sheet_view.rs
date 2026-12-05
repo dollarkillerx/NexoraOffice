@@ -1266,6 +1266,17 @@ impl SheetView {
         true
     }
 
+    /// Select all of `range` (whole rows or columns too) with its first cell
+    /// active, and scroll that cell, not the far corner, into view.
+    pub fn select_span(&mut self, range: CellRange) {
+        self.select(range.first);
+        let last = CellRef::new(
+            range.last.row.min(MAX_ROWS - 1),
+            range.last.col.min(MAX_COLUMNS - 1),
+        );
+        self.place_mut().end = last;
+    }
+
     /// Select a cell (the top-left of its merged area) and scroll it into
     /// view.
     pub fn select(&mut self, at: CellRef) -> bool {

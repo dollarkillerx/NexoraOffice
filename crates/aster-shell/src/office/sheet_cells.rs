@@ -82,7 +82,7 @@ impl Step {
 
 impl SheetTab {
     /// Make the steps pushed since the history was `depth` deep one.
-    fn join_steps(&mut self, depth: usize) {
+    pub(crate) fn join_steps(&mut self, depth: usize) {
         while self.history.undo.len() > depth + 1 {
             let Some(last) = self.history.undo.pop() else {
                 break;
@@ -196,7 +196,7 @@ impl SheetTab {
     }
 
     /// Split the merged areas the range touches. One step of its own.
-    fn unmerge_in(&mut self, sheet: usize, range: CellRange) {
+    pub(crate) fn unmerge_in(&mut self, sheet: usize, range: CellRange) {
         let Some(current) = self.view.workbook().sheets.get(sheet) else {
             return;
         };

@@ -6098,7 +6098,7 @@ fn after_sheet_change(ui: &AppWindow, shell: &mut Shell, changes: Vec<aster_shee
         tab.recalc(&changes);
     }
     shell.sync_sheet_records();
-    if !changes.is_empty() && shell.sync_modified() {
+    if shell.sync_modified() {
         refresh_tabs(ui, shell);
     }
     let look = shell.active_sheet().map(|tab| tab.cell_look());

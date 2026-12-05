@@ -1300,7 +1300,7 @@ const EAST_ASIAN: [&str; 12] = [
 
 /// `#RRGGBB`, `RRGGBB` or a common colour name; `auto`, `none` and empty
 /// are no colour.
-fn parse_color(text: &str) -> Result<Option<Rgba>, String> {
+pub(crate) fn parse_color(text: &str) -> Result<Option<Rgba>, String> {
     let wanted = text.trim().to_ascii_lowercase();
     let named = |rgb: u32| Ok(Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 0xFF]));
     match wanted.as_str() {

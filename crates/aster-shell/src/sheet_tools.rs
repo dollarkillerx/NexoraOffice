@@ -13,6 +13,12 @@ use serde_json::{Map, Value, json};
 
 use crate::office::SheetTab;
 
+mod args;
+mod format;
+mod scene;
+#[cfg(test)]
+mod tool_tests;
+
 /// At most this many cells are read in one call.
 pub const MAX_READ: usize = 10_000;
 /// At most this many cells are written in one call.
@@ -33,6 +39,7 @@ pub fn run(
         "read_sheet" => read(tab, args).map(|text| (text, Vec::new())),
         "get_selection" => Ok((selection(tab), Vec::new())),
         "write_cells" => write(tab, args, language),
+        "format_cells" => format::run(tab, args),
         other => Err(format!(
             "`{other}` works on Markdown documents; on a spreadsheet use read_sheet and write_cells"
         )),

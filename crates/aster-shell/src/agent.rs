@@ -2970,8 +2970,11 @@ pub(crate) fn run_on_document(
             }
             let language = shell.language.tag();
             if let Some(Content::Sheet(tab)) = shell.contents.get_mut(&id) {
+                let version = tab.history.version();
                 let (result, changes) = sheet_tools::run(tab, name, args, language)?;
-                if !changes.is_empty() {
+                // Cells are not all a tool changes: sheets, rules, charts
+                // and sizes move the history on too.
+                if !changes.is_empty() || tab.history.version() != version {
                     if shell.tabs.active_id() == Some(id) {
                         after_sheet_change(ui, shell, changes);
                     } else {

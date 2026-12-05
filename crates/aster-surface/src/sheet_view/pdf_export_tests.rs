@@ -201,6 +201,8 @@ fn showcase() -> Workbook {
         image: Some(Arc::from(blue_png())),
         name: "Picture 1".into(),
         chart: None,
+        id: 1,
+        origin: None,
     });
     sheet.pictures.push(Picture {
         placement: Placement::TwoCell {
@@ -210,6 +212,8 @@ fn showcase() -> Workbook {
         image: None,
         name: "Chart 1".into(),
         chart: Some(Arc::new(chart())),
+        id: 2,
+        origin: None,
     });
     Workbook {
         sheets: vec![sheet.finish()],

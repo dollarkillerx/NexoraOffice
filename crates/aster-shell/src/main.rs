@@ -87,9 +87,9 @@ mod inline_ai_ui;
 mod sheet_cells_text;
 mod sheet_cells_ui;
 mod sheet_data;
-mod sheet_objects_ui;
 mod sheet_files;
 mod sheet_files_text;
+mod sheet_objects_ui;
 mod sheet_pdf_ui;
 mod slides_anim;
 mod slides_arrange;
@@ -2814,7 +2814,6 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         .into(),
     );
 
-    let language_now = shell.language;
     // Zoom exists on Writer and Markdown tabs; file details on Markdown tabs only.
     let language = shell.language;
     match shell.active_content() {
@@ -2907,7 +2906,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 Some(office::Refusal::Threaded) => notice = strings.comment_threaded.to_owned(),
                 Some(office::Refusal::Data(text)) => notice = text.clone(),
                 Some(office::Refusal::Object(err)) => {
-                    notice = sheet_objects_ui::refusal_text(language_now, err);
+                    notice = sheet_objects_ui::refusal_text(language, err);
                 }
                 Some(office::Refusal::NotOnList { message, kept }) => {
                     notice = if !message.is_empty() {
@@ -2921,7 +2920,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 None => {
                     if let Some(count) = tab.find.replaced {
                         notice = i18n::fill(strings.notice_replaced, "count", &group_digits(count));
-                    } else if let Some(text) = sheet_objects_ui::status(language_now, tab) {
+                    } else if let Some(text) = sheet_objects_ui::status(language, tab) {
                         notice = text;
                     }
                 }
@@ -14890,10 +14889,9 @@ mod ui_tests {
     mod frame_tests;
     mod inline_ai_tests;
     mod sheet_cells_tests;
-    mod sheet_data_tests;
-    mod sheet_object_tests;
     mod sheet_csv_tests;
     mod sheet_data_tests;
+    mod sheet_object_tests;
     mod sheet_pdf_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;

@@ -931,3 +931,18 @@ fn the_part_with_the_next_thing_keeps_its_share_in_the_narrow_layout() {
     );
     assert!(narrow[0] > 100.0, "{narrow:?}");
 }
+
+#[test]
+fn the_clock_starts_after_the_room_for_the_window_buttons() {
+    let app = presenter_layout_app(1200.0, 800.0);
+    let x = |app: &App| {
+        let found: Vec<_> =
+            ElementHandle::find_by_element_id(&app.ui, "PresenterView::clock-text").collect();
+        found[0].absolute_position().x
+    };
+    app.ui.set_leading_inset(0.0);
+    let plain = x(&app);
+    app.ui.set_leading_inset(76.0);
+    assert!(x(&app) >= 76.0, "{} under the buttons", x(&app));
+    assert!((x(&app) - plain - 76.0).abs() < 0.5);
+}

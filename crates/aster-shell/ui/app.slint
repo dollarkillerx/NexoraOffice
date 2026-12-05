@@ -10711,6 +10711,7 @@ export component AppWindow inherits Window {
     // The presenter view: the same show, for the person presenting (the
     // audience has its own window).
     if root.presenting && PresenterForm.on: PresenterView {
+        leading-inset: root.leading-inset;
         key(text, shift) => {
             root.show-key(text, shift);
         }

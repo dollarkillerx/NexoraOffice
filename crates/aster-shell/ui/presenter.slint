@@ -215,6 +215,10 @@ component PvStrip inherits Rectangle {
 export component PresenterView inherits Rectangle {
     // A key of the show (Slint's key text, shift): the show's own keys.
     callback key(string, bool);
+    // Room for the window buttons that sit over the top left corner of the
+    // window (macOS): the same inset the tab strip leaves. The first row
+    // starts after it.
+    in property <length> leading-inset;
     // The notes are scrolled to the top again when the slide changes.
     property <bool> narrow: root.width < 760px;
     property <bool> short: root.height < 520px;
@@ -247,7 +251,8 @@ export component PresenterView inherits Rectangle {
             HorizontalLayout {
                 height: 34px;
                 spacing: 10px;
-                Text {
+                padding-left: root.leading-inset;
+                clock-text := Text {
                     text: PresenterForm.clock;
                     font-size: Tokens.font-xl;
                     font-weight: 600;

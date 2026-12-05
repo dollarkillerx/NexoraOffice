@@ -733,9 +733,12 @@ fn a_right_click_in_a_word_tab_opens_no_slide_menu_only_the_small_one() {
     right_click(ui, (400.0, 300.0));
     // The small menu of text (see `inline_ai_ui`): no row of a slide's.
     let rows = rows(ui);
-    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows.len(), 5, "{rows:?}");
     assert!(rows.iter().all(|(_, action, _)| *action < 1000), "{rows:?}");
+    // "Ask AI…" (the selection to the panel), and under it the prompt at
+    // the caret.
     assert_eq!(rows[3].1, 900);
+    assert_eq!(rows[4].1, 901);
 }
 
 // --- Why Group is off ---

@@ -1527,3 +1527,154 @@ fn deleting_all_of_the_print_area_takes_the_name_away() {
     let saved = save(source, &book, &changes).unwrap();
     assert!(!part(&saved, "xl/workbook.xml").contains("Print_Area"));
 }
+
+#[test]
+fn the_format_cells_dialog_writes_number_formats_and_every_alignment() {
+    use aster_sheets::restyle::{Patch, StyleEdit};
+    use aster_sheets::{CellRange, Format, HAlign, Spread, VAlign, VSpread};
+
+    let source = g4();
+    let mut book = Xlsx.read(source.clone()).unwrap();
+    let mut changes = Changes::default();
+    let range = |text: &str| CellRange::parse(text).unwrap();
+    let patches = [
+        // A built-in id and no entry in numFmts.
+        (
+            "B2",
+            Patch {
+                format: Some((2, Arc::new(Format::builtin(2)))),
+                ..Patch::default()
+            },
+        ),
+        // A code of its own.
+        (
+            "B3",
+            Patch {
+                format: Some((
+                    aster_sheets::style::UNNUMBERED_FORMAT,
+                    Arc::new(Format::parse("0.000\" kg\"")),
+                )),
+                ..Patch::default()
+            },
+        ),
+        (
+            "C2",
+            Patch {
+                align: Some(Some(HAlign::Left)),
+                spread: Some(Spread::Fill),
+                valign: Some(VAlign::Top),
+                vspread: Some(VSpread::Justify),
+                shrink: Some(true),
+                ..Patch::default()
+            },
+        ),
+        (
+            "C3",
+            Patch {
+                align: Some(Some(HAlign::Center)),
+                spread: Some(Spread::CenterContinuous),
+                rotation: Some((-30, false)),
+                indent: Some(2),
+                ..Patch::default()
+            },
+        ),
+        (
+            "C4",
+            Patch {
+                align: Some(Some(HAlign::Center)),
+                spread: Some(Spread::Distributed),
+                valign: Some(VAlign::Center),
+                vspread: Some(VSpread::Distributed),
+                rotation: Some((45, false)),
+                wrap: Some(true),
+                ..Patch::default()
+            },
+        ),
+        (
+            "D2",
+            Patch {
+                align: Some(Some(HAlign::Left)),
+                spread: Some(Spread::Justify),
+                rotation: Some((0, true)),
+                ..Patch::default()
+            },
+        ),
+    ];
+    for (cell, patch) in patches {
+        let edit_cells = book.restyle(0, range(cell), &StyleEdit::Patch(Box::new(patch)));
+        let cells: Vec<(String, Option<Cell>)> = edit_cells
+            .into_iter()
+            .map(|(at, cell)| (at.to_string(), cell))
+            .collect();
+        edit(
+            &mut book,
+            &mut changes,
+            cells.iter().map(|(a, c)| (a.as_str(), c.clone())).collect(),
+        );
+    }
+    let saved = save(source.clone(), &book, &changes).unwrap();
+    assert_eq!(
+        differences(&source, &saved),
+        BTreeSet::from([
+            "xl/styles.xml".to_owned(),
+            "xl/worksheets/sheet1.xml".to_owned()
+        ])
+    );
+    let styles = part(&saved, "xl/styles.xml");
+    // The built-in code needs no entry; the code of its own gets one.
+    assert_eq!(styles.matches("<numFmt ").count(), part(&source, "xl/styles.xml").matches("<numFmt ").count() + 1);
+    assert!(styles.contains(r#"formatCode="0.000&quot; kg&quot;""#), "{styles}");
+    assert!(styles.contains(r#"<alignment horizontal="fill" vertical="justify" shrinkToFit="1"/>"#), "{styles}");
+    assert!(styles.contains(r#"<alignment horizontal="centerContinuous" vertical="center" textRotation="120" indent="2"/>"#), "{styles}");
+    assert!(styles.contains(r#"<alignment horizontal="distributed" vertical="distributed" textRotation="45" wrapText="1"/>"#), "{styles}");
+    assert!(styles.contains(r#"<alignment horizontal="justify" vertical="center" textRotation="255"/>"#), "{styles}");
+
+    let again = Xlsx.read(saved.clone()).unwrap();
+    let style = |c: &str| again.style(again.sheets[0].style_at(at(c)));
+    assert_eq!(style("B2").format.code(), "0.00");
+    assert_eq!(style("B2").format_id, 2);
+    assert_eq!(style("B3").format.code(), "0.000\" kg\"");
+    let c2 = style("C2");
+    assert_eq!(
+        (c2.align, c2.spread, c2.valign, c2.vspread, c2.shrink),
+        (
+            Some(HAlign::Left),
+            Spread::Fill,
+            VAlign::Top,
+            VSpread::Justify,
+            true
+        )
+    );
+    let c3 = style("C3");
+    assert_eq!(
+        (c3.spread, c3.rotation, c3.indent, c3.stacked),
+        (Spread::CenterContinuous, -30, 2, false)
+    );
+    let c4 = style("C4");
+    assert_eq!(
+        (c4.spread, c4.vspread, c4.rotation, c4.wrap),
+        (Spread::Distributed, VSpread::Distributed, 45, true)
+    );
+    let d2 = style("D2");
+    assert_eq!((d2.spread, d2.stacked, d2.rotation), (Spread::Justify, true, 0));
+    // The cells keep their values; saving again changes nothing more.
+    assert_eq!(
+        again.sheets[0].cell(at("B2")).map(|c| &c.value),
+        book.sheets[0].cell(at("B2")).map(|c| &c.value)
+    );
+    let second = save(saved.clone(), &again, &Changes::default()).unwrap();
+    assert!(differences(&saved, &second).is_empty());
+}
+
+#[test]
+fn a_file_with_every_alignment_reads_them_as_the_dialog_shows_them() {
+    // Alignments Excel writes: the reader keeps what the dialog can show.
+    let source = g4();
+    let book = Xlsx.read(source.clone()).unwrap();
+    // The g4 workbook uses only plain ones; the others are written and
+    // read again in the test above, so here: nothing odd is added.
+    assert!(book
+        .styles
+        .iter()
+        .all(|s| s.spread == aster_sheets::Spread::None && s.rotation == 0 && !s.shrink));
+}

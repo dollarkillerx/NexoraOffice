@@ -21,6 +21,7 @@ pub mod i18n_activity;
 pub mod i18n_anim;
 #[cfg(test)]
 mod i18n_anim_tests;
+pub mod i18n_cells;
 pub mod i18n_fill;
 pub mod i18n_inline;
 pub mod i18n_panel;
@@ -39,6 +40,7 @@ pub mod quick_actions;
 pub mod recovery;
 pub mod review;
 pub mod settings;
+pub mod sheet_cells_form;
 pub mod sheet_tools;
 pub mod sidebar;
 pub mod slide_tools;

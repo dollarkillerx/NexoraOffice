@@ -84,6 +84,8 @@ mod activity_ui;
 mod agent;
 mod colour_dialog;
 mod inline_ai_ui;
+mod sheet_cells_text;
+mod sheet_cells_ui;
 mod slides_anim;
 mod slides_arrange;
 mod slides_cells;
@@ -2325,6 +2327,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     slides_deck::install_text(ui, strings);
     slides_presenter::install_text(ui, strings);
     slides_fill_text::install_text(ui, language);
+    sheet_cells_text::install_text(ui, language);
     inline_ai_ui::install_text(ui, language);
     agent::install_panel_text(ui, language);
     slides_anim::install_text(ui, language);
@@ -2918,10 +2921,14 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         }
     }
 
-    if let Some(tab) = shell.active_sheet() {
-        let cells = tab.view.sheet().map_or(0, |sheet| sheet.cell_count());
+    if let Some(cells) = shell
+        .active_sheet()
+        .map(|tab| tab.view.sheet().map_or(0, |sheet| sheet.cell_count()))
+    {
         ui.set_status_words(i18n::fill(strings.cell_count, "count", &group_digits(cells)).into());
-        ui.set_status_chars(SharedString::new());
+        // Average, count and sum of the selected numbers.
+        let stats = sheet_cells_ui::stats_text(shell);
+        ui.set_status_chars(stats.into());
         ui.set_status_ime(SharedString::new());
         ui.set_status_composing(false);
     } else if let Some(tab) = shell.active_pdf() {
@@ -5029,6 +5036,8 @@ enum Prompt {
     PdfPassword(PathBuf),
     /// A page of this PDF to go to.
     GoToPage(TabId),
+    /// A column width, row height or default width of this workbook.
+    CellSize(TabId, office::SizeKind),
 }
 
 /// What stops rows, columns or a sheet from changing, as a user would say
@@ -6044,6 +6053,12 @@ fn sheet_key_pressed(
         }
         return true;
     }
+    if primary && !tab.view.is_editing() && sheet_cells_ui::shortcut(ui, shell, text, shift) {
+        return true;
+    }
+    let Some(tab) = shell.active_sheet() else {
+        return false;
+    };
     if primary && !tab.view.is_editing() {
         let command = match text {
             "b" | "B" => Some(Command::Bold),
@@ -7037,6 +7052,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_pointer_double(handler!(|ui, shell, x, y| {
         let scale = f64::from(ui.window().scale_factor());
         let (x, y) = (f64::from(x) * scale, f64::from(y) * scale);
+        if sheet_cells_ui::double_click(&ui, shell, x, y) {
+            return;
+        }
         if let Some(tab) = shell.active_sheet()
             && !tab.view.is_editing()
             && let Some(aster_surface::sheet_view::Hit::Cell(_)) = tab.view.hit(x, y)
@@ -7986,6 +8004,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                     }
                 }
             }
+            Some(Prompt::CellSize(id, kind)) => sheet_cells_ui::accept_size(&ui, shell, id, kind),
             Some(Prompt::DocNumber(id)) => writer_styles::accept_number(&ui, shell, id),
             Some(Prompt::DocReply(id, comment)) => {
                 let typed = ui.get_prompt_text().to_string();
@@ -8286,12 +8305,15 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_context_requested(handler!(|ui, shell, x, y| {
         if shell.active_slides().is_some() {
             slides_context::requested(&ui, shell, x, y);
+        } else if shell.active_sheet().is_some() {
+            sheet_cells_ui::context_requested(&ui, shell, x, y);
         } else {
             inline_ai_ui::requested(&ui, shell, x, y);
         }
     }));
     slides_deck::connect(&ui, &shell);
     slides_fill::connect(&ui, &shell);
+    sheet_cells_ui::connect(&ui, &shell);
     slides_presenter::connect(&ui, &shell);
     slides_anim::connect(&ui, &shell);
     activity_ui::connect(&ui, &shell);
@@ -14558,6 +14580,7 @@ mod ui_tests {
     mod format_mark_tests;
     mod frame_tests;
     mod inline_ai_tests;
+    mod sheet_cells_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;

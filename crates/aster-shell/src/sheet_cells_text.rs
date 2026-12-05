@@ -1,0 +1,92 @@
+//! Copies the texts of `i18n_cells` into the `CellText` layer of the window
+//! (generated from the table of texts: one line per text).
+
+use super::{AppWindow, CellText};
+use slint::ComponentHandle;
+
+/// Put the texts of a language into the window (called with the others when
+/// the language is chosen).
+pub(crate) fn install_text(ui: &AppWindow, language: aster_shell::i18n::Language) {
+    let t = ui.global::<CellText>();
+    let s = language.cell_strings();
+    t.set_t_title(s.title.into());
+    t.set_t_tab_number(s.tab_number.into());
+    t.set_t_tab_alignment(s.tab_alignment.into());
+    t.set_t_category(s.category.into());
+    t.set_t_sample(s.sample.into());
+    t.set_t_cat_general(s.cat_general.into());
+    t.set_t_cat_number(s.cat_number.into());
+    t.set_t_cat_currency(s.cat_currency.into());
+    t.set_t_cat_accounting(s.cat_accounting.into());
+    t.set_t_cat_date(s.cat_date.into());
+    t.set_t_cat_time(s.cat_time.into());
+    t.set_t_cat_percent(s.cat_percent.into());
+    t.set_t_cat_fraction(s.cat_fraction.into());
+    t.set_t_cat_scientific(s.cat_scientific.into());
+    t.set_t_cat_text(s.cat_text.into());
+    t.set_t_cat_custom(s.cat_custom.into());
+    t.set_t_decimals(s.decimals.into());
+    t.set_t_thousands(s.thousands.into());
+    t.set_t_negative(s.negative.into());
+    t.set_t_symbol(s.symbol.into());
+    t.set_t_type_label(s.type_label.into());
+    t.set_t_code(s.code.into());
+    t.set_t_hint_general(s.hint_general.into());
+    t.set_t_hint_text(s.hint_text.into());
+    t.set_t_hint_custom(s.hint_custom.into());
+    t.set_t_hint_mixed(s.hint_mixed.into());
+    t.set_t_halign(s.halign.into());
+    t.set_t_h_general(s.h_general.into());
+    t.set_t_h_left(s.h_left.into());
+    t.set_t_h_center(s.h_center.into());
+    t.set_t_h_right(s.h_right.into());
+    t.set_t_h_fill(s.h_fill.into());
+    t.set_t_h_justify(s.h_justify.into());
+    t.set_t_h_across(s.h_across.into());
+    t.set_t_h_distributed(s.h_distributed.into());
+    t.set_t_indent(s.indent.into());
+    t.set_t_valign(s.valign.into());
+    t.set_t_v_top(s.v_top.into());
+    t.set_t_v_center(s.v_center.into());
+    t.set_t_v_bottom(s.v_bottom.into());
+    t.set_t_v_justify(s.v_justify.into());
+    t.set_t_v_distributed(s.v_distributed.into());
+    t.set_t_text_control(s.text_control.into());
+    t.set_t_wrap(s.wrap.into());
+    t.set_t_shrink(s.shrink.into());
+    t.set_t_merge(s.merge.into());
+    t.set_t_orientation(s.orientation.into());
+    t.set_t_degrees(s.degrees.into());
+    t.set_t_stacked(s.stacked.into());
+    t.set_t_err_decimals(s.err_decimals.into());
+    t.set_t_err_indent(s.err_indent.into());
+    t.set_t_err_degrees(s.err_degrees.into());
+    t.set_t_err_code(s.err_code.into());
+    t.set_t_err_width(s.err_width.into());
+    t.set_t_err_height(s.err_height.into());
+    t.set_t_err_too_many(s.err_too_many.into());
+    t.set_t_menu_format_cells(s.menu_format_cells.into());
+    t.set_t_menu_accounting(s.menu_accounting.into());
+    t.set_t_menu_percent(s.menu_percent.into());
+    t.set_t_menu_comma(s.menu_comma.into());
+    t.set_t_menu_decimal_more(s.menu_decimal_more.into());
+    t.set_t_menu_decimal_less(s.menu_decimal_less.into());
+    t.set_t_menu_column_width(s.menu_column_width.into());
+    t.set_t_menu_row_height(s.menu_row_height.into());
+    t.set_t_menu_autofit_column(s.menu_autofit_column.into());
+    t.set_t_menu_autofit_row(s.menu_autofit_row.into());
+    t.set_t_menu_default_width(s.menu_default_width.into());
+    t.set_t_title_column_width(s.title_column_width.into());
+    t.set_t_title_row_height(s.title_row_height.into());
+    t.set_t_title_default_width(s.title_default_width.into());
+    t.set_t_label_column_width(s.label_column_width.into());
+    t.set_t_label_row_height(s.label_row_height.into());
+    t.set_t_menu_clear(s.menu_clear.into());
+    t.set_t_clear_all(s.clear_all.into());
+    t.set_t_clear_formats(s.clear_formats.into());
+    t.set_t_clear_contents(s.clear_contents.into());
+    t.set_t_clear_comments(s.clear_comments.into());
+    t.set_t_stat_average(s.stat_average.into());
+    t.set_t_stat_count(s.stat_count.into());
+    t.set_t_stat_sum(s.stat_sum.into());
+}

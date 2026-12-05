@@ -75,6 +75,9 @@ pub enum Command {
     FindInDocument,
     IndentMore,
     IndentLess,
+    Comma,
+    DecimalMore,
+    DecimalLess,
 }
 
 impl Command {
@@ -140,6 +143,9 @@ impl Command {
         Command::FindInDocument,
         Command::IndentMore,
         Command::IndentLess,
+        Command::Comma,
+        Command::DecimalMore,
+        Command::DecimalLess,
     ];
 
     /// Stable number, used to hand the command to the UI layer and back.
@@ -221,6 +227,9 @@ impl Command {
                     | Command::FontSizeUp
                     | Command::Currency
                     | Command::Percent
+                    | Command::Comma
+                    | Command::DecimalMore
+                    | Command::DecimalLess
                     | Command::NumberFormat
                     | Command::FillColor
                     | Command::TextColor
@@ -964,7 +973,10 @@ pub fn toolbar_for(kind: DocKind, view: ViewState, doc: &DocLook, strings: &Stri
                 .zoom(view)
                 .sep()
                 .letter("¥", plain, Command::Currency)
-                .letter("%", plain, Command::Percent);
+                .letter("%", plain, Command::Percent)
+                .letter(",", plain, Command::Comma)
+                .letter("+.0", plain, Command::DecimalMore)
+                .letter("-.0", plain, Command::DecimalLess);
             let formats = number_formats(strings);
             let shown = view
                 .cell
@@ -1308,6 +1320,9 @@ mod tests {
                         Command::Redo,
                         Command::Currency,
                         Command::Percent,
+                        Command::Comma,
+                        Command::DecimalMore,
+                        Command::DecimalLess,
                         Command::NumberFormat,
                         Command::FontSizeDown,
                         Command::FontSize,

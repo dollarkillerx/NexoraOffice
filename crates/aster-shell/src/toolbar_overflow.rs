@@ -195,6 +195,8 @@ impl Command {
                 | Command::ZoomIn
                 | Command::FontSizeDown
                 | Command::FontSizeUp
+                | Command::DecimalMore
+                | Command::DecimalLess
                 | Command::Bold
                 | Command::Italic
                 | Command::Underline

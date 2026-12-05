@@ -1,0 +1,445 @@
+import { Tokens, Strings } from "../tokens.slint";
+import { TextButton } from "../widgets.slint";
+import { LabeledInput } from "../link_dialog.slint";
+import { Chips, PickList, CheckLine, MessageLine } from "../dialog_parts.slint";
+import { CellText } from "cell_text.slint";
+
+// The state of the Format Cells dialog of a workbook. The Rust side
+// (`sheet_cells_ui.rs`) fills it in when the dialog opens and after each
+// choice, and reads the fields back when the user changes one. A field that
+// shows no value because the selected cells differ is -1 (a choice), empty
+// (a field) or 2 (a check box); what is left like that is not changed.
+export global CellForm {
+    in-out property <bool> open;
+    // 0 the number page, 1 the alignment page.
+    in-out property <int> page;
+    // Number page.
+    in-out property <int> category: -1;
+    in-out property <string> decimals;
+    in-out property <int> thousands;
+    in-out property <int> negative;
+    in-out property <int> symbol;
+    in-out property <int> kind: -1;
+    in-out property <string> code;
+    in property <string> sample;
+    in property <string> hint;
+    in property <[string]> negatives;
+    in property <[bool]> negative-red;
+    in property <[string]> symbols;
+    in property <[string]> types;
+    in property <bool> has-decimals;
+    in property <bool> has-thousands;
+    in property <bool> has-symbols;
+    in property <bool> has-negatives;
+    in property <bool> has-types;
+    in property <bool> is-custom;
+    // Alignment page.
+    in-out property <int> halign: -1;
+    in-out property <string> indent;
+    in-out property <int> valign: -1;
+    in-out property <int> wrap;
+    in-out property <int> shrink;
+    in-out property <int> merge;
+    in-out property <string> degrees;
+    in-out property <int> stacked;
+    in property <bool> can-merge;
+    // One line that is always there, so that the buttons never move.
+    in property <string> problem;
+    callback page-chosen(int);
+    callback category-chosen(int);
+    callback kind-chosen(int);
+    // A field of the number page was edited by the user.
+    callback edited();
+    callback accept();
+    callback cancel();
+    // A command of the Format and Edit menus and the context menu: 0 the
+    // dialog, 1 to 5 the number buttons, 6 to 10 the sizes, 20 to 23 Clear.
+    callback menu(int);
+}
+
+// The negative number styles, each shown on a sample number; those the
+// format writes in red are red here too.
+component NegativeList inherits Rectangle {
+    in property <[string]> items;
+    in property <[bool]> red;
+    in property <int> selected;
+    callback chosen(int);
+    height: root.items.length * Tokens.control-height + 2px;
+    border-radius: Tokens.radius-md;
+    border-width: 1px;
+    border-color: Tokens.hairline;
+    clip: true;
+    for item[i] in root.items: Rectangle {
+        y: i * Tokens.control-height;
+        height: Tokens.control-height;
+        width: parent.width;
+        background: i == root.selected ? Tokens.accent-soft : touch.has-hover ? Tokens.hover : transparent;
+        accessible-role: button;
+        accessible-label: item;
+        accessible-checkable: true;
+        accessible-checked: i == root.selected;
+        accessible-action-default => {
+            root.chosen(i);
+        }
+        Text {
+            x: Tokens.space-sm;
+            width: parent.width - 2 * Tokens.space-sm;
+            text: item;
+            font-size: Tokens.font-md;
+            color: root.red[i] ? (Tokens.dark ? #ff7b72 : #c62828) : i == root.selected ? Tokens.accent : Tokens.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        touch := TouchArea {
+            clicked => {
+                root.chosen(i);
+            }
+        }
+    }
+}
+
+component FieldLabel inherits Text {
+    font-size: Tokens.font-sm;
+    color: Tokens.text-secondary;
+}
+
+// Number format and alignment of the selected cells. Return applies,
+// Escape cancels; a field that cannot be taken is explained on the line above
+// the buttons and the dialog stays open.
+export component CellFormatDialog inherits Rectangle {
+    background: #00000040;
+
+    TouchArea {
+        scroll-event => {
+            return accept;
+        }
+    }
+
+    FocusScope {
+        init => {
+            self.focus();
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                CellForm.cancel();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                CellForm.accept();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: min(600px, root.width - 2 * Tokens.space-lg);
+            height: card.preferred-height;
+            border-radius: Tokens.radius-lg;
+            border-width: 1px;
+            border-color: Tokens.hairline;
+            background: Tokens.surface;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+
+            card := VerticalLayout {
+                padding: Tokens.space-lg;
+                spacing: Tokens.space-md;
+                Text {
+                    text: CellText.t-title;
+                    font-size: Tokens.font-lg;
+                    font-weight: 600;
+                    color: Tokens.text;
+                }
+
+                Chips {
+                    items: [CellText.t-tab-number, CellText.t-tab-alignment];
+                    selected: CellForm.page;
+                    chosen(index) => {
+                        CellForm.page-chosen(index);
+                    }
+                }
+
+                // The page scrolls when the window is too low to show it.
+                Rectangle {
+                    height: min(body.preferred-height, max(180px, root.height - 230px));
+                    clip: true;
+                    Flickable {
+                        content-height: body.preferred-height;
+                        body := VerticalLayout {
+                            width: parent.width;
+                            spacing: Tokens.space-md;
+                            if CellForm.page == 0: HorizontalLayout {
+                                spacing: Tokens.space-lg;
+                                VerticalLayout {
+                                    width: 150px;
+                                    spacing: 4px;
+                                    alignment: start;
+                                    FieldLabel {
+                                        text: CellText.t-category;
+                                    }
+
+                                    PickList {
+                                        items: [CellText.t-cat-general, CellText.t-cat-number, CellText.t-cat-currency, CellText.t-cat-accounting, CellText.t-cat-date, CellText.t-cat-time, CellText.t-cat-percent, CellText.t-cat-fraction, CellText.t-cat-scientific, CellText.t-cat-text, CellText.t-cat-custom];
+                                        selected: CellForm.category;
+                                        max-rows: 11;
+                                        chosen(index) => {
+                                            CellForm.category-chosen(index);
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: Tokens.space-sm;
+                                    alignment: start;
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        FieldLabel {
+                                            text: CellText.t-sample;
+                                        }
+
+                                        Rectangle {
+                                            height: Tokens.control-height;
+                                            border-radius: Tokens.radius-md;
+                                            border-width: 1px;
+                                            border-color: Tokens.hairline;
+                                            background: Tokens.sunken;
+                                            clip: true;
+                                            Text {
+                                                x: Tokens.space-sm;
+                                                width: parent.width - 2 * Tokens.space-sm;
+                                                text: CellForm.sample;
+                                                font-size: Tokens.font-md;
+                                                color: Tokens.text;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+
+                                    if CellForm.hint != "": Text {
+                                        text: CellForm.hint;
+                                        font-size: Tokens.font-sm;
+                                        color: Tokens.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    if CellForm.has-decimals: HorizontalLayout {
+                                        spacing: Tokens.space-md;
+                                        LabeledInput {
+                                            label: CellText.t-decimals;
+                                            width: 130px;
+                                            text <=> CellForm.decimals;
+                                            edited => {
+                                                CellForm.edited();
+                                            }
+                                            accepted => {
+                                                CellForm.accept();
+                                            }
+                                        }
+
+                                        if CellForm.has-thousands: VerticalLayout {
+                                            alignment: end;
+                                            CheckLine {
+                                                label: CellText.t-thousands;
+                                                state <=> CellForm.thousands;
+                                                edited => {
+                                                    CellForm.edited();
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if CellForm.has-symbols: VerticalLayout {
+                                        spacing: 4px;
+                                        FieldLabel {
+                                            text: CellText.t-symbol;
+                                        }
+
+                                        PickList {
+                                            items: CellForm.symbols;
+                                            selected: CellForm.symbol;
+                                            max-rows: 4;
+                                            chosen(index) => {
+                                                CellForm.symbol = index;
+                                                CellForm.edited();
+                                            }
+                                        }
+                                    }
+                                    if CellForm.has-negatives: VerticalLayout {
+                                        spacing: 4px;
+                                        FieldLabel {
+                                            text: CellText.t-negative;
+                                        }
+
+                                        NegativeList {
+                                            items: CellForm.negatives;
+                                            red: CellForm.negative-red;
+                                            selected: CellForm.negative;
+                                            chosen(index) => {
+                                                CellForm.negative = index;
+                                                CellForm.edited();
+                                            }
+                                        }
+                                    }
+                                    if CellForm.has-types: VerticalLayout {
+                                        spacing: 4px;
+                                        FieldLabel {
+                                            text: CellForm.is-custom ? CellText.t-code : CellText.t-type-label;
+                                        }
+
+                                        if CellForm.is-custom: LabeledInput {
+                                            label: "";
+                                            text <=> CellForm.code;
+                                            edited => {
+                                                CellForm.edited();
+                                            }
+                                            accepted => {
+                                                CellForm.accept();
+                                            }
+                                        }
+                                        PickList {
+                                            items: CellForm.types;
+                                            selected: CellForm.kind;
+                                            max-rows: CellForm.is-custom ? 5 : 7;
+                                            chosen(index) => {
+                                                CellForm.kind-chosen(index);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if CellForm.page == 1: VerticalLayout {
+                                spacing: Tokens.space-md;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    FieldLabel {
+                                        text: CellText.t-halign;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: Tokens.space-md;
+                                        PickList {
+                                            items: [CellText.t-h-general, CellText.t-h-left, CellText.t-h-center, CellText.t-h-right, CellText.t-h-fill, CellText.t-h-justify, CellText.t-h-across, CellText.t-h-distributed];
+                                            selected: CellForm.halign;
+                                            max-rows: 8;
+                                            chosen(index) => {
+                                                CellForm.halign = index;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            width: 110px;
+                                            alignment: start;
+                                            LabeledInput {
+                                                label: CellText.t-indent;
+                                                text <=> CellForm.indent;
+                                                accepted => {
+                                                    CellForm.accept();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    FieldLabel {
+                                        text: CellText.t-valign;
+                                    }
+
+                                    PickList {
+                                        items: [CellText.t-v-top, CellText.t-v-center, CellText.t-v-bottom, CellText.t-v-justify, CellText.t-v-distributed];
+                                        selected: CellForm.valign;
+                                        max-rows: 5;
+                                        chosen(index) => {
+                                            CellForm.valign = index;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    FieldLabel {
+                                        text: CellText.t-text-control;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: Tokens.space-md;
+                                        CheckLine {
+                                            label: CellText.t-wrap;
+                                            state <=> CellForm.wrap;
+                                        }
+
+                                        CheckLine {
+                                            label: CellText.t-shrink;
+                                            state <=> CellForm.shrink;
+                                        }
+
+                                        if CellForm.can-merge || CellForm.merge == 1: CheckLine {
+                                            label: CellText.t-merge;
+                                            state <=> CellForm.merge;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    FieldLabel {
+                                        text: CellText.t-orientation;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: Tokens.space-md;
+                                        VerticalLayout {
+                                            width: 130px;
+                                            LabeledInput {
+                                                label: CellText.t-degrees;
+                                                text <=> CellForm.degrees;
+                                                accepted => {
+                                                    CellForm.accept();
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: end;
+                                            CheckLine {
+                                                label: CellText.t-stacked;
+                                                state <=> CellForm.stacked;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MessageLine {
+                    text: CellForm.problem;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Tokens.space-sm;
+                    TextButton {
+                        text: Strings.button-cancel;
+                        clicked => {
+                            CellForm.cancel();
+                        }
+                    }
+
+                    TextButton {
+                        text: Strings.button-ok;
+                        primary: true;
+                        clicked => {
+                            CellForm.accept();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

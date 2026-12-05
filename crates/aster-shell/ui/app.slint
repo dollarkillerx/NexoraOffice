@@ -33,6 +33,8 @@ import { StyleDialog } from "style_dialog.slint";
 import { TabsDialog } from "tabs_dialog.slint";
 import { LevelsDialog } from "levels_dialog.slint";
 import { ParaBorderDialog } from "para_border_dialog.slint";
+import { CellForm, CellFormatDialog } from "sheets/cells.slint";
+import { CellText } from "sheets/cell_text.slint";
 import { CropDialog } from "crop_dialog.slint";
 import { ColourDialog } from "colour_dialog.slint";
 import { DeckForm, DeckDialogs, ShowOverlay } from "deck_dialogs.slint";
@@ -64,6 +66,7 @@ export { FormRow, SlideForm, SlideMenu }
 export { ActivityState, ActivityRow, McpClientRow, SnippetRow } from "activity.slint";
 export { PresenterForm, PvThumb, ShowSetForm }
 export { FillText }
+export { CellForm, CellText }
 export { AnimForm, AnimRow, AnimChoice }
 export { ContextEntry, ContextForm }
 export { InlineAi }
@@ -842,7 +845,7 @@ export component AppWindow inherits Window {
     // Answer text of the assistant is selected and has the keyboard: Copy
     // copies it (Cut and Paste stay off with `dialog-text`).
     out property <bool> reply-selected: root.assistant-open && PanelState.selected-texts > 0;
-    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0) || root.reply-selected;
+    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || CellForm.open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0) || root.reply-selected;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1476,6 +1479,8 @@ export component AppWindow inherits Window {
             root.edit-copy();
         } else if (action == 3) {
             root.edit-paste();
+        } else if (action >= 800 && action < 900) {
+            CellForm.menu(action - 800);
         } else if (action == 900) {
             InlineAi.ask-in-panel();
         } else if (action == 901) {
@@ -1873,6 +1878,44 @@ export component AppWindow inherits Window {
                 enabled: root.viewer == 1 && root.can-save && root.cell-has-comment;
                 activated => {
                     root.sheet-comment-delete();
+                }
+            }
+
+            MenuSeparator { }
+
+            Menu {
+                title: CellText.t-menu-clear;
+
+                MenuItem {
+                    title: CellText.t-clear-all;
+                    enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                    activated => {
+                        CellForm.menu(20);
+                    }
+                }
+
+                MenuItem {
+                    title: CellText.t-clear-formats;
+                    enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                    activated => {
+                        CellForm.menu(21);
+                    }
+                }
+
+                MenuItem {
+                    title: CellText.t-clear-contents;
+                    enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                    activated => {
+                        CellForm.menu(22);
+                    }
+                }
+
+                MenuItem {
+                    title: CellText.t-clear-comments;
+                    enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                    activated => {
+                        CellForm.menu(23);
+                    }
                 }
             }
 
@@ -7825,6 +7868,100 @@ export component AppWindow inherits Window {
                     root.menu-marks();
                 }
             }
+
+            if root.viewer == 1: MenuSeparator { }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-format-cells;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(0);
+                }
+            }
+
+            if root.viewer == 1: MenuSeparator { }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-accounting;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(1);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-percent;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(2);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-comma;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(3);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-decimal-more;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(4);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-decimal-less;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(5);
+                }
+            }
+
+            if root.viewer == 1: MenuSeparator { }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-column-width;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(6);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-row-height;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(7);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-autofit-column;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(8);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-autofit-row;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(9);
+                }
+            }
+
+            if root.viewer == 1: MenuItem {
+                title: CellText.t-menu-default-width;
+                enabled: root.viewer == 1 && root.can-save && !root.dialog-text;
+                activated => {
+                    CellForm.menu(10);
+                }
+            }
         }
 
         Menu {
@@ -9531,7 +9668,7 @@ export component AppWindow inherits Window {
                                         if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
                                             root.pointer-up();
                                         }
-                                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && (root.viewer == 2 || root.viewer == 4 || root.viewer == 0)) {
+                                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && (root.viewer == 1 || root.viewer == 2 || root.viewer == 4 || root.viewer == 0)) {
                                             scope.focus();
                                             root.context-requested(self.mouse-x, self.mouse-y);
                                         }
@@ -10326,6 +10463,8 @@ export component AppWindow inherits Window {
             root.bs-cancel();
         }
     }
+
+    if CellForm.open: CellFormatDialog { }
 
     if root.pb-open: ParaBorderDialog {
         preset <=> root.pb-preset;

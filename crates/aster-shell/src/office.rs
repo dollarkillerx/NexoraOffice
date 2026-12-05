@@ -32,6 +32,11 @@ use crate::i18n::Strings;
 use crate::tabs::DocKind;
 use crate::theme;
 
+mod sheet_cells;
+pub use sheet_cells::{
+    ClearKind, MAX_COLUMN_CHARS, MAX_ROW_POINTS, SizeKind, SizeRefusal, StatsLine,
+};
+
 pub const SHEET_EXTENSIONS: &[&str] = &["xlsx", "xlsm"];
 pub const SLIDE_EXTENSIONS: &[&str] = &["pptx", "pptm"];
 pub const DOCUMENT_EXTENSIONS: &[&str] = &["docx", "docm"];
@@ -2304,6 +2309,12 @@ impl SheetTab {
     fn set_size(&mut self, sheet: usize, resize: Resize, size: f64) {
         if let Some(target) = self.view.workbook_mut().sheets.get_mut(sheet) {
             match resize {
+                // The default width of the sheet's columns (see
+                // `sheet_cells.rs`).
+                Resize::Column(u32::MAX) => {
+                    target.columns.set_default(size);
+                    self.columns_changed.insert((sheet, u32::MAX));
+                }
                 Resize::Column(col) => {
                     target.columns.set(col, col + 1, size);
                     self.columns_changed.insert((sheet, col));
@@ -2318,6 +2329,7 @@ impl SheetTab {
 
     fn size_of(&self, resize: Resize) -> f64 {
         self.view.sheet().map_or(0.0, |sheet| match resize {
+            Resize::Column(u32::MAX) => sheet.columns.default_size(),
             Resize::Column(col) => sheet.columns.size(col),
             Resize::Row(row) => sheet.row_sizes.size(row),
         })
@@ -2899,7 +2911,9 @@ impl SheetTab {
                 None => Some(aster_sheets::restyle::YELLOW),
             }),
             Command::Borders => StyleEdit::Borders(style.borders.is_empty()),
-            Command::Currency => number_format(2, language),
+            Command::Currency | Command::Comma | Command::DecimalMore | Command::DecimalLess => {
+                return sheet_cells::number_edit(self, command, language);
+            }
             Command::Percent => StyleEdit::Format(9, Arc::new(aster_sheets::Format::builtin(9))),
             _ => return None,
         })
@@ -2909,6 +2923,13 @@ impl SheetTab {
     /// "merge and centre" does; on a merged area, split it again. The
     /// other cells' contents go. One undo step.
     pub fn merge(&mut self) -> Vec<Change> {
+        self.merge_with(true)
+    }
+
+    /// Merge the selected cells, or split them again if they are one merged
+    /// area; `center` also centres what the first holds (the toolbar's merge
+    /// and centre does, the dialog's merge box does not).
+    pub fn merge_with(&mut self, center: bool) -> Vec<Change> {
         let sheet = self.view.sheet_index();
         let range = self.view.selection();
         let Some(current) = self.view.sheet() else {
@@ -2936,12 +2957,14 @@ impl SheetTab {
                 .collect();
             changes.extend(self.view.workbook_mut().set_cells(sheet, emptied));
             // Centre the first cell, which shows for the whole area.
-            let centred = self.view.workbook_mut().restyle(
-                sheet,
-                CellRange::single(range.first),
-                &StyleEdit::Align(Some(HAlign::Center)),
-            );
-            changes.extend(self.view.workbook_mut().set_cells(sheet, centred));
+            if center {
+                let centred = self.view.workbook_mut().restyle(
+                    sheet,
+                    CellRange::single(range.first),
+                    &StyleEdit::Align(Some(HAlign::Center)),
+                );
+                changes.extend(self.view.workbook_mut().set_cells(sheet, centred));
+            }
             let mut list: Vec<CellRange> = before
                 .iter()
                 .filter(|m| !m.intersects(&range))

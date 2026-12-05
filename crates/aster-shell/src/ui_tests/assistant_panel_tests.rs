@@ -364,6 +364,86 @@ fn keys_masked_in_a_tool_result_count_into_the_same_notice() {
 }
 
 #[test]
+fn only_the_answer_of_a_turn_has_the_reply_actions() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    start(&app, &server);
+    let marks = |app: &App| -> Vec<(i32, bool)> {
+        rows(app)
+            .iter()
+            .filter(|row| matches!(row.kind, 1 | 2))
+            .map(|row| (row.kind, row.answer))
+            .collect()
+    };
+    feed(
+        &app,
+        vec![
+            AgentEvent::TextDelta("Let me look.".into()),
+            AgentEvent::ToolCallStarted {
+                id: "a".into(),
+                name: "read_paragraphs".into(),
+                input: serde_json::json!({}),
+            },
+        ],
+    );
+    // Said before a tool call: the first text is not the answer.
+    assert_eq!(marks(&app), vec![(1, false), (2, false)]);
+    feed(
+        &app,
+        vec![
+            AgentEvent::ToolCallFinished {
+                id: "a".into(),
+                name: "read_paragraphs".into(),
+                result: ToolResult {
+                    text: "text".into(),
+                    is_error: false,
+                },
+                redacted: 0,
+            },
+            AgentEvent::TextDelta("Now another look.".into()),
+            AgentEvent::ToolCallStarted {
+                id: "b".into(),
+                name: "read_paragraphs".into(),
+                input: serde_json::json!({}),
+            },
+            AgentEvent::ToolCallFinished {
+                id: "b".into(),
+                name: "read_paragraphs".into(),
+                result: ToolResult {
+                    text: "text".into(),
+                    is_error: false,
+                },
+                redacted: 0,
+            },
+            AgentEvent::TextDelta("The answer.".into()),
+            AgentEvent::Done {
+                end: TurnEnd::Finished,
+            },
+        ],
+    );
+    let texts: Vec<(String, bool)> = rows(&app)
+        .iter()
+        .filter(|row| row.kind == 1)
+        .map(|row| (row.text.to_string(), row.answer))
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            ("Let me look.".to_owned(), false),
+            ("Now another look.".to_owned(), false),
+            ("The answer.".to_owned(), true),
+        ]
+    );
+    // A refresh keeps the marks.
+    refresh(&app);
+    assert_eq!(
+        rows(&app).iter().filter(|row| row.answer).count(),
+        1,
+        "one answer"
+    );
+}
+
+#[test]
 fn tool_calls_are_one_row_each_and_consecutive_reads_fold_into_one() {
     let app = app_opening(DocKind::Markdown);
     let server = FakeServer::start(vec![]);

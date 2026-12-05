@@ -446,6 +446,33 @@ pub(super) fn redacted(ai: &mut Assistant, language: Language, count: usize) {
     ai.view.redacted_row = Some(ai.items.row_count() - 1);
 }
 
+/// Mark which assistant texts are the answer of their turn: the last one
+/// before the next question, with no tool call after it. The pieces the model said before a tool call
+/// ("Let me look.") are plain; only the answer has the copy, insert and
+/// replace actions. Rows are written only when the mark changes.
+pub(super) fn mark_answers(ai: &Assistant) {
+    let rows = ai.items.row_count();
+    let mut turn_ends = true;
+    for row in (0..rows).rev() {
+        let Some(mut item) = ai.items.row_data(row) else {
+            continue;
+        };
+        match item.kind {
+            0 => turn_ends = true,
+            1 => {
+                if item.answer != turn_ends {
+                    item.answer = turn_ends;
+                    ai.items.set_row_data(row, item);
+                }
+                turn_ends = false;
+            }
+            // A tool call after a text: the text was said on the way.
+            2 | 6 => turn_ends = false,
+            _ => {}
+        }
+    }
+}
+
 /// A notice with a button (the step limit's "Continue").
 pub(super) fn notice_with_action(
     ai: &mut Assistant,

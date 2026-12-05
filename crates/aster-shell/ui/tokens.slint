@@ -968,6 +968,10 @@ export struct ChatItem {
     blocks: [MdBlock],
     // Small labels under the person's message: what went with it.
     labels: [string],
+    // An assistant's text that ends its turn (nothing of the assistant's
+    // comes after it before the next question): only it has the copy,
+    // insert and replace actions.
+    answer: bool,
     // A button on a notice: 0 none, 1 continue.
     action: int,
     action-text: string,

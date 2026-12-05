@@ -413,6 +413,7 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
         .find(|&row| ai.items.row_data(row).is_some_and(|i| i.kind == 1))
         .filter(|&row| last_request.is_none_or(|request| row > request));
     ui.set_ai_last_reply(last_reply.map_or(-1, |row| row as i32));
+    view::mark_answers(ai);
 
     let provider = ai.settings.selected_provider().cloned();
     ui.set_ai_providers(crate::model(
@@ -1919,6 +1920,7 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
         }
     }
     flush_stream(ai, false);
+    view::mark_answers(ai);
     view::arm_reparse(ui, ai);
 }
 

@@ -263,24 +263,24 @@ export component ChatRow inherits VerticalLayout {
             text: root.item.text;
         }
 
-        if root.item.text != "": HorizontalLayout {
+        if root.item.text != "" && (root.item.answer || (root.last && !root.running)): HorizontalLayout {
             alignment: start;
             spacing: Tokens.space-md;
-            ReplyLink {
+            if root.item.answer: ReplyLink {
                 text: Strings.ai-reply-copy;
                 clicked => {
                     root.act(0);
                 }
             }
 
-            if root.can-insert: ReplyLink {
+            if root.can-insert && root.item.answer: ReplyLink {
                 text: Strings.ai-reply-insert;
                 clicked => {
                     root.act(1);
                 }
             }
 
-            if root.can-insert: ReplyLink {
+            if root.can-insert && root.item.answer: ReplyLink {
                 text: Strings.ai-reply-replace;
                 clicked => {
                     root.act(2);

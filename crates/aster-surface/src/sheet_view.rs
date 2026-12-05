@@ -14,8 +14,8 @@ use std::sync::Arc;
 use aster_sheets::chart::DrawnChart;
 use aster_sheets::cond::{Conditional, Effect, ExprEngine, NoEngine};
 use aster_sheets::{
-    Anchor, Cell, CellRange, CellRef, DisplayKind, HAlign, Line, LineStyle, MAX_COLUMNS, MAX_ROWS,
-    Picture, Placement, Rgba, Sheet, Spread, VAlign, Workbook, column_name,
+    Anchor, Cell, CellRange, CellRef, CellStyle, DisplayKind, HAlign, Line, LineStyle, MAX_COLUMNS, MAX_ROWS,
+    Picture, Placement, Rgba, Sheet, Spread, VAlign, Value, Workbook, column_name,
 };
 use aster_text::{Align, Family, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle};
 use vello_cpu::kurbo::{Affine, Rect, Shape, Stroke};
@@ -258,10 +258,26 @@ impl Default for ChartWords {
 /// The longest-looking cells of a column that autofit measures.
 const AUTOFIT_CANDIDATES: usize = 300;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AutofitAxis {
-    Column,
-    Row,
+/// A cheap guess at how wide a value's text is, in letters (wide letters
+/// count double), for choosing what to measure.
+fn estimated_width(value: &Value) -> usize {
+    match value {
+        Value::Text(text) | Value::Error(text) => text
+            .chars()
+            .map(|c| if c.is_ascii() { 1 } else { 2 })
+            .sum::<usize>()
+            .max(1),
+        Value::Number(n) => {
+            let digits = if *n == 0.0 || !n.is_finite() {
+                1
+            } else {
+                (n.abs().log10().floor().clamp(0.0, 20.0) as usize) + 1
+            };
+            digits + 4
+        }
+        Value::Bool(_) => 5,
+        Value::Empty => 0,
+    }
 }
 
 /// Drawn charts kept at most, bytes.
@@ -1296,114 +1312,179 @@ impl SheetView {
 
     /// The width a column needs for what it shows, logical pixels, or `None`
     /// when it holds nothing to measure. Wrapped text and merged cells are
-    /// left out, as Excel does. Only the longest-looking candidates are laid
-    /// out, so a column of a million rows costs about the same as a short one.
+    /// left out, as Excel does.
     pub fn autofit_width(&mut self, col: u32) -> Option<f64> {
-        self.autofit(AutofitAxis::Column, col)
+        self.autofit_widths(col, col).pop().and_then(|(_, w)| w)
     }
 
     /// The height a row needs, logical pixels: wrapped text laid out at its
     /// column's width, one line for the rest, the tallest font deciding.
     pub fn autofit_height(&mut self, row: u32) -> Option<f64> {
-        self.autofit(AutofitAxis::Row, row)
+        self.autofit_heights(row, row).pop().and_then(|(_, h)| h)
     }
 
-    fn autofit(&mut self, axis: AutofitAxis, index: u32) -> Option<f64> {
+    /// The widths of columns `first..=last` in one pass over the sheet's
+    /// stored cells. Hidden columns are left out. Only the longest-looking
+    /// cells of each column (by a cheap estimate) are laid out, so a column
+    /// of a million rows costs about what a short one does.
+    pub fn autofit_widths(&mut self, first: u32, last: u32) -> Vec<(u32, Option<f64>)> {
         let workbook = self.workbook.clone();
-        let sheet = workbook.sheets.get(self.sheet)?;
-        let range = match axis {
-            AutofitAxis::Column => {
-                CellRange::new(CellRef::new(0, index), CellRef::new(MAX_ROWS - 1, index))
-            }
-            AutofitAxis::Row => {
-                CellRange::new(CellRef::new(index, 0), CellRef::new(index, MAX_COLUMNS - 1))
-            }
+        let Some(sheet) = workbook.sheets.get(self.sheet) else {
+            return Vec::new();
         };
-        // A rough width for choosing candidates: wide letters count double.
-        let mut candidates: Vec<(usize, CellRef, &Cell)> = Vec::new();
+        let last = last.min(MAX_COLUMNS - 1);
+        let range = CellRange::new(CellRef::new(0, first), CellRef::new(MAX_ROWS - 1, last));
+        let mut found: HashMap<u32, Vec<(usize, CellRef)>> = HashMap::new();
         for (at, cell) in sheet.cells_in(range) {
             if cell.is_blank() || sheet.merges.iter().any(|m| m.contains(at)) {
                 continue;
             }
             let style = workbook.style(cell.style);
-            if axis == AutofitAxis::Column && style.wrap {
+            if style.wrap && !style.stacked {
                 continue;
             }
-            let Some(display) = workbook.display_with(cell, None) else {
+            let weight = estimated_width(&cell.value) * style.font.size.max(1.0) as usize;
+            let list = found.entry(at.col).or_default();
+            list.push((weight, at));
+            // Kept bounded: twice the wanted number, then the best half.
+            if list.len() >= AUTOFIT_CANDIDATES * 4 {
+                list.sort_by(|a, b| b.0.cmp(&a.0));
+                list.truncate(AUTOFIT_CANDIDATES);
+            }
+        }
+        let mut out = Vec::new();
+        for col in first..=last {
+            if sheet.columns.size(col) == 0.0 {
+                continue;
+            }
+            let Some(mut list) = found.remove(&col) else {
+                out.push((col, None));
                 continue;
             };
-            let weight: usize = display
+            list.sort_by(|a, b| b.0.cmp(&a.0));
+            list.truncate(AUTOFIT_CANDIDATES);
+            let mut best: Option<f64> = None;
+            for (_, at) in list {
+                let Some(cell) = sheet.cell(at) else { continue };
+                if let Some((w, _)) = self.measure(cell, None) {
+                    best = Some(best.map_or(w, |b| b.max(w)));
+                }
+            }
+            out.push((col, best.map(f64::ceil)));
+        }
+        out
+    }
+
+    /// The heights of rows `first..=last`, as [`Self::autofit_widths`].
+    pub fn autofit_heights(&mut self, first: u32, last: u32) -> Vec<(u32, Option<f64>)> {
+        let workbook = self.workbook.clone();
+        let Some(sheet) = workbook.sheets.get(self.sheet) else {
+            return Vec::new();
+        };
+        let last = last.min(MAX_ROWS - 1);
+        let range = CellRange::new(CellRef::new(first, 0), CellRef::new(last, MAX_COLUMNS - 1));
+        let mut best: HashMap<u32, f64> = HashMap::new();
+        // One line of a font is as tall as any other of the same font.
+        let mut lines: HashMap<(String, u32, bool), f64> = HashMap::new();
+        for (at, cell) in sheet.cells_in(range) {
+            if cell.is_blank()
+                || sheet.row_sizes.size(at.row) == 0.0
+                || sheet.merges.iter().any(|m| m.contains(at))
+            {
+                continue;
+            }
+            let style = workbook.style(cell.style);
+            let plain = !style.wrap && !style.stacked && style.rotation == 0;
+            let simple = plain
+                && match &cell.value {
+                    Value::Text(text) => !text.contains(['\n', '\r']),
+                    _ => true,
+                };
+            let height = if simple {
+                let font = &style.font;
+                let key = (
+                    font.name.as_deref().unwrap_or("").to_owned(),
+                    font.size.to_bits(),
+                    font.bold,
+                );
+                match lines.get(&key) {
+                    Some(h) => *h,
+                    None => {
+                        let h = self
+                            .measure_text("Ag", &style, None)
+                            .map_or(0.0, |(_, h)| h + 2.0);
+                        lines.insert(key, h);
+                        h
+                    }
+                }
+            } else {
+                let width = sheet.columns.size(at.col);
+                match self.measure(cell, Some(width)) {
+                    Some((_, h)) => h,
+                    None => continue,
+                }
+            };
+            let entry = best.entry(at.row).or_insert(0.0);
+            *entry = entry.max(height);
+        }
+        (first..=last)
+            .filter(|row| sheet.row_sizes.size(*row) != 0.0)
+            .map(|row| (row, best.get(&row).map(|h| h.ceil())))
+            .collect()
+    }
+
+    /// The size a cell's shown text takes, logical pixels, with its padding;
+    /// wrapped text is laid out `within` the column's width.
+    fn measure(&mut self, cell: &Cell, within: Option<f64>) -> Option<(f64, f64)> {
+        let workbook = self.workbook.clone();
+        let style = workbook.style(cell.style);
+        let display = workbook.display_with(cell, None)?;
+        let indent = f64::from(style.indent) * INDENT;
+        let text = if style.stacked {
+            display
                 .text
                 .chars()
-                .map(|c| if c.is_ascii() { 1 } else { 2 })
-                .sum::<usize>()
-                .max(1);
-            let weight = (weight as f64 * f64::from(style.font.size.max(1.0))) as usize;
-            candidates.push((weight, at, cell));
-        }
-        if candidates.is_empty() {
-            return None;
-        }
-        if axis == AutofitAxis::Column {
-            candidates.sort_by(|a, b| b.0.cmp(&a.0));
-            candidates.truncate(AUTOFIT_CANDIDATES);
-        }
-        let mut best = 0.0f64;
-        for (_, at, cell) in candidates {
-            let style = workbook.style(cell.style);
-            let Some(display) = workbook.display_with(cell, None) else {
-                continue;
-            };
-            let font = &style.font;
-            let text_style = TextStyle {
-                family: family(font.name.as_deref()),
-                size: font.size * PX_PER_POINT * TEXT_FIT,
-                color: [0, 0, 0, 255],
-                bold: font.bold,
-                italic: font.italic,
-                underline: false,
-                strike: false,
-                rise: 0.0,
-            };
-            let indent = f64::from(style.indent) * INDENT;
-            let text = if style.stacked {
-                display
-                    .text
-                    .chars()
-                    .map(String::from)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            } else if style.wrap && axis == AutofitAxis::Row {
-                display.text.replace("\r\n", "\n").replace('\r', "\n")
-            } else {
-                display.text.replace(['\r', '\n'], " ")
-            };
-            let wrap_width =
-                (axis == AutofitAxis::Row && style.wrap && !style.stacked && style.rotation == 0)
-                    .then(|| (sheet.columns.size(at.col) - 2.0 * PAD - indent).max(1.0) as f32);
-            let paragraph = lay_out(
-                &mut self.shaper,
-                &text,
-                text_style,
-                1.0,
-                Align::Start,
-                wrap_width,
-            );
-            let (w, h) = (f64::from(paragraph.width()), f64::from(paragraph.height()));
-            let (w, h) = if style.rotation != 0 && !style.stacked {
-                let angle = f64::from(style.rotation).to_radians();
-                let (sin, cos) = (angle.sin().abs(), angle.cos().abs());
-                (w * cos + h * sin, w * sin + h * cos)
-            } else {
-                (w, h)
-            };
-            let need = match axis {
-                AutofitAxis::Column => w + 2.0 * PAD + indent,
-                AutofitAxis::Row => h + 2.0,
-            };
-            best = best.max(need);
-        }
-        Some(best.ceil())
+                .map(String::from)
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else if style.wrap && within.is_some() {
+            display.text.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            display.text.replace(['\r', '\n'], " ")
+        };
+        let wrap = within
+            .filter(|_| style.wrap && !style.stacked && style.rotation == 0)
+            .map(|w| (w - 2.0 * PAD - indent).max(1.0) as f32);
+        let (w, h) = self.measure_text(&text, &style, wrap)?;
+        let (w, h) = if style.rotation != 0 && !style.stacked {
+            let angle = f64::from(style.rotation).to_radians();
+            let (sin, cos) = (angle.sin().abs(), angle.cos().abs());
+            (w * cos + h * sin, w * sin + h * cos)
+        } else {
+            (w, h)
+        };
+        Some((w + 2.0 * PAD + indent, h + 2.0))
+    }
+
+    fn measure_text(
+        &mut self,
+        text: &str,
+        style: &CellStyle,
+        wrap: Option<f32>,
+    ) -> Option<(f64, f64)> {
+        let font = &style.font;
+        let text_style = TextStyle {
+            family: family(font.name.as_deref()),
+            size: font.size * PX_PER_POINT * TEXT_FIT,
+            color: [0, 0, 0, 255],
+            bold: font.bold,
+            italic: font.italic,
+            underline: false,
+            strike: false,
+            rise: 0.0,
+        };
+        let paragraph = lay_out(&mut self.shaper, text, text_style, 1.0, Align::Start, wrap);
+        Some((f64::from(paragraph.width()), f64::from(paragraph.height())))
     }
 
     /// Text of the cell for a test or a screen reader.

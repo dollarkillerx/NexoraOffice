@@ -681,6 +681,12 @@ pub(crate) fn sync(ui: &AppWindow, shell: &mut Shell, idle: bool) {
 }
 
 /// The menu's check marks, from what [`sync`] stored.
+/// The two number boxes show the selected effect's values again at the next
+/// `sync` (after an undo or redo, whatever was typed in them).
+pub(crate) fn show_fields_again(shell: &mut Shell) {
+    shell.anim.shown = None;
+}
+
 pub(crate) fn sync_marks(ui: &AppWindow) {
     let form = ui.global::<AnimForm>();
     form.set_mark_pane(form.get_open());

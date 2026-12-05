@@ -8185,6 +8185,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                         return;
                     }
                     slides_dialogs::close_all(&ui, shell);
+                    // A number box of the animation pane shows the
+                    // effect's value again, not what was typed.
+                    slides_anim::show_fields_again(shell);
                 }
                 if shell.run(command) {
                     refresh_toolbar(&ui, shell);

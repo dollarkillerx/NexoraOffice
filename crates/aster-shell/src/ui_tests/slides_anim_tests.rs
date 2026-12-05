@@ -1201,3 +1201,44 @@ fn the_panes_fields_sit_under_their_labels_and_no_chip_leaves_the_pane() {
         );
     }
 }
+
+#[test]
+fn undo_and_redo_keys_in_a_number_box_act_on_the_document_not_the_box() {
+    let app = slides_app();
+    let ui = &app.ui;
+    rectangle(&app);
+    item(&app, ADD_FADE);
+    open_pane(&app);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+    let f = form(ui);
+    assert_eq!(f.get_dur_text(), "0.5");
+    // Click the duration box, type 2, Return.
+    let (x, y, w, h) = placed(ui, "AnimField::input", 0);
+    click_at(ui, (x + w / 2.0, y + h / 2.0));
+    assert!(f.get_field_focus());
+    command(ui, "a");
+    type_text(ui, "2");
+    type_text(ui, &char::from(Key::Return).to_string());
+    assert_eq!(effects(&app)[0].duration_ms, 2000);
+    assert_eq!(f.get_dur_text(), "2");
+    // Cmd+Z with the caret still in the box: the document goes back and the
+    // box shows the effect's value, never an empty box.
+    command(ui, "z");
+    assert_eq!(effects(&app)[0].duration_ms, 500);
+    assert_eq!(f.get_dur_text(), "0.5");
+    // Shift+Cmd+Z redoes it.
+    let shift = slint::SharedString::from(Key::Shift);
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    command(ui, "Z");
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: shift });
+    assert_eq!(effects(&app)[0].duration_ms, 2000);
+    assert_eq!(f.get_dur_text(), "2");
+    // Typed text that was never taken is replaced by the value too.
+    type_text(ui, "7");
+    command(ui, "z");
+    assert_eq!(effects(&app)[0].duration_ms, 500);
+    assert_eq!(f.get_dur_text(), "0.5");
+}

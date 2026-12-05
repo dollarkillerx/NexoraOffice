@@ -149,6 +149,9 @@ component AnimField inherits VerticalLayout {
     in-out property <string> text;
     in property <bool> editable: true;
     callback committed(string);
+    // Undo (false) or redo (true) of the document was asked with the keys:
+    // the box's own undo is not used (it would empty the box).
+    callback undo-keys(bool);
     property <bool> dirty;
     spacing: 4px;
     // Label and box sit together: the field is as high as the two and no
@@ -187,6 +190,14 @@ component AnimField inherits VerticalLayout {
             text <=> root.text;
             selection-background-color: Tokens.selection;
             selection-foreground-color: Tokens.text;
+            key-pressed(event) => {
+                if (event.modifiers.control && !event.modifiers.alt && (event.text == "z" || event.text == "Z")) {
+                    root.dirty = false;
+                    root.undo-keys(event.modifiers.shift);
+                    return accept;
+                }
+                return reject;
+            }
             accepted => {
                 root.dirty = false;
                 root.committed(self.text);
@@ -314,6 +325,8 @@ export component AnimPane inherits Rectangle {
     in property <length> panel-width: 310px;
     // Escape: the keyboard goes back to the slide.
     callback leave();
+    // Cmd+Z (false) or Shift+Cmd+Z (true) in a number field.
+    callback undo-keys(bool);
     property <length> row-height: 46px;
     background: Tokens.panel;
     clip: true;
@@ -609,6 +622,9 @@ export component AnimPane inherits Rectangle {
                         committed(text) => {
                             AnimForm.commit(0, text);
                         }
+                        undo-keys(redo) => {
+                            root.undo-keys(redo);
+                        }
                     }
 
                     AnimField {
@@ -617,6 +633,9 @@ export component AnimPane inherits Rectangle {
                         editable: AnimForm.can-delay;
                         committed(text) => {
                             AnimForm.commit(1, text);
+                        }
+                        undo-keys(redo) => {
+                            root.undo-keys(redo);
                         }
                     }
                 }

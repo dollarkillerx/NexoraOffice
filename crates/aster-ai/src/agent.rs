@@ -36,6 +36,7 @@ use crate::budget;
 use crate::conversation::{ContentBlock, Message, Role};
 use crate::error::AiError;
 use crate::limits::MAX_PARALLEL_TOOL_CALLS;
+use crate::offer::ToolOffer;
 use crate::prompt::{NO_TOOLS_NOTE, SYSTEM_PROMPT};
 use crate::provider::{Piece, Provider, ProviderConfig, Request, StopReason, ToolDef};
 use crate::redact::redact;
@@ -299,10 +300,34 @@ pub fn run_with_tools(
     sink: &mut dyn FnMut(AgentEvent),
     cancel: &AtomicBool,
 ) -> Result<TurnEnd, AiError> {
+    run_with_offer(
+        provider,
+        conversation,
+        &|| ToolOffer::all(tools()),
+        executor,
+        options,
+        sink,
+        cancel,
+    )
+}
+
+/// Like [`run_with_tools`], with the list and a note for the system prompt
+/// in one [`ToolOffer`] (see [`crate::offer`]): a caller that offers fewer
+/// tools to a small context says so to the model in the note. The offer is
+/// asked for before every model request, on this thread.
+pub fn run_with_offer(
+    provider: &dyn Provider,
+    conversation: &mut Vec<Message>,
+    offer: &dyn Fn() -> ToolOffer,
+    executor: &dyn ToolExecutor,
+    options: &AgentOptions,
+    sink: &mut dyn FnMut(AgentEvent),
+    cancel: &AtomicBool,
+) -> Result<TurnEnd, AiError> {
     let result = turn(
         provider,
         conversation,
-        tools,
+        offer,
         executor,
         options,
         sink,
@@ -318,7 +343,7 @@ pub fn run_with_tools(
 fn turn(
     provider: &dyn Provider,
     conversation: &mut Vec<Message>,
-    tools: &dyn Fn() -> Vec<ToolDef>,
+    offer: &dyn Fn() -> ToolOffer,
     executor: &dyn ToolExecutor,
     options: &AgentOptions,
     sink: &mut dyn FnMut(AgentEvent),
@@ -350,17 +375,22 @@ fn turn(
         let mut response = None;
         // A second go, without tools, for a server that refuses them.
         for _attempt in 0..2 {
-            let all_tools = if no_tools { Vec::new() } else { tools() };
+            let (all_tools, note) = if no_tools {
+                (Vec::new(), None)
+            } else {
+                let offered = offer();
+                (offered.tools, offered.note)
+            };
             let system: Cow<'_, str> = if no_tools {
                 Cow::Owned(format!("{SYSTEM_PROMPT}\n\n{NO_TOOLS_NOTE}"))
+            } else if let Some(note) = note {
+                Cow::Owned(format!("{SYSTEM_PROMPT}\n\n{note}"))
             } else {
                 Cow::Borrowed(SYSTEM_PROMPT)
             };
             let cap = config.output_cap();
             let budget = u64::from(config.context_tokens());
-            // Room for the reply: the cap, or an eighth of the context when
-            // none is sent.
-            let reserve = cap.map_or(budget / 8, u64::from);
+            let reserve = config.reply_reserve();
             let fitted = budget::fit(&system, &all_tools, conversation, budget, reserve)?;
             if (fitted.dropped, fitted.shortened) != (0, 0)
                 && (fitted.dropped > trimmed.0 || fitted.shortened > trimmed.1)

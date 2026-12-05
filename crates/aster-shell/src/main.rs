@@ -78,6 +78,7 @@ slint::include_modules!();
 #[cfg(test)]
 #[path = "../../aster-ooxml/tests/common/docx_sample.rs"]
 mod docx_sample;
+mod frames;
 
 mod agent;
 mod colour_dialog;
@@ -154,6 +155,17 @@ enum Content {
 }
 
 impl Content {
+    /// What the frame log calls this kind of document.
+    fn kind(&self) -> &'static str {
+        match self {
+            Content::Doc(_) => "writer",
+            Content::Markdown(_) => "markdown",
+            Content::Sheet(_) => "sheet",
+            Content::Slides(_) => "slides",
+            Content::Pdf(_) => "pdf",
+        }
+    }
+
     fn surface(&mut self) -> &mut dyn Surface {
         match self {
             Content::Doc(tab) => &mut tab.view,
@@ -3001,12 +3013,15 @@ fn schedule_count(ui: &AppWindow, shell: &mut Shell) {
     });
 }
 
-/// Render the document in front, hand the frame to Slint, and move the
-/// candidate window. A Markdown tab also gets its preview drawn, and the two
-/// views lined up.
+/// Bring the document area up to date after something changed: the surface
+/// takes its size and caret, the scroll bar and the input method's candidate
+/// window follow it, and a Markdown tab's preview and the source are lined up.
+/// Drawing the pixels waits until the pending events have been handled, so
+/// that ten pointer moves in one display frame are one frame ([`draw_frame`]).
 fn present(ui: &AppWindow, shell: &mut Shell) {
     shell.sync_pdf_front();
     if slides_ui::present_show(ui, shell) {
+        frames::forget_shown();
         return;
     }
     let scale = ui.window().scale_factor();
@@ -3025,33 +3040,93 @@ fn present(ui: &AppWindow, shell: &mut Shell) {
     if mode.shows_preview() {
         present_preview(ui, shell);
     }
-    if !mode.shows_source() {
-        return;
+    if mode.shows_source() {
+        if let Some(editor) = shell.active_markdown() {
+            editor.decorate();
+        }
+        if width != 0
+            && height != 0
+            && let Some(surface) = shell.active_surface()
+        {
+            surface.resize(width, height, scale);
+            surface.set_caret_on(caret_on);
+            feed_back_scroll(ui, surface, scale);
+        }
+        // The page number and zoom of a Word document follow the view.
+        writer_ui::follow_view(ui, shell);
     }
-    if let Some(editor) = shell.active_markdown() {
-        editor.decorate();
-    }
-    let Some(surface) = shell.active_surface() else {
-        return;
-    };
-    if width == 0 || height == 0 {
-        return;
-    }
-    surface.resize(width, height, scale);
-    surface.set_caret_on(caret_on);
-    if let Some(frame) = host::render_frame(surface) {
-        ui.set_frame(frame);
-    }
+    request_frame(ui, shell);
+}
+
+/// The range of the scroll bar. It does not need the surface drawn.
+fn feed_back_scroll(ui: &AppWindow, surface: &mut dyn Surface, scale: f32) {
     let (offset, max) = surface.scroll_range();
     ui.set_scroll_offset(offset as f32 / scale);
     ui.set_scroll_max(max as f32 / scale);
+}
 
+/// Ask for the document area to be drawn: once, after the events that are
+/// waiting, however many requests come before then.
+fn request_frame(ui: &AppWindow, shell: &mut Shell) {
+    let waiting = frames::request();
+    if !frames::defers() {
+        draw_frame(ui, shell);
+    } else if !waiting {
+        let ui = ui.clone_strong();
+        Timer::single_shot(Duration::ZERO, move || {
+            deliver(ui, Box::new(|ui, shell| draw_frame(ui, shell)));
+        });
+    }
+}
+
+/// Draw the document in front (and the preview of a Markdown tab) and hand
+/// the frames to Slint; what `present` asked for since the last frame.
+fn draw_frame(ui: &AppWindow, shell: &mut Shell) {
+    let presents = frames::take();
+    if shell
+        .active_slides()
+        .is_some_and(|tab| tab.view.is_presenting())
+    {
+        // A show is drawn by `present_show`, when it asks.
+        return;
+    }
+    let scale = ui.window().scale_factor();
+    let width = to_px(ui.get_surface_width(), scale);
+    let height = to_px(ui.get_surface_height(), scale);
+    let focused = ui.get_surface_focused();
+    let mode = shell
+        .active_markdown()
+        .map_or(ViewMode::Edit, |editor| editor.view_mode);
+    if mode.shows_preview() {
+        draw_preview(ui, shell, presents);
+    }
+    if !mode.shows_source() || width == 0 || height == 0 {
+        return;
+    }
+    let Some(id) = shell.tabs.active_id() else {
+        return;
+    };
+    let kind = shell.contents.get(&id).map(Content::kind);
+    let held = frames::is_shown(id);
+    let Some(surface) = shell.active_surface() else {
+        return;
+    };
+    surface.resize(width, height, scale);
+    match host::frame(surface, held) {
+        host::Frame::New(frame, times) => {
+            ui.set_frame(frame);
+            frames::set_shown(id);
+            frames::log(kind.unwrap_or("?"), (width, height), times, presents);
+        }
+        host::Frame::Unchanged | host::Frame::Empty => {}
+    }
+    feed_back_scroll(ui, surface, scale);
+    // The candidate window goes under the caret, where this frame has it:
+    // some surfaces only know that once drawn.
     if focused {
         let origin = (ui.get_surface_x(), ui.get_surface_y());
         host::place_candidate_window(ui.window(), origin, surface);
     }
-    // The page number and zoom of a Word document follow the view.
-    writer_ui::follow_view(ui, shell);
     // A PDF asks its worker for the pages now on screen, and the page
     // number and zoom on show follow the view.
     if let Some(tab) = shell.active_pdf() {
@@ -3065,9 +3140,10 @@ fn present(ui: &AppWindow, shell: &mut Shell) {
     }
 }
 
-/// Draw the preview of the Markdown tab in front, asking for a new layout
-/// if its size or colours changed, or if typing has paused since the text
-/// changed.
+/// The part of a Markdown tab's preview that `present` does at once: ask for
+/// a new layout if its size or colours changed, or if typing has paused since
+/// the text changed, and line the preview up with the source. The pixels
+/// follow in [`draw_preview`].
 fn present_preview(ui: &AppWindow, shell: &mut Shell) {
     let scale = ui.window().scale_factor();
     let width = to_px(ui.get_preview_width(), scale);
@@ -3092,24 +3168,48 @@ fn present_preview(ui: &AppWindow, shell: &mut Shell) {
     }
     editor.preview.resize(width, height, scale);
     editor.follow_editor();
+}
+
+/// Draw the preview of the Markdown tab in front.
+fn draw_preview(ui: &AppWindow, shell: &mut Shell, presents: u32) {
+    let scale = ui.window().scale_factor();
+    let width = to_px(ui.get_preview_width(), scale);
+    let height = to_px(ui.get_preview_height(), scale);
+    if width == 0 || height == 0 {
+        return;
+    }
+    let Some(editor) = shell.active_markdown() else {
+        return;
+    };
+    editor.preview.resize(width, height, scale);
     // A caret blink in the source does not change the preview: keep the
     // frame Slint already has.
     if !editor.preview.needs_render() {
         return;
     }
-    let frame = {
-        let pixmap = editor.preview.render();
-        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-            pixmap.data_as_u8_slice(),
-            u32::from(width),
-            u32::from(height),
-        );
-        slint::Image::from_rgba8_premultiplied(buffer)
-    };
+    let started = std::time::Instant::now();
+    let pixmap = editor.preview.render();
+    let rendered = std::time::Instant::now();
+    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        pixmap.data_as_u8_slice(),
+        u32::from(width),
+        u32::from(height),
+    );
+    let frame = slint::Image::from_rgba8_premultiplied(buffer);
+    let copied = std::time::Instant::now();
     ui.set_preview_frame(frame);
     let (offset, max) = editor.preview.scroll_range();
     ui.set_preview_scroll_offset(offset as f32 / scale);
     ui.set_preview_scroll_max(max as f32 / scale);
+    frames::log(
+        "preview",
+        (width, height),
+        host::FrameTimes {
+            render_ms: (rendered - started).as_secs_f64() * 1000.0,
+            copy_ms: (copied - rendered).as_secs_f64() * 1000.0,
+        },
+        presents,
+    );
 }
 
 /// The first time the preview of a small document is shown, lay it out here
@@ -14399,6 +14499,7 @@ mod ui_tests {
     mod slides_cells_tests;
     mod slides_chars_tests;
     mod slides_clip_text_tests;
+    mod frame_tests;
     mod slides_clock_tests;
     mod slides_composing_tests;
     mod slides_context_tests;

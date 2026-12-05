@@ -435,7 +435,7 @@ impl PdfView {
             released: false,
             shaper,
             numbers: HashMap::new(),
-            ctx: RenderContext::new(1, 1),
+            ctx: crate::render_context(1, 1),
             pixmap: Pixmap::new(1, 1),
             resources: Resources::new(),
             glyphs: Vec::new(),
@@ -503,7 +503,7 @@ impl PdfView {
         self.thumbs.clear();
         self.text.clear();
         self.numbers.clear();
-        self.ctx = RenderContext::new(1, 1);
+        self.ctx = crate::render_context(1, 1);
         self.pixmap = Pixmap::new(1, 1);
         self.released = true;
         self.declined.clear();
@@ -1086,7 +1086,7 @@ impl PdfView {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.ctx = RenderContext::new(width.max(1), height.max(1));
+        self.ctx = crate::render_context(width.max(1), height.max(1));
         self.pixmap = Pixmap::new(width.max(1), height.max(1));
         self.drawn = None;
         self.restore(anchor);
@@ -1656,7 +1656,7 @@ impl PdfView {
         }
         if self.released {
             self.released = false;
-            self.ctx = RenderContext::new(self.width.max(1), self.height.max(1));
+            self.ctx = crate::render_context(self.width.max(1), self.height.max(1));
             self.pixmap = Pixmap::new(self.width.max(1), self.height.max(1));
         }
         self.drawn = Some(self.state());

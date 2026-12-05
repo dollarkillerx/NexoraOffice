@@ -301,7 +301,7 @@ mod tests {
 
     fn painted(name: &str, index: u8) -> usize {
         let set = IconSet::parse(name).unwrap();
-        let mut ctx = RenderContext::new(32, 32);
+        let mut ctx = crate::render_context(32, 32);
         let mut resources = Resources::new();
         let mut pixmap = Pixmap::new(32, 32);
         draw_icon(
@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn a_tiny_box_draws_nothing() {
         let set = IconSet::parse("3Arrows").unwrap();
-        let mut ctx = RenderContext::new(8, 8);
+        let mut ctx = crate::render_context(8, 8);
         draw_icon(
             &mut ctx,
             Icon { set, index: 0 },

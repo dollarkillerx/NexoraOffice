@@ -533,7 +533,7 @@ pub(crate) fn render_chart(
 ) -> Pixmap {
     let (w, h) = (f64::from(width), f64::from(height));
     let mut p = Painter {
-        ctx: RenderContext::new(width, height),
+        ctx: crate::render_context(width, height),
         shaper,
         resources,
         glyphs: Vec::new(),

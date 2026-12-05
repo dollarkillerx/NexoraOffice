@@ -319,7 +319,7 @@ impl SlideView {
             shaper,
             laid: HashMap::new(),
             numbers: HashMap::new(),
-            ctx: RenderContext::new(1, 1),
+            ctx: crate::render_context(1, 1),
             pixmap: Pixmap::new(1, 1),
             resources: Resources::new(),
             glyphs: Vec::new(),
@@ -413,7 +413,7 @@ impl SlideView {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.ctx = RenderContext::new(width.max(1), height.max(1));
+        self.ctx = crate::render_context(width.max(1), height.max(1));
         self.pixmap = Pixmap::new(width.max(1), height.max(1));
         self.drawn = None;
         self.clamp_strip();

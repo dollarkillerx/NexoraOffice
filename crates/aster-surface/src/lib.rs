@@ -38,7 +38,37 @@ pub use text_surface::{
 };
 pub use text_view::TextView;
 
-use vello_cpu::Pixmap;
+use vello_cpu::{Pixmap, RenderContext, RenderSettings};
+
+/// How many worker threads a render context gets. vello_cpu's default is a
+/// thread pool of up to eight threads for every context, and the thread that
+/// asked for the frame then only waits for the pool: for the frames of an
+/// editor (a window of pixels, a few changed shapes or lines) that hand-over
+/// costs several times what the drawing does, and a lot more when the machine
+/// is busy (see `examples/frame_cost.rs`). So the default is `0`: draw on the
+/// calling thread. `ASTER_RENDER_THREADS=N` brings the pool back, for
+/// comparing. Read once.
+fn render_threads() -> u16 {
+    static THREADS: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *THREADS.get_or_init(|| {
+        std::env::var("ASTER_RENDER_THREADS")
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+/// The one place a vello_cpu render context is made; see [`render_threads`].
+pub(crate) fn render_context(width: u16, height: u16) -> RenderContext {
+    RenderContext::new_with(
+        width,
+        height,
+        RenderSettings {
+            num_threads: render_threads(),
+            ..RenderSettings::default()
+        },
+    )
+}
 
 /// What the shell asks of a document surface, whichever kind it is: the
 /// whole-text [`TextSurface`] of Writer tabs or the [`TextView`] of Markdown

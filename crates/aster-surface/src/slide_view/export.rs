@@ -42,7 +42,7 @@ use krilla::paint::{
 };
 use krilla::surface::Surface;
 use vello_cpu::kurbo::{Affine, BezPath, Rect, Shape as _};
-use vello_cpu::{Pixmap, RenderContext};
+use vello_cpu::Pixmap;
 
 use super::export_turned::pdf_body_paragraph;
 use super::fills::{FillAt, sample};
@@ -446,7 +446,7 @@ impl SlideView {
             map: Affine::scale(zoom) * Affine::translate((-area.x0, -area.y0)),
             zoom,
         };
-        let mut scratch = RenderContext::new(w as u16, h as u16);
+        let mut scratch = crate::render_context(w as u16, h as u16);
         std::mem::swap(&mut self.ctx, &mut scratch);
         self.ctx.reset();
         self.ctx.set_fill_rule(vello_cpu::peniko::Fill::NonZero);

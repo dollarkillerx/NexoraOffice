@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::office::SheetTab;
 
 mod args;
+mod data;
 mod format;
 mod scene;
 mod structure;
@@ -41,6 +42,7 @@ pub fn run(
         "get_selection" => Ok((selection(tab), Vec::new())),
         "write_cells" => write(tab, args, language),
         "format_cells" => format::run(tab, args),
+        "edit_data" => data::run(tab, args),
         "edit_sheet" => structure::run(tab, args, language),
         other => Err(format!(
             "`{other}` works on Markdown documents; on a spreadsheet use read_sheet and write_cells"

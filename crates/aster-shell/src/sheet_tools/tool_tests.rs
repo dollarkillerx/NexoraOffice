@@ -218,3 +218,104 @@ fn edit_sheet_sorts_and_copies() {
         "keys": [{"column": "Nope"}]})).unwrap_err();
     assert!(err.contains("no column"), "{err}");
 }
+
+#[test]
+fn edit_data_filters_rows_and_clears_the_filter() {
+    let mut tab = table();
+    let on = edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_on", "range": "A1:C6"}));
+    assert_eq!(on["filter_range"], "A1:C6");
+    // Filter by header text, with a test, then by values, then top.
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set",
+        "conditions": [{"column": "Amount", "test": "greater", "value": "5"}]}));
+    let hidden = |tab: &SheetTab| tab.view.sheet().unwrap().auto_filter.as_ref().unwrap().hidden.len();
+    assert_eq!(hidden(&tab), 2);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set",
+        "conditions": [{"column": "A", "values": ["Tea"]}, {"column": "B", "none": true}]}));
+    assert_eq!(hidden(&tab), 3);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set",
+        "conditions": [{"column": "A", "none": true}, {"column": "B", "top": 2}]}));
+    assert_eq!(hidden(&tab), 3);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set",
+        "conditions": [{"column": "A", "none": true}, {"column": "B", "none": true},
+                       {"column": "A", "test": "begins_with", "value": "T"}]}));
+    assert_eq!(hidden(&tab), 3);
+    undo(&mut tab);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_clear"}));
+    assert_eq!(hidden(&tab), 0);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_off"}));
+    assert!(tab.view.sheet().unwrap().auto_filter.is_none());
+    for (args, why) in [
+        (json!({"sheet": "Sheet1", "op": "filter_set", "conditions": [{"column": "A", "none": true}]}), "no filter"),
+        (json!({"sheet": "Sheet1", "op": "filter_off"}), "no filter"),
+    ] {
+        assert!(call(&mut tab, "edit_data", args).unwrap_err().contains(why));
+    }
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_on", "range": "A1:C6"}));
+    let err = call(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set",
+        "conditions": [{"column": "Z"}]})).unwrap_err();
+    assert!(err.contains("no column"), "{err}");
+    let err = call(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set",
+        "conditions": [{"column": "A", "date": "someday"}]})).unwrap_err();
+    assert!(err.contains("`date`"), "{err}");
+}
+
+#[test]
+fn edit_data_date_filters_follow_the_day_the_view_was_given() {
+    let mut tab = table();
+    tab.set_today((2026, 12, 3));
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_on", "range": "A1:C6"}));
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "filter_set",
+        "conditions": [{"column": "Day", "date": "today"}]}));
+    let hidden = &tab.view.sheet().unwrap().auto_filter.as_ref().unwrap().hidden;
+    // Only the row of the 3rd stays (row index 3).
+    assert_eq!(hidden.iter().copied().collect::<Vec<_>>(), vec![1, 2, 4, 5]);
+}
+
+#[test]
+fn edit_data_notes_links_and_validation() {
+    let mut tab = table();
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_comment", "range": "B2", "text": "Check price"}));
+    let at = CellRef::parse("B2").unwrap();
+    assert_eq!(tab.view.sheet().unwrap().comments[&at].text, "Check price");
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "delete_comment", "range": "B2"}));
+    assert!(tab.view.sheet().unwrap().comments.is_empty());
+    undo(&mut tab);
+    assert_eq!(tab.view.sheet().unwrap().comments.len(), 1);
+
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_link", "range": "A2",
+        "url": "https://example.org/tea", "text": "Tea page"}));
+    assert_eq!(tab.view.sheet().unwrap().links().len(), 1);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_link", "range": "A3", "place": "Sheet1!B4"}));
+    assert_eq!(tab.view.sheet().unwrap().links().len(), 2);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "delete_link", "range": "A3"}));
+    assert_eq!(tab.view.sheet().unwrap().links().len(), 1);
+    for (args, why) in [
+        (json!({"sheet": "Sheet1", "op": "set_link", "range": "A4", "url": "file:///etc/passwd"}), "http, https or mailto"),
+        (json!({"sheet": "Sheet1", "op": "set_link", "range": "A4", "url": "javascript:alert(1)"}), "http, https or mailto"),
+        (json!({"sheet": "Sheet1", "op": "set_link", "range": "A4", "place": "Nowhere!A1"}), "not a cell"),
+        (json!({"sheet": "Sheet1", "op": "set_link", "range": "A4"}), "`url` or `place`"),
+    ] {
+        assert!(call(&mut tab, "edit_data", args.clone()).unwrap_err().contains(why), "{args}");
+    }
+
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_validation", "range": "B2:B6",
+        "validation": {"allow": "whole", "operator": "between", "value": 1, "value2": 100,
+                       "error": "A number from 1 to 100", "input": "Amount"}}));
+    assert_eq!(tab.view.sheet().unwrap().validations.len(), 1);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_validation", "range": "A2:A6",
+        "validation": {"allow": "list", "items": ["Tea", "Cake", "Jam"], "alert": "warning"}}));
+    assert_eq!(tab.view.sheet().unwrap().validations.len(), 2);
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "set_validation", "range": "C2:C6",
+        "validation": {"allow": "date", "operator": "greater_equal", "value": "2026-12-01"}}));
+    let date = tab.view.sheet().unwrap().validations.last().unwrap().first.clone();
+    assert!(date.parse::<f64>().unwrap() > 40000.0, "{date}");
+    edit(&mut tab, "edit_data", json!({"sheet": "Sheet1", "op": "clear_validation", "range": "A2:C6"}));
+    assert!(tab.view.sheet().unwrap().validations.is_empty());
+    for (args, why) in [
+        (json!({"sheet": "Sheet1", "op": "set_validation", "range": "A2", "validation": {"allow": "custom", "formula": "=WEBSERVICE(\"http://x\")"}}), "outside"),
+        (json!({"sheet": "Sheet1", "op": "set_validation", "range": "A2", "validation": {"allow": "list"}}), "items"),
+        (json!({"sheet": "Sheet1", "op": "set_validation", "range": "A2", "validation": {"allow": "whole", "operator": "between", "value": 1}}), "value2"),
+    ] {
+        assert!(call(&mut tab, "edit_data", args.clone()).unwrap_err().contains(why), "{args}");
+    }
+}

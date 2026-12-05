@@ -509,7 +509,6 @@ pub(crate) fn open_import(ui: &AppWindow, shell: &mut Shell) {
     {
         let sample = read_sample(&path).unwrap_or_default();
         show_import(ui, shell, id, path, sample);
-        return;
     }
     #[cfg(not(test))]
     open_import_later(ui, id, path);

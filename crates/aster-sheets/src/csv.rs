@@ -200,10 +200,7 @@ fn field_counts(sample: &str, delimiter: char) -> Vec<usize> {
     while counts.len() < SAMPLE_RECORDS {
         let mut fields = 0;
         let mut seen_any = false;
-        loop {
-            let Some(end) = scanner.field(|_, _| {}) else {
-                break;
-            };
+        while let Some(end) = scanner.field(|_, _| {}) {
             fields += 1;
             seen_any = true;
             if end != Stop::Delimiter {
@@ -714,9 +711,7 @@ fn field_of(workbook: &Workbook, cell: &Cell, layout: &Layout) -> (String, bool)
 
 fn push_field(out: &mut String, text: &str, force: bool, layout: &Layout) {
     let delimiter = layout.delimiter;
-    let needs = force
-        || layout.quote_all
-        || text.contains(|c| c == delimiter || c == '"' || c == '\n' || c == '\r');
+    let needs = force || layout.quote_all || text.contains([delimiter, '"', '\n', '\r']);
     if !needs {
         out.push_str(text);
         return;

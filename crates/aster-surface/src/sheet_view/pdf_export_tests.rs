@@ -227,7 +227,7 @@ fn merged_wrapped_picture_and_chart_come_out_on_an_a4_page_with_searchable_text(
     let (pages, size) = big_stack(move || {
         let reader = open(reader_pdf);
         let pages = reader.info().pages.len();
-        let page = reader.info().pages[0].clone();
+        let page = reader.info().pages[0];
         (pages, (page.width, page.height))
     });
     assert_eq!(pages, 1);
@@ -296,10 +296,10 @@ fn what_is_drawn_is_where_the_screen_draws_it() {
     // White where nothing is.
     assert!(near(at(300.0, 3.0), [0xff; 4]));
     // The chart has ink in its frame, and the bars' green somewhere.
-    let (chart_x0, chart_y0) = (64.0 * 4.0, 20.0 * 10.0 + 70.0 - 20.0 * 2.0);
-    let _ = (chart_x0, chart_y0);
     let green = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| near([p[0], p[1], p[2], 0xff], [0x20, 0xb0, 0x40, 0xff]))
         .count();
     assert!(green > 200, "{green}");
@@ -425,7 +425,7 @@ fn fitting_scales_the_sheet_down_but_never_up() {
         &opts,
     )
     .unwrap();
-    assert!(zoom < 0.6 && zoom >= MIN_ZOOM, "{zoom}");
+    assert!((MIN_ZOOM..0.6).contains(&zoom), "{zoom}");
 }
 
 #[test]
@@ -435,7 +435,7 @@ fn landscape_turns_the_page() {
     opts.landscape = true;
     let pdf = export_sheet_pdf(book, 0, &opts).unwrap();
     let size = big_stack(move || {
-        let page = open(pdf).info().pages[0].clone();
+        let page = open(pdf).info().pages[0];
         (page.width, page.height)
     });
     assert!(size.0 > size.1, "{size:?}");
@@ -493,7 +493,9 @@ fn grid_lines_print_only_when_asked() {
         let pdf = export_sheet_pdf(book.clone(), 0, &opts).unwrap();
         let (_, _, pixels) = render(pdf, 0, 2.0);
         pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[0] < 0xf0 || p[1] < 0xf0 || p[2] < 0xf0)
             .count()
     };

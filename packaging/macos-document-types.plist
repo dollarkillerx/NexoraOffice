@@ -49,6 +49,18 @@
             <array><string>xlsx</string><string>xlsm</string></array>
         </dict>
         <dict>
+            <key>CFBundleTypeName</key><string>CSV and TSV text table</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.comma-separated-values-text</string>
+                <string>public.tab-separated-values-text</string>
+            </array>
+            <key>CFBundleTypeExtensions</key>
+            <array><string>csv</string><string>tsv</string></array>
+        </dict>
+        <dict>
             <key>CFBundleTypeName</key><string>PowerPoint presentation</string>
             <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Alternate</string>

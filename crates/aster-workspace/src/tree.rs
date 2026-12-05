@@ -40,7 +40,7 @@ impl FileKind {
             "md" | "markdown" => Self::Markdown,
             "txt" => Self::Text,
             "docx" | "docm" => Self::Word,
-            "xlsx" | "xlsm" => Self::Spreadsheet,
+            "xlsx" | "xlsm" | "csv" | "tsv" => Self::Spreadsheet,
             "pptx" | "pptm" => Self::Presentation,
             "pdf" => Self::Pdf,
             _ => return None,

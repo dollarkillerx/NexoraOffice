@@ -88,6 +88,8 @@ mod sheet_cells_text;
 mod sheet_cells_ui;
 mod sheet_data;
 mod sheet_objects_ui;
+mod sheet_files;
+mod sheet_files_text;
 mod slides_anim;
 mod slides_arrange;
 mod slides_cells;
@@ -143,7 +145,7 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 const TEXT_EXTENSIONS: &[&str] = &["md", "markdown", "txt"];
 /// Everything the open dialog offers at once.
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "md", "markdown", "txt", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "pdf",
+    "md", "markdown", "txt", "docx", "docm", "xlsx", "xlsm", "csv", "tsv", "pptx", "pptm", "pdf",
 ];
 
 /// What a tab holds. Untitled Sheets, Slides and PDF tabs hold nothing yet.
@@ -223,6 +225,20 @@ enum Pending {
     },
     /// Moving this file or folder to the trash, once confirmed.
     Trash(PathBuf),
+    /// Saving a CSV tab whose workbook holds more than a file of fields can:
+    /// keep it CSV, or save it as an Excel workbook.
+    CsvLoss {
+        id: TabId,
+        path: PathBuf,
+        after: AfterSave,
+    },
+    /// Saving a CSV tab failed because its encoding cannot hold a character;
+    /// it may be saved in UTF-8 instead.
+    CsvUtf8 {
+        id: TabId,
+        path: PathBuf,
+        after: AfterSave,
+    },
 }
 
 /// What happens once a save has succeeded.
@@ -366,6 +382,11 @@ struct Shell {
     /// A test's answer to where the export goes, so no file dialog opens.
     #[cfg(test)]
     slides_export_target: Option<PathBuf>,
+    /// The import settings of a CSV tab, while their dialog is open.
+    csv_import: Option<sheet_files::Import>,
+    /// A test's answer to where a CSV export or a save as workbook goes.
+    #[cfg(test)]
+    sheet_export_target: Option<PathBuf>,
     /// Where a selection in a Word document is being dragged past the
     /// window's edge, in physical pixels, while `drag_timer` scrolls it.
     doc_drag_at: Option<(f64, f64)>,
@@ -505,6 +526,9 @@ impl Shell {
             slides_export: None,
             #[cfg(test)]
             slides_export_target: None,
+            csv_import: None,
+            #[cfg(test)]
+            sheet_export_target: None,
             doc_drag_at: None,
             fronted_pdf: None,
             preview_timer: Timer::default(),
@@ -853,6 +877,13 @@ impl Shell {
                 self.contents.insert(id, Content::Sheet(Box::new(tab)));
                 return id;
             }
+            office::Loaded::Table(opened) => {
+                let id = self.tabs.open(DocKind::Sheets, title);
+                let mut tab = SheetTab::from_table(*opened, path, &self.tokens);
+                tab.set_words(self.language.strings());
+                self.contents.insert(id, Content::Sheet(Box::new(tab)));
+                return id;
+            }
             office::Loaded::Document(view, source) => {
                 let id = self.tabs.open(DocKind::Writer, title);
                 let mut tab = DocTab::new(*view, source, Some(path), &self.tokens);
@@ -996,6 +1027,10 @@ impl Shell {
         let source = Arc::new(bytes);
         let mut tab = SheetTab::new(workbook, source.clone(), info.path.clone(), &self.tokens);
         tab.disk = info.disk;
+        tab.csv = info
+            .csv
+            .as_deref()
+            .and_then(|text| aster_shell::sheet_csv::CsvState::from_record(text, &info.format));
         tab.mark_recovered();
         if let Some(writer) = &self.writer {
             let key = self.next_key;
@@ -1029,6 +1064,7 @@ impl Shell {
             workbook: false,
             presentation: false,
             document: false,
+            csv: None,
         }
     }
 
@@ -1041,11 +1077,18 @@ impl Shell {
                 .map(|tab| tab.title.clone())
                 .unwrap_or_default(),
             path: tab.path.clone(),
-            format: TextFormat::default(),
+            format: tab.csv.as_ref().map_or_else(
+                TextFormat::default,
+                aster_shell::sheet_csv::CsvState::format,
+            ),
             disk: tab.disk,
             workbook: true,
             presentation: false,
             document: false,
+            csv: tab
+                .csv
+                .as_ref()
+                .map(aster_shell::sheet_csv::CsvState::to_record),
         }
     }
 
@@ -1368,7 +1411,13 @@ impl Shell {
                 name.set_extension("xlsx");
                 name
             });
-            return Some((tab.path.clone(), suggested));
+            // A file of fields that was not read whole is never written over
+            // without asking where to: the rest would be lost.
+            let existing = tab
+                .path
+                .clone()
+                .filter(|_| !tab.csv.as_ref().is_some_and(|state| state.partial()));
+            return Some((existing, suggested));
         }
         if let Some(Content::Slides(tab)) = self.contents.get(&id) {
             let suggested = tab.path.clone().unwrap_or_else(|| {
@@ -2336,6 +2385,7 @@ fn apply_language(ui: &AppWindow, language: Language) {
     sheet_cells_text::install_text(ui, language);
     sheet_data::install_text(ui, language);
     sheet_objects_ui::install_text(ui, language);
+    sheet_files_text::install_text(ui, language);
     inline_ai_ui::install_text(ui, language);
     agent::install_panel_text(ui, language);
     slides_anim::install_text(ui, language);
@@ -2763,6 +2813,7 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
 
     let language_now = shell.language;
     // Zoom exists on Writer and Markdown tabs; file details on Markdown tabs only.
+    let language = shell.language;
     match shell.active_content() {
         Some(Content::Doc(tab)) => writer_ui::status(ui, strings, tab),
         Some(Content::Markdown(editor)) => {
@@ -2815,7 +2866,9 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
         Some(Content::Sheet(tab)) => {
             ui.set_status_zoom(SharedString::new());
             ui.set_zoom_enabled(false);
-            ui.set_status_format("XLSX".into());
+            let csv = sheet_files::status(language, tab);
+            ui.set_csv_tab(csv.is_some());
+            ui.set_status_format(csv.as_ref().map_or("XLSX", |(label, _)| label).into());
             let mut notice = match &tab.calc {
                 office::Calc::Running => strings.calc_running.to_owned(),
                 office::Calc::Done(0) => String::new(),
@@ -2869,6 +2922,11 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                         notice = text;
                     }
                 }
+            }
+            if notice.is_empty()
+                && let Some((_, Some(note))) = csv
+            {
+                notice = note;
             }
             ui.set_status_notice(notice.into());
         }
@@ -3917,7 +3975,7 @@ fn text_file_types(strings: &'static i18n::Strings) -> [FileType; 1] {
 }
 
 /// What the open dialog offers: everything at once, then each kind.
-fn open_file_types(strings: &'static i18n::Strings) -> [FileType; 6] {
+fn open_file_types(strings: &'static i18n::Strings, language: Language) -> [FileType; 7] {
     [
         FileType {
             name: strings.file_type_supported,
@@ -3934,6 +3992,10 @@ fn open_file_types(strings: &'static i18n::Strings) -> [FileType; 6] {
         FileType {
             name: strings.file_type_spreadsheet,
             extensions: office::SHEET_EXTENSIONS,
+        },
+        FileType {
+            name: language.csv_strings().file_type_csv,
+            extensions: aster_shell::sheet_csv::CSV_EXTENSIONS,
         },
         FileType {
             name: strings.file_type_presentation,
@@ -4831,8 +4893,9 @@ fn start_load_as(ui: &AppWindow, shell: &mut Shell, path: PathBuf, encoding: Opt
     refresh_status(ui, shell);
     let weak = ui.as_weak();
     if office::kind_of(&path).is_some() {
+        let language = shell.language.tag();
         std::thread::spawn(move || {
-            let result = office::load(&path);
+            let result = office::load_in(&path, language);
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 deliver(
                     ui,
@@ -5583,6 +5646,7 @@ fn finish_office_load(
             let id = shell.open_office(path, loaded);
             start_calc(ui, shell, id);
             after_tab_change(ui, shell);
+            sheet_files::after_open(ui, shell, id);
         }
         Err(err) => {
             refresh_status(ui, shell);
@@ -6275,7 +6339,7 @@ fn finish_sheet_save(
     id: TabId,
     job: office::SheetSave,
     path: PathBuf,
-    result: Result<Arc<Vec<u8>>, String>,
+    result: Result<Arc<Vec<u8>>, office::SaveError>,
     after: AfterSave,
 ) {
     if let Some(Content::Sheet(tab)) = shell.contents.get_mut(&id) {
@@ -6297,7 +6361,10 @@ fn finish_sheet_save(
                 present(ui, shell);
             }
         }
-        Err(reason) => {
+        Err(office::SaveError::Encode(error)) => {
+            sheet_files::ask_utf8(ui, shell, id, path, after, error);
+        }
+        Err(office::SaveError::Other(reason)) => {
             let strings = shell.language.strings();
             let title = i18n::fill(strings.save_failed, "name", &files::display_name(&path));
             show_dialog(ui, shell, 2, title, reason);
@@ -6335,6 +6402,13 @@ fn save_document(
                     .and_then(|s| s.contents.get(&id).map(|c| matches!(c, Content::Sheet(_)))),
                 Some(true)
             );
+            let is_csv = shell
+                .try_borrow()
+                .ok()
+                .and_then(|s| match s.contents.get(&id) {
+                    Some(Content::Sheet(tab)) => tab.csv.as_ref().map(|_| s.language),
+                    _ => None,
+                });
             let is_slides = matches!(
                 shell
                     .try_borrow()
@@ -6375,6 +6449,19 @@ fn save_document(
                     name: strings.file_type_spreadsheet,
                     extensions: &["xlsx"],
                 }];
+                // A file of fields may be saved as itself or as a workbook.
+                let csv_types = is_csv.map(|language| {
+                    [
+                        FileType {
+                            name: language.csv_strings().file_type_csv,
+                            extensions: aster_shell::sheet_csv::CSV_EXTENSIONS,
+                        },
+                        FileType {
+                            name: strings.file_type_spreadsheet,
+                            extensions: &["xlsx"],
+                        },
+                    ]
+                });
                 let slide_types = [FileType {
                     name: strings.file_type_presentation,
                     extensions: &["pptx"],
@@ -6384,6 +6471,8 @@ fn save_document(
                     &docm_types
                 } else if doc_extension.is_some() {
                     &docx_types
+                } else if let Some(types) = &csv_types {
+                    types
                 } else if is_sheet {
                     &sheet_types
                 } else if is_slides {
@@ -6443,7 +6532,15 @@ fn start_sheet_save(ui: &AppWindow, shell: &mut Shell, id: TabId, path: PathBuf,
             let changes = tab.commit(language);
             tab.recalc(&changes);
         }
-        if let Some(job) = tab.begin_save() {
+        // A file of fields that holds less than the workbook does: ask once.
+        if let Some(loss) = sheet_files::needs_question(shell, id, &path) {
+            sheet_files::ask_loss(ui, shell, id, path, after, loss);
+            return;
+        }
+        let Some(Content::Sheet(tab)) = shell.contents.get_mut(&id) else {
+            return;
+        };
+        if let Some(job) = tab.begin_save_to(Some(&path)) {
             let weak = ui.as_weak();
             std::thread::spawn(move || {
                 let result = job.write(&path);
@@ -7655,6 +7752,33 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     ui.on_export_accept(handler!(|ui, shell| {
         slides_export::accept(&ui, shell);
     }));
+    ui.on_file_export_csv({
+        let shell = shell.clone();
+        let weak = ui.as_weak();
+        move |kind| {
+            if let Some(ui) = weak.upgrade() {
+                sheet_files::export_text(&ui, &shell, kind);
+            }
+        }
+    });
+    ui.on_file_save_as_workbook(handler!(|ui, shell| {
+        let Some(id) = shell.tabs.active_id() else {
+            return;
+        };
+        sheet_files::save_as_workbook(&ui, shell, id, AfterSave::Nothing);
+    }));
+    ui.on_menu_csv_import(handler!(|ui, shell| {
+        sheet_files::open_import(&ui, shell);
+    }));
+    ui.on_csv_import_changed(handler!(|ui, shell| {
+        sheet_files::import_changed(&ui, shell);
+    }));
+    ui.on_csv_import_accept(handler!(|ui, shell| {
+        sheet_files::accept_import(&ui, shell);
+    }));
+    ui.on_csv_import_cancel(handler!(|ui, shell| {
+        sheet_files::cancel_import(&ui, shell);
+    }));
     ui.on_export_cancel(handler!(|ui, shell| {
         slides_export::cancel(&ui, shell);
     }));
@@ -8474,10 +8598,17 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         let weak = ui.as_weak();
         move || {
             // The shell is not borrowed while the system dialog is open.
-            let Ok(strings) = shell.try_borrow().map(|shell| shell.language.strings()) else {
+            let Ok((strings, language)) = shell
+                .try_borrow()
+                .map(|shell| (shell.language.strings(), shell.language))
+            else {
                 return;
             };
-            pick_and_open(weak.clone(), strings, open_file_types(strings).to_vec());
+            pick_and_open(
+                weak.clone(),
+                strings,
+                open_file_types(strings, language).to_vec(),
+            );
         }
     });
 
@@ -9567,8 +9698,15 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 hide_dialog(&ui, &mut shell);
                 pending
             };
-            if let Some(Pending::CloseTab(id)) = pending {
-                save_document(&ui, &shell, id, false, AfterSave::CloseTab);
+            match pending {
+                Some(Pending::CloseTab(id)) => {
+                    save_document(&ui, &shell, id, false, AfterSave::CloseTab);
+                }
+                // "Keep CSV".
+                Some(Pending::CsvLoss { id, path, after }) => {
+                    sheet_files::keep_csv(&ui, &shell, id, path, after);
+                }
+                _ => {}
             }
         }
     });
@@ -9598,6 +9736,14 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 if let Some(job) = shell.begin_save(id, path) {
                     spawn_save(&ui, job, after);
                 }
+            }
+            Some(Pending::CsvUtf8 { id, path, after }) => {
+                sheet_files::use_utf8(shell, id);
+                start_sheet_save(&ui, shell, id, path, after);
+            }
+            Some(Pending::CsvLoss { id, after, .. }) => {
+                // "Save as Excel workbook": ask for the name of one.
+                sheet_files::save_as_workbook(&ui, shell, id, after);
             }
             Some(Pending::DiskChanged(id)) => {
                 if let Some((loaded_id, loaded)) = shell.disk_loaded.take()

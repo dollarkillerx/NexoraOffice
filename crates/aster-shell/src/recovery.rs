@@ -27,6 +27,7 @@ const KEY_TITLE: &str = "title";
 const KEY_PATH: &str = "path";
 const KEY_FORMAT: &str = "format";
 const KEY_DISK: &str = "disk";
+const KEY_CSV: &str = "csv";
 
 /// What a record says about its document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +44,9 @@ pub struct RecordInfo {
     pub presentation: bool,
     /// A Word document rather than a Markdown document.
     pub document: bool,
+    /// A workbook that is a CSV file: how the file is laid out
+    /// (`sheet_csv::CsvState::to_record`).
+    pub csv: Option<String>,
 }
 
 fn encode_format(format: &TextFormat) -> String {
@@ -138,12 +142,15 @@ impl RecordInfo {
         if let Some(disk) = &self.disk {
             meta.push((KEY_DISK.to_owned(), disk.encode().into_bytes()));
         }
+        if let Some(csv) = &self.csv {
+            meta.push((KEY_CSV.to_owned(), csv.clone().into_bytes()));
+        }
         meta
     }
 
     /// The keys `to_meta` may leave out, which an update must remove.
     pub fn optional_keys() -> Vec<String> {
-        vec![KEY_PATH.to_owned(), KEY_DISK.to_owned()]
+        vec![KEY_PATH.to_owned(), KEY_DISK.to_owned(), KEY_CSV.to_owned()]
     }
 
     pub fn from_meta(meta: &BTreeMap<String, Vec<u8>>) -> Result<Self, String> {
@@ -169,6 +176,7 @@ impl RecordInfo {
         };
         let path = meta.get(KEY_PATH).and_then(|bytes| decode_path(bytes));
         let disk = text(KEY_DISK)?.and_then(Fingerprint::decode);
+        let csv = text(KEY_CSV)?.map(str::to_owned);
         Ok(Self {
             title,
             path,
@@ -177,6 +185,7 @@ impl RecordInfo {
             workbook,
             presentation,
             document,
+            csv,
         })
     }
 }
@@ -297,6 +306,7 @@ mod tests {
             workbook: false,
             presentation: false,
             document: false,
+            csv: None,
         }
     }
 
@@ -320,6 +330,7 @@ mod tests {
             workbook: false,
             presentation: false,
             document: false,
+            csv: None,
         };
         // A workbook's record says it is one.
         let workbook = RecordInfo {
@@ -330,6 +341,7 @@ mod tests {
             workbook: true,
             presentation: false,
             document: false,
+            csv: None,
         };
         for original in [with_file, untitled, workbook] {
             let meta = meta_map(original.to_meta());

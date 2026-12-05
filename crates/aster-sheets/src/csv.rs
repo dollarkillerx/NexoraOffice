@@ -54,7 +54,7 @@
 
 use std::sync::Arc;
 
-use crate::address::{CellRef, MAX_COLUMNS, MAX_ROWS};
+use crate::address::{MAX_COLUMNS, MAX_ROWS};
 use crate::model::{Cell, Sheet, SheetBuilder, SheetKind, Value, Workbook};
 
 /// The delimiters that are looked for, in the order that wins a tie.
@@ -463,9 +463,20 @@ pub fn number_of(field: &str, decimal_comma: bool) -> Option<f64> {
 /// Read `text` as a sheet called `name`, with fields separated by
 /// `delimiter` (see [`detect_delimiter`]).
 pub fn parse(text: &str, name: &str, delimiter: char) -> Parsed {
+    parse_in(text, name, delimiter, None)
+}
+
+/// Like [`parse`], for a workbook whose default column width and row height
+/// are `sizes` (logical pixels) instead of Excel's.
+pub fn parse_in(text: &str, name: &str, delimiter: char, sizes: Option<(f64, f64)>) -> Parsed {
     let decimal_comma = detect_decimal_comma(text, delimiter);
     let mut scanner = Scanner::new(text, delimiter);
     let mut builder = SheetBuilder::new(name, SheetKind::Worksheet);
+    if let Some((column, row)) = sizes {
+        builder.columns = crate::axis::Axis::new(column, MAX_COLUMNS);
+        builder.row_sizes = crate::axis::Axis::new(row, MAX_ROWS);
+    }
+    let default_column = sizes.map_or(crate::model::DEFAULT_COLUMN_WIDTH, |(column, _)| column);
     let mut report = Report::default();
     let (mut lf, mut crlf, mut cr) = (0u64, 0u64, 0u64);
     let mut fields_total = 0u64;
@@ -499,7 +510,9 @@ pub fn parse(text: &str, name: &str, delimiter: char) -> Parsed {
                     return;
                 }
                 if col_now >= u64::from(MAX_COLUMNS) {
-                    report.columns_left_out = report.columns_left_out.max(col_now + 1 - u64::from(MAX_COLUMNS));
+                    report.columns_left_out = report
+                        .columns_left_out
+                        .max(col_now + 1 - u64::from(MAX_COLUMNS));
                     return;
                 }
                 if cells >= MAX_CELLS {
@@ -572,8 +585,8 @@ pub fn parse(text: &str, name: &str, delimiter: char) -> Parsed {
         .max_by_key(|(n, _)| *n)
         .map_or(Eol::Lf, |(_, eol)| eol);
     let styles = [lf, crlf, cr].into_iter().filter(|n| *n > 0).count();
-    for (col, width) in fit.widths() {
-        builder.columns.set(col, col, width);
+    for (col, width) in fit.widths(default_column) {
+        builder.columns.set(col, col + 1, width);
     }
     let layout = Layout {
         delimiter,
@@ -615,10 +628,10 @@ impl Fit {
     }
 
     /// Only columns that need more than the default.
-    fn widths(&self) -> impl Iterator<Item = (u32, f64)> + '_ {
-        self.chars.iter().filter_map(|(col, chars)| {
+    fn widths(&self, default: f64) -> impl Iterator<Item = (u32, f64)> + '_ {
+        self.chars.iter().filter_map(move |(col, chars)| {
             let width = (chars * 7.2 + 14.0).min(Self::MAX).round();
-            (width > crate::model::DEFAULT_COLUMN_WIDTH).then_some((*col, width))
+            (width > default).then_some((*col, width))
         })
     }
 }
@@ -665,7 +678,11 @@ pub fn number_text(value: f64, decimal_comma: bool) -> String {
             out.push(mark);
             out.push_str(&digits[1..]);
         }
-        out.push_str(&format!("E{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs()));
+        out.push_str(&format!(
+            "E{}{:02}",
+            if exp < 0 { '-' } else { '+' },
+            exp.abs()
+        ));
     }
     out
 }
@@ -898,6 +915,7 @@ pub fn preview(text: &str, delimiter: char, records: usize, fields: usize) -> Ve
 mod tests {
     use super::*;
     use crate::address::CellRange;
+    use crate::address::CellRef;
     use crate::style::CellStyle;
 
     fn sheet_of(text: &str) -> Parsed {
@@ -954,10 +972,7 @@ mod tests {
         let parsed = sheet_of("ab\"cd,\"ef\"gh,\"open\nnever closed");
         assert_eq!(value(&parsed.sheet, 0, 0), Some(text("ab\"cd")));
         assert_eq!(value(&parsed.sheet, 0, 1), Some(text("efgh")));
-        assert_eq!(
-            value(&parsed.sheet, 0, 2),
-            Some(text("open\nnever closed"))
-        );
+        assert_eq!(value(&parsed.sheet, 0, 2), Some(text("open\nnever closed")));
         assert!(parsed.report.unterminated);
     }
 
@@ -1010,7 +1025,10 @@ mod tests {
         }
         // Fifteen digits are fine; so is 0.000…1 within them.
         assert_eq!(number_of("123456789012345", false), Some(123456789012345.0));
-        assert_eq!(number_of("0.123456789012345", false), Some(0.123456789012345));
+        assert_eq!(
+            number_of("0.123456789012345", false),
+            Some(0.123456789012345)
+        );
         assert_eq!(number_of("0.1234567890123456", false), None);
         assert_eq!(number_of("0", false), Some(0.0));
         assert_eq!(number_of("", false), None);
@@ -1093,7 +1111,7 @@ mod tests {
             (100.0, "100"),
             (-2.5, "-2.5"),
             (1234567.891, "1234567.891"),
-            ] {
+        ] {
             assert_eq!(number_text(n, false), want, "{n}");
         }
         assert_eq!(number_text(1e20, false), "1E+20");
@@ -1172,7 +1190,9 @@ mod tests {
         book.sheets.push(Sheet::empty("T", SheetKind::Worksheet));
         assert!(loss_of(&book, 0).sheets);
         book.sheets.pop();
-        book.sheets[0].merges.push(CellRange::parse("A1:B1").unwrap());
+        book.sheets[0]
+            .merges
+            .push(CellRange::parse("A1:B1").unwrap());
         assert!(loss_of(&book, 0).merges);
     }
 

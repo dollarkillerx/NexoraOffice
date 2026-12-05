@@ -50,7 +50,9 @@ pub const MAX_FILE: u64 = 1 << 30;
 /// Which office view a file opens in, by its extension.
 pub fn kind_of(path: &Path) -> Option<DocKind> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    if SHEET_EXTENSIONS.contains(&extension.as_str()) {
+    if SHEET_EXTENSIONS.contains(&extension.as_str())
+        || crate::sheet_csv::CSV_EXTENSIONS.contains(&extension.as_str())
+    {
         Some(DocKind::Sheets)
     } else if SLIDE_EXTENSIONS.contains(&extension.as_str()) {
         Some(DocKind::Slides)
@@ -64,6 +66,8 @@ pub fn kind_of(path: &Path) -> Option<DocKind> {
 pub enum Loaded {
     /// The workbook and the file's bytes, which saving starts from.
     Workbook(Workbook, Arc<Vec<u8>>),
+    /// A file of fields (CSV, TSV) as a one-sheet workbook.
+    Table(Box<crate::sheet_csv::Opened>),
     /// The presentation and the file's bytes, which saving starts from.
     Presentation(Presentation, Arc<Vec<u8>>),
     /// A Word document, already laid out, and the file's bytes, which
@@ -76,6 +80,8 @@ pub enum LoadError {
     Io(io::Error),
     TooLarge,
     Format(aster_ooxml::Error),
+    /// A file of fields that is not text.
+    NotText,
 }
 
 impl fmt::Display for LoadError {
@@ -84,6 +90,7 @@ impl fmt::Display for LoadError {
             LoadError::Io(err) => err.fmt(f),
             LoadError::TooLarge => f.write_str("file too large"),
             LoadError::Format(err) => err.fmt(f),
+            LoadError::NotText => f.write_str("the file is not text"),
         }
     }
 }
@@ -94,6 +101,7 @@ impl LoadError {
         match self {
             LoadError::Io(err) => err.to_string(),
             LoadError::TooLarge => strings.office_too_large.to_owned(),
+            LoadError::NotText => strings.not_utf8.to_owned(),
             LoadError::Format(err) => match err.kind() {
                 ErrorKind::LegacyOrEncrypted => strings.office_legacy.to_owned(),
                 ErrorKind::NotZip => strings.office_not_office.to_owned(),
@@ -109,6 +117,15 @@ impl LoadError {
 
 /// Read and decode a workbook or presentation. Runs on a worker thread.
 pub fn load(path: &Path) -> Result<Loaded, LoadError> {
+    load_in(path, "en")
+}
+
+/// [`load`], for the interface language `language`: a file of fields gets the
+/// default font a new workbook of that language has.
+pub fn load_in(path: &Path, language: &str) -> Result<Loaded, LoadError> {
+    if crate::sheet_csv::is_csv_path(path) {
+        return load_table(path, crate::sheet_csv::Settings::default(), language);
+    }
     let size = std::fs::metadata(path).map_err(LoadError::Io)?.len();
     if size > MAX_FILE {
         return Err(LoadError::TooLarge);
@@ -136,6 +153,20 @@ pub fn load(path: &Path) -> Result<Loaded, LoadError> {
                 .map_err(LoadError::Format)
         }
     }
+}
+
+/// Read a file of fields with the import settings the person chose.
+pub fn load_table(
+    path: &Path,
+    settings: crate::sheet_csv::Settings,
+    language: &str,
+) -> Result<Loaded, LoadError> {
+    crate::sheet_csv::read(path, settings, language)
+        .map(|opened| Loaded::Table(Box::new(opened)))
+        .map_err(|problem| match problem {
+            crate::sheet_csv::Problem::Io(err) => LoadError::Io(err),
+            crate::sheet_csv::Problem::NotText => LoadError::NotText,
+        })
 }
 
 /// Where a workbook's calculation stands.
@@ -634,16 +665,46 @@ pub struct SheetSave {
     pub workbook: Arc<Workbook>,
     pub changes: aster_ooxml::xlsx_save::Changes,
     depth: usize,
+    /// Write the sheet as a file of fields instead: the sheet, and how.
+    pub csv: Option<(usize, crate::sheet_csv::CsvState)>,
+    /// Write the whole workbook into `source` (a workbook that came from a
+    /// file of fields, saved as Excel's).
+    pub whole: bool,
+}
+
+/// Why a workbook was not written.
+#[derive(Debug)]
+pub enum SaveError {
+    /// A character the file's encoding cannot hold, in a file of fields.
+    Encode(aster_markdown::EncodeError),
+    Other(String),
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SaveError::Encode(err) => err.fmt(f),
+            SaveError::Other(why) => f.write_str(why),
+        }
+    }
 }
 
 impl SheetSave {
     /// Make the file and write it in place of `path` in one step. Runs on a
     /// worker thread. Returns the bytes written.
-    pub fn write(&self, path: &Path) -> Result<Arc<Vec<u8>>, String> {
-        let bytes =
+    pub fn write(&self, path: &Path) -> Result<Arc<Vec<u8>>, SaveError> {
+        let other = |err: &dyn fmt::Display| SaveError::Other(err.to_string());
+        let bytes = if let Some((sheet, state)) = &self.csv {
+            crate::sheet_csv::encode(&self.workbook, *sheet, state).map_err(SaveError::Encode)?
+        } else if self.whole {
+            let changes = crate::sheet_csv::full_changes(&self.workbook);
+            aster_ooxml::xlsx_save::save((*self.source).clone(), &self.workbook, &changes)
+                .map_err(|err| other(&err))?
+        } else {
             aster_ooxml::xlsx_save::save((*self.source).clone(), &self.workbook, &self.changes)
-                .map_err(|err| err.to_string())?;
-        aster_storage::write_atomically(path, &bytes).map_err(|err| err.to_string())?;
+                .map_err(|err| other(&err))?
+        };
+        aster_storage::write_atomically(path, &bytes).map_err(|err| other(&err))?;
         Ok(Arc::new(bytes))
     }
 }
@@ -728,9 +789,25 @@ pub struct SheetTab {
     pub record_cost: Arc<std::sync::atomic::AtomicU64>,
     /// What the file held when it was last read or saved.
     pub disk: Option<aster_storage::Fingerprint>,
+    /// For a workbook that is a file of fields (CSV, TSV): what saving it
+    /// back needs. `source` is then an empty workbook of ours, and the
+    /// workbook is written into it whole when it is saved as Excel's.
+    pub csv: Option<crate::sheet_csv::CsvState>,
 }
 
 impl SheetTab {
+    /// A tab for a file of fields.
+    pub fn from_table(
+        opened: crate::sheet_csv::Opened,
+        path: PathBuf,
+        tokens: &theme::Tokens,
+    ) -> Self {
+        let mut tab = Self::new(opened.workbook, Arc::new(opened.source), Some(path), tokens);
+        tab.disk = opened.fingerprint;
+        tab.csv = Some(opened.state);
+        tab
+    }
+
     pub fn new(
         workbook: Workbook,
         source: Arc<Vec<u8>>,
@@ -786,6 +863,7 @@ impl SheetTab {
             recorded: None,
             record_cost: Arc::default(),
             disk,
+            csv: None,
         }
     }
 
@@ -1367,16 +1445,49 @@ impl SheetTab {
 
     /// What saving now would write. `None` while a save is running.
     pub fn begin_save(&mut self) -> Option<SheetSave> {
+        let path = self.path.clone();
+        self.begin_save_to(path.as_deref())
+    }
+
+    /// What saving to `target` would write. A workbook that is a file of
+    /// fields is written as one if `target` is CSV or TSV (its delimiter
+    /// follows the extension) and as an Excel workbook otherwise. `None`
+    /// while a save is running.
+    pub fn begin_save_to(&mut self, target: Option<&Path>) -> Option<SheetSave> {
         if self.saving {
             return None;
+        }
+        let as_fields = self.csv.is_some() && target.is_none_or(crate::sheet_csv::is_csv_path);
+        if as_fields && let (Some(state), Some(path)) = (self.csv.as_mut(), target) {
+            let tsv = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("tsv"));
+            if tsv {
+                state.layout.delimiter = '\t';
+            } else if state.layout.delimiter == '\t' {
+                state.layout.delimiter = ',';
+            }
         }
         self.saving = true;
         // What is being typed is not part of the file yet.
         Some(SheetSave {
             source: self.source.clone(),
             workbook: self.view.workbook().clone(),
-            changes: self.save_changes(),
+            changes: if self.csv.is_some() {
+                aster_ooxml::xlsx_save::Changes::default()
+            } else {
+                self.save_changes()
+            },
             depth: self.history.depth(),
+            csv: if as_fields {
+                self.csv
+                    .clone()
+                    .map(|state| (self.view.sheet_index(), state))
+            } else {
+                None
+            },
+            whole: self.csv.is_some() && !as_fields,
         })
     }
 
@@ -1414,10 +1525,22 @@ impl SheetTab {
     pub fn snapshot(&self) -> impl FnOnce() -> Option<Vec<u8>> + Send + 'static {
         let source = self.source.clone();
         let workbook = self.view.workbook().clone();
-        let changes = self.save_changes();
+        let fields = self.csv.is_some();
+        let changes = if fields {
+            aster_ooxml::xlsx_save::Changes::default()
+        } else {
+            self.save_changes()
+        };
         let cost = self.record_cost.clone();
         move || {
             let started = std::time::Instant::now();
+            // A workbook of fields is recorded whole, made here on the
+            // writer's thread.
+            let changes = if fields {
+                crate::sheet_csv::full_changes(&workbook)
+            } else {
+                changes
+            };
             let made = aster_ooxml::xlsx_save::save((*source).clone(), &workbook, &changes).ok();
             let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             cost.store(took, std::sync::atomic::Ordering::Relaxed);
@@ -1449,8 +1572,23 @@ impl SheetTab {
             return;
         };
         self.disk = Some(aster_storage::Fingerprint::of(path, &bytes));
-        self.source = bytes;
         self.path = Some(path.to_owned());
+        if let Some((_, written_as)) = &job.csv {
+            // A file of fields: `source` stays the empty workbook. The file
+            // now holds what the sheet holds, so nothing is left out of it.
+            if let Some(state) = self.csv.as_mut() {
+                state.layout.delimiter = written_as.layout.delimiter;
+                state.report = aster_sheets::csv::Report::default();
+                state.bytes_left_out = 0;
+            }
+            self.history.mark_saved_at(job.depth);
+            return;
+        }
+        if job.whole {
+            // Saved as an Excel workbook: it is one from now on.
+            self.csv = None;
+        }
+        self.source = bytes;
         // The written file holds every style the job had, even one undone
         // meanwhile: those are the file's own now.
         let written_styles = &job.workbook.styles;

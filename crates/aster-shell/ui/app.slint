@@ -18,6 +18,9 @@ import { Dialog } from "dialog.slint";
 import { LinkDialog } from "link_dialog.slint";
 import { TableDialog } from "table_dialog.slint";
 import { ExportDialog } from "export_dialog.slint";
+import { CsvText } from "sheets/csv_text.slint";
+import { CsvImportDialog } from "sheets/csv_dialog.slint";
+import { SheetPdfDialog } from "sheets/pdf_dialog.slint";
 import { SplitDialog } from "split_dialog.slint";
 import { CommentsPanel } from "comments.slint";
 import { PromptDialog } from "prompt_dialog.slint";
@@ -71,6 +74,7 @@ export { PresenterForm, PvThumb, ShowSetForm }
 export { FillText }
 export { CellForm, CellText }
 export { ChartUi }
+export { CsvText }
 export { AnimForm, AnimRow, AnimChoice }
 export { ContextEntry, ContextForm }
 export { InlineAi }
@@ -849,7 +853,7 @@ export component AppWindow inherits Window {
     // Answer text of the assistant is selected and has the keyboard: Copy
     // copies it (Cut and Paste stay off with `dialog-text`).
     out property <bool> reply-selected: root.assistant-open && PanelState.selected-texts > 0;
-    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || CellForm.open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0) || root.reply-selected;
+    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || CellForm.open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0) || root.reply-selected || root.csv-import-open || root.sheet-pdf-open;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1318,6 +1322,33 @@ export component AppWindow inherits Window {
     callback file-export-html();
     callback file-export-pdf();
     callback file-export-pictures();
+    // Sheets: export the active sheet as text (0 CSV, 1 CSV with a BOM,
+    // 2 TSV), save a CSV workbook as an Excel one, and the CSV import
+    // settings with their dialog.
+    callback file-export-csv(int);
+    callback file-save-as-workbook();
+    callback menu-csv-import();
+    // The workbook in front is a file of fields.
+    in property <bool> csv-tab;
+    in property <bool> csv-import-open;
+    in property <[string]> csv-import-delimiters;
+    in-out property <int> csv-import-delimiter;
+    in property <[string]> csv-import-encodings;
+    in-out property <int> csv-import-encoding;
+    in property <string> csv-import-preview;
+    callback csv-import-changed();
+    callback csv-import-accept();
+    callback csv-import-cancel();
+    // The PDF export of a sheet.
+    in property <bool> sheet-pdf-open;
+    in property <string> sheet-pdf-range;
+    in-out property <int> sheet-pdf-orientation;
+    in-out property <int> sheet-pdf-scale;
+    in-out property <int> sheet-pdf-paper;
+    in-out property <int> sheet-pdf-grid;
+    in-out property <int> sheet-pdf-title-row;
+    callback sheet-pdf-accept();
+    callback sheet-pdf-cancel();
     // The export dialog of a presentation (PDF or pictures) and its choices.
     in property <bool> export-open;
     in property <bool> export-pictures;
@@ -1682,9 +1713,49 @@ export component AppWindow inherits Window {
 
             MenuItem {
                 title: Strings.menu-export-pdf;
-                enabled: root.editing || root.doc-editing || root.viewer == 2;
+                enabled: root.editing || root.doc-editing || root.viewer == 2 || root.viewer == 1;
                 activated => {
                     root.file-export-pdf();
+                }
+            }
+
+            MenuItem {
+                title: CsvText.t-menu-export-csv;
+                enabled: root.viewer == 1;
+                activated => {
+                    root.file-export-csv(0);
+                }
+            }
+
+            MenuItem {
+                title: CsvText.t-menu-export-csv-bom;
+                enabled: root.viewer == 1;
+                activated => {
+                    root.file-export-csv(1);
+                }
+            }
+
+            MenuItem {
+                title: CsvText.t-menu-export-tsv;
+                enabled: root.viewer == 1;
+                activated => {
+                    root.file-export-csv(2);
+                }
+            }
+
+            MenuItem {
+                title: CsvText.t-menu-save-as-workbook;
+                enabled: root.viewer == 1 && root.csv-tab && root.can-save;
+                activated => {
+                    root.file-save-as-workbook();
+                }
+            }
+
+            MenuItem {
+                title: CsvText.t-menu-csv-import;
+                enabled: root.viewer == 1 && root.csv-tab;
+                activated => {
+                    root.menu-csv-import();
                 }
             }
 
@@ -10801,6 +10872,38 @@ export component AppWindow inherits Window {
         }
         dismissed => {
             root.prompt-cancel();
+        }
+    }
+
+    if root.csv-import-open: CsvImportDialog {
+        delimiters: root.csv-import-delimiters;
+        delimiter <=> root.csv-import-delimiter;
+        encodings: root.csv-import-encodings;
+        encoding <=> root.csv-import-encoding;
+        preview: root.csv-import-preview;
+        changed => {
+            root.csv-import-changed();
+        }
+        confirmed => {
+            root.csv-import-accept();
+        }
+        dismissed => {
+            root.csv-import-cancel();
+        }
+    }
+
+    if root.sheet-pdf-open: SheetPdfDialog {
+        range: root.sheet-pdf-range;
+        orientation <=> root.sheet-pdf-orientation;
+        scale <=> root.sheet-pdf-scale;
+        paper <=> root.sheet-pdf-paper;
+        grid <=> root.sheet-pdf-grid;
+        title-row <=> root.sheet-pdf-title-row;
+        confirmed => {
+            root.sheet-pdf-accept();
+        }
+        dismissed => {
+            root.sheet-pdf-cancel();
         }
     }
 

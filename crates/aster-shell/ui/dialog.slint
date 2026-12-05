@@ -1,5 +1,6 @@
 import { Tokens, Strings } from "tokens.slint";
 import { TextButton } from "widgets.slint";
+import { CsvText } from "sheets/csv_text.slint";
 
 // A question or a message over the whole window. Nothing behind it reacts
 // until it is answered.
@@ -12,6 +13,8 @@ export component Dialog inherits Rectangle {
     // 6 a character the file's encoding cannot hold: save in UTF-8, cancel.
     // 5 another program changed a file with unsaved changes here: load the
     //   version on disk, keep mine.
+    // 8 saving a CSV file would lose what it cannot hold: save as an Excel
+    //   workbook, cancel, keep it CSV.
     in property <int> kind;
     in property <string> title;
     in property <string> body;
@@ -37,7 +40,7 @@ export component Dialog inherits Rectangle {
                 return accept;
             }
             if (event.text == Key.Return) {
-                if (root.kind == 1) {
+                if (root.kind == 1 || root.kind == 8) {
                     root.save();
                 } else if (root.kind == 2) {
                     root.cancel();
@@ -117,6 +120,12 @@ export component Dialog inherits Rectangle {
                         root.discard();
                     }
                 }
+                if root.kind == 8: TextButton {
+                    text: CsvText.t-menu-save-as-workbook;
+                    clicked => {
+                        root.discard();
+                    }
+                }
                 if root.kind == 4: TextButton {
                     text: Strings.recent-remove;
                     clicked => {
@@ -132,6 +141,13 @@ export component Dialog inherits Rectangle {
                     primary: root.kind == 3 || root.kind == 5 || root.kind == 6 || root.kind == 7;
                     clicked => {
                         root.cancel();
+                    }
+                }
+                if root.kind == 8: TextButton {
+                    text: CsvText.t-loss-keep;
+                    primary: true;
+                    clicked => {
+                        root.save();
                     }
                 }
                 if root.kind == 1: TextButton {

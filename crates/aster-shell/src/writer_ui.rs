@@ -2410,6 +2410,7 @@ impl Shell {
             workbook: false,
             presentation: false,
             document: true,
+            csv: None,
         }
     }
 

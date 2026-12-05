@@ -828,6 +828,7 @@ impl Shell {
             workbook: false,
             presentation: true,
             document: false,
+            csv: None,
         }
     }
 

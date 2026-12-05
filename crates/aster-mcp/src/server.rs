@@ -59,7 +59,18 @@ pub struct McpClient {
     pub connection: u64,
     /// The client's own name from `initialize`, cleaned; `local` if none.
     pub name: String,
+    /// The client's own version text, cleaned; empty if it sent none.
+    pub version: String,
     pub protocol_version: String,
+    /// When the connection was made, in milliseconds since the Unix epoch.
+    pub connected_at: u64,
+    /// When the client last started a tool call (or a resource read), if it
+    /// has.
+    pub last_call: Option<u64>,
+    /// Tool calls and resource reads the client has started.
+    pub calls: u64,
+    /// Calls running now, including those waiting for the user's answer.
+    pub running: usize,
 }
 
 /// What the interface hears about. Called on the server's threads, never
@@ -245,6 +256,7 @@ mod unix {
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
+    use aster_tools::audit::now_ms;
     use aster_tools::{CallToken, Invoker, Origin, ToolResult};
     use serde_json::Value;
 
@@ -389,7 +401,16 @@ mod unix {
         pub(super) fn clients(&self) -> Vec<McpClient> {
             let mut clients: Vec<McpClient> = lock(&self.shared.connections)
                 .values()
-                .filter_map(|live| live.client.clone())
+                .filter_map(|live| {
+                    let mut client = live.client.clone()?;
+                    client.calls = live.connection.calls_started.load(Ordering::Relaxed);
+                    client.last_call = match live.connection.last_call.load(Ordering::Relaxed) {
+                        0 => None,
+                        at => Some(at),
+                    };
+                    client.running = lock(&live.connection.calls).len();
+                    Some(client)
+                })
                 .collect();
             clients.sort_by_key(|client| client.connection);
             clients
@@ -492,6 +513,9 @@ mod unix {
             invoker: Arc::clone(&shared.invoker),
             events: Arc::clone(&shared.events),
             calls: Mutex::new(HashMap::new()),
+            connected_at: now_ms(),
+            calls_started: AtomicU64::new(0),
+            last_call: AtomicU64::new(0),
         });
         {
             let mut connections = lock(&shared.connections);
@@ -537,6 +561,10 @@ mod unix {
         events: Arc<dyn McpEvents>,
         /// Calls running, by request id as JSON text.
         calls: Mutex<HashMap<String, CallToken>>,
+        connected_at: u64,
+        /// Calls started, and when the last one did (0: none yet).
+        calls_started: AtomicU64,
+        last_call: AtomicU64,
     }
 
     impl Drop for Connection {
@@ -623,6 +651,8 @@ mod unix {
             };
             let origin = Origin::new(format!("mcp:{client}"), self.session.clone());
             let invoke = |name: &str, args: &Value| -> ToolResult {
+                self.calls_started.fetch_add(1, Ordering::Relaxed);
+                self.last_call.store(now_ms().max(1), Ordering::Relaxed);
                 let result = self.invoker.call_with(&origin, name, args, &token);
                 self.events.tool_called(self.id, name, &result);
                 result
@@ -697,12 +727,18 @@ mod unix {
                 Outcome::Initialized {
                     reply,
                     client,
+                    client_version,
                     protocol_version,
                 } => {
                     let client = McpClient {
                         connection: connection.id,
                         name: client,
+                        version: client_version,
                         protocol_version,
+                        connected_at: connection.connected_at,
+                        last_call: None,
+                        calls: 0,
+                        running: 0,
                     };
                     if let Some(live) = lock(&shared.connections).get_mut(&connection.id) {
                         live.client = Some(client.clone());

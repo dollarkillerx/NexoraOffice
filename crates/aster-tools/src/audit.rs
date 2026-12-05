@@ -530,7 +530,12 @@ mod tests {
             Outcome::Cancelled
         );
         assert_eq!(
-            of("allow", None, false, Some(crate::invoke::CANCELLED_BY_CLIENT)),
+            of(
+                "allow",
+                None,
+                false,
+                Some(crate::invoke::CANCELLED_BY_CLIENT)
+            ),
             Outcome::Cancelled
         );
     }

@@ -48,6 +48,17 @@ export component ReadText inherits TextInput {
     color: Tokens.text;
     selection-background-color: Tokens.selection;
     selection-foreground-color: Tokens.text;
+    // A selection in here is what Copy copies while it has the keyboard.
+    property <bool> picked: self.has-focus && self.has-selection;
+    changed picked => {
+        PanelState.selected-texts = max(0, PanelState.selected-texts + (self.picked ? 1 : -1));
+    }
+    property <int> copy-request: PanelState.copy-request;
+    changed copy-request => {
+        if (self.picked) {
+            self.copy();
+        }
+    }
 }
 
 // A small text button under an answer.

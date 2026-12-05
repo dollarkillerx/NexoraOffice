@@ -71,6 +71,13 @@ export global PanelState {
     // then leaves the document alone, and the field's own keys act. Each
     // field has a number of its own (1 the input, 2.. the settings).
     in-out property <int> field-focus;
+    // How many pieces of answer text have a selection and the keyboard (the
+    // readable text of the conversation; at most one in practice). While it
+    // is above 0 the Edit menu's Copy copies that text, not the document's
+    // selection; Cut and Paste stay off.
+    in-out property <int> selected-texts;
+    // The Edit menu's Copy asks the selected text to copy itself: counts up.
+    in-out property <int> copy-request;
     in-out property <string> restore-text;
     in-out property <int> restore-count;
     callback remove-chip(int);

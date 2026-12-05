@@ -303,6 +303,88 @@ fn the_edit_menu_leaves_the_document_alone_while_a_panel_field_has_the_keyboard(
     assert!(!app.ui.get_dialog_text());
 }
 
+/// Press, drag and release the left button over a piece of text.
+fn drag(app: &App, from: (f32, f32), to: (f32, f32)) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let window = app.ui.window();
+    let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(from) });
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: at(from),
+        button: PointerEventButton::Left,
+    });
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(to) });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: at(to),
+        button: PointerEventButton::Left,
+    });
+}
+
+#[test]
+fn selected_answer_text_takes_copy_from_the_document_until_the_document_has_the_keyboard_again() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    agent::isolate(&mut app.shell.borrow_mut());
+    app.ui.invoke_ai_add_provider(0);
+    app.ui.invoke_ai_set_base_url(server.base_url().into());
+    app.ui
+        .window()
+        .set_size(slint::LogicalSize::new(1200.0, 3000.0));
+    app.ui.set_assistant_open(true);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+    send_off(&app, "A question with some words in it".to_owned());
+    feed(
+        &app,
+        vec![
+            AgentEvent::TextDelta("An **answer** with some words in it.".into()),
+            AgentEvent::Done {
+                end: TurnEnd::Finished,
+            },
+        ],
+    );
+    app.ui.invoke_focus_document();
+    settle();
+    assert!(!app.ui.get_reply_selected());
+    assert!(!app.ui.get_dialog_text());
+    // Select in the person's own message (a text input) and then in the
+    // answer (styled text): each time the document gives up Copy, and Cut
+    // and Paste stay off with the rest of the menu.
+    for name in ["ReadText", "MdText"] {
+        let found: Vec<ElementHandle> =
+            ElementHandle::find_by_element_type_name(&app.ui, name).collect();
+        let Some(text) = found.last() else {
+            panic!("no {name} in the conversation");
+        };
+        let at = text.absolute_position();
+        drag(&app, (at.x + 2.0, at.y + 6.0), (at.x + 60.0, at.y + 6.0));
+        settle();
+        assert!(
+            app.ui.get_reply_selected(),
+            "{name}: the selection has Copy"
+        );
+        assert!(app.ui.get_dialog_text(), "{name}: Cut and Paste are off");
+        // The menu's Copy asks the selected text to copy itself.
+        app.ui
+            .global::<PanelState>()
+            .set_copy_request(app.ui.global::<PanelState>().get_copy_request() + 1);
+        settle();
+        // The document has the keyboard again: its Copy is back.
+        app.ui.invoke_focus_document();
+        settle();
+        assert!(!app.ui.get_reply_selected(), "{name}: back to the document");
+        assert!(!app.ui.get_dialog_text());
+    }
+    // Closing the panel with a selection gives Copy back as well.
+    let found: Vec<ElementHandle> =
+        ElementHandle::find_by_element_type_name(&app.ui, "MdText").collect();
+    let at = found.last().unwrap().absolute_position();
+    drag(&app, (at.x + 2.0, at.y + 6.0), (at.x + 60.0, at.y + 6.0));
+    settle();
+    assert!(app.ui.get_reply_selected());
+    app.ui.set_assistant_open(false);
+    assert!(!app.ui.get_reply_selected());
+}
+
 /// The case the window showed: a message to a document whose access is
 /// Off, so the conversation holds the bubble and the access card and
 /// nothing else. The card's buttons have fixed widths; once they capped the

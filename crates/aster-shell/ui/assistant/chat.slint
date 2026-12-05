@@ -23,6 +23,17 @@ component MdText inherits StyledText {
     selectable: true;
     selection-background-color: Tokens.selection;
     selection-foreground-color: Tokens.text;
+    // The selection goes when the focus goes, so a selection is the same as
+    // having the keyboard: Copy copies it instead of the document's.
+    changed has-selection => {
+        PanelState.selected-texts = max(0, PanelState.selected-texts + (self.has-selection ? 1 : -1));
+    }
+    property <int> copy-request: PanelState.copy-request;
+    changed copy-request => {
+        if (self.has-selection) {
+            self.copy();
+        }
+    }
     link-clicked(url) => {
         PanelState.open-link(url);
     }

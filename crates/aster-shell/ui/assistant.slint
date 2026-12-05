@@ -154,6 +154,16 @@ export component AssistantPanel inherits Rectangle {
     changed page => {
         PanelState.field-focus = 0;
     }
+    // Rows that go away (a new conversation) with a selection in them cannot
+    // say so themselves: nothing is selected any more.
+    property <int> row-count: root.items.length;
+    property <int> rows-before: root.items.length;
+    changed row-count => {
+        if (self.row-count < self.rows-before) {
+            PanelState.selected-texts = 0;
+        }
+        self.rows-before = self.row-count;
+    }
     property <int> key-send-seen: PanelState.key-send;
     changed key-send-seen => {
         PanelState.field-focus = 0;

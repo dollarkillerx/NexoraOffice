@@ -839,7 +839,10 @@ export component AppWindow inherits Window {
     // rather than the document behind it.
     // Some text field other than the document has the keyboard: the Edit
     // menu leaves the document alone and the field's own keys act.
-    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0);
+    // Answer text of the assistant is selected and has the keyboard: Copy
+    // copies it (Cut and Paste stay off with `dialog-text`).
+    out property <bool> reply-selected: root.assistant-open && PanelState.selected-texts > 0;
+    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0) || root.reply-selected;
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1748,9 +1751,11 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-copy;
                 shortcut: @keys(Control + C);
-                enabled: !root.dialog-text && (root.can-save || root.viewer == 3 || root.viewer == 4);
+                enabled: root.reply-selected || (!root.dialog-text && (root.can-save || root.viewer == 3 || root.viewer == 4));
                 activated => {
-                    if (findbar.editing-text) {
+                    if (root.reply-selected) {
+                        PanelState.copy-request += 1;
+                    } else if (findbar.editing-text) {
                         findbar.edit(2);
                     } else {
                         root.edit-copy();

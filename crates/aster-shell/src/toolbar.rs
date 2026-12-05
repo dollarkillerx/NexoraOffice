@@ -1330,6 +1330,10 @@ mod tests {
                     [
                         Command::Undo,
                         Command::Redo,
+                        Command::FormatPainter,
+                        Command::ZoomOut,
+                        Command::ZoomReset,
+                        Command::ZoomIn,
                         Command::Currency,
                         Command::Percent,
                         Command::Comma,

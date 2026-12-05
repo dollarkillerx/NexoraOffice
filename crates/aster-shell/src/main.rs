@@ -10648,11 +10648,11 @@ mod tests {
     }
 
     #[test]
-    fn zoom_commands_act_on_writer_and_markdown_tabs() {
+    fn zoom_commands_act_on_writer_markdown_and_sheets_tabs() {
         let mut shell = shell();
         assert!(!shell.run(Command::ZoomIn));
         shell.open_untitled(DocKind::Sheets);
-        assert!(!shell.run(Command::ZoomIn));
+        assert!(shell.run(Command::ZoomIn), "Sheets zoom now acts");
         shell.open_untitled(DocKind::Markdown);
         assert!(shell.run(Command::ZoomIn));
         assert_eq!(shell.active_markdown().expect("markdown").zoom_percent, 110);

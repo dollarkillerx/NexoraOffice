@@ -26,6 +26,7 @@ pub mod i18n_chart;
 pub mod i18n_csv;
 pub mod i18n_data;
 pub mod i18n_clip;
+pub mod i18n_data;
 pub mod i18n_fill;
 pub mod i18n_inline;
 pub mod i18n_panel;

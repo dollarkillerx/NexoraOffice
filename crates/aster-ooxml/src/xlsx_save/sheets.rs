@@ -820,7 +820,6 @@ pub(super) fn validations_xml(bytes: &[u8], rules: &[aster_sheets::Validation]) 
     [bom, &xml[..at], element.as_bytes(), &xml[at..]].concat()
 }
 
-
 /// The worksheet children that come after `<sheetViews>`.
 const AFTER_VIEWS: [&str; 6] = [
     "sheetFormatPr",

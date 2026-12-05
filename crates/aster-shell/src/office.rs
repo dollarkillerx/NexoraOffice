@@ -758,9 +758,8 @@ pub struct SheetTab {
     pub objects: crate::sheet_objects::ObjectState,
     /// Sheets whose notes changed since then.
     pub comments_changed: BTreeSet<usize>,
-    /// Sheets whose links changed since then, and whose list rules did.
+    /// Sheets whose links changed since then.
     pub links_changed: BTreeSet<usize>,
-    pub rules_changed: BTreeSet<usize>,
     /// Cells inserted and deleted since then: the sheet as the file counts
     /// it, how many of `structure` came before, and the shift.
     pub shifted: Vec<(usize, usize, aster_sheets::shift::CellShift)>,
@@ -866,7 +865,6 @@ impl SheetTab {
             objects,
             comments_changed: BTreeSet::new(),
             links_changed: BTreeSet::new(),
-            rules_changed: BTreeSet::new(),
             shifted: Vec::new(),
             painter: None,
             structure: Vec::new(),
@@ -1546,7 +1544,6 @@ impl SheetTab {
             origins: self.origins.clone(),
             drawings: self.objects.drawings(&self.origins, self.view.workbook()),
             hyperlinks: self.links_changed.clone(),
-            validations: self.rules_changed.clone(),
             zooms: self.view.changed_zooms().into_iter().collect(),
             shifts: self.shifted.clone(),
         }
@@ -1692,7 +1689,6 @@ impl SheetTab {
             self.validations_changed.clear();
             self.comments_changed.clear();
             self.links_changed.clear();
-            self.rules_changed.clear();
         }
         self.history.mark_saved_at(job.depth);
     }

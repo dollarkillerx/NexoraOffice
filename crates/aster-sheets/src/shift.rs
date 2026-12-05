@@ -672,6 +672,8 @@ mod tests {
             style: crate::validation::ErrorStyle::Stop,
             error_title: String::new(),
             error: String::new(),
+            allow: crate::validation::Allow::List,
+            ..Default::default()
         });
         builder.hyperlinks.push(crate::link::Hyperlink::to_address(
             at("A5"),

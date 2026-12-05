@@ -335,7 +335,7 @@ impl SheetTab {
         if let Some(target) = self.view.workbook_mut().sheets.get_mut(sheet) {
             target.validations = rules;
         }
-        self.rules_changed.insert(sheet);
+        self.validations_changed.insert(sheet);
     }
 
     // --- The format painter ---
@@ -405,7 +405,7 @@ impl SheetTab {
             ..Step::default()
         };
         let mut changes = Vec::new();
-        let whole = selection.rows() % h == 0 && selection.cols() % w == 0;
+        let whole = selection.rows().is_multiple_of(h) && selection.cols().is_multiple_of(w);
         let mut pasted_any = false;
         if whole || (selection.rows() <= h && selection.cols() <= w) {
             let at = if whole {
@@ -724,7 +724,7 @@ impl SheetTab {
             &mut self.filter_changed,
             &mut self.print_areas_changed,
             &mut self.links_changed,
-            &mut self.rules_changed,
+            &mut self.validations_changed,
         ] {
             set.insert(sheet);
         }

@@ -291,7 +291,7 @@ impl Workbook {
             (rows, cols)
         };
         // Repeat the block to fill a selection that holds it whole times.
-        let fits = |have: u32, size: u32| have >= size && have % size == 0;
+        let fits = |have: u32, size: u32| have >= size && have.is_multiple_of(size);
         let (mut across, mut down) = (1u32, 1u32);
         if fits(selection.rows(), h) && fits(selection.cols(), w) {
             down = selection.rows() / h;
@@ -638,14 +638,16 @@ mod tests {
 
     /// Styles: 0 plain, 1 "0.00", 2 with a thin border all round.
     fn styles() -> Vec<CellStyle> {
-        let mut bordered = CellStyle::default();
-        bordered.borders = Arc::new(crate::style::Borders {
-            left: Some(crate::style::Line {
-                style: crate::style::LineStyle::Thin,
-                color: None,
+        let bordered = CellStyle {
+            borders: Arc::new(crate::style::Borders {
+                left: Some(crate::style::Line {
+                    style: crate::style::LineStyle::Thin,
+                    color: None,
+                }),
+                ..crate::style::Borders::default()
             }),
-            ..crate::style::Borders::default()
-        });
+            ..CellStyle::default()
+        };
         vec![
             CellStyle::default(),
             CellStyle {
@@ -683,6 +685,8 @@ mod tests {
             style: crate::validation::ErrorStyle::Stop,
             error_title: String::new(),
             error: String::new(),
+            allow: crate::validation::Allow::List,
+            ..Default::default()
         });
         sheet
             .hyperlinks
@@ -812,7 +816,7 @@ mod tests {
         assert_eq!(p.widths, vec![(7, 120.0)]);
 
         let p = paste(&mut b, "D2:E2", "A9", with(PasteWhat::Formats));
-        assert_eq!(p.merges.as_ref().unwrap().contains(&range("A9:B9")), true);
+        assert!(p.merges.as_ref().unwrap().contains(&range("A9:B9")));
         // Pasting a merge over part of another is refused.
         let clip = b.copy(0, range("D2:E2"), false).unwrap();
         assert_eq!(

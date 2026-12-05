@@ -49,6 +49,12 @@ impl UiLink for Bridge {
     }
 }
 
+impl UiLink for std::sync::Arc<Bridge> {
+    fn post(&self, job: Job) -> bool {
+        (**self).post(job)
+    }
+}
+
 /// Run `work` on a thread of its own while this thread carries out what it
 /// posts, and give back what it returned.
 pub(crate) fn pump<R: Send>(

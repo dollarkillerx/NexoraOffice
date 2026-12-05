@@ -18,7 +18,7 @@ use super::*;
 
 /// A tab for a five-page file that does not exist: the worker cannot start
 /// its process, and says nothing.
-fn pdf_shell() -> (Shell, TabId) {
+pub(super) fn pdf_shell() -> (Shell, TabId) {
     let mut shell = Shell::new(ThemeMode::Light, Language::En);
     let path = PathBuf::from("/contracts/lease.pdf");
     let worker = Worker::open(
@@ -46,7 +46,7 @@ fn pdf_shell() -> (Shell, TabId) {
     (shell, id)
 }
 
-fn page_text(page: usize) -> Event {
+pub(super) fn page_text(page: usize) -> Event {
     let text = match page {
         0 => "LEASE AGREEMENT\nThe tenant pays rent monthly.".to_owned(),
         1 => "Termination. Either party may end this lease.\nSee clause 9.".to_owned(),
@@ -60,7 +60,7 @@ fn page_text(page: usize) -> Event {
 }
 
 /// What the worker would send once asked: the text of all pages, later.
-fn feed(link: &Bridge, id: TabId, events: Vec<Event>) {
+pub(super) fn feed(link: &Bridge, id: TabId, events: Vec<Event>) {
     std::thread::sleep(Duration::from_millis(30));
     let done = on_ui(link, UI_WAIT, move |_, shell| {
         if let Some(Content::Pdf(tab)) = shell.contents.get_mut(&id) {
@@ -94,7 +94,7 @@ fn call(
     })
 }
 
-fn all_pages() -> Vec<Event> {
+pub(super) fn all_pages() -> Vec<Event> {
     (0..5).map(page_text).collect()
 }
 

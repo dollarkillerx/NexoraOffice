@@ -231,7 +231,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "create_document",
         title: "Create document",
-        description: "Open a new, unsaved document in a new tab and return its id: a Markdown document with the given text (the default), or with kind \"presentation\" a blank presentation (`text` is not used).",
+        description: "Open a new, unsaved document in a new tab and return its id: a Markdown document with the given text (the default), or with `kind` \"word\", \"spreadsheet\" or \"presentation\" a blank Word document, workbook or presentation (`text` is not used; fill it with the tools for its kind). It has no file until the user saves it.",
         capability: Capability::Create,
         annotations: EDIT,
         on_document: false,
@@ -241,7 +241,7 @@ const TOOLS: &[ToolSpec] = &[
                 json!({
                     "text": { "type": "string", "description": "The Markdown text of the new document. Needed for Markdown." },
                     "title": { "type": "string", "description": "A title for the tab until the document is saved." },
-                    "kind": { "type": "string", "enum": ["markdown", "presentation"], "description": "What to create. Default markdown." }
+                    "kind": { "type": "string", "enum": ["markdown", "word", "spreadsheet", "presentation"], "description": "What to create. Default markdown." }
                 }),
                 &[],
             )
@@ -540,7 +540,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "open_file",
         title: "Open file",
-        description: "Open a Markdown or text file from a folder you have access to in a new tab (or switch to it if it is open). Returns its document id.",
+        description: "Open a file from a folder you have access to in a new tab (or switch to it if it is open): Markdown or text, Word (.docx), Excel (.xlsx), PowerPoint (.pptx) or PDF. Returns its document id; the document's kind and your access level to it are in list_documents.",
         capability: Capability::Read,
         annotations: READ,
         on_document: false,
@@ -714,7 +714,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "save_document",
         title: "Save document",
-        description: "Save a document to its file. A document that was never saved cannot be saved this way.",
+        description: "Save a document (Markdown, Word, workbook or presentation) to its file. A document that was never saved cannot be saved this way; a PDF cannot be saved.",
         capability: Capability::Save,
         annotations: Annotations {
             read_only: false,

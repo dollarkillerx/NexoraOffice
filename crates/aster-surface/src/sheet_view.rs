@@ -15,7 +15,7 @@ use aster_sheets::chart::DrawnChart;
 use aster_sheets::cond::{Conditional, Effect, ExprEngine, NoEngine};
 use aster_sheets::{
     Anchor, Cell, CellRange, CellRef, DisplayKind, HAlign, Line, LineStyle, MAX_COLUMNS, MAX_ROWS,
-    Picture, Placement, Rgba, Sheet, VAlign, Workbook, column_name,
+    Picture, Placement, Rgba, Sheet, Spread, VAlign, Workbook, column_name,
 };
 use aster_text::{Align, Family, Paragraph, Rules, Shaper, Span, Spec, Style as TextStyle};
 use vello_cpu::kurbo::{Affine, Rect, Shape, Stroke};
@@ -255,6 +255,15 @@ impl Default for ChartWords {
     }
 }
 
+/// The longest-looking cells of a column that autofit measures.
+const AUTOFIT_CANDIDATES: usize = 300;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AutofitAxis {
+    Column,
+    Row,
+}
+
 /// Drawn charts kept at most, bytes.
 const CHART_PIXEL_LIMIT: usize = 192 << 20;
 
@@ -267,6 +276,9 @@ struct Laid {
     /// Logical pixels.
     indent: f64,
     wrap: bool,
+    spread: Spread,
+    /// Degrees counter-clockwise, 0 for upright text.
+    rotation: i16,
 }
 
 /// A part of the window that scrolls as one: the frozen corner, the frozen
@@ -1282,6 +1294,118 @@ impl SheetView {
         true
     }
 
+    /// The width a column needs for what it shows, logical pixels, or `None`
+    /// when it holds nothing to measure. Wrapped text and merged cells are
+    /// left out, as Excel does. Only the longest-looking candidates are laid
+    /// out, so a column of a million rows costs about the same as a short one.
+    pub fn autofit_width(&mut self, col: u32) -> Option<f64> {
+        self.autofit(AutofitAxis::Column, col)
+    }
+
+    /// The height a row needs, logical pixels: wrapped text laid out at its
+    /// column's width, one line for the rest, the tallest font deciding.
+    pub fn autofit_height(&mut self, row: u32) -> Option<f64> {
+        self.autofit(AutofitAxis::Row, row)
+    }
+
+    fn autofit(&mut self, axis: AutofitAxis, index: u32) -> Option<f64> {
+        let workbook = self.workbook.clone();
+        let sheet = workbook.sheets.get(self.sheet)?;
+        let range = match axis {
+            AutofitAxis::Column => {
+                CellRange::new(CellRef::new(0, index), CellRef::new(MAX_ROWS - 1, index))
+            }
+            AutofitAxis::Row => {
+                CellRange::new(CellRef::new(index, 0), CellRef::new(index, MAX_COLUMNS - 1))
+            }
+        };
+        // A rough width for choosing candidates: wide letters count double.
+        let mut candidates: Vec<(usize, CellRef, &Cell)> = Vec::new();
+        for (at, cell) in sheet.cells_in(range) {
+            if cell.is_blank() || sheet.merges.iter().any(|m| m.contains(at)) {
+                continue;
+            }
+            let style = workbook.style(cell.style);
+            if axis == AutofitAxis::Column && style.wrap {
+                continue;
+            }
+            let Some(display) = workbook.display_with(cell, None) else {
+                continue;
+            };
+            let weight: usize = display
+                .text
+                .chars()
+                .map(|c| if c.is_ascii() { 1 } else { 2 })
+                .sum::<usize>()
+                .max(1);
+            let weight = (weight as f64 * f64::from(style.font.size.max(1.0))) as usize;
+            candidates.push((weight, at, cell));
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        if axis == AutofitAxis::Column {
+            candidates.sort_by(|a, b| b.0.cmp(&a.0));
+            candidates.truncate(AUTOFIT_CANDIDATES);
+        }
+        let mut best = 0.0f64;
+        for (_, at, cell) in candidates {
+            let style = workbook.style(cell.style);
+            let Some(display) = workbook.display_with(cell, None) else {
+                continue;
+            };
+            let font = &style.font;
+            let text_style = TextStyle {
+                family: family(font.name.as_deref()),
+                size: font.size * PX_PER_POINT * TEXT_FIT,
+                color: [0, 0, 0, 255],
+                bold: font.bold,
+                italic: font.italic,
+                underline: false,
+                strike: false,
+                rise: 0.0,
+            };
+            let indent = f64::from(style.indent) * INDENT;
+            let text = if style.stacked {
+                display
+                    .text
+                    .chars()
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else if style.wrap && axis == AutofitAxis::Row {
+                display.text.replace("\r\n", "\n").replace('\r', "\n")
+            } else {
+                display.text.replace(['\r', '\n'], " ")
+            };
+            let wrap_width =
+                (axis == AutofitAxis::Row && style.wrap && !style.stacked && style.rotation == 0)
+                    .then(|| (sheet.columns.size(at.col) - 2.0 * PAD - indent).max(1.0) as f32);
+            let paragraph = lay_out(
+                &mut self.shaper,
+                &text,
+                text_style,
+                1.0,
+                Align::Start,
+                wrap_width,
+            );
+            let (w, h) = (f64::from(paragraph.width()), f64::from(paragraph.height()));
+            let (w, h) = if style.rotation != 0 && !style.stacked {
+                let angle = f64::from(style.rotation).to_radians();
+                let (sin, cos) = (angle.sin().abs(), angle.cos().abs());
+                (w * cos + h * sin, w * sin + h * cos)
+            } else {
+                (w, h)
+            };
+            let need = match axis {
+                AutofitAxis::Column => w + 2.0 * PAD + indent,
+                AutofitAxis::Row => h + 2.0,
+            };
+            best = best.max(need);
+        }
+        Some(best.ceil())
+    }
+
     /// Text of the cell for a test or a screen reader.
     pub fn text(&self) -> String {
         self.selection_text().1
@@ -1314,7 +1438,9 @@ impl SheetView {
             let color = match display.kind {
                 DisplayKind::Uncomputed => self.style.secondary,
                 _ => readable(
-                    over.and_then(|d| d.font_color).or(font.color),
+                    over.and_then(|d| d.font_color)
+                        .or(display.color)
+                        .or(font.color),
                     fill,
                     &self.style,
                 ),
@@ -1327,8 +1453,21 @@ impl SheetView {
                 indent += ICON_ROOM;
             }
             let s = f64::from(self.scale);
-            let wrap = style.wrap;
-            let text = if wrap {
+            let spread = style.spread;
+            // Justified and distributed text is wrapped to the cell.
+            let wrap = (style.wrap || matches!(spread, Spread::Justify | Spread::Distributed))
+                && !style.stacked
+                && style.rotation == 0;
+            let text = if style.stacked {
+                // One letter under the other.
+                display
+                    .text
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else if wrap {
                 display.text.replace("\r\n", "\n").replace('\r', "\n")
             } else {
                 // Without "wrap text" a cell is one line.
@@ -1345,25 +1484,56 @@ impl SheetView {
                 rise: 0.0,
             };
             let wrap_width = wrap.then(|| ((width - (2.0 * PAD + indent) * s).max(s)) as f32);
-            let align = match display.align {
+            let stacked = style.stacked;
+            let halign = if stacked {
+                HAlign::Center
+            } else {
+                display.align
+            };
+            let align = match halign {
                 HAlign::Left => Align::Start,
                 HAlign::Center => Align::Center,
                 HAlign::Right => Align::End,
             };
-            Arc::new(Laid {
-                paragraph: lay_out(
+            let room = ((width - (2.0 * PAD + indent) * s).max(s)) as f32;
+            let mut text = text;
+            let mut text_style = text_style;
+            let mut paragraph = lay_out(
+                &mut self.shaper,
+                &text,
+                text_style.clone(),
+                self.scale,
+                align,
+                wrap_width,
+            );
+            let own = paragraph.width();
+            if spread == Spread::Fill && !wrap && own > 0.0 && own < room {
+                // Repeated to the cell's width.
+                let times = ((room / own).floor() as usize).clamp(1, 512);
+                text = text.repeat(times);
+                paragraph = lay_out(
                     &mut self.shaper,
                     &text,
-                    text_style,
+                    text_style.clone(),
                     self.scale,
                     align,
-                    wrap_width,
-                ),
-                align: display.align,
+                    None,
+                );
+            } else if style.shrink && !wrap && own > room && own > 0.0 {
+                // Smaller until it fits.
+                let factor = (room / own).clamp(0.2, 1.0);
+                text_style.size *= factor;
+                paragraph = lay_out(&mut self.shaper, &text, text_style, self.scale, align, None);
+            }
+            Arc::new(Laid {
+                paragraph,
+                align: halign,
                 valign: style.valign,
                 kind: display.kind,
                 indent,
                 wrap,
+                spread,
+                rotation: if stacked { 0 } else { style.rotation },
             })
         });
         self.cells.insert(key, laid.clone());
@@ -1971,6 +2141,15 @@ impl SheetView {
                     HAlign::Center => {}
                 }
             }
+            let mut rect = rect;
+            if !merged && laid.spread == Spread::CenterContinuous {
+                // Centred across the empty cells beside it.
+                let stop = sheet
+                    .next_in_row(at)
+                    .map_or(last_col + 1, |next| next.col.min(last_col + 1));
+                rect.x1 = x_of(stop).max(rect.x1);
+                room = rect;
+            }
             self.draw_cell(&laid, rect, room, s);
         }
 
@@ -2428,6 +2607,29 @@ impl SheetView {
         let paragraph = &laid.paragraph;
         let width = f64::from(paragraph.width());
         let height = f64::from(paragraph.height());
+        if laid.rotation != 0 {
+            let angle = f64::from(laid.rotation).to_radians();
+            let (sin, cos) = (angle.sin().abs(), angle.cos().abs());
+            let box_w = width * cos + height * sin;
+            let box_h = width * sin + height * cos;
+            let left = match laid.align {
+                HAlign::Left => rect.x0 + pad + indent,
+                HAlign::Right => rect.x1 - pad - box_w,
+                HAlign::Center => (rect.x0 + rect.x1 - box_w) / 2.0,
+            };
+            let top = match laid.valign {
+                VAlign::Top => rect.y0 + s,
+                VAlign::Center => (rect.y0 + rect.y1 - box_h) / 2.0,
+                VAlign::Bottom => rect.y1 - box_h - s,
+            };
+            let transform = Affine::translate((left + box_w / 2.0, top + box_h / 2.0))
+                * Affine::rotate(-angle)
+                * Affine::translate((-width / 2.0, -height / 2.0));
+            self.ctx.push_clip_layer(&rect.to_path(0.1));
+            self.paint_with(paragraph, transform);
+            self.ctx.pop_layer();
+            return;
+        }
         let y = match laid.valign {
             VAlign::Top => rect.y0 + s,
             VAlign::Center => (rect.y0 + rect.y1 - height) / 2.0,
@@ -2493,7 +2695,11 @@ impl SheetView {
     }
 
     fn paint(&mut self, paragraph: &Paragraph, x: f64, y: f64) {
-        self.ctx.set_transform(Affine::translate((x, y)));
+        self.paint_with(paragraph, Affine::translate((x, y)));
+    }
+
+    fn paint_with(&mut self, paragraph: &Paragraph, transform: Affine) {
+        self.ctx.set_transform(transform);
         draw_text(
             &mut self.ctx,
             &mut self.resources,
@@ -2673,6 +2879,8 @@ pub(crate) fn lay_out(
     })
 }
 
+#[cfg(test)]
+mod align_tests;
 #[cfg(test)]
 mod chart_tests;
 #[cfg(test)]

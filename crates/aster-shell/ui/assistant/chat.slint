@@ -523,6 +523,10 @@ export component ChatRow inherits VerticalLayout {
 
     // The question about a document the assistant may not read yet.
     if root.item.kind == 7: Rectangle {
+        // Fixed: its buttons have fixed widths, which would otherwise make
+        // the card (and the conversation around it) only as wide as the
+        // widest button.
+        width: root.available;
         border-radius: Tokens.radius-lg;
         border-width: 1px;
         border-color: Tokens.accent;

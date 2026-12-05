@@ -151,6 +151,26 @@ fn overflows(app: &App) -> Vec<String> {
             ));
         }
     }
+    // The conversation itself is as wide as the panel: a row with fixed
+    // widths in it (the access card's buttons) once capped it, and the
+    // rows past that width were clipped away, so not listed above.
+    let chat = ElementHandle::find_by_element_id(&app.ui, "AssistantPanel::chat")
+        .next()
+        .expect("the conversation");
+    let chat_width = chat.size().width;
+    if (chat_width - (right - left - 1.0)).abs() > 1.5 {
+        bad.push(format!(
+            "conversation width {chat_width:.0} (panel {:.0})",
+            right - left
+        ));
+    }
+    // So is everything the approval card sits in.
+    for card in ElementHandle::find_by_element_type_name(&app.ui, "ApprovalCard") {
+        let width = card.size().width;
+        if (width - (right - left - 1.0 - 24.0)).abs() > 1.5 {
+            bad.push(format!("approval card width {width:.0}"));
+        }
+    }
     // Every row is as wide as the conversation, no more and no less.
     let rows: Vec<ElementHandle> =
         ElementHandle::find_by_element_type_name(&app.ui, "ChatRow").collect();
@@ -281,4 +301,76 @@ fn the_edit_menu_leaves_the_document_alone_while_a_panel_field_has_the_keyboard(
     assert!(app.ui.get_dialog_text());
     app.ui.set_assistant_open(false);
     assert!(!app.ui.get_dialog_text());
+}
+
+/// The case the window showed: a message to a document whose access is
+/// Off, so the conversation holds the bubble and the access card and
+/// nothing else. The card's buttons have fixed widths; once they capped the
+/// conversation at the widest button, the card was cut and the bubble (on
+/// the right) was clipped away.
+fn access_card_alone(language: i18n::Language) {
+    {
+        let app = app_opening(DocKind::Markdown);
+        let server = FakeServer::start(vec![]);
+        app.ui.invoke_set_language(language.index() as i32);
+        agent::isolate(&mut app.shell.borrow_mut());
+        app.ui.invoke_ai_add_provider(0);
+        app.ui.invoke_ai_set_base_url(server.base_url().into());
+        app.ui.invoke_ai_set_model("local-model".into());
+        app.ui
+            .window()
+            .set_size(slint::LogicalSize::new(1200.0, 800.0));
+        app.ui.set_assistant_open(true);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+        assert_eq!(app.ui.get_ai_access_level(), 0);
+        send_off(&app, "READ THREE".into());
+        settle();
+        let kinds: Vec<i32> = slint::Model::iter(&app.ui.get_ai_items())
+            .map(|row| row.kind)
+            .collect();
+        assert_eq!(kinds, vec![0, 7], "{language:?}");
+        let panel = ElementHandle::find_by_element_type_name(&app.ui, "AssistantPanel")
+            .next()
+            .expect("the panel");
+        let panel_width = panel.size().width;
+        let chat = ElementHandle::find_by_element_id(&app.ui, "AssistantPanel::chat")
+            .next()
+            .expect("the conversation");
+        assert!(
+            (chat.size().width - (panel_width - 1.0)).abs() <= 1.5,
+            "{language:?}: conversation {:.0} wide in a panel of {panel_width:.0}",
+            chat.size().width
+        );
+        // Both rows are on screen at the conversation's width.
+        let rows: Vec<ElementHandle> =
+            ElementHandle::find_by_element_type_name(&app.ui, "ChatRow").collect();
+        assert_eq!(rows.len(), 2, "{language:?}");
+        for row in rows {
+            assert!(
+                (row.size().width - (panel_width - 1.0 - 32.0)).abs() <= 1.5,
+                "{language:?}: row {:.0}",
+                row.size().width
+            );
+        }
+    }
+}
+
+#[test]
+fn the_access_card_alone_leaves_the_conversation_as_wide_as_the_panel_in_chinese() {
+    access_card_alone(i18n::Language::ZhHans);
+}
+
+#[test]
+fn the_access_card_alone_leaves_the_conversation_as_wide_as_the_panel_in_english() {
+    access_card_alone(i18n::Language::En);
+}
+
+#[test]
+fn the_access_card_alone_leaves_the_conversation_as_wide_as_the_panel_in_german() {
+    access_card_alone(i18n::Language::De);
+}
+
+#[test]
+fn the_access_card_alone_leaves_the_conversation_as_wide_as_the_panel_in_japanese() {
+    access_card_alone(i18n::Language::Ja);
 }

@@ -363,6 +363,10 @@ export component AssistantPanel inherits Rectangle {
 
             chat := Flickable {
                 vertical-stretch: 1;
+                // As wide as the panel, whatever the rows say: a row whose
+                // widest part is a fixed-width button (the access card)
+                // would otherwise cap the conversation at that width.
+                width: root.panel-width - 1px;
                 content-height: max(self.height, messages.preferred-height + 2 * Tokens.space-lg);
                 // Never sideways: a row that is too wide is the row's fault.
                 content-width: self.width;
@@ -465,6 +469,9 @@ export component AssistantPanel inherits Rectangle {
                 padding-right: Tokens.space-md;
                 padding-bottom: Tokens.space-sm;
                 ApprovalCard {
+                    // Fixed, so its stacked buttons never cap the width of
+                    // the whole conversation page.
+                    width: root.panel-width - 1px - 2 * Tokens.space-md;
                     item: approval;
                     answer(id, choice) => {
                         root.answer(id, choice);

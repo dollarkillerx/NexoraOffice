@@ -46,6 +46,13 @@ impl SheetView {
         book.sheets.get_mut(sheet).map(|s| &mut s.pictures)
     }
 
+    /// The sheet's zoom as a factor (1.0 at 100 percent). Handles and the
+    /// distance that still counts as on them keep their size on the screen,
+    /// so in sheet space they shrink as the sheet is zoomed in.
+    fn zoom_factor(&self) -> f64 {
+        f64::from(self.zoom_percent()) / 100.0
+    }
+
     /// The top left of the part of the sheet in view, sheet space.
     pub fn visible_origin(&self) -> (f64, f64) {
         let place = self.place();
@@ -99,11 +106,12 @@ impl SheetView {
         let (px, py) = self.sheet_point(x, y)?;
         if let Some(index) = self.selected_object()
             && let Some(frame) = self.object_frame(index)
-            && let Some(grip) = object::grip_at(frame, px, py, HANDLE_REACH)
+            && let Some(grip) = object::grip_at(frame, px, py, HANDLE_REACH / self.zoom_factor())
         {
             return Some((index, grip));
         }
-        object::object_at(sheet, px, py, OBJECT_SLOP).map(|index| (index, Grip::Body))
+        object::object_at(sheet, px, py, OBJECT_SLOP / self.zoom_factor())
+            .map(|index| (index, Grip::Body))
     }
 
     /// The size of the part of the sheet in view, sheet space: what a new
@@ -161,13 +169,16 @@ impl SheetView {
         };
         let ghost = self.object_ghost;
         let s = self.s();
+        // What does not grow with the zoom: lines, dashes, handles.
+        let fixed = f64::from(self.dpi);
+        let zoom = self.zoom_factor();
         let to_px = |r: SheetRect| {
             let x0 = (pane.header_w + r.x - pane.scroll_x) * s;
             let y0 = (HEADER_HEIGHT + r.y - pane.scroll_y) * s;
             Rect::new(x0, y0, x0 + r.w * s, y0 + r.h * s)
         };
         let accent = self.style.accent;
-        let line = s.round().max(1.0);
+        let line = fixed.round().max(1.0);
         let outline = to_px(frame);
         if outline.intersect(clip).is_zero_area() && ghost.is_none() {
             return;
@@ -180,17 +191,18 @@ impl SheetView {
                 // The drag is shown as a dashed outline over the sheet; the
                 // picture itself moves when the button is let go.
                 let r = to_px(ghost);
-                self.ctx
-                    .set_stroke(Stroke::new(line * 2.0).with_dashes(0.0, [6.0 * s, 4.0 * s]));
+                self.ctx.set_stroke(
+                    Stroke::new(line * 2.0).with_dashes(0.0, [6.0 * fixed, 4.0 * fixed]),
+                );
                 self.ctx.stroke_rect(&r);
             }
             None => {
-                let size = HANDLE_SIZE * s;
+                let size = HANDLE_SIZE * fixed;
                 for grip in Grip::HANDLES {
                     // Edge handles are left off a frame too small for them.
                     if matches!(grip, Grip::North | Grip::East | Grip::South | Grip::West)
-                        && frame.w < 4.0 * HANDLE_REACH
-                        && frame.h < 4.0 * HANDLE_REACH
+                        && frame.w * zoom < 4.0 * HANDLE_REACH
+                        && frame.h * zoom < 4.0 * HANDLE_REACH
                     {
                         continue;
                     }
@@ -337,5 +349,75 @@ mod tests {
                 (0..3).all(|i| p[i].abs_diff(accent[i]) < 40)
             });
         assert!(found);
+    }
+
+    #[test]
+    fn objects_are_found_and_framed_where_the_zoom_draws_them() {
+        for percent in [25, 50, 200, 400] {
+            let mut view = view();
+            assert!(view.set_zoom(percent));
+            let s = view.s();
+            let f = view.object_frame(0).unwrap();
+            // The frame is in sheet space; the window shows it times s.
+            let (x, y) = (
+                (view.header_width() + f.x + f.w / 2.0) * s,
+                (HEADER_HEIGHT + f.y + f.h / 2.0) * s,
+            );
+            assert_eq!(
+                view.object_hit(x, y),
+                Some((0, Grip::Body)),
+                "{percent} percent"
+            );
+        }
+    }
+
+    #[test]
+    fn handles_keep_their_size_on_the_screen_at_any_zoom() {
+        for percent in [25, 100, 400] {
+            let mut view = view();
+            view.set_zoom(percent);
+            view.select_object(Some(0));
+            let s = view.s();
+            let f = view.object_frame(0).unwrap();
+            let (x, y) = (
+                (view.header_width() + f.right()) * s,
+                (HEADER_HEIGHT + f.bottom()) * s,
+            );
+            // Five screen pixels off the corner is on the handle; ten is not.
+            assert_eq!(
+                view.object_hit(x + 5.0, y + 5.0).map(|h| h.1),
+                Some(Grip::SouthEast),
+                "{percent} percent"
+            );
+            assert_ne!(
+                view.object_hit(x + 12.0, y + 12.0).map(|h| h.1),
+                Some(Grip::SouthEast),
+                "{percent} percent"
+            );
+        }
+    }
+
+    #[test]
+    fn the_frame_follows_the_zoom_when_drawn() {
+        let mut view = view();
+        view.set_zoom(200);
+        view.select_object(Some(0));
+        let f = view.object_frame(0).unwrap();
+        let s = view.s();
+        let (x0, y0) = (
+            ((view.header_width() + f.x) * s) as usize,
+            ((HEADER_HEIGHT + f.y) * s) as usize,
+        );
+        let accent = view.style.accent;
+        let pixmap = view.render();
+        let width = usize::from(pixmap.width());
+        let data = pixmap.data_as_u8_slice();
+        let found = (y0.saturating_sub(2)..y0 + 2).any(|y| {
+            (x0 + 20..x0 + 100).any(|x| {
+                let i = (y * width + x) * 4;
+                (0..3).all(|c| data[i + c].abs_diff(accent[c]) < 110)
+            })
+        });
+        assert!(found, "the top edge is drawn at the zoomed place");
     }
 }

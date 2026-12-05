@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use aster_ai::provider::Preset;
 use aster_ai::{
     AgentEvent, AiError, AiSettings, ContextBudget, InvokerExecutor, KeyStore, ProviderConfig,
-    ProviderKind, SystemKeyStore, TurnContext, TurnEnd, connect, user_message,
+    ProviderKind, SystemKeyStore, Thinking, TurnContext, TurnEnd, connect, user_message,
 };
 use aster_markdown::Selection;
 use aster_mcp::{McpClient, McpConfig, McpEvents, McpServer};
@@ -152,6 +152,12 @@ pub struct Assistant {
     thinking_text: String,
     /// What "test connection" came to, by provider id.
     tests: HashMap<String, TestState>,
+    /// The tokens this conversation has used, input and output, as the
+    /// providers counted them; `None` until one did.
+    usage: Option<(u64, u64)>,
+    /// The row of the "retrying" note just shown: the next retry of the
+    /// same request rewrites it instead of adding another.
+    retry_row: Option<usize>,
 }
 
 /// What testing a provider's connection came to.
@@ -168,6 +174,7 @@ struct Chat {
     title: String,
     conversation: Vec<aster_ai::Message>,
     items: Vec<ChatItem>,
+    usage: Option<(u64, u64)>,
 }
 
 /// At most this many conversations are kept aside; older ones are let go.
@@ -246,6 +253,8 @@ impl Assistant {
             thinking: None,
             thinking_text: String::new(),
             tests: HashMap::new(),
+            usage: None,
+            retry_row: None,
         });
         if mcp_enabled {
             set_mcp(ui, shell, true);
@@ -424,6 +433,24 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
             .position(|choice| *choice == p.context)
             .unwrap_or(0) as i32
     }));
+    ui.set_ai_thinking_choice(provider.as_ref().map_or(0, |p| {
+        Thinking::ALL
+            .iter()
+            .position(|level| *level == p.thinking)
+            .unwrap_or(0) as i32
+    }));
+    ui.set_ai_usage(
+        ai.usage
+            .map(|(input, output)| {
+                i18n::fill(
+                    &i18n::fill(strings.ai_usage, "input", &compact_tokens(input)),
+                    "output",
+                    &compact_tokens(output),
+                )
+            })
+            .unwrap_or_default()
+            .into(),
+    );
     ui.set_ai_context_note(
         provider
             .as_ref()
@@ -627,7 +654,9 @@ fn explain_failure(
     let address =
         || aster_ai::url_origin(&provider.base_url).unwrap_or_else(|| provider.base_url.clone());
     match error {
-        AiError::Network(_) if aster_ai::is_loopback_url(&provider.base_url) => {
+        AiError::Network(_) | AiError::Reset(_)
+            if aster_ai::is_loopback_url(&provider.base_url) =>
+        {
             i18n::fill(strings.ai_models_down, "address", &address())
         }
         AiError::Network(message) if testing => {
@@ -637,8 +666,88 @@ fn explain_failure(
         AiError::NotConfigured(_) if testing && provider.model.trim().is_empty() => {
             strings.ai_test_no_model.to_owned()
         }
-        other if testing => i18n::fill(strings.ai_test_failed, "error", &other.to_string()),
-        other => i18n::fill(strings.ai_models_failed, "error", &other.to_string()),
+        other if testing => i18n::fill(
+            strings.ai_test_failed,
+            "error",
+            &explain_error(other, Some(&provider.base_url), strings),
+        ),
+        other => i18n::fill(
+            strings.ai_models_failed,
+            "error",
+            &explain_error(other, Some(&provider.base_url), strings),
+        ),
+    }
+}
+
+/// A failed request in the user's language: what happened and what to do
+/// about it. Every kind of [`AiError`] has its sentence; the server's own
+/// words appear only where the server can say something useful (a refused
+/// request), shortened and with secrets masked. `base_url` is the
+/// provider's address, to tell a server on this computer that is not
+/// running from a network that is down.
+pub(crate) fn explain_error(
+    error: &AiError,
+    base_url: Option<&str>,
+    strings: &i18n::Strings,
+) -> String {
+    match error {
+        AiError::Auth { .. } => strings.ai_err_auth.to_owned(),
+        AiError::RateLimited { .. } => strings.ai_err_rate_limited.to_owned(),
+        AiError::Server { .. } => strings.ai_err_server.to_owned(),
+        AiError::InvalidRequest { message, .. } => {
+            let masked = aster_ai::redact(message).text;
+            let mut short: String = masked.chars().take(200).collect();
+            if masked.chars().count() > 200 {
+                short.push('…');
+            }
+            i18n::fill(strings.ai_err_invalid_request, "message", &short)
+        }
+        AiError::Network(_) | AiError::Reset(_) => match base_url {
+            Some(url) if aster_ai::is_loopback_url(url) => i18n::fill(
+                strings.ai_err_server_down,
+                "address",
+                &aster_ai::url_origin(url).unwrap_or_else(|| url.to_owned()),
+            ),
+            _ => strings.ai_err_network.to_owned(),
+        },
+        AiError::Cancelled => strings.ai_stopped.to_owned(),
+        AiError::BadResponse(_) => strings.ai_err_bad_response.to_owned(),
+        AiError::NotConfigured(_) => strings.ai_err_not_configured.to_owned(),
+        AiError::TooLarge(_) => strings.ai_err_too_large.to_owned(),
+        AiError::ContextExceeded { .. } => strings.ai_context_exceeded.to_owned(),
+        AiError::ContextTooSmall {
+            needed_tokens,
+            budget_tokens,
+        } => i18n::fill(
+            &i18n::fill(
+                strings.ai_context_too_small,
+                "needed",
+                &needed_tokens.to_string(),
+            ),
+            "budget",
+            &budget_tokens.to_string(),
+        ),
+    }
+}
+
+/// The technical detail behind an error, for the "Details" line: the
+/// library's own message, secrets masked.
+fn error_detail(error: &AiError) -> String {
+    aster_ai::redact(&error.to_string()).text
+}
+
+/// The notice for a turn that ended without failing but not with a
+/// finished answer; `None` when it finished. The raw reason of an
+/// unknown stop goes to the details.
+pub(crate) fn end_notice(end: &TurnEnd, strings: &i18n::Strings) -> Option<(String, String)> {
+    match end {
+        TurnEnd::Finished => None,
+        TurnEnd::MaxTokens => Some((strings.ai_notice_max_tokens.to_owned(), String::new())),
+        TurnEnd::Refusal => Some((strings.ai_notice_refusal.to_owned(), String::new())),
+        TurnEnd::StepLimit => Some((strings.ai_notice_step_limit.to_owned(), String::new())),
+        TurnEnd::Other(reason) => {
+            Some((strings.ai_stopped.to_owned(), aster_ai::redact(reason).text))
+        }
     }
 }
 
@@ -764,6 +873,34 @@ pub fn set_context(ui: &AppWindow, shell: &mut Shell, choice: i32) {
         save_settings(ai);
     }
     refresh(ui, shell);
+}
+
+/// How hard the selected Anthropic provider thinks: 0 off, then low,
+/// medium, high.
+pub fn set_thinking(ui: &AppWindow, shell: &mut Shell, choice: i32) {
+    if let Some(ai) = &mut shell.ai
+        && let Some(provider) = selected_mut(ai)
+        && let Some(level) = Thinking::ALL.get(choice.max(0) as usize)
+    {
+        provider.thinking = *level;
+        save_settings(ai);
+    }
+    refresh(ui, shell);
+}
+
+/// A token count for the line under the input: `340`, `1.2k`, `12k`,
+/// `1.5M`.
+pub(crate) fn compact_tokens(tokens: u64) -> String {
+    let one = |value: f64, unit: &str| {
+        let text = format!("{value:.1}");
+        format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
+    };
+    match tokens {
+        0..1_000 => tokens.to_string(),
+        1_000..10_000 => one(tokens as f64 / 1_000.0, "k"),
+        10_000..999_500 => format!("{}k", (tokens + 500) / 1_000),
+        _ => one(tokens as f64 / 1_000_000.0, "M"),
+    }
 }
 
 /// Test the selected provider on a thread of its own: its models are
@@ -1431,6 +1568,10 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
         ) {
             flush_stream(ai);
         }
+        // A retry note is rewritten only by the retry right after it.
+        if !matches!(event, AgentEvent::Retrying { .. }) {
+            ai.retry_row = None;
+        }
         // Thinking ends with the first thing that is not thinking.
         if !matches!(event, AgentEvent::ThinkingDelta(_)) {
             flush_thinking(ai);
@@ -1499,10 +1640,39 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
                     ai.items.set_row_data(row, item);
                 }
             }
+            AgentEvent::Retrying {
+                attempt,
+                wait_secs,
+                kind: _,
+            } => {
+                ai.streaming = None;
+                let text = i18n::fill(
+                    &i18n::fill(strings.ai_retrying, "seconds", &wait_secs.to_string()),
+                    "attempt",
+                    &attempt.to_string(),
+                );
+                match ai.retry_row {
+                    Some(row) if let Some(mut item) = ai.items.row_data(row) => {
+                        item.text = text.into();
+                        ai.items.set_row_data(row, item);
+                    }
+                    _ => {
+                        ai.push(4, text, String::new(), 0);
+                        ai.retry_row = Some(ai.items.row_count() - 1);
+                    }
+                }
+            }
+            AgentEvent::Usage { input, output, .. } => {
+                let (before_in, before_out) = ai.usage.unwrap_or_default();
+                ai.usage = Some((
+                    before_in.saturating_add(input),
+                    before_out.saturating_add(output),
+                ));
+            }
             AgentEvent::Done { end } => {
                 ai.streaming = None;
-                if end != TurnEnd::Finished {
-                    ai.push(4, strings.ai_stopped.to_owned(), String::new(), 0);
+                if let Some((text, detail)) = end_notice(&end, strings) {
+                    ai.push(4, text, detail, 0);
                 }
             }
             AgentEvent::Error(AiError::Cancelled) => {
@@ -1511,23 +1681,13 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
             }
             AgentEvent::Error(error) => {
                 ai.streaming = None;
-                let message = match &error {
-                    AiError::ContextExceeded { .. } => strings.ai_context_exceeded.to_owned(),
-                    AiError::ContextTooSmall {
-                        needed_tokens,
-                        budget_tokens,
-                    } => i18n::fill(
-                        &i18n::fill(
-                            strings.ai_context_too_small,
-                            "needed",
-                            &needed_tokens.to_string(),
-                        ),
-                        "budget",
-                        &budget_tokens.to_string(),
-                    ),
-                    other => i18n::fill(strings.ai_error, "message", &other.to_string()),
-                };
-                ai.push(3, message, String::new(), 0);
+                let base_url = ai
+                    .turn_provider
+                    .as_ref()
+                    .and_then(|(id, _)| ai.settings.provider(id))
+                    .map(|provider| provider.base_url.clone());
+                let message = explain_error(&error, base_url.as_deref(), strings);
+                ai.push(3, message, error_detail(&error), 0);
             }
             AgentEvent::Redacted { .. } | AgentEvent::StepFinished { .. } => {}
         }
@@ -1624,6 +1784,7 @@ impl Assistant {
                 title,
                 conversation: std::mem::take(&mut self.conversation),
                 items: self.items.iter().collect(),
+                usage: self.usage,
             };
             self.chats.retain(|kept| kept.id != chat.id);
             self.chats.insert(0, chat);
@@ -1638,6 +1799,8 @@ impl Assistant {
         self.items.clear();
         self.tool_rows.clear();
         self.streaming = None;
+        self.usage = None;
+        self.retry_row = None;
     }
 
     /// A number for a conversation never used before.
@@ -1671,6 +1834,7 @@ pub fn switch_chat(ui: &AppWindow, shell: &mut Shell, index: i32) {
         ai.conversation_id = chat.id;
         ai.conversation = chat.conversation;
         ai.items.set_vec(chat.items);
+        ai.usage = chat.usage;
     }
     refresh(ui, shell);
 }

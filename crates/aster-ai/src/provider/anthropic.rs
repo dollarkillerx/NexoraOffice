@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 
 use super::{
     Decoder, ModelInfo, ModelResponse, Piece, Provider, ProviderConfig, Request, StopReason,
-    add_text, check_tool_count, check_tool_input, check_tool_name, cut_off, decode, fetch_json,
-    models_from, parse_input, parse_json,
+    Thinking, Usage, add_text, check_tool_count, check_tool_input, check_tool_name, cut_off,
+    decode, fetch_json, models_from, parse_input, parse_json,
 };
 use crate::conversation::{ContentBlock, Message, Role};
 use crate::error::{AiError, shorten};
@@ -135,13 +135,21 @@ pub(crate) fn body(config: &ProviderConfig, request: &Request<'_>, official: boo
             wire
         })
         .collect();
+    let max_tokens = request.max_output_tokens.unwrap_or(MAX_TOKENS);
+    let thinking = thinking_fields(config, max_tokens);
     let mut body = json!({
         "model": config.model,
-        "max_tokens": request.max_output_tokens.unwrap_or(MAX_TOKENS),
+        "max_tokens": max_tokens,
         "stream": true,
         "system": request.system,
         "messages": messages(request.messages),
     });
+    if let Some((thinking, effort)) = thinking {
+        body["thinking"] = thinking;
+        if let Some(effort) = effort {
+            body["output_config"] = effort;
+        }
+    }
     if !tools.is_empty() {
         body["tools"] = Value::Array(tools);
     }
@@ -155,9 +163,55 @@ pub(crate) fn body(config: &ProviderConfig, request: &Request<'_>, official: boo
     body
 }
 
+/// Model names that think with a token budget (`thinking: {type: "enabled",
+/// budget_tokens}`): Claude 3.7, the first Claude 4 models and Claude 4.5.
+/// Every later model thinks adaptively, and refuses a budget with a 400.
+const BUDGET_THINKING: &[&str] = &[
+    "claude-3",
+    "-4-20",
+    "opus-4-0",
+    "sonnet-4-0",
+    "opus-4-1",
+    "opus-4-5",
+    "sonnet-4-5",
+    "haiku-4-5",
+];
+
+/// The `thinking` field of the request, and the `output_config` that goes
+/// with it, for the provider's "思考" setting; `None` for Off.
+///
+/// Current models take `{type: "adaptive"}` and are told how much effort
+/// to spend (low, medium, high); `display: "summarized"` makes the
+/// thinking arrive as readable text, which it does not by default. The
+/// earlier models take a token budget instead (2k, 8k or 24k), which must
+/// be below `max_tokens`: a reply cap too small for the smallest budget
+/// (1024) leaves thinking off. A model that refuses the field answers 400,
+/// which is shown as it is and never retried without it.
+fn thinking_fields(config: &ProviderConfig, max_tokens: u32) -> Option<(Value, Option<Value>)> {
+    let (effort, budget) = match config.thinking {
+        Thinking::Off => return None,
+        Thinking::Low => ("low", 2_048),
+        Thinking::Medium => ("medium", 8_192),
+        Thinking::High => ("high", 24_576),
+    };
+    let model = config.model.to_ascii_lowercase();
+    if BUDGET_THINKING.iter().any(|name| model.contains(name)) {
+        let budget = budget.min(max_tokens / 2);
+        return (budget >= 1_024)
+            .then(|| (json!({"type": "enabled", "budget_tokens": budget}), None));
+    }
+    Some((
+        json!({"type": "adaptive", "display": "summarized"}),
+        Some(json!({"effort": effort})),
+    ))
+}
+
 /// The conversation in the API's form. Messages of the same role in a row
 /// are merged, with tool results first in a user message, as the API
-/// requires; empty blocks and blocks of other providers are left out.
+/// requires; empty blocks and blocks of other providers are left out. The
+/// signed thinking blocks of earlier replies go back unchanged, whatever
+/// the setting is now: the API needs them inside a tool loop, and a model
+/// that thinks by itself (Off sends nothing) needs them as much.
 pub(crate) fn messages(messages: &[Message]) -> Vec<Value> {
     let mut merged: Vec<(Role, Vec<Value>)> = Vec::new();
     for message in messages {
@@ -235,6 +289,53 @@ pub(crate) struct Stream {
     chars: usize,
     /// Tool calls started so far.
     tool_calls: usize,
+    usage: UsageParts,
+}
+
+/// The token counts the stream reported so far, each as the latest event
+/// gave it: `message_start` has the input, `message_delta` the running
+/// total of the output (and, from newer API versions, the input again).
+#[derive(Default)]
+struct UsageParts {
+    input: Option<u64>,
+    cache_read: Option<u64>,
+    cache_creation: Option<u64>,
+    output: Option<u64>,
+}
+
+impl UsageParts {
+    fn read(&mut self, usage: &Value) {
+        let count = |field: &str| usage.get(field).and_then(Value::as_u64);
+        for (slot, field) in [
+            (&mut self.input, "input_tokens"),
+            (&mut self.cache_read, "cache_read_input_tokens"),
+            (&mut self.cache_creation, "cache_creation_input_tokens"),
+            (&mut self.output, "output_tokens"),
+        ] {
+            if let Some(value) = count(field) {
+                *slot = Some(value);
+            }
+        }
+    }
+
+    /// `input_tokens` leaves out what was read from or written to the
+    /// cache; the total sent is all three.
+    fn total(&self) -> Option<Usage> {
+        if self.input.is_none() && self.output.is_none() {
+            return None;
+        }
+        let cached = self.cache_read.unwrap_or(0);
+        let input = self
+            .input
+            .unwrap_or(0)
+            .saturating_add(cached)
+            .saturating_add(self.cache_creation.unwrap_or(0));
+        Some(Usage {
+            input,
+            output: self.output.unwrap_or(0),
+            cached,
+        })
+    }
 }
 
 impl Decoder for Stream {
@@ -321,7 +422,15 @@ impl Decoder for Stream {
                     _ => {}
                 }
             }
+            ("message_start", _) => {
+                if let Some(usage) = data.pointer("/message/usage") {
+                    self.usage.read(usage);
+                }
+            }
             ("message_delta", _) => {
+                if let Some(usage) = data.get("usage") {
+                    self.usage.read(usage);
+                }
                 if let Some(reason) = data.pointer("/delta/stop_reason").and_then(Value::as_str) {
                     self.stop = Some(stop_reason(reason));
                 }
@@ -360,6 +469,7 @@ impl Decoder for Stream {
             .collect();
         drop_declined_attempt(&mut content);
         Ok(ModelResponse {
+            usage: self.usage.total(),
             content,
             stop: self
                 .stop
@@ -424,10 +534,12 @@ fn stream_error(error: &Value) -> AiError {
         "overloaded_error" => AiError::Server {
             status: 529,
             message,
+            retry_after: None,
         },
         "api_error" => AiError::Server {
             status: 500,
             message,
+            retry_after: None,
         },
         "invalid_request_error" => AiError::InvalidRequest {
             status: 400,
@@ -526,6 +638,46 @@ mod tests {
     }
 
     #[test]
+    fn usage_is_read_from_the_start_and_the_deltas() {
+        let (result, _) = run(&[tool_stream().as_bytes()]);
+        // The stream only says how many tokens the output had.
+        assert_eq!(
+            result.unwrap().usage,
+            Some(Usage {
+                input: 0,
+                output: 20,
+                cached: 0
+            })
+        );
+        let sse = [
+            event("message_start", json!({"type":"message_start","message":{"usage":{"input_tokens":12,"cache_read_input_tokens":30,"cache_creation_input_tokens":8,"output_tokens":1}}})),
+            event("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":77}})),
+            event("message_stop", json!({"type":"message_stop"})),
+        ]
+        .concat();
+        let (result, _) = run(&[sse.as_bytes()]);
+        assert_eq!(
+            result.unwrap().usage,
+            Some(Usage {
+                input: 50,
+                output: 77,
+                cached: 30
+            })
+        );
+        // No usage anywhere: unknown.
+        let sse = [
+            event(
+                "message_delta",
+                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+            ),
+            event("message_stop", json!({"type":"message_stop"})),
+        ]
+        .concat();
+        let (result, _) = run(&[sse.as_bytes()]);
+        assert_eq!(result.unwrap().usage, None);
+    }
+
+    #[test]
     fn a_stream_without_message_stop_is_cut_off() {
         let sse = tool_stream();
         let cut = sse.find("event: message_stop").unwrap();
@@ -544,7 +696,8 @@ mod tests {
             result.unwrap_err(),
             AiError::Server {
                 status: 529,
-                message: "Overloaded".into()
+                message: "Overloaded".into(),
+                retry_after: None,
             }
         );
     }
@@ -638,6 +791,69 @@ mod tests {
         assert!(proxy["tools"][0].get("eager_input_streaming").is_none());
         assert!(proxy.get("cache_control").is_none());
         assert!(proxy.get("fallbacks").is_none());
+    }
+
+    #[test]
+    fn thinking_is_asked_for_by_the_setting_and_the_model() {
+        let with = |model: &str, level: Thinking, cap: Option<u32>| {
+            let mut config = ProviderConfig::from_preset("a", Preset::Anthropic);
+            config.model = model.into();
+            config.thinking = level;
+            let request = Request {
+                system: "S",
+                tools: &[],
+                messages: &[],
+                max_output_tokens: cap,
+            };
+            body(&config, &request, true)
+        };
+        // Off sends nothing at all.
+        let off = with("claude-opus-5-5", Thinking::Off, None);
+        assert!(off.get("thinking").is_none() && off.get("output_config").is_none());
+        // Current models: adaptive, summarized, with an effort.
+        for (level, effort) in [
+            (Thinking::Low, "low"),
+            (Thinking::Medium, "medium"),
+            (Thinking::High, "high"),
+        ] {
+            for model in [
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-fable-5-2",
+                "claude-opus-4-8",
+                "claude-haiku-5-5",
+            ] {
+                let wire = with(model, level, None);
+                assert_eq!(
+                    wire["thinking"],
+                    json!({"type": "adaptive", "display": "summarized"}),
+                    "{model}"
+                );
+                assert_eq!(wire["output_config"], json!({"effort": effort}), "{model}");
+            }
+        }
+        // Earlier models: a budget, below the reply cap, and no effort.
+        for model in [
+            "claude-haiku-4-5",
+            "claude-sonnet-4-5",
+            "claude-opus-4-5",
+            "claude-opus-4-1",
+            "claude-3-7-sonnet-latest",
+            "claude-sonnet-4-20250514",
+        ] {
+            let wire = with(model, Thinking::Medium, None);
+            assert_eq!(
+                wire["thinking"],
+                json!({"type": "enabled", "budget_tokens": 8192}),
+                "{model}"
+            );
+            assert!(wire.get("output_config").is_none(), "{model}");
+        }
+        let small = with("claude-haiku-4-5", Thinking::High, Some(6_000));
+        assert_eq!(small["thinking"]["budget_tokens"], 3_000);
+        // A cap too small for the smallest budget leaves thinking off.
+        let tiny = with("claude-haiku-4-5", Thinking::High, Some(1_500));
+        assert!(tiny.get("thinking").is_none());
     }
 
     fn start(index: usize, block: Value) -> String {

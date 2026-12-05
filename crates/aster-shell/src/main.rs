@@ -1761,6 +1761,13 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_ai_insecure(strings.ai_insecure.into());
     s.set_ai_allow_insecure(strings.ai_allow_insecure.into());
     s.set_ai_thought(strings.ai_thought.into());
+    s.set_ai_details(strings.ai_details.into());
+    s.set_ai_think_level(strings.ai_think_level.into());
+    s.set_ai_think_off(strings.ai_think_off.into());
+    s.set_ai_think_low(strings.ai_think_low.into());
+    s.set_ai_think_medium(strings.ai_think_medium.into());
+    s.set_ai_think_high(strings.ai_think_high.into());
+    s.set_ai_think_note(strings.ai_think_note.into());
     s.set_ai_add_provider(strings.ai_add_provider.into());
     s.set_ai_add_openai_compat(strings.ai_add_openai_compat.into());
     s.set_ai_add_anthropic_compat(strings.ai_add_anthropic_compat.into());
@@ -8080,6 +8087,9 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_ai_set_context(handler!(|ui, shell, choice| {
         agent::set_context(&ui, shell, choice);
+    }));
+    ui.on_ai_set_thinking(handler!(|ui, shell, choice| {
+        agent::set_thinking(&ui, shell, choice);
     }));
     ui.on_ai_test_connection(handler!(|ui, shell| {
         agent::test_connection(&ui, shell);
@@ -14519,6 +14529,7 @@ mod ui_tests {
         }
     }
 
+    mod assistant_daily_tests;
     mod assistant_local_tests;
     mod dialog_stability_tests;
     mod format_mark_tests;

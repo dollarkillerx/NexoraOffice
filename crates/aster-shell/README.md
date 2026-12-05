@@ -1051,6 +1051,16 @@ Word 文档的工具在 `src/doc_tools.rs`（不依赖 Slint，有单元测试�
 - 不流式的服务：条目的 `capabilities.streaming` 关掉后发 `"stream": false`，整段回复按同一个解码器读。
 - **脚本假服务**（`aster_ai::testing`，cargo feature `testing`，开发依赖里打开）：按脚本回复文字、思考、各种形状的工具调用、错误状态、断线，记录每个请求；用法见模块文档。
 
+### 日常使用：重试、用量、Claude 的思考、错误（2026-12-05，AI 第二批 P1，参照 MySSH）
+
+这一节同样只用 `aster_ai::testing` 的脚本假服务和 `crates/aster-ai/tests/common` 的 Mock 服务测过，**没有连过真的服务**。
+
+- **失败了自己再试**（`aster_ai::retry`，`AgentOptions::retry`）：429、5xx（含 Anthropic 的 529）和“连接被重置、一个字节的回复都没收到”最多再试 3 次，等 1 秒、2 秒、4 秒，各上下浮动四分之一；服务给了 `retry-after`（秒数或 HTTP 日期，两种写法都认）就按它等，最多 60 秒。其他 4xx、Key 被拒、连不上（连接被拒绝，比如 Ollama 没启动）、回复中途断了、服务拒绝工具（那个是去掉工具再发）都不重试。**只要这一次请求已经有文字或思考显示出来，就不再试**；流里一开头就来一个 `overloaded_error` 事件（HTTP 状态是 200）算还没显示，会重试。点“停止”时等待立刻结束（每 20 毫秒看一次取消标志），不会再发请求。`AgentEvent::Retrying { attempt, wait_secs, kind }` 让面板写一行淡色的“服务繁忙，3 秒后重试（第 2 次）”；连着的几次重试改写同一行。工具只在整段回复收完后才执行，所以失败的那一次不会留下任何东西。测试用的策略可以把等待缩短（`RetryPolicy`），`retry-after` 的封顶也可调。
+- **用量**：Anthropic 读 `message_start` 和 `message_delta` 里的 `usage`（`input_tokens` 不含缓存，和缓存读、缓存写加起来算“输入”，缓存读单独记成 `cached`）；OpenAI 兼容读最后一块（或不流式时整段回复）里的 `usage`（`prompt_tokens_details.cached_tokens`，DeepSeek 是 `prompt_cache_hit_tokens`）。**只对 OpenAI 和 DeepSeek 的官方地址**在请求里加 `stream_options: {"include_usage": true}`；本机和自建的服务不发这个字段（有的会拒绝），它们自己带了 `usage` 就读，不带就是“不知道”，面板什么都不显示。没有做“被拒绝后学会不发”这一步，因为根本不发。每次请求一个 `AgentEvent::Usage { input, output, cached }`；面板把这个对话里的加起来，写在输入框下面：“输入 1.2k · 输出 340 tokens”（缓存读没有显示出来，事件里有）。新对话从零开始，换到另一个对话时跟着换。
+- **Claude 的思考**：设置页里 Anthropic 协议的条目多一行“思考”：关 / 低 / 中 / 高（默认关）。关什么都不发（Opus 5.5 之类自己会思考的模型照常思考，Fable 一直开着）。开了以后：当前的模型发 `thinking: {"type": "adaptive", "display": "summarized"}` 加 `output_config: {"effort": "low|medium|high"}`（`display: "summarized"` 要写，不写的话思考内容是空的）；较早的模型（名字里有 `claude-3`、`-4-20`、`opus-4-0/4-1/4-5`、`sonnet-4-0/4-5`、`haiku-4-5`）发 `{"type": "enabled", "budget_tokens": 2048 / 8192 / 24576}`，预算不超过回复上限的一半，上限太小（预算不到 1024）就不发。`thinking_delta` 流进同一个折叠的“思考过程”行；带签名的思考块原样留在历史里，同一轮的工具循环里原样送回（本来就是这样），不管设置现在是什么（自己会思考的模型需要它们）；思考只进面板，不会进文档，也不是指令。模型拒绝这个参数就是一个 400，面板里显示服务的话，**不会悄悄去掉参数再发**。判断“哪些模型用哪种写法”是按名字猜的，没有向真的接口核对过；名字认不出的当成当前的模型。OpenAI 兼容的条目没有这个设置。
+- **错误用界面语言说**：每一种 `AiError` 都有一句话，说发生了什么、该做什么（Key 被拒：去设置里检查；请求太多：等一会儿；上下文超了：调大“上下文”、新建对话或少选一点；本机服务没启动：先启动 Ollama 或 LM Studio；服务出错：已经自动重试过几次；服务拒绝了请求：连同服务的话，截到 200 字、遮盖密钥；连不上；回复读不懂；设置不完整；回复太大）。不是错误、但一轮没有正常结束的也一样：回复到长度上限（“可以说‘继续’”）、模型拒绝、步数用完（“再问一次即可继续”），写成一行淡色的说明。错误和说明下面有“详细信息”，点开是库里的原话（Key、令牌遮盖过）。8 种语言都有。设置页“测试连接”失败和“刷新模型列表”失败也用这些话了。
+- 没有做的：不显示缓存读的数量；OpenAI 兼容服务的思考强度（`reasoning_effort`）；Anthropic 较早模型的交错思考（要另外的 beta 头）；重试次数和等待时间不能在设置里改；用量也没有折算成钱。
+
 ### MCP
 
 - 设置页里“允许外部 MCP 客户端连接”默认关。打开后在 `~/Library/Application Support/Aster Office/mcp.sock`（Linux 是 `$XDG_RUNTIME_DIR/aster-office/mcp.sock`）监听；套接字 0600、所在文件夹 0700，每个连接都核对对方的用户 ID。这一版没有 HTTP 端口。Windows 上还不支持。

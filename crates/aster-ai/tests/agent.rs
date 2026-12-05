@@ -367,6 +367,7 @@ fn the_step_limit_ends_the_turn() {
     let options = AgentOptions {
         max_steps: 2,
         redact: true,
+        ..AgentOptions::default()
     };
     let turn = run_turn(&*provider, hello(), &executor, &options);
 
@@ -636,7 +637,8 @@ fn model_lists_come_from_both_formats() {
         openai_provider(&server).list_models(&cancel),
         Err(AiError::Server {
             status: 500,
-            message: "boom".into()
+            message: "boom".into(),
+            retry_after: None,
         })
     );
     let requests = server.requests();

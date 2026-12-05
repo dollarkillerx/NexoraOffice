@@ -44,8 +44,8 @@ use serde_json::{Value, json};
 
 use super::{
     Decoder, ModelInfo, ModelResponse, Piece, Preset, Provider, ProviderConfig, Request,
-    StopReason, add_text, check_tool_count, check_tool_input, check_tool_name, cut_off, decode,
-    fetch_json, models_from, parse_input, parse_json,
+    StopReason, Usage, add_text, check_tool_count, check_tool_input, check_tool_name, cut_off,
+    decode, fetch_json, models_from, parse_input, parse_json,
 };
 use crate::conversation::{ContentBlock, Message, Role};
 use crate::error::{AiError, says_context_exceeded, shorten};
@@ -150,6 +150,9 @@ pub(crate) fn body(config: &ProviderConfig, request: &Request<'_>) -> Value {
             "max_tokens"
         };
         body[key] = json!(tokens);
+    }
+    if config.capabilities.streaming && asks_for_usage(config) {
+        body["stream_options"] = json!({ "include_usage": true });
     }
     if !request.tools.is_empty() {
         let tools: Vec<Value> = request
@@ -338,6 +341,8 @@ pub(crate) struct Stream {
     last_call: Option<u64>,
     finish: Option<String>,
     done: bool,
+    /// What the last chunk that carried usage said.
+    usage: Option<Usage>,
 }
 
 /// Ids for tool calls a server sent without one; unique for the process.
@@ -441,7 +446,12 @@ impl Decoder for Stream {
         if let Some(error) = data.get("error") {
             return Err(stream_error(error));
         }
-        // A chunk without choices carries only usage.
+        // Usage comes in the last chunk (which has no choices when it was
+        // asked for), or in the last choice's chunk, or in the one
+        // completion of a server that does not stream.
+        if let Some(usage) = data.get("usage").and_then(read_usage) {
+            self.usage = Some(usage);
+        }
         let Some(choice) = data.pointer("/choices/0") else {
             return Ok(());
         };
@@ -583,8 +593,39 @@ impl Decoder for Stream {
             Some("content_filter") => StopReason::Refusal,
             Some(other) => StopReason::Other(other.to_string()),
         };
-        Ok(ModelResponse { content, stop })
+        Ok(ModelResponse {
+            content,
+            stop,
+            usage: self.usage,
+        })
     }
+}
+
+/// The usage object of Chat Completions: `prompt_tokens` includes the cached
+/// ones (`prompt_tokens_details.cached_tokens`, or DeepSeek's
+/// `prompt_cache_hit_tokens`). A missing or empty object is no usage; a
+/// server that reports only a total gives nothing to show either.
+fn read_usage(usage: &Value) -> Option<Usage> {
+    let count = |value: Option<&Value>| value.and_then(Value::as_u64);
+    let input = count(usage.get("prompt_tokens"))?;
+    let output = count(usage.get("completion_tokens")).unwrap_or(0);
+    let cached = count(usage.pointer("/prompt_tokens_details/cached_tokens"))
+        .or_else(|| count(usage.get("prompt_cache_hit_tokens")))
+        .unwrap_or(0);
+    Some(Usage {
+        input,
+        output,
+        cached: cached.min(input),
+    })
+}
+
+/// Whether the server takes `stream_options` (`include_usage`), which
+/// makes it send the usage in the last chunk: OpenAI and DeepSeek at their
+/// own addresses. A server at home may refuse the field, so it is not sent
+/// there; whatever usage such a server reports without being asked is read
+/// all the same.
+fn asks_for_usage(config: &ProviderConfig) -> bool {
+    matches!(config.preset, Preset::OpenAi | Preset::DeepSeek) && config.is_official()
 }
 
 /// An error object in the middle of a stream.
@@ -617,6 +658,7 @@ fn stream_error(error: &Value) -> AiError {
         AiError::Server {
             status: 500,
             message,
+            retry_after: None,
         }
     } else if says_context_exceeded(&message) {
         AiError::ContextExceeded { message }
@@ -643,12 +685,16 @@ fn completion_events(completion: &Value) -> Vec<sse::Event> {
                 call["index"] = json!(index);
             }
         }
-        events.push(event(json!({
+        let mut chunk = json!({
             "choices": [{
                 "delta": delta,
                 "finish_reason": choice.get("finish_reason").cloned().unwrap_or(Value::Null),
             }]
-        })));
+        });
+        if let Some(usage) = completion.get("usage") {
+            chunk["usage"] = usage.clone();
+        }
+        events.push(event(chunk));
     }
     events.push(sse::Event {
         name: String::new(),
@@ -704,6 +750,78 @@ mod tests {
         }
         let finished = stream.finish(&mut on_text);
         (finished, text)
+    }
+
+    #[test]
+    fn usage_is_asked_for_only_where_it_is_taken() {
+        let request = Request {
+            system: "S",
+            tools: &[],
+            messages: &[],
+            max_output_tokens: None,
+        };
+        for (preset, asked) in [
+            (Preset::OpenAi, true),
+            (Preset::DeepSeek, true),
+            (Preset::Custom, false),
+        ] {
+            let config = ProviderConfig::from_preset("p", preset);
+            let wire = body(&config, &request);
+            assert_eq!(wire.get("stream_options").is_some(), asked, "{preset:?}");
+        }
+        // OpenAI's preset moved to another address (a proxy, a server at
+        // home) is not trusted with the option.
+        let mut proxy = ProviderConfig::from_preset("p", Preset::OpenAi);
+        proxy.base_url = "http://localhost:8080/v1".into();
+        assert!(body(&proxy, &request).get("stream_options").is_none());
+        // A reply that is not streamed has no stream options.
+        let mut whole = ProviderConfig::from_preset("p", Preset::OpenAi);
+        whole.capabilities.streaming = false;
+        assert!(body(&whole, &request).get("stream_options").is_none());
+    }
+
+    #[test]
+    fn usage_comes_in_any_of_the_shapes_servers_use() {
+        let usage = |value: Value| read_usage(&value);
+        let some = |input, output, cached| {
+            Some(Usage {
+                input,
+                output,
+                cached,
+            })
+        };
+        assert_eq!(
+            usage(json!({"prompt_tokens": 10, "completion_tokens": 4})),
+            some(10, 4, 0)
+        );
+        assert_eq!(
+            usage(
+                json!({"prompt_tokens": 10, "completion_tokens": 4, "prompt_cache_hit_tokens": 6})
+            ),
+            some(10, 4, 6)
+        );
+        // More cached than sent is nonsense, kept to what was sent.
+        assert_eq!(
+            usage(json!({"prompt_tokens": 10, "prompt_tokens_details": {"cached_tokens": 99}})),
+            some(10, 0, 10)
+        );
+        assert_eq!(usage(json!(null)), None);
+        assert_eq!(usage(json!({"total_tokens": 9})), None);
+        assert_eq!(usage(json!({"prompt_tokens": "many"})), None);
+        // On the same chunk as a choice, and in a non-streamed completion.
+        let chunk = data(
+            json!({"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}),
+        );
+        let (result, _) = run(&[chunk.as_bytes()]);
+        assert_eq!(result.unwrap().usage, some(3, 1, 0));
+        let events = completion_events(
+            &json!({"choices":[{"message":{"content":"a"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2}}),
+        );
+        let mut stream = Stream::default();
+        for event in events {
+            stream.event(&event, &mut |_| {}).unwrap();
+        }
+        assert_eq!(stream.finish(&mut |_| {}).unwrap().usage, some(7, 2, 0));
     }
 
     #[test]

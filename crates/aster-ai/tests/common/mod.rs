@@ -25,6 +25,19 @@ pub enum Reply {
         status: u16,
         body: String,
     },
+    /// A status with extra header lines (`name: value`), such as
+    /// `retry-after`.
+    StatusWith {
+        status: u16,
+        body: String,
+        headers: Vec<String>,
+    },
+    /// The connection is closed without a word.
+    Reset,
+    /// A 200 event stream that is cut after `pieces` without its end.
+    Cut {
+        pieces: Vec<Vec<u8>>,
+    },
     /// A 302 to `location`.
     Redirect {
         location: String,
@@ -40,12 +53,27 @@ impl Reply {
         }
     }
 
+    /// An error status with `retry-after` (or another header line).
+    pub fn busy(status: u16, header: &str) -> Self {
+        Reply::StatusWith {
+            status,
+            body:
+                json!({"type": "error", "error": {"type": "overloaded_error", "message": "busy"}})
+                    .to_string(),
+            headers: vec![header.to_string()],
+        }
+    }
+
     pub fn json(body: Value) -> Self {
         Reply::Status {
             status: 200,
             body: body.to_string(),
         }
     }
+}
+
+pub fn pieces(events: &[String]) -> Vec<Vec<u8>> {
+    split(events)
 }
 
 /// Each event cut in three, so lines and characters arrive split.
@@ -171,6 +199,31 @@ fn write_reply(mut stream: TcpStream, reply: Reply) -> std::io::Result<()> {
                 "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )?;
+        }
+        Reply::StatusWith {
+            status,
+            body,
+            headers,
+        } => {
+            let extra: String = headers.iter().map(|line| format!("{line}\r\n")).collect();
+            write!(
+                stream,
+                "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )?;
+        }
+        Reply::Reset => return Ok(()),
+        Reply::Cut { pieces } => {
+            stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+            )?;
+            for piece in pieces {
+                write!(stream, "{:x}\r\n", piece.len())?;
+                stream.write_all(&piece)?;
+                stream.write_all(b"\r\n")?;
+                stream.flush()?;
+                thread::sleep(Duration::from_millis(1));
+            }
         }
         Reply::Redirect { location } => {
             write!(

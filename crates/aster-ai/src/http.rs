@@ -97,6 +97,8 @@ enum Chunk {
 pub(crate) struct Body {
     rx: Receiver<Chunk>,
     done: bool,
+    /// Whether any byte of the body has arrived.
+    received: bool,
 }
 
 /// Send `request` on a helper thread. Errors, the HTTP status ones
@@ -110,9 +112,17 @@ pub(crate) fn send(agent: &Agent, request: HttpRequest) -> Body {
     if let Err(error) = spawned {
         let (tx, rx) = mpsc::channel();
         let _ = tx.send(Chunk::Failed(AiError::Network(error.to_string())));
-        return Body { rx, done: false };
+        return Body {
+            rx,
+            done: false,
+            received: false,
+        };
     }
-    Body { rx, done: false }
+    Body {
+        rx,
+        done: false,
+        received: false,
+    }
 }
 
 fn transfer(agent: &Agent, request: HttpRequest, tx: &Sender<Chunk>) {
@@ -158,6 +168,7 @@ fn transfer(agent: &Agent, request: HttpRequest, tx: &Sender<Chunk>) {
     }
     let mut reader = response.into_body().into_reader();
     let mut buffer = vec![0; 16 * 1024];
+    let mut any = false;
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => {
@@ -165,17 +176,32 @@ fn transfer(agent: &Agent, request: HttpRequest, tx: &Sender<Chunk>) {
                 return;
             }
             Ok(read) => {
+                any = true;
                 if tx.send(Chunk::Bytes(buffer[..read].to_vec())).is_err() {
                     // The caller stopped listening: drop the connection.
                     return;
                 }
             }
             Err(error) => {
-                let _ = tx.send(Chunk::Failed(AiError::Network(error.to_string())));
+                let error = if !any && is_reset(&error) {
+                    AiError::Reset(error.to_string())
+                } else {
+                    AiError::Network(error.to_string())
+                };
+                let _ = tx.send(Chunk::Failed(error));
                 return;
             }
         }
     }
+}
+
+/// Whether an I/O error is the other side closing the connection.
+fn is_reset(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+    matches!(
+        error.kind(),
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof
+    )
 }
 
 fn network_error(error: &ureq::Error) -> AiError {
@@ -183,6 +209,9 @@ fn network_error(error: &ureq::Error) -> AiError {
         ureq::Error::BadUri(_) | ureq::Error::Http(_) => {
             AiError::NotConfigured(format!("the address is not valid: {error}"))
         }
+        // The server took the request and closed the connection without
+        // an answer (a restart, a proxy that gave up).
+        ureq::Error::Io(io) if is_reset(io) => AiError::Reset(error.to_string()),
         _ => AiError::Network(error.to_string()),
     }
 }
@@ -200,7 +229,10 @@ impl Body {
                 return Err(AiError::Cancelled);
             }
             match self.rx.recv_timeout(POLL) {
-                Ok(Chunk::Bytes(bytes)) => return Ok(Some(bytes)),
+                Ok(Chunk::Bytes(bytes)) => {
+                    self.received = true;
+                    return Ok(Some(bytes));
+                }
                 Ok(Chunk::End) => {
                     self.done = true;
                     return Ok(None);
@@ -216,6 +248,11 @@ impl Body {
                 }
             }
         }
+    }
+
+    /// Whether any byte of the body arrived.
+    pub(crate) fn received_any(&self) -> bool {
+        self.received
     }
 
     /// The whole body as text, for small replies such as a model list.

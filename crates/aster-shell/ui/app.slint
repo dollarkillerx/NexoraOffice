@@ -140,6 +140,10 @@ export component AppWindow inherits Window {
     in property <int> ai-protocol;
     in property <int> ai-context-choice;
     in property <string> ai-context-note;
+    // The thinking level of the selected Anthropic provider (0 off, then low,
+    // medium, high) and the token count line under the panel's input.
+    in property <int> ai-thinking-choice;
+    in property <string> ai-usage;
     in property <string> ai-test-state;
     in property <bool> ai-test-busy;
     in property <bool> ai-insecure;
@@ -802,6 +806,7 @@ export component AppWindow inherits Window {
     callback ai-remove-provider();
     callback ai-set-protocol(int);
     callback ai-set-context(int);
+    callback ai-set-thinking(int);
     callback ai-test-connection();
     callback ai-set-base-url(string);
     callback ai-set-model(string);
@@ -9952,6 +9957,11 @@ export component AppWindow inherits Window {
                 protocol: root.ai-protocol;
                 context-choice: root.ai-context-choice;
                 context-note: root.ai-context-note;
+                thinking-choice: root.ai-thinking-choice;
+                usage: root.ai-usage;
+                set-thinking(choice) => {
+                    root.ai-set-thinking(choice);
+                }
                 test-state: root.ai-test-state;
                 test-busy: root.ai-test-busy;
                 add-provider(kind) => {

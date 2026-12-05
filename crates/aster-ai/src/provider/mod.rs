@@ -161,6 +161,44 @@ pub struct ProviderConfig {
     pub max_output_tokens: Option<u32>,
     /// How much a request may hold, input and output.
     pub context: ContextBudget,
+    /// How hard a Claude model thinks before it answers (Anthropic
+    /// protocol only; the other servers think by their own rules).
+    pub thinking: Thinking,
+}
+
+/// The setting "思考" of an Anthropic provider: whether the request asks
+/// the model to think first, and how much. Off sends nothing, so a model
+/// that thinks by itself still does, and one that cannot is not asked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Thinking {
+    #[default]
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+impl Thinking {
+    /// The choices the settings offer, in order.
+    pub const ALL: [Thinking; 4] = [
+        Thinking::Off,
+        Thinking::Low,
+        Thinking::Medium,
+        Thinking::High,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Thinking::Off => "off",
+            Thinking::Low => "low",
+            Thinking::Medium => "medium",
+            Thinking::High => "high",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Thinking::ALL.into_iter().find(|level| level.key() == key)
+    }
 }
 
 /// What a server and model can do, as far as is known.
@@ -223,6 +261,7 @@ impl ProviderConfig {
             verified: false,
             max_output_tokens: None,
             context: ContextBudget::Auto,
+            thinking: Thinking::Off,
         }
     }
 
@@ -503,11 +542,26 @@ pub enum StopReason {
     Other(String),
 }
 
+/// The tokens one request used, as the provider counted them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// Everything that was sent, what the provider took from its cache
+    /// included.
+    pub input: u64,
+    /// What the model wrote, thinking included.
+    pub output: u64,
+    /// The part of `input` the provider read from its cache.
+    pub cached: u64,
+}
+
 /// One finished reply.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelResponse {
     pub content: Vec<ContentBlock>,
     pub stop: StopReason,
+    /// What the request used, when the provider said. A server that does
+    /// not report it leaves this `None`: unknown, not zero.
+    pub usage: Option<Usage>,
 }
 
 /// A model a provider offers.
@@ -621,6 +675,7 @@ pub fn probe(config: &ProviderConfig, api_key: Option<String>, cancel: &AtomicBo
         Err(
             error @ (AiError::Auth { .. }
             | AiError::Network(_)
+            | AiError::Reset(_)
             | AiError::NotConfigured(_)
             | AiError::Cancelled),
         ) => {
@@ -718,6 +773,12 @@ pub(crate) fn decode<D: Decoder>(
     }
     if let Some(event) = parser.finish()? {
         decoder.event(&event, on_piece)?;
+    }
+    if !body.received_any() {
+        // A clean end with nothing sent: the same as a reset.
+        return Err(AiError::Reset(
+            "the connection closed without a reply".into(),
+        ));
     }
     decoder.finish(on_piece)
 }

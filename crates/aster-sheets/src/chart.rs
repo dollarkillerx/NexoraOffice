@@ -197,6 +197,14 @@ pub struct Chart {
     pub ex: Option<Arc<ExChart>>,
 }
 
+/// What a chart source holds, read for writing a chart part.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SourceCache {
+    pub values: Vec<Value>,
+    pub texts: Vec<String>,
+    pub format: Option<String>,
+}
+
 /// One series, ready to draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawnSeries {
@@ -394,6 +402,22 @@ impl Workbook {
             Value::Text(t) => t.to_string(),
             Value::Bool(b) => (if *b { "TRUE" } else { "FALSE" }).to_owned(),
             Value::Error(e) => e.to_string(),
+        }
+    }
+
+    /// What a source holds now: its cells' values and their texts as the
+    /// cells show them (or, for a reference that cannot be followed, what
+    /// the file saved), for the caches a chart part writes.
+    pub fn source_cache(&self, source: &Source) -> SourceCache {
+        let mut budget = MAX_READ;
+        let cells = self.source_values(source, false, &mut budget);
+        SourceCache {
+            texts: cells
+                .iter()
+                .map(|(v, f)| self.text_of(v, f.as_deref()))
+                .collect(),
+            values: cells.into_iter().map(|(v, _)| v).collect(),
+            format: source.format.clone(),
         }
     }
 

@@ -15,6 +15,7 @@
 
 pub mod animate;
 pub mod chart;
+pub mod chart_write;
 pub mod chartex;
 pub mod docx;
 pub mod docx_save;

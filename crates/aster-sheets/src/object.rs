@@ -254,9 +254,7 @@ pub fn dragged(start: Rect, grip: Grip, dx: f64, dy: f64, keep_ratio: bool) -> R
         // The axis that moved more decides; an edge handle moves one axis.
         let (new_w, new_h) = if sx == 0 {
             (h * ratio, h)
-        } else if sy == 0 {
-            (w, w / ratio)
-        } else if (w / start.w - 1.0).abs() >= (h / start.h - 1.0).abs() {
+        } else if sy == 0 || (w / start.w - 1.0).abs() >= (h / start.h - 1.0).abs() {
             (w, w / ratio)
         } else {
             (h * ratio, h)

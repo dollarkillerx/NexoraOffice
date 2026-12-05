@@ -217,9 +217,9 @@ fn renaming_the_sheet_a_chart_plots_changes_the_file_and_the_model() {
 }
 
 #[test]
-fn a_sheet_a_chart_plots_cannot_have_rows_inserted_as_before() {
+fn a_sheet_a_classic_chart_plots_can_have_rows_inserted() {
     let book = Xlsx.read(source()).unwrap();
-    assert_eq!(book.sheets[0].structure_blocker.as_deref(), Some("chart"));
+    assert_eq!(book.sheets[0].structure_blocker, None);
 }
 
 const CX: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";

@@ -176,9 +176,14 @@ pub fn read_package(package: &mut Package) -> Result<Workbook> {
     let pivots = rels
         .values()
         .any(|(kind, _)| kind == "pivotCacheDefinition");
+    // Charts of the classic kind whose ranges are plain references move
+    // with the lines; any other chart (a newer kind, a name or a function
+    // in place of a range) holds the sheets it mentions.
     let mut chart_text = String::new();
     for part in charts {
-        if let Ok(bytes) = package.read(&part) {
+        if let Ok(bytes) = package.read(&part)
+            && chart_holds_lines(&bytes)
+        {
             chart_text.push_str(&String::from_utf8_lossy(&bytes));
         }
     }
@@ -1421,6 +1426,32 @@ const RESTRUCTURABLE: [&str; 8] = [
     "image",
     "customProperty",
 ];
+
+/// Whether a chart part names cells in a way inserted and deleted lines
+/// cannot follow: a chart of the newer kind, or a reference that is not a
+/// plain range (a defined name, a function).
+fn chart_holds_lines(bytes: &[u8]) -> bool {
+    if crate::chartex::is_chartex(bytes) {
+        return true;
+    }
+    let mut reader = XmlReader::new(bytes, "chart");
+    loop {
+        match reader.next() {
+            Ok(Ev::Open(tag)) if tag.is("f") => match reader.text() {
+                Ok(text) => {
+                    let text = text.trim();
+                    if !text.is_empty() && aster_sheets::chart::parse_areas(text).is_empty() {
+                        return true;
+                    }
+                }
+                Err(_) => return true,
+            },
+            Ok(Ev::Eof) => return false,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+    }
+}
 
 /// The chart parts a drawing (or a chart sheet's drawing) shows.
 fn linked_charts(package: &mut Package, drawing: &str) -> Result<Vec<String>> {

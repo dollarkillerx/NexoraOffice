@@ -526,6 +526,22 @@ pub(super) fn rule_formulas(
     (new != text).then(|| [bom, new.as_bytes()].concat())
 }
 
+/// A chart part with its references moved: `moves` are the lines moved on
+/// each sheet (by its name in the file), in order. `None` when nothing
+/// changed.
+pub(super) fn chart_refs(bytes: &[u8], moves: &[(&str, Lines)]) -> Option<Vec<u8>> {
+    let (bom, xml) = split_bom(bytes);
+    let text = std::str::from_utf8(xml).ok()?;
+    let new = map_texts(text, &["f"], |f| {
+        let mut out = f.to_owned();
+        for (target, lines) in moves {
+            out = adjust(&out, None, target, lines);
+        }
+        out
+    });
+    (new != text).then(|| [bom, new.as_bytes()].concat())
+}
+
 /// A drawing part with its anchors' cells moved; a picture whose cell is
 /// deleted goes to the first line after the deleted ones, as the model
 /// places it.

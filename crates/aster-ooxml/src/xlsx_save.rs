@@ -34,6 +34,7 @@ use crate::xlsx::{shared_strings, workbook_entries};
 
 mod comments;
 mod rules;
+mod drawing;
 mod sheets;
 pub(crate) mod structure;
 
@@ -86,6 +87,74 @@ pub struct Changes {
     /// Sheets whose data validation rules were changed by hand: their
     /// `<dataValidations>` is written again from the model.
     pub validations: BTreeSet<usize>,
+    /// Sheets whose pictures and charts changed (moved, resized, deleted,
+    /// added, edited): what each picture of the sheet is, by workbook sheet
+    /// number.
+    pub drawings: BTreeMap<usize, DrawingSave>,
+}
+
+/// What became of one picture or chart of a sheet since the file was read
+/// or saved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DrawingEdit {
+    /// Its anchor's place among the file's picture anchors; `None` for one
+    /// added since.
+    pub origin: Option<usize>,
+    /// Its place or size changed.
+    pub placement: bool,
+    /// Its chart was edited: the chart part is written again.
+    pub chart: bool,
+}
+
+/// The pictures of a sheet as they are now, one [`DrawingEdit`] each in the
+/// sheet's order, and how many pictures the file's drawing has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DrawingSave {
+    pub edits: Vec<DrawingEdit>,
+    pub baseline: usize,
+}
+
+/// What changed between the pictures of a sheet as the file has them
+/// (`baseline`, read or last saved) and as they are now; `None` when
+/// nothing did.
+pub fn drawing_changes(
+    baseline: &[aster_sheets::Picture],
+    now: &[aster_sheets::Picture],
+) -> Option<DrawingSave> {
+    let mut changed = baseline.len() != now.len();
+    let edits: Vec<DrawingEdit> = now
+        .iter()
+        .map(|p| match baseline.iter().find(|b| b.id == p.id) {
+            Some(b) => {
+                let placement = b.placement != p.placement;
+                let chart = match (&b.chart, &p.chart) {
+                    (Some(a), Some(c)) => !Arc::ptr_eq(a, c) && a != c,
+                    (None, None) => false,
+                    _ => true,
+                };
+                changed |= placement || chart;
+                DrawingEdit {
+                    origin: b.origin,
+                    placement,
+                    chart,
+                }
+            }
+            None => {
+                changed = true;
+                DrawingEdit {
+                    origin: None,
+                    placement: true,
+                    chart: p.chart.is_some(),
+                }
+            }
+        })
+        .collect();
+    // A picture that went.
+    changed |= baseline.iter().any(|b| !now.iter().any(|p| p.id == b.id));
+    changed.then_some(DrawingSave {
+        edits,
+        baseline: baseline.len(),
+    })
 }
 
 /// The widths and heights to write for sheet `index`, from the model's
@@ -405,6 +474,26 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
                 );
             }
         }
+        // Charts plot cells: their references follow the lines too.
+        if !changes.structure.is_empty() {
+            let moves: Vec<(&str, aster_sheets::structure::Lines)> = changes
+                .structure
+                .iter()
+                .filter_map(|(index, lines)| Some((plan.file_names.get(*index)?.as_str(), *lines)))
+                .collect();
+            for name in package.part_names() {
+                let lower = name.to_ascii_lowercase();
+                if lower.contains("/charts/chart")
+                    && lower.ends_with(".xml")
+                    && !removed.contains(&key(&name))
+                {
+                    let bytes = package.read(&name)?;
+                    if let Some(edited) = structure::chart_refs(&bytes, &moves) {
+                        replaced.insert(key(&name), edited);
+                    }
+                }
+            }
+        }
         if plan.changed() {
             let rels_part = crate::package::rels_name(&main);
             let mut rels_bytes = package.read(&rels_part)?;
@@ -480,7 +569,7 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
                 let lower = name.to_ascii_lowercase();
                 let chart = lower.contains("/charts/chart") && lower.ends_with(".xml");
                 if (chart || lower == "docprops/app.xml") && !removed.contains(&key(&name)) {
-                    let bytes = package.read(&name)?;
+                    let bytes = current(&mut package, &replaced, &name)?;
                     let edited = if chart {
                         sheets::chart_xml(&bytes, &plan)
                     } else {
@@ -509,6 +598,51 @@ pub fn save(source: Vec<u8>, workbook: &Workbook, changes: &Changes) -> Result<V
             bytes = sheets::print_areas_xml(&bytes, &edits);
         }
         replaced.insert(key(&main), bytes);
+    }
+
+    // Pictures and charts: moved, resized, deleted, added, edited.
+    if !changes.drawings.is_empty() {
+        let mut ctx = drawing::Ctx {
+            package: &mut package,
+            replaced: &mut replaced,
+            removed: &mut removed,
+            added: &mut added,
+            types: &mut new_types,
+        };
+        for (&index, saved) in &changes.drawings {
+            let Some(sheet) = workbook.sheets.get(index) else {
+                continue;
+            };
+            if sheet.kind != SheetKind::Worksheet {
+                continue;
+            }
+            let part = match plan.origins.get(index).copied().flatten() {
+                Some(file_index) => {
+                    let Some(entry) = entries.sheets.get(file_index) else {
+                        continue;
+                    };
+                    match target(&entry.rel).filter(|part| ctx.package.has(part)) {
+                        Some(part) => part,
+                        None => continue,
+                    }
+                }
+                None => match new_sheets.iter().find(|(i, _)| *i == index) {
+                    Some((_, part)) => part.clone(),
+                    None => continue,
+                },
+            };
+            let bytes = ctx.read_part(&part)?;
+            let save = drawing::Save {
+                workbook,
+                sheet,
+                edits: &saved.edits,
+                baseline: saved.baseline,
+            };
+            let edited = drawing::write(&mut ctx, &save, &part, bytes.clone())?;
+            if edited != bytes {
+                ctx.put_part(&part, edited);
+            }
+        }
     }
 
     // Styles added for typed dates and percentages go to the end of the

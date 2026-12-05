@@ -319,3 +319,65 @@ fn edit_data_notes_links_and_validation() {
         assert!(call(&mut tab, "edit_data", args.clone()).unwrap_err().contains(why), "{args}");
     }
 }
+
+fn charts(tab: &SheetTab) -> Vec<(String, Arc<aster_sheets::chart::Chart>)> {
+    tab.view
+        .sheet()
+        .unwrap()
+        .pictures
+        .iter()
+        .filter_map(|p| p.chart.clone().map(|c| (p.name.clone(), c)))
+        .collect()
+}
+
+#[test]
+fn edit_chart_inserts_changes_and_deletes() {
+    let mut tab = table();
+    let made = edit(
+        &mut tab,
+        "edit_chart",
+        json!({"sheet": "Sheet1", "op": "insert", "type": "bar", "data": "A1:B6",
+               "title": "Sales", "legend": "bottom", "data_labels": true, "place": "E2"}),
+    );
+    assert_eq!(made["name"], "Chart 1");
+    assert_eq!(made["place"], "E2:L16");
+    let (name, chart) = charts(&tab).remove(0);
+    assert_eq!(name, "Chart 1");
+    assert_eq!(chart.title.as_deref(), Some("Sales"));
+    assert_eq!(chart.legend, Some(aster_sheets::chart::LegendPos::Bottom));
+    // Where it stands: the cells the place names.
+    let placement = tab.view.sheet().unwrap().pictures[0].placement;
+    match placement {
+        aster_sheets::Placement::TwoCell { from, .. } => assert_eq!(from.cell.to_string(), "E2"),
+        other => panic!("{other:?}"),
+    }
+    undo(&mut tab);
+    assert!(charts(&tab).is_empty());
+    tab.redo();
+    edit(
+        &mut tab,
+        "edit_chart",
+        json!({"sheet": "Sheet1", "op": "change", "name": "chart 1", "type": "line",
+               "title": "", "x_title": "Item", "y_title": "Sold", "colors": "mono2",
+               "legend": "none", "series_in": "rows"}),
+    );
+    let (_, chart) = charts(&tab).remove(0);
+    assert_eq!(chart.title, None);
+    assert_eq!(chart.legend, None);
+    edit(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "change", "name": "Chart 1", "data": "A1:C6", "data_labels": false}));
+    edit(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "delete", "name": "Chart 1"}));
+    assert!(charts(&tab).is_empty());
+    for (args, why) in [
+        (json!({"sheet": "Sheet1", "op": "change", "name": "Nope", "title": "x"}), "no chart named"),
+        (json!({"sheet": "Sheet1", "op": "change", "name": "Chart 1"}), "no chart named"),
+        (json!({"sheet": "Sheet1", "op": "insert", "data": "A1:B6"}), "`type`"),
+        (json!({"sheet": "Sheet1", "op": "insert", "type": "pie", "data": "H1:J4"}), "empty"),
+        (json!({"sheet": "Sheet1", "op": "insert", "type": "pie", "data": "A:B"}), "cells"),
+        (json!({"sheet": "Sheet1", "op": "insert", "type": "pie", "data": "Nowhere!A1:B2"}), "no sheet named"),
+    ] {
+        assert!(call(&mut tab, "edit_chart", args.clone()).unwrap_err().contains(why), "{args}");
+    }
+    // A chart needs numbers.
+    let err = call(&mut tab, "edit_chart", json!({"sheet": "Sheet1", "op": "insert", "type": "pie", "data": "A2:A6"})).unwrap_err();
+    assert!(err.contains("no numbers"), "{err}");
+}

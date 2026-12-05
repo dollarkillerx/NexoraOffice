@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::office::SheetTab;
 
 mod args;
+mod chart;
 mod data;
 mod format;
 mod scene;
@@ -42,6 +43,7 @@ pub fn run(
         "get_selection" => Ok((selection(tab), Vec::new())),
         "write_cells" => write(tab, args, language),
         "format_cells" => format::run(tab, args),
+        "edit_chart" => chart::run(tab, args),
         "edit_data" => data::run(tab, args),
         "edit_sheet" => structure::run(tab, args, language),
         other => Err(format!(

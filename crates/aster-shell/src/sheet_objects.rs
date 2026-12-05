@@ -668,6 +668,59 @@ impl SheetTab {
         Ok(())
     }
 
+    /// A chart of `kind` over `data` (a block on sheet `data_sheet`) put on
+    /// the cells `place` covers, as one step. `by_rows` forces the
+    /// direction of the series. The chart is selected.
+    pub fn insert_chart_placed(
+        &mut self,
+        kind: ChartKind,
+        name: &str,
+        data_sheet: usize,
+        data: aster_sheets::CellRange,
+        by_rows: Option<bool>,
+        place: aster_sheets::CellRange,
+    ) -> Result<(), ObjectError> {
+        self.check_idle()?;
+        let sheet = self.view.sheet_index();
+        let chart = self
+            .view
+            .workbook()
+            .make_chart(data_sheet, data, kind, by_rows)?;
+        let title = self
+            .view
+            .sheet()
+            .map(|s| object::free_name(s, name))
+            .unwrap_or_else(|| name.to_owned());
+        let end = CellRef::new(
+            (place.last.row + 1).min(aster_sheets::MAX_ROWS - 1),
+            (place.last.col + 1).min(aster_sheets::MAX_COLUMNS - 1),
+        );
+        let placement = Placement::TwoCell {
+            from: Anchor {
+                cell: place.first,
+                dx: 0.0,
+                dy: 0.0,
+            },
+            to: Anchor {
+                cell: end,
+                dx: 0.0,
+                dy: 0.0,
+            },
+        };
+        let count = self.change_and_count(sheet, |pictures, _| {
+            pictures.push(Picture::new(
+                placement,
+                None,
+                title,
+                Some(chart_make::shared(chart)),
+            ));
+        });
+        if let Some(count) = count {
+            self.view.select_object(Some(count - 1));
+        }
+        Ok(())
+    }
+
     // --- Changing a chart ---
 
     /// The selected chart changed as `op` says, as one step.

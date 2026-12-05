@@ -227,8 +227,110 @@ pub enum Kind {
         reverse: bool,
         show_value: bool,
     },
+    /// Dates in a period (`timePeriod`): yesterday, this week ...
+    TimePeriod(Period),
     /// A rule of a type not drawn here, by its `type`.
     Unsupported(String),
+}
+
+/// The periods a date rule (`timePeriod`) can name, as Excel's "A Date
+/// Occurring" lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Period {
+    Yesterday,
+    Today,
+    Tomorrow,
+    Last7Days,
+    LastWeek,
+    ThisWeek,
+    NextWeek,
+    LastMonth,
+    ThisMonth,
+    NextMonth,
+}
+
+impl Period {
+    pub const ALL: [Period; 10] = [
+        Period::Yesterday,
+        Period::Today,
+        Period::Tomorrow,
+        Period::Last7Days,
+        Period::LastWeek,
+        Period::ThisWeek,
+        Period::NextWeek,
+        Period::LastMonth,
+        Period::ThisMonth,
+        Period::NextMonth,
+    ];
+
+    /// The `timePeriod` attribute of the file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Period::Yesterday => "yesterday",
+            Period::Today => "today",
+            Period::Tomorrow => "tomorrow",
+            Period::Last7Days => "last7Days",
+            Period::LastWeek => "lastWeek",
+            Period::ThisWeek => "thisWeek",
+            Period::NextWeek => "nextWeek",
+            Period::LastMonth => "lastMonth",
+            Period::ThisMonth => "thisMonth",
+            Period::NextMonth => "nextMonth",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.name() == name)
+    }
+
+    /// The first and last day (serial numbers) of the period when today is
+    /// `today` (a whole serial number). Weeks start on Sunday, as Excel's.
+    pub fn days(self, today: f64, date1904: bool) -> (f64, f64) {
+        // Serial 1 of the 1900 system is a Sunday; the 1904 system's serial
+        // 0 is a Friday (1904-01-01).
+        let weekday = |serial: f64| -> f64 {
+            let shifted = if date1904 { serial + 1462.0 } else { serial };
+            (shifted - 1.0).rem_euclid(7.0)
+        };
+        let week_start = today - weekday(today);
+        match self {
+            Period::Yesterday => (today - 1.0, today - 1.0),
+            Period::Today => (today, today),
+            Period::Tomorrow => (today + 1.0, today + 1.0),
+            Period::Last7Days => (today - 6.0, today),
+            Period::LastWeek => (week_start - 7.0, week_start - 1.0),
+            Period::ThisWeek => (week_start, week_start + 6.0),
+            Period::NextWeek => (week_start + 7.0, week_start + 13.0),
+            Period::LastMonth => month_days(today, -1, date1904),
+            Period::ThisMonth => month_days(today, 0, date1904),
+            Period::NextMonth => month_days(today, 1, date1904),
+        }
+    }
+}
+
+/// The first and last day of the month `by` months from the one `day` is in.
+fn month_days(day: f64, by: i64, date1904: bool) -> (f64, f64) {
+    let Some(parts) = format::date_parts(day, date1904) else {
+        return (day, day);
+    };
+    let months = i64::from(parts[0]) * 12 + i64::from(parts[1]) - 1 + by;
+    let (year, month) = (months.div_euclid(12), (months.rem_euclid(12) + 1) as u32);
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let first = format::date_serial(year, month, 1, date1904).unwrap_or(day);
+    let last = format::date_serial(next_year, next_month, 1, date1904).map_or(day, |n| n - 1.0);
+    (first, last)
+}
+
+/// Today's serial number (UTC), a whole number.
+pub fn today_serial(date1904: bool) -> f64 {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400);
+    days as f64 + if date1904 { 24_107.0 } else { 25_569.0 }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,6 +339,35 @@ pub struct Rule {
     pub stop_if_true: bool,
     pub kind: Kind,
     pub dxf: Option<Arc<Dxf>>,
+    /// The `dxf` as the file has it (its index in `styles.xml`): saving
+    /// points at it instead of adding a new one. `None` for a format set
+    /// here.
+    pub dxf_id: Option<u32>,
+    /// The rule's own `<cfRule>` as the file has it, for a rule the editor
+    /// does not understand (or one that carries an extension list that a
+    /// new `<cfRule>` would lose): saved as it is, only its priority
+    /// changes. Such a rule is drawn if it is of a kind drawn here, and can
+    /// be deleted and moved in priority, but not edited.
+    pub raw: Option<Arc<str>>,
+}
+
+impl Rule {
+    /// A rule with nothing from a file.
+    pub fn new(kind: Kind, dxf: Option<Dxf>) -> Rule {
+        Rule {
+            priority: 1,
+            stop_if_true: false,
+            kind,
+            dxf: dxf.map(Arc::new),
+            dxf_id: None,
+            raw: None,
+        }
+    }
+
+    /// The editor cannot change the rule: it has the file's own text.
+    pub fn is_pinned(&self) -> bool {
+        self.raw.is_some() || matches!(self.kind, Kind::Unsupported(_))
+    }
 }
 
 /// Rules on some ranges (`<conditionalFormatting sqref>`).
@@ -257,6 +388,11 @@ impl CondFormat {
 
     /// Every formula of its rules, changed by `f`.
     pub fn map_formulas(&mut self, mut f: impl FnMut(&str) -> String) {
+        for rule in &mut self.rules {
+            if let Some(raw) = &rule.raw {
+                rule.raw = Some(Arc::from(map_raw_formulas(raw, &mut f)));
+            }
+        }
         let mut cfvo = |value: &mut Cfvo| {
             if value.kind == CfvoKind::Formula {
                 value.value = f(&value.value);
@@ -305,6 +441,49 @@ impl CondFormat {
         moved.map_formulas(|formula| adjust(formula, Some(host), host, lines));
         Some(moved)
     }
+}
+
+/// The text of a `<cfRule>` with each `<formula>` changed by `f` (the text
+/// of a formula is escaped as XML there).
+pub fn map_raw_formulas(raw: &str, f: &mut impl FnMut(&str) -> String) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(open) = rest.find("formula>") {
+        let head_end = open + "formula>".len();
+        // An opening tag: `<formula>` or `<x:formula>`, not `</formula>`.
+        let before = &rest[..open];
+        let tag_start = before.rfind('<');
+        let is_open = tag_start.is_some_and(|at| {
+            let name = &before[at + 1..];
+            !name.starts_with('/') && !name.contains(['>', ' '])
+        });
+        if !is_open {
+            out.push_str(&rest[..head_end]);
+            rest = &rest[head_end..];
+            continue;
+        }
+        let Some(close) = rest[head_end..].find("</") else {
+            break;
+        };
+        out.push_str(&rest[..head_end]);
+        let text = &rest[head_end..head_end + close];
+        let plain = text
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        let moved = f(&plain);
+        out.push_str(
+            &moved
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;"),
+        );
+        rest = &rest[head_end + close..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// What the formula engine is asked: the value of a formula, as if it were
@@ -386,6 +565,9 @@ struct Prepared {
 
 #[derive(Default)]
 struct SheetCache {
+    /// The day date rules measure against, as the sheet's date system
+    /// counts it.
+    today: f64,
     /// In priority order.
     rules: Vec<Prepared>,
     cells: HashMap<CellRef, Option<Arc<Effect>>>,
@@ -395,6 +577,9 @@ struct SheetCache {
 #[derive(Default)]
 pub struct Conditional {
     sheets: HashMap<usize, SheetCache>,
+    /// The day date rules measure against, a serial number; the system's
+    /// date when `None`. Tests set it.
+    pub today: Option<f64>,
 }
 
 /// A literal in a rule's formula: a number, a quoted text or a logical
@@ -533,7 +718,9 @@ impl Conditional {
         let cache = self
             .sheets
             .entry(sheet)
-            .or_insert_with(|| SheetCache::prepare(target));
+            .or_insert_with(|| {
+                SheetCache::prepare(target, self.today.unwrap_or_else(|| today_serial(workbook.date1904)))
+            });
         // The rules that reach the window.
         let active: Vec<usize> = cache
             .rules
@@ -624,7 +811,7 @@ impl Prepared {
 }
 
 impl SheetCache {
-    fn prepare(sheet: &Sheet) -> Self {
+    fn prepare(sheet: &Sheet, today: f64) -> Self {
         let mut rules: Vec<Prepared> = Vec::new();
         for format in &sheet.cond_formats {
             let anchor = format.anchor();
@@ -640,6 +827,7 @@ impl SheetCache {
         // Stable: rules of one priority stay in file order.
         rules.sort_by_key(|p| p.rule.priority);
         Self {
+            today: today.floor(),
             rules,
             cells: HashMap::new(),
         }
@@ -858,6 +1046,13 @@ impl SheetCache {
                 }
                 return true;
             }
+            Kind::TimePeriod(period) => match value {
+                Value::Number(n) => {
+                    let (first, last) = period.days(self.today, workbook.date1904);
+                    (first..last + 1.0).contains(&n.floor())
+                }
+                _ => false,
+            },
             Kind::Unsupported(_) => false,
         };
         if matched && let Some(dxf) = self.rules[i].rule.dxf.clone() {
@@ -1098,6 +1293,8 @@ mod tests {
             stop_if_true: false,
             kind,
             dxf: dxf(RED),
+            dxf_id: None,
+            raw: None,
         }
     }
 
@@ -1325,6 +1522,8 @@ mod tests {
                 (cfvo(CfvoKind::Max, ""), [200, 100, 50, 255]),
             ]),
             dxf: None,
+            dxf_id: None,
+            raw: None,
         };
         let wb = book(&v, vec![two]);
         let window = CellRange::new(CellRef::new(0, 0), CellRef::new(3, 0));
@@ -1349,6 +1548,8 @@ mod tests {
                 (cfvo(CfvoKind::Max, ""), BLUE),
             ]),
             dxf: None,
+            dxf_id: None,
+            raw: None,
         };
         let v = [n(0.0), n(1.0), n(2.0), n(10.0)];
         let wb = book(&v, vec![three]);
@@ -1379,6 +1580,8 @@ mod tests {
                 show_value: false,
             },
             dxf: None,
+            dxf_id: None,
+            raw: None,
         };
         let wb = book(&[n(0.0), n(50.0), n(100.0)], vec![bar]);
         let window = CellRange::new(CellRef::new(0, 0), CellRef::new(2, 0));
@@ -1411,6 +1614,8 @@ mod tests {
                 show_value: true,
             },
             dxf: None,
+            dxf_id: None,
+            raw: None,
         };
         let values = [n(0.0), n(40.0), n(67.0), n(68.0), n(100.0)];
         let index = |reverse| {

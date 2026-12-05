@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use aster_sheets::cond::{
-    Cfvo, CfvoKind, Compare, CondFormat, Dxf, IconSet, Kind, MAX_STEPS, Rule, TextTest,
+    Cfvo, CfvoKind, Compare, CondFormat, Dxf, IconSet, Kind, MAX_STEPS, Period, Rule, TextTest,
 };
 use aster_sheets::{CellRange, Format, Rgba};
 
@@ -164,6 +164,8 @@ fn read_rule(
     dxfs: &[Arc<Dxf>],
     colors: &Colors<'_>,
 ) -> Result<Rule> {
+    let start = reader.opened_at();
+    let mut has_extensions = false;
     let mut formulas: Vec<String> = Vec::new();
     let mut values: Vec<Cfvo> = Vec::new();
     let mut shades: Vec<Rgba> = Vec::new();
@@ -196,9 +198,14 @@ fn read_rule(
                 spec = Some(child);
                 Ok(())
             }
+            b"extLst" => {
+                has_extensions = true;
+                reader.skip()
+            }
             _ => reader.skip(),
         }
     })?;
+    let end = reader.position();
     let kind_name = tag.attr("type").unwrap_or_default();
     let formula = |i: usize| formulas.get(i).filter(|f| f.chars().count() <= MAX_TEXT);
     let text = tag.attr("text").filter(|t| t.chars().count() <= MAX_TEXT);
@@ -236,6 +243,10 @@ fn read_rule(
                     None => Kind::Unsupported(kind_name.clone()),
                 }
             }
+            "timePeriod" => match tag.attr("timePeriod").as_deref().and_then(Period::parse) {
+                Some(period) => Kind::TimePeriod(period),
+                None => Kind::Unsupported(kind_name.clone()),
+            },
             "containsBlanks" => Kind::Blanks(true),
             "notContainsBlanks" => Kind::Blanks(false),
             "containsErrors" => Kind::Errors(true),
@@ -298,7 +309,18 @@ fn read_rule(
             _ => Kind::Unsupported(kind_name.clone()),
         }
     };
+    // A rule that is not understood, or that links to an extension, is kept
+    // as the file has it (it is no bigger than the file).
+    let raw = (matches!(kind, Kind::Unsupported(_)) || has_extensions)
+        .then(|| reader.slice(start, end))
+        .map(|raw| Arc::from(raw.as_str()));
+    let dxf_id = tag
+        .attr_i64("dxfId")
+        .and_then(|id| u32::try_from(id).ok())
+        .filter(|id| dxfs.get(*id as usize).is_some());
     Ok(Rule {
+        raw,
+        dxf_id,
         priority: tag
             .attr_i64("priority")
             .unwrap_or(i64::from(i32::MAX))

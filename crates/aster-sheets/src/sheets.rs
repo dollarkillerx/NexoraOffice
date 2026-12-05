@@ -278,6 +278,11 @@ impl Workbook {
             if let crate::validation::ListSource::Formula(formula) = &mut rule.source {
                 *formula = retarget(formula, &old, Some(name));
             }
+            for limit in [&mut rule.first, &mut rule.second] {
+                if !limit.is_empty() {
+                    *limit = retarget(limit, &old, Some(name));
+                }
+            }
         }
         // A copy is written as a new sheet, which has no conditional
         // formats in the file; it does not show any either.
@@ -374,6 +379,16 @@ impl Workbook {
             }
             for format in &mut sheet.cond_formats {
                 format.map_formulas(|formula| retarget(formula, from, to));
+            }
+            for rule in &mut sheet.validations {
+                if let crate::validation::ListSource::Formula(formula) = &mut rule.source {
+                    *formula = retarget(formula, from, to);
+                }
+                for limit in [&mut rule.first, &mut rule.second] {
+                    if !limit.is_empty() {
+                        *limit = retarget(limit, from, to);
+                    }
+                }
             }
             // Charts plot cells by sheet name.
             for picture in &mut sheet.pictures {

@@ -23,6 +23,7 @@ pub mod chartex;
 pub mod clipboard;
 pub mod comment;
 pub mod cond;
+pub mod cond_edit;
 pub mod edit;
 pub mod fill;
 pub mod filter;
@@ -47,7 +48,7 @@ pub use calc::{CalcEngine, CalcError, Cancel, Computed, Edit, Mismatch};
 pub use clipboard::{Clip, parse_tsv};
 pub use comment::Comment;
 pub use edit::Change;
-pub use filter::{AutoFilter, Shown};
+pub use filter::{AutoFilter, ColumnRule, Condition, DateFilter, FilterOp, Shown};
 pub use format::{DateOrder, Format, date_parts, date_serial};
 pub use model::{
     Anchor, Cell, Display, DisplayKind, Picture, Placement, Row, Sheet, SheetBuilder, SheetKind,

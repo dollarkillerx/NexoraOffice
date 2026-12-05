@@ -453,6 +453,12 @@ impl crate::model::Workbook {
                 if let crate::validation::ListSource::Formula(formula) = &mut rule.source {
                     *formula = adjust(formula, Some(&name), &target, lines);
                 }
+                // The limits and a custom formula follow too.
+                for limit in [&mut rule.first, &mut rule.second] {
+                    if !limit.is_empty() {
+                        *limit = adjust(limit, Some(&name), &target, lines);
+                    }
+                }
             }
             for row in host.rows_mut().iter_mut() {
                 for cell in &mut row.cells {
@@ -536,6 +542,10 @@ impl crate::model::Workbook {
                         filter.columns = std::mem::take(&mut filter.columns)
                             .into_iter()
                             .filter_map(|(col, shown)| Some((lines.moved(col)?, shown)))
+                            .collect();
+                        filter.rules = std::mem::take(&mut filter.rules)
+                            .into_iter()
+                            .filter_map(|(col, rule)| Some((lines.moved(col)?, rule)))
                             .collect();
                         filter.others = std::mem::take(&mut filter.others)
                             .into_iter()

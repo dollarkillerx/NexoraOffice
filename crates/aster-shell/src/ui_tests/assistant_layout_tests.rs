@@ -101,6 +101,13 @@ fn open_everything(app: &App) {
     }
 }
 
+/// Let Slint run what is waiting for the next turn of its loop (the
+/// `changed` handlers).
+fn settle() {
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+    slint::platform::update_timers_and_animations();
+}
+
 fn count(app: &App) -> usize {
     let panel = ElementHandle::find_by_element_type_name(&app.ui, "AssistantPanel")
         .next()
@@ -225,4 +232,53 @@ fn every_row_stays_inside_the_panel_in_german() {
 #[test]
 fn every_row_stays_inside_the_panel_in_japanese() {
     check(i18n::Language::Ja);
+}
+
+#[test]
+fn the_edit_menu_leaves_the_document_alone_while_a_panel_field_has_the_keyboard() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    agent::isolate(&mut app.shell.borrow_mut());
+    app.ui.invoke_ai_add_provider(0);
+    app.ui.invoke_ai_set_base_url(server.base_url().into());
+    app.ui
+        .window()
+        .set_size(slint::LogicalSize::new(1200.0, 6000.0));
+    app.ui.set_assistant_open(true);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+    app.ui.invoke_focus_document();
+    assert!(!app.ui.get_dialog_text(), "the document has the keyboard");
+    // The input of the conversation.
+    app.ui.set_ai_focus_count(app.ui.get_ai_focus_count() + 1);
+    settle();
+    assert!(app.ui.get_dialog_text(), "the input has the keyboard");
+    app.ui.invoke_focus_document();
+    settle();
+    assert!(!app.ui.get_dialog_text());
+    // Every field of the settings page, one after the other.
+    app.ui
+        .set_ai_settings_count(app.ui.get_ai_settings_count() + 1);
+    settle();
+    let fields: Vec<ElementHandle> =
+        ElementHandle::find_by_element_id(&app.ui, "Field::input").collect();
+    assert!(fields.len() >= 4, "{} fields", fields.len());
+    for field in &fields {
+        let at = field.absolute_position();
+        click_at(&app, at.x + 6.0, at.y + 6.0);
+        settle();
+        assert!(
+            app.ui.get_dialog_text(),
+            "a settings field has the keyboard"
+        );
+        app.ui.invoke_focus_document();
+        settle();
+        assert!(!app.ui.get_dialog_text(), "the document has it again");
+    }
+    // Closing the panel with a field focused gives the menu back.
+    let at = fields[0].absolute_position();
+    click_at(&app, at.x + 6.0, at.y + 6.0);
+    settle();
+    assert!(app.ui.get_dialog_text());
+    app.ui.set_assistant_open(false);
+    assert!(!app.ui.get_dialog_text());
 }

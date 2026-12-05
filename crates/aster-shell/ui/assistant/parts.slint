@@ -4,6 +4,7 @@
 // grew past what is easy to read in one.
 
 import { Tokens, Strings } from "../tokens.slint";
+import { PanelState } from "state.slint";
 
 // Five access levels in a row: Off, Read, Ask, Trusted, Full.
 export component LevelPicker inherits HorizontalLayout {
@@ -135,8 +136,18 @@ export component Field inherits VerticalLayout {
     in property <string> placeholder;
     in-out property <string> text;
     in property <InputType> input-type: InputType.text;
+    // The number this field goes by in `PanelState.field-focus`.
+    in property <int> focus-id;
     callback accepted(string);
     spacing: 4px;
+    property <bool> focused: input.has-focus;
+    changed focused => {
+        if (self.focused) {
+            PanelState.field-focus = root.focus-id;
+        } else if (PanelState.field-focus == root.focus-id) {
+            PanelState.field-focus = 0;
+        }
+    }
     Text {
         text: root.label;
         font-size: Tokens.font-sm;

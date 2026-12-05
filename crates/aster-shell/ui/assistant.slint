@@ -150,6 +150,14 @@ export component AssistantPanel inherits Rectangle {
     changed focus-count => {
         root.page = 0;
     }
+    // A field that goes away with the keyboard in it cannot say so itself.
+    changed page => {
+        PanelState.field-focus = 0;
+    }
+    property <int> key-send-seen: PanelState.key-send;
+    changed key-send-seen => {
+        PanelState.field-focus = 0;
+    }
     // Esc in an empty input: the focus goes back to the document.
     callback escape();
     property <[string]> quick-names: [Strings.ai-quick-rewrite, Strings.ai-quick-proofread, Strings.ai-quick-summarize, Strings.ai-quick-continue, Strings.ai-quick-translate];
@@ -708,6 +716,14 @@ export component AssistantPanel inherits Rectangle {
                             return reject;
                         }
                         prompt := TextInput {
+                            property <bool> focused: self.has-focus;
+                            changed focused => {
+                                if (self.focused) {
+                                    PanelState.field-focus = 1;
+                                } else if (PanelState.field-focus == 1) {
+                                    PanelState.field-focus = 0;
+                                }
+                            }
                             x: Tokens.space-md;
                             y: Tokens.space-sm;
                             width: parent.width - 2 * Tokens.space-md;
@@ -876,6 +892,7 @@ export component AssistantPanel inherits Rectangle {
 
                 // The key first: with it the provider's models can be listed.
                 key-field := Field {
+                    focus-id: 2;
                     label: Strings.ai-api-key + " · " + root.key-state;
                     placeholder: Strings.ai-key-hint;
                     input-type: InputType.password;
@@ -947,6 +964,7 @@ export component AssistantPanel inherits Rectangle {
                     }
 
                     if PanelState.key-send == 1: Field {
+                        focus-id: 3;
                         label: PanelText.key-header-hint;
                         text <=> key-send-box.typed;
                         accepted(text) => {
@@ -993,12 +1011,14 @@ export component AssistantPanel inherits Rectangle {
                     }
 
                     header-name-field := Field {
+                        focus-id: 4;
                         label: PanelText.header-name;
                         accepted(text) => {
                         }
                     }
 
                     header-value-field := Field {
+                        focus-id: 5;
                         label: PanelText.header-value;
                         input-type: InputType.password;
                         accepted(text) => {
@@ -1029,6 +1049,7 @@ export component AssistantPanel inherits Rectangle {
                 }
 
                 Field {
+                    focus-id: 6;
                     label: Strings.ai-model;
                     text <=> root.model;
                     accepted(text) => {
@@ -1096,6 +1117,7 @@ export component AssistantPanel inherits Rectangle {
                 }
 
                 Field {
+                    focus-id: 7;
                     label: Strings.ai-base-url;
                     text <=> root.base-url;
                     accepted(text) => {
@@ -1120,6 +1142,7 @@ export component AssistantPanel inherits Rectangle {
                 }
 
                 Field {
+                    focus-id: 8;
                     label: PanelText.max-steps;
                     text: PanelState.max-steps;
                     accepted(text) => {

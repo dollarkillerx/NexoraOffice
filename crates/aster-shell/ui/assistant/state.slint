@@ -66,6 +66,10 @@ export global PanelState {
     in property <bool> key-send-shown;
     // Text that goes back into the input (a message that was held for an
     // answer and then cancelled), whenever the count changes.
+    // Which text field of the panel has the keyboard (0 none): the Edit menu
+    // then leaves the document alone, and the field's own keys act. Each
+    // field has a number of its own (1 the input, 2.. the settings).
+    in-out property <int> field-focus;
     in-out property <string> restore-text;
     in-out property <int> restore-count;
     callback remove-chip(int);

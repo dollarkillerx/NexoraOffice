@@ -13,7 +13,7 @@ import { StartPage } from "start.slint";
 import { Placeholder } from "placeholder.slint";
 import { StatusBar } from "statusbar.slint";
 import { AssistantPanel } from "assistant.slint";
-import { PanelText } from "assistant/state.slint";
+import { PanelState, PanelText } from "assistant/state.slint";
 import { Dialog } from "dialog.slint";
 import { LinkDialog } from "link_dialog.slint";
 import { TableDialog } from "table_dialog.slint";
@@ -837,7 +837,9 @@ export component AppWindow inherits Window {
     // A dialog with a text field is open. The Edit menu's text commands
     // step aside, so their shortcuts (Cmd+A, Cmd+C ...) reach the field
     // rather than the document behind it.
-    property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open;
+    // Some text field other than the document has the keyboard: the Edit
+    // menu leaves the document alone and the field's own keys act.
+    out property <bool> dialog-text: InlineAi.state != 0 || root.prompt-open || root.link-open || root.table-open || root.split-open || root.reviewer-open || root.para-open || root.font-open || root.bs-open || root.sz-open || root.page-open || root.pn-open || root.toc-open || root.bm-open || root.sty-open || root.ll-open || root.tstop-open || root.crop-open || root.pb-open || root.colour-open || root.spc-open || root.grad-open || root.alp-open || root.adj-open || FillText.shadow-open || SlideForm.open || DeckForm.open != 0 || ShowSetForm.open || AnimForm.field-focus || root.pic-open || (root.assistant-open && PanelState.field-focus != 0);
     // Its source is on screen, so the Format menu can write into it.
     out property <bool> formatting: root.editing && root.view-mode != 2;
     // The caret is in a table: the table's row and column commands apply.
@@ -1872,7 +1874,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-find;
                 shortcut: @keys(Control + F);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
+                enabled: !root.dialog-text && (root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find));
                 activated => {
                     root.menu-find();
                 }
@@ -1881,7 +1883,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-find-next;
                 shortcut: @keys(Control + G);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
+                enabled: !root.dialog-text && (root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find));
                 activated => {
                     root.find-next();
                 }
@@ -1890,7 +1892,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-find-previous;
                 shortcut: @keys(Control + Shift + G);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
+                enabled: !root.dialog-text && (root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find));
                 activated => {
                     root.find-previous();
                 }
@@ -1899,7 +1901,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-find-selection;
                 shortcut: @keys(Control + E);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
+                enabled: !root.dialog-text && (root.editing || root.viewer == 1 || root.viewer == 3 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find));
                 activated => {
                     root.menu-find-selection();
                 }
@@ -1908,7 +1910,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-replace;
                 shortcut: @keys(Control + Alt + F);
-                enabled: root.editing || root.viewer == 1 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find);
+                enabled: !root.dialog-text && (root.editing || root.viewer == 1 || root.viewer == 4 || (root.viewer == 2 && root.slide-can-find));
                 activated => {
                     root.menu-replace();
                 }
@@ -1917,7 +1919,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 title: Strings.menu-go-to-line;
                 shortcut: @keys(Control + L);
-                enabled: root.editing;
+                enabled: root.editing && !root.dialog-text;
                 activated => {
                     root.menu-go-to-line();
                 }

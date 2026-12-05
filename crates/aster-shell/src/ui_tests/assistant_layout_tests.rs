@@ -1,0 +1,202 @@
+//! The rows of the assistant's conversation obey the panel: whatever kind
+//! of row, in whatever language, no element reaches past the panel's edges
+//! and the conversation never scrolls sideways. The window runs on Slint's
+//! headless backend with the panel at its width.
+
+use super::*;
+use aster_ai::testing::FakeServer;
+use aster_ai::{AgentEvent, AiError, TurnEnd};
+use aster_tools::ToolResult;
+use i_slint_backend_testing::ElementHandle;
+
+fn feed(app: &App, events: Vec<AgentEvent>) {
+    agent::feed(&app.ui, &mut app.shell.borrow_mut(), events);
+}
+
+/// One of everything the conversation can show.
+fn fill(app: &App) {
+    let long_run = "x".repeat(300);
+    let call = |id: &str, name: &str, input: serde_json::Value| AgentEvent::ToolCallStarted {
+        id: id.into(),
+        name: name.into(),
+        input,
+    };
+    let done = |id: &str, name: &str, text: String, is_error: bool| AgentEvent::ToolCallFinished {
+        id: id.into(),
+        name: name.into(),
+        result: ToolResult { text, is_error },
+        redacted: 0,
+    };
+    send_off(app, "Summarise this, and keep a very long word in it: ".to_string() + &long_run);
+    feed(
+        app,
+        vec![
+            AgentEvent::ThinkingDelta(format!("Thinking about {long_run} for a while, then more words.")),
+            AgentEvent::TextDelta(
+                format!(
+                    "# A heading that is long enough to wrap around the panel\n\nSome **bold** and `code` words and a link [here](https://example.org/{long_run}).\n\n- one\n  - nested item with {long_run}\n\n> a quote\n\n| a | b | c |\n|---|---|---|\n| {long_run} | 2 | three words here |\n\n```rust\nlet x = \"{long_run}\";\n```\n\nEnd."
+                ),
+            ),
+            call("a", "replace_selection", serde_json::json!({"document": "1"})),
+            done(
+                "a",
+                "replace_selection",
+                format!("invalid arguments: argument `document` must be a string {long_run}"),
+                true,
+            ),
+            call("b", "read_paragraphs", serde_json::json!({"document": "1"})),
+            done("b", "read_paragraphs", "text".into(), false),
+            call("c", "read_paragraphs", serde_json::json!({"document": "1"})),
+            done("c", "read_paragraphs", "text".into(), false),
+            call("d", "read_paragraphs", serde_json::json!({"document": "1"})),
+            done("d", "read_paragraphs", "text".into(), false),
+            AgentEvent::Redacted { count: 2 },
+            AgentEvent::Error(AiError::InvalidRequest {
+                status: 400,
+                message: format!("bad {long_run}"),
+            }),
+            AgentEvent::Done {
+                end: TurnEnd::StepLimit,
+            },
+        ],
+    );
+}
+
+fn send_off(app: &App, text: String) {
+    agent::send(&app.ui, &mut app.shell.borrow_mut(), &text);
+}
+
+fn click_at(app: &App, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    let window = app.ui.window();
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+}
+
+/// Open the disclosures: tool rows, folded reads, the thinking, details.
+/// The head of each is at the top left of its row.
+fn open_everything(app: &App) {
+    for name in ["ChatRow", "ChatDetail"] {
+        let handles: Vec<ElementHandle> =
+            ElementHandle::find_by_element_type_name(&app.ui, name).collect();
+        for handle in handles {
+            let at = handle.absolute_position();
+            click_at(app, at.x + 12.0, at.y + 6.0);
+        }
+    }
+}
+
+fn count(app: &App) -> usize {
+    let panel = ElementHandle::find_by_element_type_name(&app.ui, "AssistantPanel")
+        .next()
+        .expect("the panel");
+    panel.query_descendants().match_descendants().find_all().len()
+}
+
+/// Every element's right edge, against the panel's.
+fn overflows(app: &App) -> Vec<String> {
+    let panel = ElementHandle::find_by_element_type_name(&app.ui, "AssistantPanel")
+        .next()
+        .expect("the panel");
+    let left = panel.absolute_position().x;
+    let right = left + panel.size().width;
+    let mut bad = Vec::new();
+    for element in panel.query_descendants().match_descendants().find_all() {
+        let at = element.absolute_position();
+        let size = element.size();
+        if size.width <= 0.0 || size.height <= 0.0 {
+            continue;
+        }
+        if at.x < left - 0.5 || at.x + size.width > right + 0.5 {
+            let text = element.testable_property_value("text").unwrap_or_default();
+            bad.push(format!(
+                "{} {:?} {:?} {:?} y {:.0} h {:.0} {:?} x {:.0}..{:.0} (panel {:.0}..{:.0})",
+                element.type_name().unwrap_or_default(),
+                element.id().unwrap_or_default(),
+                element.bases().map(|b| b.collect::<Vec<_>>()),
+                text.chars().take(30).collect::<String>(),
+                at.y,
+                size.height,
+                element.layout_kind(),
+                at.x,
+                at.x + size.width,
+                left,
+                right
+            ));
+        }
+    }
+    // Every row is as wide as the conversation, no more and no less.
+    let rows: Vec<ElementHandle> =
+        ElementHandle::find_by_element_type_name(&app.ui, "ChatRow").collect();
+    let kinds: Vec<i32> = slint::Model::iter(&app.ui.get_ai_items()).map(|row| row.kind).collect();
+    assert!(rows.len() >= 8, "{} rows, items {kinds:?}", rows.len());
+    for row in rows {
+        let at = row.absolute_position();
+        let width = row.size().width;
+        if (at.x - (left + 1.0 + 16.0)).abs() > 1.5 || (width - (right - left - 1.0 - 32.0)).abs() > 1.5 {
+            bad.push(format!("row x {:.0} width {:.0} (panel {:.0}..{:.0})", at.x, width, left, right));
+        }
+    }
+    bad
+}
+
+fn check(language: i18n::Language) {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    app.ui.invoke_set_language(language.index() as i32);
+    agent::isolate(&mut app.shell.borrow_mut());
+    app.ui.invoke_ai_add_provider(0);
+    app.ui.invoke_ai_set_base_url(server.base_url().into());
+    app.ui.invoke_ai_set_model("local-model".into());
+    // So tall that every row is on screen: clipped rows are not listed.
+    app.ui.window().set_size(slint::LogicalSize::new(1200.0, 6000.0));
+    app.ui.set_assistant_open(true);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+    fill(&app);
+    // The approval card and the first-use notice sit under the rows.
+    let long_run = "y".repeat(200);
+    app.ui.set_ai_approvals(slint::ModelRc::new(slint::VecModel::from(vec![
+        ApprovalItem {
+            id: 1,
+            title: format!("The assistant wants to change “{long_run}.md”").into(),
+            detail: format!("replace_selection · {long_run}").into(),
+            facts: format!("Lines 1 to 3 {long_run}").into(),
+            removed: format!("old {long_run}").into(),
+            preview: format!("new {long_run}").into(),
+        },
+    ])));
+    let panel = app.ui.global::<PanelState>();
+    panel.set_first_use_open(true);
+    panel.set_first_use_text(format!("This sends your question to {long_run}.").into());
+    let closed = overflows(&app);
+    let before = count(&app);
+    open_everything(&app);
+    // Opening did something: the results and details are on screen now.
+    assert!(count(&app) > before + 10, "nothing opened: {} -> {}", before, count(&app));
+    let opened = overflows(&app);
+    assert!(closed.is_empty(), "{language:?} closed: {closed:#?}");
+    assert!(opened.is_empty(), "{language:?} open: {opened:#?}");
+}
+
+#[test]
+fn every_row_stays_inside_the_panel_in_english() {
+    check(i18n::Language::En);
+}
+
+#[test]
+fn every_row_stays_inside_the_panel_in_german() {
+    check(i18n::Language::De);
+}
+
+#[test]
+fn every_row_stays_inside_the_panel_in_japanese() {
+    check(i18n::Language::Ja);
+}

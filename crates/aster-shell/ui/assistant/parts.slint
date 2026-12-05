@@ -42,6 +42,7 @@ export component ReadText inherits TextInput {
     read-only: true;
     single-line: false;
     wrap: word-wrap;
+    min-width: 0px;
     font-size: Tokens.font-md;
     color: Tokens.text;
     selection-background-color: Tokens.selection;
@@ -88,6 +89,7 @@ export component ChatDetail inherits VerticalLayout {
         font-family: "Menlo";
         color: Tokens.text-tertiary;
         wrap: word-wrap;
+        min-width: 0px;
     }
 }
 
@@ -221,6 +223,7 @@ export component Switch inherits HorizontalLayout {
         color: Tokens.text;
         vertical-alignment: center;
         wrap: word-wrap;
+        min-width: 0px;
         horizontal-stretch: 1;
     }
 }

@@ -15,6 +15,8 @@ import { PanelState, PanelText } from "state.slint";
 
 // Styled text in the colours and sizes of the panel.
 component MdText inherits StyledText {
+    // A long word breaks inside the row instead of widening it.
+    min-width: 0px;
     default-color: Tokens.text;
     default-font-size: Tokens.font-md;
     link-color: Tokens.accent;
@@ -82,6 +84,7 @@ component MdTable inherits Rectangle {
     border-radius: Tokens.radius-sm;
     clip: true;
     grid := VerticalLayout {
+        width: root.available;
         for row in root.rows: Rectangle {
             property <length> cell-width: root.available / root.columns;
             background: row == 0 ? Tokens.fill : transparent;
@@ -89,7 +92,10 @@ component MdTable inherits Rectangle {
             row-layout := HorizontalLayout {
                 for column in root.columns: Rectangle {
                     preferred-height: cell.preferred-height + 2 * Tokens.space-xs;
+                    // Never wider than its share, whatever the text holds.
                     min-width: 0px;
+                    max-width: (root.available / root.columns);
+                    preferred-width: (root.available / root.columns);
                     horizontal-stretch: 1;
                     border-width: 0.5px;
                     border-color: Tokens.hairline;
@@ -461,6 +467,7 @@ export component ChatRow inherits VerticalLayout {
                 font-size: Tokens.font-sm;
                 color: Tokens.text-secondary;
                 wrap: word-wrap;
+                min-width: 0px;
                 horizontal-stretch: 1;
             }
         }
@@ -530,6 +537,7 @@ export component ChatRow inherits VerticalLayout {
                 font-weight: 600;
                 color: Tokens.text;
                 wrap: word-wrap;
+                min-width: 0px;
             }
 
             Text {
@@ -537,6 +545,7 @@ export component ChatRow inherits VerticalLayout {
                 font-size: Tokens.font-sm;
                 color: Tokens.text-tertiary;
                 wrap: word-wrap;
+                min-width: 0px;
             }
 
             // One under the other: a long word in another language is never

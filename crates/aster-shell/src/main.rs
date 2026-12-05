@@ -14551,6 +14551,7 @@ mod ui_tests {
 
     mod activity_tests;
     mod assistant_daily_tests;
+    mod assistant_layout_tests;
     mod assistant_local_tests;
     mod assistant_panel_tests;
     mod dialog_stability_tests;

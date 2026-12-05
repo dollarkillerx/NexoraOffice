@@ -24,6 +24,7 @@ component ApprovalCard inherits Rectangle {
             font-weight: 600;
             color: Tokens.text;
             wrap: word-wrap;
+            min-width: 0px;
         }
 
         Text {
@@ -31,6 +32,7 @@ component ApprovalCard inherits Rectangle {
             font-size: Tokens.font-sm;
             color: Tokens.text-tertiary;
             wrap: word-wrap;
+            min-width: 0px;
         }
 
         if root.item.facts != "": Text {
@@ -38,6 +40,7 @@ component ApprovalCard inherits Rectangle {
             font-size: Tokens.font-sm;
             color: Tokens.text-secondary;
             wrap: word-wrap;
+            min-width: 0px;
         }
 
         // What goes: the original text, so a deletion is seen for what it is.
@@ -53,13 +56,16 @@ component ApprovalCard inherits Rectangle {
             tint: Tokens.accent;
         }
 
-        HorizontalLayout {
-            spacing: Tokens.space-sm;
-            alignment: end;
+        // One under the other, like the access card's: a long word in
+        // another language is never pushed out of the panel.
+        VerticalLayout {
+            spacing: Tokens.space-xs;
+            alignment: start;
             TextButton {
-                text: Strings.approve-deny;
+                text: Strings.approve-allow;
+                primary: true;
                 clicked => {
-                    root.answer(root.item.id, 0);
+                    root.answer(root.item.id, 1);
                 }
             }
 
@@ -71,10 +77,9 @@ component ApprovalCard inherits Rectangle {
             }
 
             TextButton {
-                text: Strings.approve-allow;
-                primary: true;
+                text: Strings.approve-deny;
                 clicked => {
-                    root.answer(root.item.id, 1);
+                    root.answer(root.item.id, 0);
                 }
             }
         }
@@ -83,7 +88,8 @@ component ApprovalCard inherits Rectangle {
             text: Strings.approval-timeout;
             font-size: Tokens.font-xs;
             color: Tokens.text-tertiary;
-            horizontal-alignment: right;
+            wrap: word-wrap;
+            min-width: 0px;
         }
     }
 }
@@ -350,6 +356,8 @@ export component AssistantPanel inherits Rectangle {
             chat := Flickable {
                 vertical-stretch: 1;
                 content-height: max(self.height, messages.preferred-height + 2 * Tokens.space-lg);
+                // Never sideways: a row that is too wide is the row's fault.
+                content-width: self.width;
                 messages := VerticalLayout {
                     alignment: start;
                     height: self.preferred-height;
@@ -362,6 +370,7 @@ export component AssistantPanel inherits Rectangle {
                         font-size: Tokens.font-md;
                         color: Tokens.text-secondary;
                         wrap: word-wrap;
+                        min-width: 0px;
                     }
 
                     // No provider yet: one button to the place that adds it.
@@ -486,6 +495,9 @@ export component AssistantPanel inherits Rectangle {
                 for name[index] in root.quick-names: quick-button := Rectangle {
                     property <bool> usable: root.configured && !root.running && root.access-level > 0 && Math.mod(Math.floor(root.quick-mask / Math.pow(2, index)), 2) == 1;
                     height: 24px;
+                    // Share the row: a long word in another language is
+                    // clipped with "…", never pushed past the panel.
+                    min-width: 0px;
                     horizontal-stretch: 1;
                     border-radius: 12px;
                     border-width: 1px;
@@ -494,7 +506,10 @@ export component AssistantPanel inherits Rectangle {
                     accessible-role: button;
                     accessible-label: name;
                     Text {
+                        x: 4px;
+                        width: parent.width - 8px;
                         text: name;
+                        overflow: elide;
                         font-size: Tokens.font-sm;
                         color: parent.usable ? Tokens.text-secondary : Tokens.text-disabled;
                         horizontal-alignment: center;
@@ -621,6 +636,7 @@ export component AssistantPanel inherits Rectangle {
                             font-size: Tokens.font-sm;
                             color: Tokens.text;
                             wrap: word-wrap;
+                            min-width: 0px;
                         }
 
                         VerticalLayout {
@@ -736,6 +752,7 @@ export component AssistantPanel inherits Rectangle {
                 color: Tokens.text-tertiary;
                 horizontal-alignment: center;
                 wrap: word-wrap;
+                min-width: 0px;
                 accessible-label: self.text;
             }
         }
@@ -953,6 +970,7 @@ export component AssistantPanel inherits Rectangle {
                         font-size: Tokens.font-xs;
                         color: Tokens.text-tertiary;
                         wrap: word-wrap;
+                        min-width: 0px;
                     }
 
                     for header[index] in PanelState.headers: HorizontalLayout {
@@ -992,6 +1010,7 @@ export component AssistantPanel inherits Rectangle {
                         font-size: Tokens.font-sm;
                         color: #d1242f;
                         wrap: word-wrap;
+                        min-width: 0px;
                     }
 
                     HorizontalLayout {
@@ -1025,6 +1044,7 @@ export component AssistantPanel inherits Rectangle {
                         font-size: Tokens.font-sm;
                         color: Tokens.text-tertiary;
                         wrap: word-wrap;
+                        min-width: 0px;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
@@ -1088,6 +1108,7 @@ export component AssistantPanel inherits Rectangle {
                     font-size: Tokens.font-sm;
                     color: #d1242f;
                     wrap: word-wrap;
+                    min-width: 0px;
                 }
 
                 if root.insecure: Switch {
@@ -1112,6 +1133,7 @@ export component AssistantPanel inherits Rectangle {
                     font-size: Tokens.font-xs;
                     color: Tokens.text-tertiary;
                     wrap: word-wrap;
+                    min-width: 0px;
                 }
 
                 // How much one request may hold.
@@ -1153,6 +1175,7 @@ export component AssistantPanel inherits Rectangle {
                     font-size: Tokens.font-sm;
                     color: Tokens.text-tertiary;
                     wrap: word-wrap;
+                    min-width: 0px;
                 }
 
                 // How hard a Claude model thinks before it answers.
@@ -1194,6 +1217,7 @@ export component AssistantPanel inherits Rectangle {
                     font-size: Tokens.font-sm;
                     color: Tokens.text-tertiary;
                     wrap: word-wrap;
+                    min-width: 0px;
                 }
 
                 // Finds out whether the server takes tools and streams.
@@ -1204,6 +1228,7 @@ export component AssistantPanel inherits Rectangle {
                         font-size: Tokens.font-sm;
                         color: Tokens.text-secondary;
                         wrap: word-wrap;
+                        min-width: 0px;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
@@ -1245,6 +1270,7 @@ export component AssistantPanel inherits Rectangle {
                     font-size: Tokens.font-sm;
                     color: Tokens.text-tertiary;
                     wrap: word-wrap;
+                    min-width: 0px;
                 }
 
                 Text {
@@ -1252,6 +1278,7 @@ export component AssistantPanel inherits Rectangle {
                     font-size: Tokens.font-sm;
                     color: Tokens.text-secondary;
                     wrap: word-wrap;
+                    min-width: 0px;
                 }
 
                 LevelPicker {
@@ -1294,6 +1321,7 @@ export component AssistantPanel inherits Rectangle {
                     font-size: Tokens.font-sm;
                     color: Tokens.text-tertiary;
                     wrap: word-wrap;
+                    min-width: 0px;
                 }
 
                 if root.mcp-enabled && ActivityState.clients.length == 0: Text {
@@ -1301,6 +1329,7 @@ export component AssistantPanel inherits Rectangle {
                     font-size: Tokens.font-sm;
                     color: Tokens.text-secondary;
                     wrap: word-wrap;
+                    min-width: 0px;
                 }
 
                 McpClientList {

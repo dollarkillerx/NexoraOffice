@@ -15,7 +15,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::office::cells::{LinkEdit, LinkRefusal};
 use super::toolbar::Command;
 use super::{
-    AppWindow, CellsState, ContextEntry, ContextForm, Shell, after_sheet_change, refresh_status,
+    AppWindow, CellsState, ContextEntry, Shell, after_sheet_change, refresh_status,
     refresh_toolbar, slides_links,
 };
 

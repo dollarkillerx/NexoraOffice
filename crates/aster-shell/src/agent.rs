@@ -52,16 +52,19 @@ use crate::{
 /// How long a tool waits for the interface thread before giving up.
 const UI_WAIT: Duration = Duration::from_secs(20);
 
+/// Work for the interface thread.
+pub(crate) type UiJob = Box<dyn FnOnce(&AppWindow, &mut Shell) + Send>;
+
 /// Where work for the interface thread is posted: the window in the
 /// program, a test's own loop in the tests of the whole chain.
 pub(crate) trait UiLink: Send + Sync + 'static {
     /// Have `job` run with the shell on the interface thread. False if it
     /// cannot be posted (the window is gone).
-    fn post(&self, job: Box<dyn FnOnce(&AppWindow, &mut Shell) + Send>) -> bool;
+    fn post(&self, job: UiJob) -> bool;
 }
 
 impl UiLink for slint::Weak<AppWindow> {
-    fn post(&self, job: Box<dyn FnOnce(&AppWindow, &mut Shell) + Send>) -> bool {
+    fn post(&self, job: UiJob) -> bool {
         self.upgrade_in_event_loop(move |ui| deliver(ui, job))
             .is_ok()
     }
@@ -1334,6 +1337,8 @@ impl McpWatch {
     }
 }
 
+/// Turn the MCP server on or off, and remember the choice. Turning it off
+/// refuses the questions its clients have on screen.
 pub fn set_mcp(ui: &AppWindow, shell: &mut Shell, on: bool) {
     let Some(ai) = &mut shell.ai else {
         return;
@@ -1370,7 +1375,6 @@ pub fn set_mcp(ui: &AppWindow, shell: &mut Shell, on: bool) {
     refresh(ui, shell);
 }
 
-/// Stop the MCP server before the program ends, so the socket goes.
 /// Close one MCP client's connection, from the settings page. Its
 /// questions on screen are withdrawn.
 pub fn disconnect_client(ui: &AppWindow, shell: &mut Shell, index: i32) {
@@ -1385,6 +1389,7 @@ pub fn disconnect_client(ui: &AppWindow, shell: &mut Shell, index: i32) {
     refresh(ui, shell);
 }
 
+/// Stop the MCP server before the program ends, so the socket goes.
 pub fn shut_down(shell: &mut Shell) {
     if let Some(ai) = &mut shell.ai {
         if let Some(cancel) = &ai.cancel {

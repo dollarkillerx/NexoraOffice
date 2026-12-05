@@ -556,12 +556,12 @@ fn blank_documents_of_every_kind_can_be_made_and_a_bad_kind_is_refused() {
             .find(|d| d.id == id.to_string())
             .expect("listed");
         assert_eq!(found.kind, listed);
-        let has = match (content, shell.contents.get(&TabId(id))) {
+        let has = matches!(
+            (content, shell.contents.get(&TabId(id))),
             ("doc", Some(Content::Doc(_)))
-            | ("sheet", Some(Content::Sheet(_)))
-            | ("slides", Some(Content::Slides(_))) => true,
-            _ => false,
-        };
+                | ("sheet", Some(Content::Sheet(_)))
+                | ("slides", Some(Content::Slides(_)))
+        );
         assert!(has, "{kind}: the tab has the right content");
     }
     // A title is given to the tab.

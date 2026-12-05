@@ -902,7 +902,10 @@ fn other_tools_get_an_error_that_points_the_way() {
         "write_cells",
         json!({ "sheet": "A", "start": "A1", "rows": [] }),
     );
-    assert!(err.contains("on a presentation use"), "{err}");
+    assert!(
+        err.contains("does not work on a presentation; use"),
+        "{err}"
+    );
 }
 
 #[test]

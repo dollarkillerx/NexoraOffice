@@ -14,7 +14,7 @@ use aster_sheets::style::{self, Rgba};
 use aster_sheets::{
     Anchor, AutoFilter, Axis, Borders, Cell, CellRange, CellRef, CellStyle, Comment, Font, Format,
     HAlign, Line, LineStyle, MAX_COLUMNS, MAX_ROWS, Picture, Placement, Sheet, SheetBuilder,
-    SheetKind, Shown, VAlign, Value, Workbook,
+    SheetKind, Shown, Spread, VAlign, VSpread, Value, Workbook,
 };
 
 mod cond;
@@ -343,6 +343,11 @@ struct Xf {
     valign: VAlign,
     wrap: bool,
     indent: u8,
+    spread: Spread,
+    vspread: VSpread,
+    shrink: bool,
+    rotation: i16,
+    stacked: bool,
 }
 
 /// What a `<color>` element refers to.
@@ -482,6 +487,11 @@ fn styles(bytes: &[u8], part: &str, theme: &Theme) -> Result<Styles> {
                 valign: xf.valign,
                 wrap: xf.wrap,
                 indent: xf.indent,
+                spread: xf.spread,
+                vspread: xf.vspread,
+                shrink: xf.shrink,
+                rotation: xf.rotation,
+                stacked: xf.stacked,
                 font: parts
                     .fonts
                     .get(xf.font)
@@ -1171,26 +1181,42 @@ fn cell_xfs(reader: &mut XmlReader<'_>) -> Result<Vec<Xf>> {
             valign: VAlign::Bottom,
             wrap: false,
             indent: 0,
+            spread: Spread::None,
+            vspread: VSpread::None,
+            shrink: false,
+            rotation: 0,
+            stacked: false,
         };
         each_child(reader, |reader, child| {
             if child.is("alignment") {
-                xf.align = match child.attr("horizontal").as_deref() {
-                    Some("left") => Some(HAlign::Left),
-                    Some("center" | "centerContinuous") => Some(HAlign::Center),
-                    Some("right") => Some(HAlign::Right),
-                    _ => None,
+                (xf.align, xf.spread) = match child.attr("horizontal").as_deref() {
+                    Some("left") => (Some(HAlign::Left), Spread::None),
+                    Some("center") => (Some(HAlign::Center), Spread::None),
+                    Some("right") => (Some(HAlign::Right), Spread::None),
+                    Some("fill") => (Some(HAlign::Left), Spread::Fill),
+                    Some("justify") => (Some(HAlign::Left), Spread::Justify),
+                    Some("centerContinuous") => (Some(HAlign::Center), Spread::CenterContinuous),
+                    Some("distributed") => (Some(HAlign::Center), Spread::Distributed),
+                    _ => (None, Spread::None),
                 };
-                xf.valign = match child.attr("vertical").as_deref() {
-                    Some("top") => VAlign::Top,
-                    Some("center" | "justify" | "distributed") => VAlign::Center,
-                    _ => VAlign::Bottom,
+                (xf.valign, xf.vspread) = match child.attr("vertical").as_deref() {
+                    Some("top") => (VAlign::Top, VSpread::None),
+                    Some("center") => (VAlign::Center, VSpread::None),
+                    Some("justify") => (VAlign::Top, VSpread::Justify),
+                    Some("distributed") => (VAlign::Center, VSpread::Distributed),
+                    _ => (VAlign::Bottom, VSpread::None),
                 };
-                xf.wrap = child.attr_bool("wrapText").unwrap_or(false)
-                    || matches!(
-                        child.attr("horizontal").as_deref(),
-                        Some("justify" | "distributed")
-                    );
+                xf.wrap = child.attr_bool("wrapText").unwrap_or(false);
+                xf.shrink = child.attr_bool("shrinkToFit").unwrap_or(false);
                 xf.indent = child.attr_i64("indent").unwrap_or(0).clamp(0, 250) as u8;
+                // 0 to 90 turns the text up, 91 to 180 down (by the value
+                // less 90); 255 stacks its letters.
+                match child.attr_i64("textRotation").unwrap_or(0) {
+                    255 => xf.stacked = true,
+                    r @ 1..=90 => xf.rotation = r as i16,
+                    r @ 91..=180 => xf.rotation = 90 - r as i16,
+                    _ => {}
+                }
             }
             reader.skip()
         })?;

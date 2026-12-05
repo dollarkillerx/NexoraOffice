@@ -1812,25 +1812,49 @@ fn line_style(style: aster_sheets::LineStyle) -> &'static str {
 
 /// An `<alignment>` for a style, `None` when everything is the default.
 fn alignment_xml(p: &str, style: &aster_sheets::CellStyle) -> Option<String> {
+    use aster_sheets::{HAlign, Spread, VAlign, VSpread};
     let mut attrs = String::new();
-    if let Some(align) = style.align {
-        let name = match align {
-            aster_sheets::HAlign::Left => "left",
-            aster_sheets::HAlign::Center => "center",
-            aster_sheets::HAlign::Right => "right",
-        };
+    let horizontal = match (style.spread, style.align) {
+        (Spread::Fill, _) => Some("fill"),
+        (Spread::Justify, _) => Some("justify"),
+        (Spread::CenterContinuous, _) => Some("centerContinuous"),
+        (Spread::Distributed, _) => Some("distributed"),
+        (Spread::None, Some(HAlign::Left)) => Some("left"),
+        (Spread::None, Some(HAlign::Center)) => Some("center"),
+        (Spread::None, Some(HAlign::Right)) => Some("right"),
+        (Spread::None, None) => None,
+    };
+    if let Some(name) = horizontal {
         attrs.push_str(&format!(" horizontal=\"{name}\""));
     }
-    match style.valign {
-        aster_sheets::VAlign::Top => attrs.push_str(" vertical=\"top\""),
-        aster_sheets::VAlign::Center => attrs.push_str(" vertical=\"center\""),
-        aster_sheets::VAlign::Bottom => {}
+    let vertical = match (style.vspread, style.valign) {
+        (VSpread::Justify, _) => Some("justify"),
+        (VSpread::Distributed, _) => Some("distributed"),
+        (VSpread::None, VAlign::Top) => Some("top"),
+        (VSpread::None, VAlign::Center) => Some("center"),
+        (VSpread::None, VAlign::Bottom) => None,
+    };
+    if let Some(name) = vertical {
+        attrs.push_str(&format!(" vertical=\"{name}\""));
+    }
+    let rotation = if style.stacked {
+        255
+    } else if style.rotation < 0 {
+        90 - i32::from(style.rotation.max(-90))
+    } else {
+        i32::from(style.rotation.min(90))
+    };
+    if rotation != 0 {
+        attrs.push_str(&format!(" textRotation=\"{rotation}\""));
     }
     if style.wrap {
         attrs.push_str(" wrapText=\"1\"");
     }
     if style.indent > 0 {
         attrs.push_str(&format!(" indent=\"{}\"", style.indent));
+    }
+    if style.shrink {
+        attrs.push_str(" shrinkToFit=\"1\"");
     }
     (!attrs.is_empty()).then(|| format!("<{p}alignment{attrs}/>"))
 }
@@ -1967,8 +1991,8 @@ fn append_formats(bytes: &[u8], part: &str, workbook: &Workbook) -> Result<Optio
         // A changed alignment is the style's own; otherwise, and for the
         // other children (protection), the base's stay as they were.
         let aligned_alike = workbook.styles.get(base).is_some_and(|b| {
-            (b.align, b.valign, b.wrap, b.indent)
-                == (style.align, style.valign, style.wrap, style.indent)
+            (b.align, b.valign, b.wrap) == (style.align, style.valign, style.wrap)
+                && b.same_layout(style)
         });
         let inner: String = if aligned_alike {
             children(&base_xf).into_iter().map(|(_, raw)| raw).collect()

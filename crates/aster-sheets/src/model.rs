@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::address::{CellRange, CellRef, MAX_COLUMNS, MAX_ROWS};
 use crate::axis::Axis;
 use crate::format::Format;
-use crate::style::{CellStyle, HAlign};
+use crate::style::{CellStyle, HAlign, Rgba};
 
 /// Default column width and row height of a new Excel sheet, logical pixels.
 pub const DEFAULT_COLUMN_WIDTH: f64 = 64.0;
@@ -522,6 +522,8 @@ pub struct Display {
     pub text: String,
     pub kind: DisplayKind,
     pub align: HAlign,
+    /// The colour the number format gives the text (`[Red]`), if any.
+    pub color: Option<Rgba>,
 }
 
 impl Workbook {
@@ -569,7 +571,16 @@ impl Workbook {
             DisplayKind::Text | DisplayKind::Uncomputed => HAlign::Left,
             DisplayKind::Bool | DisplayKind::Error => HAlign::Center,
         });
-        Some(Display { text, kind, align })
+        let color = match (&cell.value, format) {
+            (Value::Number(n), Some(format)) => format.color(*n),
+            _ => None,
+        };
+        Some(Display {
+            text,
+            kind,
+            align,
+            color,
+        })
     }
 
     /// What the formula bar shows for a cell: the formula with its `=`, or

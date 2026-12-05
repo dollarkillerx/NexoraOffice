@@ -4,10 +4,12 @@
 //! `0.00;[Red]-0.00;"-"`). This covers the common ones: General, digit
 //! placeholders with thousands separators and scaling, percentages,
 //! scientific notation, dates and times (including elapsed hours), literal
-//! text, and up to four sections. Not covered yet: fractions (shown as
-//! General), conditions in brackets (ignored), colours (ignored: this version
-//! does not draw cell styles), and locale codes (`[$-411]`, ignored; month and
-//! day names are English).
+//! text, fractions (`# ?/?`, `# ??/16`), colours of a section (`[Red]`, kept
+//! for the cell to draw, see [`Format::color`]) and up to four sections. The
+//! locale code of a section (`[$-407]`) chooses the language of month and
+//! day names (French, German, Spanish, Chinese, Japanese, Korean; English
+//! otherwise). Not covered yet: conditions in brackets (ignored) and
+//! `*` fill (the character is dropped).
 //!
 //! Rounding follows Excel: the value is first taken to 15 significant
 //! digits, then rounded half away from zero, so `1.005` with two decimals is
@@ -24,7 +26,219 @@ pub struct Format {
 struct Section {
     tokens: Vec<Token>,
     kind: Kind,
+    /// `[Red]`: the colour the section's text is drawn in.
+    color: Option<[u8; 4]>,
+    /// The language of month and day names.
+    locale: Locale,
 }
+
+/// The languages month and day names can be in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Locale {
+    #[default]
+    English,
+    ZhHans,
+    ZhHant,
+    Japanese,
+    Korean,
+    French,
+    German,
+    Spanish,
+}
+
+impl Locale {
+    /// From the hexadecimal code after the dash of `[$-407]`.
+    fn from_lcid(text: &str) -> Option<Self> {
+        let digits: String = text
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .take(8)
+            .collect();
+        let id = u32::from_str_radix(&digits, 16).ok()? & 0xFFFF;
+        Some(match id & 0x3FF {
+            0x04 if matches!(id, 0x0404 | 0x0C04 | 0x1404) => Self::ZhHant,
+            0x04 => Self::ZhHans,
+            0x11 => Self::Japanese,
+            0x12 => Self::Korean,
+            0x0C => Self::French,
+            0x07 => Self::German,
+            0x0A => Self::Spanish,
+            _ => Self::English,
+        })
+    }
+
+    fn month(self, month: u32, width: Name) -> String {
+        let index = (month.max(1) - 1).min(11) as usize;
+        let (long, short): (&str, &str) = match self {
+            Self::English => (MONTHS[index], &MONTHS[index][..3]),
+            Self::French => (MONTHS_FR[index], MONTHS_FR_SHORT[index]),
+            Self::German => (MONTHS_DE[index], MONTHS_DE_SHORT[index]),
+            Self::Spanish => (MONTHS_ES[index], MONTHS_ES_SHORT[index]),
+            Self::ZhHans | Self::ZhHant => (MONTHS_ZH[index], MONTHS_ZH[index]),
+            Self::Japanese => (MONTHS_JA[index], MONTHS_JA[index]),
+            Self::Korean => (MONTHS_KO[index], MONTHS_KO[index]),
+        };
+        match width {
+            Name::Long => long.to_owned(),
+            Name::Short => short.to_owned(),
+            Name::Letter => long.chars().next().map(String::from).unwrap_or_default(),
+        }
+    }
+
+    /// `weekday` counts from 0 for Sunday.
+    fn day(self, weekday: usize, width: Name) -> String {
+        let index = weekday % 7;
+        let (long, short): (&str, &str) = match self {
+            Self::English => (DAYS[index], &DAYS[index][..3]),
+            Self::French => (DAYS_FR[index], DAYS_FR_SHORT[index]),
+            Self::German => (DAYS_DE[index], DAYS_DE_SHORT[index]),
+            Self::Spanish => (DAYS_ES[index], DAYS_ES_SHORT[index]),
+            Self::ZhHans => (DAYS_ZH[index], DAYS_ZH_SHORT[index]),
+            Self::ZhHant => (DAYS_ZH[index], DAYS_ZH_TW_SHORT[index]),
+            Self::Japanese => (DAYS_JA[index], DAYS_JA_SHORT[index]),
+            Self::Korean => (DAYS_KO[index], DAYS_KO_SHORT[index]),
+        };
+        match width {
+            Name::Long => long.to_owned(),
+            Name::Short | Name::Letter => short.to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Name {
+    Long,
+    Short,
+    Letter,
+}
+
+const MONTHS_FR: [&str; 12] = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+];
+const MONTHS_FR_SHORT: [&str; 12] = [
+    "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
+    "déc.",
+];
+const MONTHS_DE: [&str; 12] = [
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+];
+const MONTHS_DE_SHORT: [&str; 12] = [
+    "Jan", "Feb", "Mrz", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
+];
+const MONTHS_ES: [&str; 12] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+const MONTHS_ES_SHORT: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+];
+const MONTHS_ZH: [&str; 12] = [
+    "一月",
+    "二月",
+    "三月",
+    "四月",
+    "五月",
+    "六月",
+    "七月",
+    "八月",
+    "九月",
+    "十月",
+    "十一月",
+    "十二月",
+];
+const MONTHS_JA: [&str; 12] = [
+    "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+];
+const MONTHS_KO: [&str; 12] = [
+    "1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월",
+];
+const DAYS_FR: [&str; 7] = [
+    "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi",
+];
+const DAYS_FR_SHORT: [&str; 7] = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+const DAYS_DE: [&str; 7] = [
+    "Sonntag",
+    "Montag",
+    "Dienstag",
+    "Mittwoch",
+    "Donnerstag",
+    "Freitag",
+    "Samstag",
+];
+const DAYS_DE_SHORT: [&str; 7] = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const DAYS_ES: [&str; 7] = [
+    "domingo",
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado",
+];
+const DAYS_ES_SHORT: [&str; 7] = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+const DAYS_ZH: [&str; 7] = [
+    "星期日",
+    "星期一",
+    "星期二",
+    "星期三",
+    "星期四",
+    "星期五",
+    "星期六",
+];
+const DAYS_ZH_SHORT: [&str; 7] = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+const DAYS_ZH_TW_SHORT: [&str; 7] = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
+const DAYS_JA: [&str; 7] = [
+    "日曜日",
+    "月曜日",
+    "火曜日",
+    "水曜日",
+    "木曜日",
+    "金曜日",
+    "土曜日",
+];
+const DAYS_JA_SHORT: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
+const DAYS_KO: [&str; 7] = [
+    "일요일",
+    "월요일",
+    "화요일",
+    "수요일",
+    "목요일",
+    "금요일",
+    "토요일",
+];
+const DAYS_KO_SHORT: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Kind {
@@ -48,6 +262,28 @@ enum Token {
     },
     /// `@`: the text itself.
     Text,
+    /// `# ?/?`, `?/8`: a number as a fraction.
+    Fraction(FractionSpec),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct FractionSpec {
+    /// The whole part (`#` of `# ?/?`), when the code has one.
+    whole: Option<NumberSpec>,
+    /// What stands between the whole part and the fraction.
+    gap: String,
+    /// Placeholders of the numerator.
+    numerator: Vec<u8>,
+    denominator: Denominator,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Denominator {
+    /// Placeholders: the closest fraction whose denominator has this many
+    /// digits.
+    Digits(Vec<u8>),
+    /// `?/8`: the denominator is this, written with this many digits.
+    Fixed(u32, usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -136,6 +372,8 @@ impl Format {
             9 => "0%",
             10 => "0.00%",
             11 => "0.00E+00",
+            12 => "# ?/?",
+            13 => "# ??/??",
             14 => "yyyy/m/d",
             15 => "d-mmm-yy",
             16 => "d-mmm",
@@ -151,10 +389,14 @@ impl Format {
             31 | 54 => "yyyy\"年\"m\"月\"d\"日\"",
             32 => "h:mm",
             33 => "h:mm:ss",
-            37 => "#,##0 ;(#,##0)",
-            38 => "#,##0 ;[Red](#,##0)",
-            39 => "#,##0.00;(#,##0.00)",
-            40 => "#,##0.00;[Red](#,##0.00)",
+            37 => "#,##0_);(#,##0)",
+            38 => "#,##0_);[Red](#,##0)",
+            39 => "#,##0.00_);(#,##0.00)",
+            40 => "#,##0.00_);[Red](#,##0.00)",
+            41 => "_(* #,##0_);_(* \\(#,##0\\);_(* \"-\"_);_(@_)",
+            42 => "_(\"$\"* #,##0_);_(\"$\"* \\(#,##0\\);_(\"$\"* \"-\"_);_(@_)",
+            43 => "_(* #,##0.00_);_(* \\(#,##0.00\\);_(* \"-\"??_);_(@_)",
+            44 => "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)",
             45 => "mm:ss",
             46 => "[h]:mm:ss",
             47 => "mm:ss.0",
@@ -172,6 +414,7 @@ impl Format {
                 sections: vec![Section {
                     tokens: vec![Token::General],
                     kind: Kind::General,
+                    ..Section::default()
                 }],
             };
         }
@@ -219,9 +462,35 @@ impl Format {
         }
     }
 
+    /// Whether numbers in this format are shown as fractions.
+    pub fn has_fraction(&self) -> bool {
+        self.sections
+            .iter()
+            .any(|s| s.tokens.iter().any(|t| matches!(t, Token::Fraction(_))))
+    }
+
     /// Whether numbers in this format are dates or times.
     pub fn is_date(&self) -> bool {
         self.sections.first().is_some_and(|s| s.kind == Kind::Date)
+    }
+
+    /// The section a number is shown with, the number as that section
+    /// shows it (without its sign for a section of its own for negative
+    /// numbers) and whether the sign is the section's to write.
+    fn pick(&self, value: f64) -> Option<(&Section, f64, bool)> {
+        let count = self
+            .sections
+            .iter()
+            .filter(|s| s.kind != Kind::Text)
+            .count();
+        Some(match (count, value) {
+            (0, _) => return None,
+            (1, _) => (&self.sections[0], value, true),
+            (2, v) if v < 0.0 => (&self.sections[1], -v, false),
+            (_, v) if v < 0.0 && count >= 2 => (&self.sections[1], -v, false),
+            (n, v) if n >= 3 && v == 0.0 => (&self.sections[2], v, false),
+            _ => (&self.sections[0], value, true),
+        })
     }
 
     /// A number as it shows in the cell.
@@ -229,20 +498,19 @@ impl Format {
         if !value.is_finite() {
             return "#NUM!".to_owned();
         }
-        let count = self
-            .sections
-            .iter()
-            .filter(|s| s.kind != Kind::Text)
-            .count();
-        let (section, value, signed) = match (count, value) {
-            (0, _) => return general(value),
-            (1, _) => (&self.sections[0], value, true),
-            (2, v) if v < 0.0 => (&self.sections[1], -v, false),
-            (_, v) if v < 0.0 && count >= 2 => (&self.sections[1], -v, false),
-            (n, v) if n >= 3 && v == 0.0 => (&self.sections[2], v, false),
-            _ => (&self.sections[0], value, true),
-        };
-        render_number(section, value, signed, date1904)
+        match self.pick(value) {
+            None => general(value),
+            Some((section, value, signed)) => render_number(section, value, signed, date1904),
+        }
+    }
+
+    /// The colour a number is drawn in (`[Red]` of the section it is shown
+    /// with); `None` for the cell's own.
+    pub fn color(&self, value: f64) -> Option<[u8; 4]> {
+        if !value.is_finite() {
+            return None;
+        }
+        self.pick(value).and_then(|(section, ..)| section.color)
     }
 
     /// Text as it shows in the cell: through the fourth section, or the
@@ -306,6 +574,8 @@ fn parse_section(code: &str) -> Section {
     let mut in_fraction = false;
     let mut in_exponent = false;
     let mut kind = Kind::General;
+    let mut color: Option<[u8; 4]> = None;
+    let mut locale = Locale::English;
     let mut i = 0;
 
     let flush_literal = |literal: &mut String, tokens: &mut Vec<Token>| {
@@ -369,10 +639,18 @@ fn parse_section(code: &str) -> Section {
                     tokens.push(Token::Date(DatePart::ElapsedSeconds(width)));
                     kind = Kind::Date;
                 } else if let Some(currency) = inner.strip_prefix('$') {
-                    // `[$€-407]`: the symbol before the dash is shown.
+                    // `[$€-407]`: the symbol before the dash is shown, the
+                    // code after it names the language of month names.
                     literal.push_str(currency.split('-').next().unwrap_or(""));
+                    if let Some((_, lcid)) = currency.split_once('-')
+                        && let Some(found) = Locale::from_lcid(lcid)
+                    {
+                        locale = found;
+                    }
+                } else if let Some(found) = named_color(&lower_inner) {
+                    color = Some(found);
                 }
-                // Colours, conditions and locales are ignored.
+                // Conditions are ignored.
                 i = end + 1;
                 continue;
             }
@@ -412,6 +690,40 @@ fn parse_section(code: &str) -> Section {
                 } else {
                     literal.push(c);
                 }
+            }
+            '/' if number.is_some()
+                && !in_fraction
+                && !in_exponent
+                && kind != Kind::Date
+                && fraction_denominator(&chars, i + 1).is_some() =>
+            {
+                let (denominator, next) = fraction_denominator(&chars, i + 1).expect("checked");
+                let numerator = number.take().expect("checked");
+                // `# ?/?`: a whole part and a gap before the numerator.
+                let mut whole = None;
+                let mut gap = String::new();
+                if let Some(Token::Literal(text)) = tokens.last()
+                    && literal.is_empty()
+                    && text.chars().all(|c| c == ' ')
+                    && tokens.len() >= 2
+                    && matches!(&tokens[tokens.len() - 2], Token::Number(spec) if !spec.has_point && spec.exponent.is_none() && spec.percent == 0)
+                {
+                    gap = text.clone();
+                    tokens.pop();
+                    if let Some(Token::Number(spec)) = tokens.pop() {
+                        whole = Some(spec);
+                    }
+                }
+                flush_literal(&mut literal, &mut tokens);
+                tokens.push(Token::Fraction(FractionSpec {
+                    whole,
+                    gap,
+                    numerator: numerator.integer,
+                    denominator,
+                }));
+                kind = Kind::Number;
+                i = next;
+                continue;
             }
             '.' if number.is_some() && !in_fraction && !in_exponent && kind != Kind::Date => {
                 in_fraction = true;
@@ -494,6 +806,26 @@ fn parse_section(code: &str) -> Section {
                 i += 3;
                 continue;
             }
+            _ if lower == 'a'
+                && number.is_none()
+                && chars[i..].iter().take_while(|ch| **ch == c).count() >= 3 =>
+            {
+                // `aaa`, `aaaa`: the weekday in the language of the
+                // locale (Chinese when the code names none).
+                let run = chars[i..].iter().take_while(|ch| **ch == c).count();
+                flush_literal(&mut literal, &mut tokens);
+                tokens.push(Token::Date(if run == 3 {
+                    DatePart::DayShort
+                } else {
+                    DatePart::DayLong
+                }));
+                if locale == Locale::English {
+                    locale = Locale::ZhHans;
+                }
+                kind = Kind::Date;
+                i += run;
+                continue;
+            }
             _ if matches!(lower, 'y' | 'm' | 'd' | 'h' | 's' | 'e') && number.is_none() => {
                 let run = chars[i..]
                     .iter()
@@ -544,7 +876,58 @@ fn parse_section(code: &str) -> Section {
         // Only literals: shows them instead of the number.
         kind = Kind::Number;
     }
-    Section { tokens, kind }
+    Section {
+        tokens,
+        kind,
+        color,
+        locale,
+    }
+}
+
+/// What follows the `/` of a fraction code: placeholders or a number of
+/// its own, and where the code goes on.
+fn fraction_denominator(chars: &[char], at: usize) -> Option<(Denominator, usize)> {
+    let first = *chars.get(at)?;
+    if ('1'..='9').contains(&first) {
+        let digits: String = chars[at..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .take(4)
+            .collect();
+        let value: u32 = digits.parse().ok()?;
+        return Some((Denominator::Fixed(value, digits.len()), at + digits.len()));
+    }
+    if matches!(first, '?' | '#' | '0') {
+        let run: Vec<u8> = chars[at..]
+            .iter()
+            .take_while(|c| matches!(c, '?' | '#' | '0'))
+            .take(4)
+            .map(|c| *c as u8)
+            .collect();
+        let len = run.len();
+        return Some((Denominator::Digits(run), at + len));
+    }
+    None
+}
+
+/// `[Red]` and its seven companions, `[Color3]`.
+fn named_color(name: &str) -> Option<[u8; 4]> {
+    let rgb = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8, 0xff];
+    Some(match name {
+        "black" => rgb(0x000000),
+        "white" => rgb(0xFFFFFF),
+        "red" => rgb(0xFF0000),
+        "green" => rgb(0x00FF00),
+        "blue" => rgb(0x0000FF),
+        "yellow" => rgb(0xFFFF00),
+        "magenta" => rgb(0xFF00FF),
+        "cyan" => rgb(0x00FFFF),
+        other => {
+            let index: usize = other.strip_prefix("color")?.parse().ok()?;
+            let palette = crate::style::INDEXED_COLORS.get(index.checked_add(7)?)?;
+            rgb(*palette)
+        }
+    })
 }
 
 fn matches_word(chars: &[char], at: usize, word: &str) -> bool {
@@ -673,33 +1056,116 @@ fn render_number(section: &Section, value: f64, signed: bool, date1904: bool) ->
         Kind::Number => {
             let mut out = String::new();
             let negative = signed && value < 0.0;
-            let mut sign_written = !negative;
+            // The minus goes first, before any literal (`-¥5`), unless
+            // the number rounds to zero.
+            let mut nonzero = false;
             for token in &section.tokens {
                 match token {
                     Token::Literal(text) => out.push_str(text),
                     Token::General => {
+                        nonzero |= value != 0.0;
                         out.push_str(&general(value.abs()));
                     }
                     Token::Number(spec) => {
                         let digits = render_spec(spec, value.abs());
-                        if !sign_written {
-                            // A value that rounds to zero shows no minus.
-                            if digits.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
-                                out.push('-');
-                            }
-                            sign_written = true;
-                        }
+                        nonzero |= digits.bytes().any(|b| (b'1'..=b'9').contains(&b));
                         out.push_str(&digits);
+                    }
+                    Token::Fraction(spec) => {
+                        let (text, any) = render_fraction(spec, value.abs());
+                        nonzero |= any;
+                        out.push_str(&text);
                     }
                     _ => {}
                 }
             }
-            if !sign_written && !out.is_empty() {
+            if negative && nonzero {
                 out.insert(0, '-');
             }
             out
         }
     }
+}
+
+/// A number as a fraction: the whole part, then the closest fraction the
+/// placeholders allow. Returns the text and whether it is not zero.
+fn render_fraction(spec: &FractionSpec, value: f64) -> (String, bool) {
+    let (whole, rest) = if spec.whole.is_some() {
+        (value.floor(), value - value.floor())
+    } else {
+        (0.0, value)
+    };
+    let max_denominator = match &spec.denominator {
+        Denominator::Digits(digits) => 10u32.pow(digits.len().min(4) as u32) - 1,
+        Denominator::Fixed(fixed, _) => (*fixed).max(1),
+    };
+    let (mut numerator, denominator) = match &spec.denominator {
+        Denominator::Fixed(fixed, _) => ((rest * f64::from(*fixed)).round(), *fixed),
+        Denominator::Digits(_) => {
+            // The smallest denominator that gets as close as any.
+            let mut best = (rest.round(), 1u32);
+            let mut best_error = (rest - best.0).abs();
+            for q in 2..=max_denominator {
+                if best_error < 1e-9 {
+                    break;
+                }
+                let p = (rest * f64::from(q)).round();
+                let error = (rest - p / f64::from(q)).abs();
+                if error < best_error - 1e-12 {
+                    best = (p, q);
+                    best_error = error;
+                }
+            }
+            best
+        }
+    };
+    let mut whole = whole;
+    if spec.whole.is_some() && numerator >= f64::from(denominator) {
+        whole += (numerator / f64::from(denominator)).floor();
+        numerator %= f64::from(denominator);
+    }
+    let placeholders = |digits: &[u8], number: u64| -> String {
+        let text = number.to_string();
+        let mut out = String::new();
+        let width = digits.len();
+        let zeros = digits.iter().filter(|&&d| d == b'0').count();
+        let spaces = digits.iter().filter(|&&d| d == b'?').count();
+        for _ in text.len()..zeros {
+            out.push('0');
+        }
+        out.push_str(&text);
+        let used = out.chars().count();
+        let pad = (zeros + spaces).saturating_sub(used).min(width);
+        " ".repeat(pad) + &out
+    };
+    let denominator_digits = match &spec.denominator {
+        Denominator::Digits(digits) => digits.len(),
+        Denominator::Fixed(_, digits) => *digits,
+    };
+    let mut out = String::new();
+    if let Some(whole_spec) = &spec.whole {
+        out.push_str(&render_spec(whole_spec, whole));
+        out.push_str(&spec.gap);
+    }
+    let any = whole != 0.0 || numerator != 0.0;
+    if numerator == 0.0 && spec.whole.is_some() && matches!(spec.denominator, Denominator::Digits(_))
+    {
+        // A whole number: the fraction's place stays empty.
+        out.push_str(&" ".repeat(spec.numerator.len() + 1 + denominator_digits));
+    } else {
+        out.push_str(&placeholders(&spec.numerator, numerator as u64));
+        out.push('/');
+        match &spec.denominator {
+            Denominator::Digits(digits) => {
+                let text = denominator.to_string();
+                out.push_str(&text);
+                let width = digits.iter().filter(|d| **d != b'#').count();
+                out.push_str(&" ".repeat(width.saturating_sub(text.len())));
+            }
+            Denominator::Fixed(fixed, _) => out.push_str(&fixed.to_string()),
+        }
+    }
+    (out, any)
 }
 
 /// The digit groups of a code like `000-0000` (a postcode) or
@@ -1127,13 +1593,13 @@ fn render_date(section: &Section, value: f64, date1904: bool) -> String {
                     DatePart::Year4 => format!("{y:04}"),
                     DatePart::Month => mo.to_string(),
                     DatePart::Month2 => format!("{mo:02}"),
-                    DatePart::MonthShort => MONTHS[(mo.max(1) - 1) as usize][..3].to_owned(),
-                    DatePart::MonthLong => MONTHS[(mo.max(1) - 1) as usize].to_owned(),
-                    DatePart::MonthLetter => MONTHS[(mo.max(1) - 1) as usize][..1].to_owned(),
+                    DatePart::MonthShort => section.locale.month(mo, Name::Short),
+                    DatePart::MonthLong => section.locale.month(mo, Name::Long),
+                    DatePart::MonthLetter => section.locale.month(mo, Name::Letter),
                     DatePart::Day => d.to_string(),
                     DatePart::Day2 => format!("{d:02}"),
-                    DatePart::DayShort => DAYS[weekday][..3].to_owned(),
-                    DatePart::DayLong => DAYS[weekday].to_owned(),
+                    DatePart::DayShort => section.locale.day(weekday, Name::Short),
+                    DatePart::DayLong => section.locale.day(weekday, Name::Long),
                     DatePart::Hour => hour12.to_string(),
                     DatePart::Hour2 => format!("{hour12:02}"),
                     DatePart::Minute => mi.to_string(),
@@ -1154,7 +1620,7 @@ fn render_date(section: &Section, value: f64, date1904: bool) -> String {
                 };
                 out.push_str(&text);
             }
-            Token::General | Token::Number(_) | Token::Text => {}
+            Token::General | Token::Number(_) | Token::Text | Token::Fraction(_) => {}
         }
     }
     out
@@ -1293,6 +1759,58 @@ mod tests {
         assert!(!Format::builtin(4).is_date());
         assert_eq!(Format::builtin(22).number(date, false), "2026/11/22 14:05");
         assert_eq!(show("yyyy/m/d", 3_000_000.0), "########");
+    }
+
+    #[test]
+    fn fractions() {
+        assert_eq!(show("# ?/?", 3.5), "3 1/2");
+        assert_eq!(show("# ?/?", 3.0), "3    ");
+        assert_eq!(show("# ?/?", 0.25), " 1/4");
+        assert_eq!(show("# ?/?", -3.5), "-3 1/2");
+        assert_eq!(show("# ??/??", 3.14159), "3 14/99");
+        assert_eq!(show("# ?/8", 3.3), "3 2/8");
+        assert_eq!(show("# ?/4", 3.9), "4 0/4");
+        assert_eq!(show("?/?", 3.5), "7/2");
+        assert_eq!(show("# ?/?", 1e15), "1000000000000000    ");
+        assert_eq!(show("0 ?/?", 2.5), "2 1/2");
+        assert!(Format::parse("# ?/?").has_fraction());
+        assert!(!Format::parse("0.00").has_fraction());
+        assert_eq!(Format::builtin(12).number(1.5, false), "1 1/2");
+    }
+
+    #[test]
+    fn the_minus_comes_first_and_colours_are_kept() {
+        assert_eq!(show("\"¥\"#,##0.00", -5.0), "-¥5.00");
+        assert_eq!(show("0.00\" kg\"", -5.0), "-5.00 kg");
+        assert_eq!(show("(0.00)", -5.0), "-(5.00)");
+        assert_eq!(show("\"¥\"#,##0.00", -0.001), "¥0.00");
+        let red = Format::parse("0.00;[Red]0.00");
+        assert_eq!(red.color(-1.0), Some([255, 0, 0, 255]));
+        assert_eq!(red.color(1.0), None);
+        assert_eq!(red.number(-1.0, false), "1.00");
+        assert_eq!(Format::parse("[Blue]0").color(5.0), Some([0, 0, 255, 255]));
+        assert_eq!(Format::parse("[Color3]0").color(5.0).map(|c| c[3]), Some(255));
+        assert_eq!(Format::parse("0").color(f64::NAN), None);
+        assert_eq!(Format::builtin(43).number(1234.5, false).trim(), "1,234.50");
+        assert_eq!(Format::builtin(39).number(-5.0, false), "(5.00)");
+    }
+
+    #[test]
+    fn month_and_day_names_follow_the_locale() {
+        let date = 40_982.0;
+        assert_eq!(show("[$-40C]dddd d mmmm yyyy", date), "mercredi 14 mars 2012");
+        assert_eq!(show("[$-40C]ddd d mmm", date), "mer. 14 mars");
+        assert_eq!(show("[$-407]dddd, d. mmmm yyyy", date), "Mittwoch, 14. März 2012");
+        assert_eq!(show("[$-C0A]dddd, d\" de \"mmmm", date), "miércoles, 14 de marzo");
+        assert_eq!(show("[$-411]yyyy\"年\"m\"月\"d\"日\" aaaa", date), "2012年3月14日 水曜日");
+        assert_eq!(show("[$-804]aaa", date), "周三");
+        assert_eq!(show("[$-404]aaa", date), "週三");
+        assert_eq!(show("[$-412]aaaa", date), "수요일");
+        assert_eq!(show("[$-804]mmmm", date), "三月");
+        assert_eq!(show("dddd mmmm", date), "Wednesday March");
+        assert_eq!(show("mmmmm", date), "M");
+        // A month number is not a name.
+        assert_eq!(show("[$-40C]m/d", date), "3/14");
     }
 
     #[test]

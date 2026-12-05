@@ -20,6 +20,34 @@ pub enum HAlign {
     Right,
 }
 
+/// How a cell spreads its text beyond plain left, centre and right (the
+/// other values of Excel's horizontal alignment). `align` holds the plain
+/// side they fall back on: left for fill and justify, centre for the
+/// others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Spread {
+    #[default]
+    None,
+    /// Repeat the text to fill the cell.
+    Fill,
+    /// Wrapped, both edges straight.
+    Justify,
+    /// Centred across the empty cells to its right that have the same.
+    CenterContinuous,
+    /// Wrapped, the letters spread over the width.
+    Distributed,
+}
+
+/// Vertical alignment beyond top, centre and bottom; `valign` holds the
+/// plain one they fall back on (top for justify, centre for distributed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VSpread {
+    #[default]
+    None,
+    Justify,
+    Distributed,
+}
+
 /// Vertical alignment. Excel's default is the bottom of the cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum VAlign {
@@ -159,6 +187,15 @@ pub struct CellStyle {
     pub wrap: bool,
     /// Indent levels from the aligned edge, three spaces each.
     pub indent: u8,
+    /// Fill, justify, centre across cells, distribute (see [`Spread`]).
+    pub spread: Spread,
+    pub vspread: VSpread,
+    /// Make the text smaller to fit the cell instead of wrapping it.
+    pub shrink: bool,
+    /// Degrees the text is turned counter-clockwise, −90 to 90.
+    pub rotation: i16,
+    /// Letters stacked one under the other, upright (Excel's vertical text).
+    pub stacked: bool,
     pub font: Arc<Font>,
     /// Solid background colour, or the main colour of a pattern or gradient.
     pub fill: Option<Rgba>,
@@ -185,6 +222,11 @@ impl Default for CellStyle {
             valign: VAlign::Bottom,
             wrap: false,
             indent: 0,
+            spread: Spread::None,
+            vspread: VSpread::None,
+            shrink: false,
+            rotation: 0,
+            stacked: false,
             font: Arc::new(Font::default()),
             fill: None,
             borders: Arc::new(Borders::default()),
@@ -204,10 +246,21 @@ impl CellStyle {
             && self.align == other.align
             && self.valign == other.valign
             && self.wrap == other.wrap
-            && self.indent == other.indent
+            && self.same_layout(other)
             && self.font == other.font
             && self.fill == other.fill
             && self.borders == other.borders
+    }
+
+    /// Whether two styles place text the same way beyond the plain sides:
+    /// indent, spreading, shrinking, turning.
+    pub fn same_layout(&self, other: &CellStyle) -> bool {
+        self.indent == other.indent
+            && self.spread == other.spread
+            && self.vspread == other.vspread
+            && self.shrink == other.shrink
+            && self.rotation == other.rotation
+            && self.stacked == other.stacked
     }
 
     /// Whether an empty cell with this style shows anything: a fill or a

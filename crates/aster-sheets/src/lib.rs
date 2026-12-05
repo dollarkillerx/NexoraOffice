@@ -31,10 +31,12 @@ pub mod formula;
 pub mod hints;
 pub mod input;
 pub mod model;
+pub mod numfmt;
 pub mod print_area;
 pub mod restyle;
 pub mod sheets;
 pub mod sort;
+pub mod stats;
 pub mod structure;
 pub mod style;
 pub mod validation;
@@ -53,5 +55,7 @@ pub use model::{
 };
 pub use restyle::StyleEdit;
 pub use sheets::NameProblem;
-pub use style::{Borders, CellStyle, Font, HAlign, Line, LineStyle, Rgba, VAlign};
+pub use style::{
+    Borders, CellStyle, Font, HAlign, Line, LineStyle, Rgba, Spread, VAlign, VSpread,
+};
 pub use validation::{ErrorStyle, ListSource, Validation};

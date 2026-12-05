@@ -8,7 +8,9 @@ use std::sync::Arc;
 use crate::address::{CellRange, CellRef, MAX_COLUMNS, MAX_ROWS};
 use crate::format::Format;
 use crate::model::{Cell, Value, Workbook};
-use crate::style::{Borders, CellStyle, HAlign, Line, LineStyle, Rgba};
+use crate::style::{
+    Borders, CellStyle, HAlign, Line, LineStyle, Rgba, Spread, VAlign, VSpread,
+};
 
 /// One change to cell formatting.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +33,75 @@ pub enum StyleEdit {
     FontColor(Option<Rgba>),
     /// Thin lines on every side of every cell, or none.
     Borders(bool),
+    /// Several parts of the look at once, the Format Cells dialog's.
+    Patch(Box<Patch>),
+    /// Back to the workbook's plain style: what "clear formats" does.
+    Reset,
+}
+
+/// Parts of a cell's look to change together; what is `None` stays as it
+/// is on each cell. The Format Cells dialog makes one of the parts the
+/// person touched.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Patch {
+    /// The number format and its id (see [`StyleEdit::Format`]).
+    pub format: Option<(u32, Arc<Format>)>,
+    /// Horizontal alignment: `Some(None)` is "by value".
+    pub align: Option<Option<HAlign>>,
+    pub spread: Option<Spread>,
+    pub valign: Option<VAlign>,
+    pub vspread: Option<VSpread>,
+    pub indent: Option<u8>,
+    pub wrap: Option<bool>,
+    pub shrink: Option<bool>,
+    /// Degrees (−90 to 90) and whether the letters are stacked.
+    pub rotation: Option<(i16, bool)>,
+}
+
+impl Patch {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == Patch::default()
+    }
+
+    fn apply(&self, style: &CellStyle) -> CellStyle {
+        let mut out = style.clone();
+        if let Some((id, format)) = &self.format
+            && format.code() != out.format.code()
+        {
+            out.format = format.clone();
+            out.format_id = *id;
+        }
+        if let Some(align) = self.align {
+            out.align = align;
+            // A plain side replaces what spread the text before.
+            out.spread = Spread::None;
+        }
+        if let Some(spread) = self.spread {
+            out.spread = spread;
+        }
+        if let Some(valign) = self.valign {
+            out.valign = valign;
+            out.vspread = VSpread::None;
+        }
+        if let Some(vspread) = self.vspread {
+            out.vspread = vspread;
+        }
+        if let Some(indent) = self.indent {
+            out.indent = indent;
+        }
+        if let Some(wrap) = self.wrap {
+            out.wrap = wrap;
+        }
+        if let Some(shrink) = self.shrink {
+            out.shrink = shrink;
+        }
+        if let Some((degrees, stacked)) = self.rotation {
+            out.rotation = degrees.clamp(-90, 90);
+            out.stacked = stacked;
+        }
+        out
+    }
 }
 
 impl StyleEdit {
@@ -50,7 +121,12 @@ impl StyleEdit {
             StyleEdit::Underline(on) => font(&mut out, &|f| f.underline = *on),
             StyleEdit::Strike(on) => font(&mut out, &|f| f.strike = *on),
             StyleEdit::Size(points) => font(&mut out, &|f| f.size = points.clamp(1.0, 409.0)),
-            StyleEdit::Align(align) => out.align = *align,
+            StyleEdit::Align(align) => {
+                out.align = *align;
+                out.spread = Spread::None;
+            }
+            StyleEdit::Patch(patch) => out = patch.apply(style),
+            StyleEdit::Reset => out = CellStyle::default(),
             StyleEdit::Wrap(on) => out.wrap = *on,
             StyleEdit::Format(id, format) => {
                 if format.code() != out.format.code() {
@@ -141,6 +217,11 @@ impl Workbook {
         if let Some(&new) = made.get(&old) {
             return new;
         }
+        // Plain is the workbook's first style, the file's "Normal".
+        if matches!(edit, StyleEdit::Reset) {
+            made.insert(old, 0);
+            return 0;
+        }
         let edited = edit.apply(&self.style(old));
         let new = if edited.looks_like(&self.style(old)) {
             old
@@ -217,7 +298,11 @@ impl Workbook {
                 target.row_style(line)
             };
             let new = self.restyled(before.unwrap_or(0), edit, &mut made);
-            let after = (before.is_some() || new != 0).then_some(new);
+            let after = if matches!(edit, StyleEdit::Reset) {
+                None
+            } else {
+                (before.is_some() || new != 0).then_some(new)
+            };
             if after == before {
                 continue;
             }
@@ -364,5 +449,90 @@ mod tests {
         let cells = book.restyle(0, column, &StyleEdit::Italic(true));
         assert_eq!(cells.len(), 2);
         assert_eq!(cells[1].0, at("A2"));
+    }
+
+    fn only_left(style: &CellStyle) -> CellStyle {
+        StyleEdit::Align(Some(HAlign::Left)).apply(style)
+    }
+
+    #[test]
+    fn a_patch_changes_only_what_it_holds() {
+        let mut book = book();
+        let plain = CellStyle {
+            xf: Some(0),
+            font_id: Some(0),
+            fill_id: Some(0),
+            border_id: Some(0),
+            ..CellStyle::default()
+        };
+        let bold = StyleEdit::Bold(true).apply(&plain);
+        let cells = book.restyle(0, CellRange::parse("A1").unwrap(), &StyleEdit::Bold(true));
+        book.set_cells(0, cells);
+        let patch = Patch {
+            align: Some(Some(HAlign::Right)),
+            indent: Some(2),
+            rotation: Some((-45, false)),
+            shrink: Some(true),
+            ..Patch::default()
+        };
+        let edit = StyleEdit::Patch(Box::new(patch));
+        let cells = book.restyle(0, CellRange::parse("A1:A2").unwrap(), &edit);
+        assert_eq!(cells.len(), 2);
+        let first = book.styles[cells[0].1.as_ref().unwrap().style as usize].clone();
+        assert!(first.font.bold && first.shrink);
+        assert_eq!(
+            (first.align, first.indent, first.rotation),
+            (Some(HAlign::Right), 2, -45)
+        );
+        // The second cell was plain: the same patch, no bold.
+        let second = book.styles[cells[1].1.as_ref().unwrap().style as usize].clone();
+        assert!(!second.font.bold && second.shrink);
+        let _ = bold;
+        // A plain side takes the spreading away; the empty patch is nothing.
+        let spread = StyleEdit::Patch(Box::new(Patch {
+            spread: Some(Spread::CenterContinuous),
+            align: Some(Some(HAlign::Center)),
+            ..Patch::default()
+        }));
+        // Both: the spreading wins, on its plain side.
+        let after = spread.apply(&only_left(&plain));
+        assert_eq!(
+            (after.align, after.spread),
+            (Some(HAlign::Center), Spread::CenterContinuous)
+        );
+        let only_spread = StyleEdit::Patch(Box::new(Patch {
+            spread: Some(Spread::Fill),
+            ..Patch::default()
+        }))
+        .apply(&plain);
+        assert_eq!(only_spread.spread, Spread::Fill);
+        assert_eq!(StyleEdit::Align(Some(HAlign::Left)).apply(&only_spread).spread, Spread::None);
+        assert!(Patch::default().is_empty());
+        let none = book.restyle(
+            0,
+            CellRange::parse("A1:A2").unwrap(),
+            &StyleEdit::Patch(Box::default()),
+        );
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn reset_goes_back_to_the_first_style_and_takes_line_formats_off() {
+        let mut book = book();
+        let cells = book.restyle(0, CellRange::parse("A1:B2").unwrap(), &StyleEdit::Bold(true));
+        book.set_cells(0, cells);
+        let reset = book.restyle(0, CellRange::parse("A1:B2").unwrap(), &StyleEdit::Reset);
+        // The empty places go; the cells with values are back to style 0.
+        assert_eq!(reset.iter().filter(|(_, c)| c.is_none()).count(), 2);
+        assert!(reset
+            .iter()
+            .filter_map(|(_, c)| c.as_ref())
+            .all(|c| c.style == 0));
+        let column = CellRange::new(CellRef::new(0, 0), CellRef::new(MAX_ROWS - 1, 0));
+        let (lines, _) = book.restyle_lines(0, column, &StyleEdit::Italic(true));
+        assert_eq!(lines.len(), 1);
+        assert!(book.sheets[0].column_style(0).is_some());
+        let (lines, _) = book.restyle_lines(0, column, &StyleEdit::Reset);
+        assert_eq!((lines[0].after, book.sheets[0].column_style(0)), (None, None));
     }
 }

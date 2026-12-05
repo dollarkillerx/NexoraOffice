@@ -1,5 +1,6 @@
 import { Tokens, Icons, Strings, ChatItem, ApprovalItem } from "tokens.slint";
 import { Icon, IconButton, TextButton, VHairline, Hairline, MenuFrame, MenuRow } from "widgets.slint";
+import { ActivityPage, ActivityState, McpClientList, McpSnippets } from "activity.slint";
 
 // Five access levels in a row: Off, Read, Ask, Trusted, Full.
 component LevelPicker inherits HorizontalLayout {
@@ -420,45 +421,6 @@ component Switch inherits HorizontalLayout {
     }
 }
 
-// A block of text to copy, with its button.
-component Snippet inherits VerticalLayout {
-    in property <string> label;
-    in property <string> text;
-    callback copy(string);
-    spacing: 4px;
-    HorizontalLayout {
-        Text {
-            text: root.label;
-            font-size: Tokens.font-sm;
-            color: Tokens.text-secondary;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-
-        TextButton {
-            text: Strings.mcp-copy;
-            clicked => {
-                root.copy(root.text);
-            }
-        }
-    }
-
-    Rectangle {
-        border-radius: Tokens.radius-sm;
-        background: Tokens.fill;
-        height: code.preferred-height + 2 * Tokens.space-sm;
-        code := ReadText {
-            x: Tokens.space-sm;
-            y: Tokens.space-sm;
-            width: parent.width - 2 * Tokens.space-sm;
-            text: root.text;
-            font-size: Tokens.font-sm;
-            font-family: "Menlo";
-            color: Tokens.text-secondary;
-        }
-    }
-}
-
 // The built-in assistant: a conversation, the questions waiting for the
 // user, the access of the document in front, and a settings page for the
 // provider, document access and MCP.
@@ -494,11 +456,7 @@ export component AssistantPanel inherits Rectangle {
     in property <int> folder-level;
     in property <bool> mcp-enabled;
     in property <string> mcp-status;
-    in property <string> mcp-clients;
-    in property <[string]> mcp-client-names;
     callback disconnect-client(int);
-    in property <string> mcp-setup-cli;
-    in property <string> mcp-setup-json;
     // The selected provider's models, and what listing them came to.
     in property <[string]> models;
     in property <string> models-state;
@@ -603,7 +561,7 @@ export component AssistantPanel inherits Rectangle {
             }
 
             Text {
-                text: root.page == 0 ? Strings.ai-title : Strings.ai-settings-title;
+                text: root.page == 0 ? Strings.ai-title : root.page == 1 ? Strings.ai-settings-title : ActivityState.title;
                 font-size: Tokens.font-lg;
                 font-weight: 600;
                 color: Tokens.text;
@@ -639,14 +597,34 @@ export component AssistantPanel inherits Rectangle {
             }
 
             if root.page == 1: TextButton {
+                text: ActivityState.title;
+                clicked => {
+                    root.page = 2;
+                }
+            }
+
+            if root.page == 1: TextButton {
                 text: Strings.ai-back;
                 clicked => {
                     root.page = 0;
                 }
             }
+
+            if root.page == 2: TextButton {
+                text: Strings.ai-back;
+                clicked => {
+                    root.page = 1;
+                }
+            }
         }
 
         Hairline { }
+
+        // --- The activity page ------------------------------------------
+        if root.page == 2: ActivityPage {
+            vertical-stretch: 1;
+            page-width: root.panel-width - 1px;
+        }
 
         // --- The conversation -------------------------------------------
         if root.page == 0: VerticalLayout {
@@ -1238,47 +1216,31 @@ export component AssistantPanel inherits Rectangle {
                     wrap: word-wrap;
                 }
 
-                if root.mcp-enabled: Text {
-                    text: root.mcp-clients == "" ? Strings.mcp-no-clients : root.mcp-clients;
+                if root.mcp-enabled && ActivityState.clients.length == 0: Text {
+                    text: Strings.mcp-no-clients;
                     font-size: Tokens.font-sm;
                     color: Tokens.text-secondary;
                     wrap: word-wrap;
                 }
 
-                for name[index] in root.mcp-client-names: HorizontalLayout {
-                    spacing: Tokens.space-sm;
-                    Text {
-                        text: name;
-                        font-size: Tokens.font-sm;
-                        color: Tokens.text;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
+                McpClientList {
+                    disconnect-text: Strings.mcp-disconnect;
+                    disconnect(index) => {
+                        root.disconnect-client(index);
                     }
+                }
 
+                HorizontalLayout {
+                    alignment: start;
                     TextButton {
-                        text: Strings.mcp-disconnect;
+                        text: ActivityState.title;
                         clicked => {
-                            root.disconnect-client(index);
+                            root.page = 2;
                         }
                     }
                 }
 
-                if root.mcp-setup-cli != "": Snippet {
-                    label: Strings.mcp-setup-cli;
-                    text: root.mcp-setup-cli;
-                    copy(text) => {
-                        root.copy(text);
-                    }
-                }
-
-                if root.mcp-setup-json != "": Snippet {
-                    label: Strings.mcp-setup-json;
-                    text: root.mcp-setup-json;
-                    copy(text) => {
-                        root.copy(text);
-                    }
-                }
+                McpSnippets { }
             }
         }
     }

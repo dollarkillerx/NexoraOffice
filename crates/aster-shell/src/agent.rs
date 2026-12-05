@@ -142,6 +142,8 @@ pub struct Assistant {
     /// The connections of the MCP clients the settings page lists, in its
     /// order, for its "Disconnect" buttons.
     mcp_connections: Vec<u64>,
+    /// The audit log as the activity page has read it.
+    activity: aster_shell::activity::ActivityView,
     /// Providers and models found to take no tools (the server refused
     /// them in a turn), for the rest of the run: asked without tools.
     no_tools: std::collections::HashSet<(String, String)>,
@@ -241,6 +243,10 @@ impl Assistant {
             turn_stop: None,
             turn_chat: None,
             mcp_connections: Vec::new(),
+            activity: aster_shell::activity::ActivityView::new(
+                data.as_ref()
+                    .map(|dir| dir.join("audit").join("tools.jsonl")),
+            ),
             no_tools: Default::default(),
             turn_provider: None,
             thinking: None,
@@ -530,53 +536,32 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
     ui.set_ai_running(ai.cancel.is_some());
 
     ui.set_mcp_enabled(ai.mcp_enabled);
-    let (status, clients) = match (&ai.mcp, &ai.mcp_error) {
-        (_, Some(error)) => (
-            i18n::fill(strings.mcp_failed, "error", error),
-            String::new(),
+    let (status, connected) = match (&ai.mcp, &ai.mcp_error) {
+        (_, Some(error)) => (i18n::fill(strings.mcp_failed, "error", error), Vec::new()),
+        (Some(server), None) => (
+            i18n::fill(
+                strings.mcp_on_note,
+                "path",
+                &server.socket_path().display().to_string(),
+            ),
+            server.clients(),
         ),
-        (Some(server), None) => {
-            let clients = server.clients();
-            ai.mcp_connections = clients.iter().map(|c| c.connection).collect();
-            let names: Vec<String> = clients.into_iter().map(|c| c.name).collect();
-            ui.set_mcp_client_names(crate::model(
-                names
-                    .iter()
-                    .map(|name| SharedString::from(name.as_str()))
-                    .collect(),
-            ));
-            (
-                i18n::fill(
-                    strings.mcp_on_note,
-                    "path",
-                    &server.socket_path().display().to_string(),
-                ),
-                if names.is_empty() {
-                    String::new()
-                } else {
-                    i18n::fill(strings.mcp_clients, "names", &names.join(", "))
-                },
-            )
-        }
-        (None, None) => (String::new(), String::new()),
+        (None, None) => (String::new(), Vec::new()),
     };
-    if ai.mcp.is_none() {
-        ai.mcp_connections.clear();
-        ui.set_mcp_client_names(crate::model(Vec::new()));
-    }
+    ai.mcp_connections = connected.iter().map(|c| c.connection).collect();
+    ai.activity
+        .know_clients(connected.iter().map(|c| c.name.as_str()));
+    let bridge = aster_mcp::bridge_path();
+    let status = if bridge.is_none() {
+        format!("{status}\n{}", strings.mcp_no_bridge)
+            .trim()
+            .to_owned()
+    } else {
+        status
+    };
     ui.set_mcp_status(status.into());
-    ui.set_mcp_clients(clients.into());
-    match aster_mcp::bridge_path() {
-        Some(bridge) => {
-            let setup = aster_mcp::client_setup(&bridge);
-            ui.set_mcp_setup_cli(setup.claude_code.into());
-            ui.set_mcp_setup_json(setup.json_config.into());
-        }
-        None => {
-            ui.set_mcp_setup_cli(strings.mcp_no_bridge.into());
-            ui.set_mcp_setup_json(SharedString::new());
-        }
-    }
+    crate::activity_ui::show_mcp(ui, shell_language, &connected, bridge.as_deref());
+    crate::activity_ui::refresh_labels_of(ui, shell_language, &ai.activity);
 }
 
 /// Whether the key store holds a key for a provider, asked once.
@@ -1840,6 +1825,13 @@ pub fn disconnect_client(ui: &AppWindow, shell: &mut Shell, index: i32) {
         server.disconnect(connection);
     }
     refresh(ui, shell);
+}
+
+/// Run `f` on the activity page's view of the audit log.
+pub fn with_activity(shell: &mut Shell, f: impl FnOnce(&mut aster_shell::activity::ActivityView)) {
+    if let Some(ai) = &mut shell.ai {
+        f(&mut ai.activity);
+    }
 }
 
 /// Stop the MCP server before the program ends, so the socket goes.

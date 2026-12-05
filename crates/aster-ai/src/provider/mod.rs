@@ -530,7 +530,7 @@ pub(crate) fn check_tool_input(len: usize) -> Result<(), AiError> {
 /// A tool call's input from the JSON text the model streamed: the object,
 /// or an empty object and the text when it is not a JSON object.
 pub(crate) fn parse_input(json: &str) -> (Value, Option<String>) {
-    if json.trim().is_empty() {
+    if json.trim().is_empty() || json.trim() == "null" {
         return (Value::Object(Default::default()), None);
     }
     match serde_json::from_str::<Value>(json) {

@@ -7,11 +7,24 @@
 //! text spread over the rest. The stream ends with `data: [DONE]`.
 //!
 //! Compatible servers differ in the details, so the decoder is lenient:
-//! a missing `[DONE]` is fine after a `finish_reason`, a tool call without
-//! an id gets one, and arguments sent as an object instead of text are
-//! taken as they are.
+//!
+//! - a missing `[DONE]` is fine after a `finish_reason`, and a missing
+//!   `finish_reason` is fine before `[DONE]`;
+//! - tool calls are asked for whatever the `finish_reason` says: Ollama,
+//!   llama.cpp and others end a reply that has tool calls with `stop`. A
+//!   reply that ends in `length` (or a connection that drops) is cut off
+//!   and runs nothing;
+//! - a tool call comes whole in one chunk, or in pieces (the name in the
+//!   first, the arguments over the rest), with an `index` or without one;
+//!   a new id, or a new name once the arguments so far are a whole JSON
+//!   object, starts a new call;
+//! - a tool call without an id, or with one an earlier call of the same
+//!   reply used, gets an id of our own, and that is the id its result is
+//!   sent back with;
+//! - arguments sent as an object instead of text are taken as they are,
+//!   empty arguments (or `null`) mean `{}`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde_json::{Value, json};
@@ -208,6 +221,30 @@ struct Call {
     arguments: String,
 }
 
+impl Call {
+    /// Whether the arguments received so far are a whole JSON object, so
+    /// that anything with a name after them is another call.
+    fn is_complete(&self) -> bool {
+        !self.arguments.trim().is_empty()
+            && matches!(
+                serde_json::from_str::<Value>(&self.arguments),
+                Ok(Value::Object(_))
+            )
+    }
+
+    /// Whether a piece with this `id` and `name` begins a call other than
+    /// this one.
+    fn is_followed_by(&self, id: Option<&str>, name: Option<&str>) -> bool {
+        if let Some(id) = id
+            && !self.id.is_empty()
+            && self.id != id
+        {
+            return true;
+        }
+        name.is_some() && !self.name.is_empty() && self.is_complete()
+    }
+}
+
 /// The stream decoder.
 #[derive(Default)]
 pub(crate) struct Stream {
@@ -215,12 +252,36 @@ pub(crate) struct Stream {
     /// Characters of `text`, against [`crate::limits::MAX_RESPONSE_CHARS`].
     chars: usize,
     calls: BTreeMap<u64, Call>,
+    /// The key of the call the last piece belonged to.
+    last_call: Option<u64>,
     finish: Option<String>,
     done: bool,
 }
 
 /// Ids for tool calls a server sent without one; unique for the process.
 static NEXT_CALL: AtomicU64 = AtomicU64::new(1);
+
+impl Stream {
+    /// The key of the call a tool call piece belongs to. A piece with an
+    /// `index` goes to that call; one without goes on with the last call.
+    /// Either way a piece that begins another call (see
+    /// [`Call::is_followed_by`]) gets a key of its own, past every other,
+    /// which also keeps the calls in the order they came.
+    fn call_for(&self, index: Option<u64>, id: Option<&str>, name: Option<&str>) -> u64 {
+        let wanted = index.or(self.last_call);
+        match wanted {
+            Some(key) => match self.calls.get(&key) {
+                Some(call) if call.is_followed_by(id, name) => self.fresh_key(),
+                _ => key,
+            },
+            None => self.fresh_key(),
+        }
+    }
+
+    fn fresh_key(&self) -> u64 {
+        self.calls.keys().next_back().map_or(0, |last| last + 1)
+    }
+}
 
 impl Decoder for Stream {
     fn event(&mut self, event: &sse::Event, on_text: &mut dyn FnMut(&str)) -> Result<(), AiError> {
@@ -245,20 +306,24 @@ impl Decoder for Stream {
             on_text(text);
         }
         if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-            for (position, piece) in calls.iter().enumerate() {
-                let index = piece
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(position as u64);
-                // Each new index is a new call; the server picks the
+            for piece in calls {
+                let id = piece
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty());
+                let name = piece
+                    .pointer("/function/name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty());
+                let key = self.call_for(piece.get("index").and_then(Value::as_u64), id, name);
+                // Each new key is a new call; the server picks the
                 // indices, so the count is what is bounded.
-                if !self.calls.contains_key(&index) {
+                if !self.calls.contains_key(&key) {
                     check_tool_count(self.calls.len() + 1)?;
                 }
-                let call = self.calls.entry(index).or_default();
-                if let Some(id) = piece.get("id").and_then(Value::as_str)
-                    && !id.is_empty()
-                {
+                self.last_call = Some(key);
+                let call = self.calls.entry(key).or_default();
+                if let Some(id) = id {
                     call.id = id.to_string();
                 }
                 if let Some(name) = piece.pointer("/function/name").and_then(Value::as_str)
@@ -295,9 +360,11 @@ impl Decoder for Stream {
     }
 
     fn finish(self) -> Result<ModelResponse, AiError> {
-        let Some(finish) = self.finish else {
+        // Ended normally: a finish reason, or `[DONE]`. Neither means the
+        // connection closed in the middle of the reply.
+        if self.finish.is_none() && !self.done {
             return Err(cut_off());
-        };
+        }
         let mut content = Vec::new();
         if !self.text.is_empty() {
             content.push(ContentBlock::Text { text: self.text });
@@ -305,11 +372,26 @@ impl Decoder for Stream {
         for call in self.calls.values() {
             check_tool_name(&call.name)?;
         }
+        let has_calls = !self.calls.is_empty();
+        let mut used: HashSet<String> = self
+            .calls
+            .values()
+            .filter(|call| !call.id.is_empty())
+            .map(|call| call.id.clone())
+            .collect();
+        let mut seen = HashSet::new();
         for call in self.calls.into_values() {
-            let id = if call.id.is_empty() {
-                format!("call_{}", NEXT_CALL.fetch_add(1, Ordering::Relaxed))
-            } else {
+            // An id that is missing, or that an earlier call of this reply
+            // had, is replaced: results are matched to calls by id.
+            let id = if !call.id.is_empty() && seen.insert(call.id.clone()) {
                 call.id
+            } else {
+                loop {
+                    let id = format!("call_aster_{}", NEXT_CALL.fetch_add(1, Ordering::Relaxed));
+                    if used.insert(id.clone()) {
+                        break id;
+                    }
+                }
             };
             let (input, raw_input) = parse_input(&call.arguments);
             content.push(ContentBlock::ToolUse {
@@ -319,12 +401,16 @@ impl Decoder for Stream {
                 raw_input,
             });
         }
-        let stop = match finish.as_str() {
-            "stop" => StopReason::EndTurn,
-            "tool_calls" | "function_call" => StopReason::ToolUse,
-            "length" => StopReason::MaxTokens,
-            "content_filter" => StopReason::Refusal,
-            other => StopReason::Other(other.to_string()),
+        let stop = match self.finish.as_deref() {
+            // The servers at home end a reply that asks for tools with
+            // `stop`, or with nothing before `[DONE]`: the calls are what
+            // counts.
+            Some("stop") | None if has_calls => StopReason::ToolUse,
+            None | Some("stop") => StopReason::EndTurn,
+            Some("tool_calls" | "function_call") => StopReason::ToolUse,
+            Some("length") => StopReason::MaxTokens,
+            Some("content_filter") => StopReason::Refusal,
+            Some(other) => StopReason::Other(other.to_string()),
         };
         Ok(ModelResponse { content, stop })
     }
@@ -466,6 +552,179 @@ mod tests {
         };
         assert!(id.starts_with("call_"));
         assert_eq!(input, &json!({}));
+    }
+
+    fn chunk(delta: Value, finish: Value) -> String {
+        data(json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish}]}))
+    }
+
+    fn uses(response: &ModelResponse) -> Vec<(String, String, Value, Option<String>)> {
+        response
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::ToolUse {
+                    id,
+                    name,
+                    input,
+                    raw_input,
+                } => Some((id.clone(), name.clone(), input.clone(), raw_input.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tool_calls_end_in_stop_or_nothing_are_still_asked_for() {
+        // Ollama and llama.cpp: whole call in one chunk, finish "stop".
+        let call = json!({"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"list_documents","arguments":"{}"}}]});
+        for ending in [
+            chunk(json!({}), json!("stop")) + "data: [DONE]\n\n",
+            chunk(json!({}), json!("stop")),
+            "data: [DONE]\n\n".to_string(),
+            chunk(json!({}), json!("tool_calls")),
+            chunk(json!({}), json!("function_call")),
+        ] {
+            let sse = chunk(call.clone(), Value::Null) + &ending;
+            let (result, _) = run(&[sse.as_bytes()]);
+            let response = result.unwrap();
+            assert_eq!(response.stop, StopReason::ToolUse, "{ending}");
+            assert_eq!(uses(&response).len(), 1);
+        }
+        // Without calls, stop and a bare [DONE] are plain ends.
+        for ending in [
+            chunk(json!({}), json!("stop")),
+            "data: [DONE]\n\n".to_string(),
+        ] {
+            let sse = chunk(json!({"content": "Hi"}), Value::Null) + &ending;
+            let (result, _) = run(&[sse.as_bytes()]);
+            assert_eq!(result.unwrap().stop, StopReason::EndTurn);
+        }
+    }
+
+    #[test]
+    fn a_dropped_connection_or_length_runs_no_calls() {
+        let call = chunk(
+            json!({"tool_calls":[{"index":0,"id":"c1","function":{"name":"list_documents","arguments":"{}"}}]}),
+            Value::Null,
+        );
+        // The connection closed: no finish reason, no [DONE].
+        let (result, _) = run(&[call.as_bytes()]);
+        assert_eq!(result.unwrap_err().kind(), "network");
+        let sse = call + &chunk(json!({}), json!("length")) + "data: [DONE]\n\n";
+        let (result, _) = run(&[sse.as_bytes()]);
+        assert_eq!(result.unwrap().stop, StopReason::MaxTokens);
+    }
+
+    #[test]
+    fn calls_come_whole_without_an_index_or_with_the_name_only_first() {
+        // One chunk each, no index, no id: three calls.
+        let whole = |name: &str, arguments: &str| {
+            chunk(
+                json!({"tool_calls":[{"function":{"name":name,"arguments":arguments}}]}),
+                Value::Null,
+            )
+        };
+        let sse = whole("list_documents", "{}")
+            + &whole("get_outline", "{\"document\":\"1\"}")
+            + &whole("read_document", "")
+            + &chunk(json!({}), json!("stop"));
+        let (result, _) = run(&[sse.as_bytes()]);
+        let calls = uses(&result.unwrap());
+        let names: Vec<&str> = calls.iter().map(|call| call.1.as_str()).collect();
+        assert_eq!(names, ["list_documents", "get_outline", "read_document"]);
+        assert_eq!(calls[1].2, json!({"document": "1"}));
+        assert_eq!(calls[2].2, json!({}));
+        assert!(calls.iter().all(|call| call.3.is_none()));
+
+        // The same, with indices that are all 0 and different ids.
+        let sse = [("a", "x"), ("b", "y")]
+            .iter()
+            .map(|(id, name)| {
+                chunk(
+                    json!({"tool_calls":[{"index":0,"id":id,"function":{"name":name,"arguments":"{}"}}]}),
+                    Value::Null,
+                )
+            })
+            .collect::<String>()
+            + &chunk(json!({}), json!("stop"));
+        let (result, _) = run(&[sse.as_bytes()]);
+        let calls = uses(&result.unwrap());
+        assert_eq!(
+            calls.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(),
+            ["x", "y"]
+        );
+
+        // Index and the name in the first chunk only, arguments after,
+        // with no index in the continuations.
+        let sse = chunk(
+            json!({"tool_calls":[{"index":0,"id":"c","function":{"name":"get_outline","arguments":""}}]}),
+            Value::Null,
+        ) + &chunk(
+            json!({"tool_calls":[{"function":{"arguments":"{\"docu"}}]}),
+            Value::Null,
+        ) + &chunk(
+            json!({"tool_calls":[{"function":{"arguments":"ment\":\"2\"}"}}]}),
+            Value::Null,
+        ) + &chunk(json!({}), json!("stop"));
+        let (result, _) = run(&[sse.as_bytes()]);
+        let calls = uses(&result.unwrap());
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].2, json!({"document": "2"}));
+
+        // A whole call, then the same index again with a new name: another
+        // call, though neither has an id.
+        let sse = whole_at(0, "list_documents") + &whole_at(0, "get_outline");
+        let (result, _) = run(&[(sse + &chunk(json!({}), json!("stop"))).as_bytes()]);
+        assert_eq!(uses(&result.unwrap()).len(), 2);
+    }
+
+    fn whole_at(index: u64, name: &str) -> String {
+        chunk(
+            json!({"tool_calls":[{"index":index,"function":{"name":name,"arguments":"{}"}}]}),
+            Value::Null,
+        )
+    }
+
+    #[test]
+    fn missing_and_repeated_ids_are_replaced_by_unique_ones() {
+        let call = |index: u64, id: Option<&str>| {
+            let mut piece =
+                json!({"index":index,"function":{"name":"list_documents","arguments":"{}"}});
+            if let Some(id) = id {
+                piece["id"] = json!(id);
+            }
+            chunk(json!({"tool_calls":[piece]}), Value::Null)
+        };
+        let sse = call(0, Some("same"))
+            + &call(1, Some("same"))
+            + &call(2, None)
+            + &call(3, Some(""))
+            + &chunk(json!({}), json!("stop"));
+        let (result, _) = run(&[sse.as_bytes()]);
+        let ids: Vec<String> = uses(&result.unwrap()).into_iter().map(|c| c.0).collect();
+        assert_eq!(ids.len(), 4);
+        assert_eq!(ids[0], "same");
+        let unique: std::collections::HashSet<&String> = ids.iter().collect();
+        assert_eq!(unique.len(), 4, "{ids:?}");
+        assert!(ids[1..].iter().all(|id| id.starts_with("call_")));
+    }
+
+    #[test]
+    fn arguments_that_do_not_parse_are_kept_for_an_error_answer() {
+        let sse = chunk(
+            json!({"tool_calls":[
+                {"index":0,"id":"a","function":{"name":"insert_text","arguments":"{\"text\": "}},
+                {"index":1,"id":"b","function":{"name":"insert_text","arguments":"null"}},
+                {"index":2,"id":"c","function":{"name":"insert_text","arguments":"[1]"}}
+            ]}),
+            Value::Null,
+        ) + &chunk(json!({}), json!("stop"));
+        let (result, _) = run(&[sse.as_bytes()]);
+        let calls = uses(&result.unwrap());
+        assert_eq!(calls[0].3.as_deref(), Some("{\"text\": "));
+        assert_eq!((calls[1].2.clone(), calls[1].3.clone()), (json!({}), None));
+        assert_eq!(calls[2].3.as_deref(), Some("[1]"));
     }
 
     #[test]

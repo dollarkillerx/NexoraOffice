@@ -183,3 +183,30 @@ fn a_cell_with_a_link_and_no_format_is_blue_and_underlined() {
             .is_some()
     );
 }
+
+#[test]
+fn the_pdf_export_ignores_the_zoom_of_the_screen_and_of_the_file() {
+    let options = SheetPdfOptions {
+        page_width_pt: 595.276,
+        page_height_pt: 841.89,
+        landscape: false,
+        margin_pt: 43.0,
+        scale: PdfScale::Percent(100),
+        grid_lines: false,
+        repeat_title_row: false,
+        footer: String::new(),
+        chart_words: ChartWords::default(),
+    };
+    let at_100 = export_sheet_pdf(book((0, 0), 100), 0, &options).expect("exports");
+    for file_zoom in [10, 400] {
+        let zoomed = export_sheet_pdf(book((0, 0), file_zoom), 0, &options).expect("exports");
+        assert_eq!(zoomed.len(), at_100.len(), "file zoom {file_zoom}");
+    }
+    // A view zoomed on screen is only a view: the workbook it shows is the
+    // one that is exported.
+    let mut view = SheetView::new(book((0, 0), 100));
+    view.resize(800, 600, 2.0);
+    view.set_zoom(400);
+    let from_view = export_sheet_pdf(Arc::clone(view.workbook()), 0, &options).expect("exports");
+    assert_eq!(from_view.len(), at_100.len());
+}

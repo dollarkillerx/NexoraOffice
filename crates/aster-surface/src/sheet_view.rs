@@ -3120,6 +3120,7 @@ mod chart_tests;
 mod cond_tests;
 #[cfg(test)]
 mod pdf_export_tests;
+#[cfg(test)]
 mod zoom_tests;
 
 #[cfg(test)]

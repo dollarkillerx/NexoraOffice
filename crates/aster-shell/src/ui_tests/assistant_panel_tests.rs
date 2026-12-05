@@ -268,7 +268,8 @@ fn the_first_message_to_a_provider_asks_where_the_words_go() {
     assert!(panel(&app).get_first_use_open());
     // A server on this computer is said to be on this computer.
     let said = panel(&app).get_first_use_text().to_string();
-    assert!(said.contains("本机"), "{said}");
+    assert!(said.contains("本机上的"), "{said}");
+    assert!(!said.contains("的 "), "{said}");
     assert!(stays_quiet(&server));
     // Cancel: nothing is sent and the words go back to the input.
     let count = panel(&app).get_restore_count();

@@ -374,7 +374,7 @@ export component AssistantPanel inherits Rectangle {
                     width: root.panel-width - 1px - 2 * Tokens.space-lg;
                     spacing: Tokens.space-md;
                     if root.items.length == 0: Text {
-                        text: root.configured ? Strings.ai-empty : Strings.ai-not-configured;
+                        text: root.configured ? Strings.ai-empty : PanelText.empty-no-provider;
                         font-size: Tokens.font-md;
                         color: Tokens.text-secondary;
                         wrap: word-wrap;

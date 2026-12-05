@@ -46,6 +46,11 @@ pub enum AiError {
     /// The provider is not set up well enough to be called: no model
     /// chosen, an address that is refused, a key saved for another address.
     NotConfigured(String),
+    /// The address of the provider is not a web address the client can use
+    /// (a typo such as `http://localhost:127.0.0.1:18434`). The text is the
+    /// address or the parser's words, for the details only: the interface
+    /// has its own sentence for it.
+    InvalidAddress(String),
     /// The reply went past one of the [`limits`](crate::limits): a line, the
     /// text, a tool input or the number of tool calls.
     TooLarge(String),
@@ -74,6 +79,7 @@ impl AiError {
             AiError::Cancelled => "cancelled",
             AiError::BadResponse(_) => "bad_response",
             AiError::NotConfigured(_) => "not_configured",
+            AiError::InvalidAddress(_) => "invalid_address",
             AiError::TooLarge(_) => "too_large",
             AiError::ContextExceeded { .. } => "context_exceeded",
             AiError::ContextTooSmall { .. } => "context_too_small",
@@ -196,6 +202,9 @@ impl fmt::Display for AiError {
             AiError::Cancelled => write!(f, "Stopped"),
             AiError::BadResponse(message) => write!(f, "Unexpected reply: {message}"),
             AiError::NotConfigured(message) => write!(f, "Not set up: {message}"),
+            AiError::InvalidAddress(address) => {
+                write!(f, "The address is not valid: {address}")
+            }
             AiError::TooLarge(message) => write!(f, "The reply is too large: {message}"),
             AiError::ContextExceeded { message } => {
                 write!(f, "The request does not fit the model's context: {message}")

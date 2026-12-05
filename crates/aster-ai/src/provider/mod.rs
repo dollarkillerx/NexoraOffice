@@ -508,10 +508,7 @@ impl ProviderConfig {
     /// is the host connected to.
     pub(crate) fn check_request(&self, url: &str, with_key: bool) -> Result<(), AiError> {
         let Some(uri) = parse_url(url) else {
-            return Err(AiError::NotConfigured(format!(
-                "the address is not valid: {}",
-                crate::error::shorten(url)
-            )));
+            return Err(AiError::InvalidAddress(crate::error::shorten(url)));
         };
         let scheme = uri.scheme_str().unwrap_or("").to_ascii_lowercase();
         match scheme.as_str() {
@@ -856,6 +853,7 @@ pub fn probe(config: &ProviderConfig, api_key: Option<String>, cancel: &AtomicBo
             | AiError::Network(_)
             | AiError::Reset(_)
             | AiError::NotConfigured(_)
+            | AiError::InvalidAddress(_)
             | AiError::Cancelled),
         ) => {
             result.error = Some(error);
@@ -894,6 +892,7 @@ pub fn probe(config: &ProviderConfig, api_key: Option<String>, cancel: &AtomicBo
             AiError::Auth { .. }
                 | AiError::RateLimited { .. }
                 | AiError::NotConfigured(_)
+                | AiError::InvalidAddress(_)
                 | AiError::Cancelled
         )
     };
@@ -1196,13 +1195,22 @@ mod tests {
             "http://localhost.evil.com/v1/models",
             "http://127.0.0.1@evil.com/v1/models",
             "ftp://127.0.0.1/v1/models",
-            "127.0.0.1/v1/models",
         ] {
             assert_eq!(
                 allowed(&custom(""), url).unwrap_err().kind(),
                 "not_configured",
                 "{url}"
             );
+        }
+        // An address that is no address at all has a kind of its own, so
+        // the interface can say so in the person's language.
+        for url in [
+            "127.0.0.1/v1/models",
+            "http://localhost:127.0.0.1:18434/models",
+        ] {
+            let error = allowed(&custom(""), url).unwrap_err();
+            assert_eq!(error.kind(), "invalid_address", "{url}");
+            assert!(!error.is_retryable());
         }
         let mut insecure = custom("");
         insecure.allow_insecure = true;

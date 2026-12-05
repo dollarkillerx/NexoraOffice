@@ -522,6 +522,9 @@ fn the_first_use_notice_names_the_provider_and_is_remembered_per_provider() {
     assert_eq!(form(&app).state(), 1);
     let notice = app.ui.global::<InlineAi>().get_notice().to_string();
     assert!(notice.contains("Ollama"), "{notice}");
+    // On this computer, said so like the panel does, with the address and
+    // no space before the name.
+    assert!(notice.contains("本机上的Ollama（127.0.0.1:"), "{notice}");
     // Cancel closes it; Continue goes on but asks again next time.
     app.ui.global::<InlineAi>().invoke_notice_answer(2);
     assert_eq!(form(&app).state(), 0);

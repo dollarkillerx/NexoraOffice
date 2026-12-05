@@ -263,6 +263,15 @@ pub(crate) fn open(ui: &AppWindow, shell: &mut Shell) {
     } else {
         PROMPT
     };
+    // A server on this computer says so, like the panel's notice does.
+    let provider_name = if provider
+        .as_ref()
+        .is_some_and(|p| aster_ai::is_loopback_url(&p.base_url))
+    {
+        i18n::fill(t.local_provider, "provider", &provider_name)
+    } else {
+        provider_name
+    };
     let notice_text = match (purpose, surround.selection.is_some()) {
         (Purpose::Formula, _) => t.notice_cells,
         (_, true) => t.notice_selection,

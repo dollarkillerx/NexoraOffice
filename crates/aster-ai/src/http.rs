@@ -206,9 +206,7 @@ fn is_reset(error: &std::io::Error) -> bool {
 
 fn network_error(error: &ureq::Error) -> AiError {
     match error {
-        ureq::Error::BadUri(_) | ureq::Error::Http(_) => {
-            AiError::NotConfigured(format!("the address is not valid: {error}"))
-        }
+        ureq::Error::BadUri(_) | ureq::Error::Http(_) => AiError::InvalidAddress(error.to_string()),
         // The server took the request and closed the connection without
         // an answer (a restart, a proxy that gave up).
         ureq::Error::Io(io) if is_reset(io) => AiError::Reset(error.to_string()),

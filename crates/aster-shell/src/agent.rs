@@ -192,7 +192,7 @@ const MAX_CHATS: usize = 20;
 enum ModelList {
     Loading,
     Ready(Vec<String>),
-    Failed(String),
+    Failed(AiError),
     /// The server on this computer is not running.
     Down(String),
 }
@@ -544,7 +544,15 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
         Some(ModelList::Loading) => (Vec::new(), strings.ai_models_loading.to_owned()),
         Some(ModelList::Failed(error)) => (
             Vec::new(),
-            i18n::fill(strings.ai_models_failed, "error", error),
+            i18n::fill(
+                strings.ai_models_failed,
+                "error",
+                &explain_error(
+                    error,
+                    provider.as_ref().map(|p| p.base_url.as_str()),
+                    strings,
+                ),
+            ),
         ),
         Some(ModelList::Down(address)) => (
             Vec::new(),
@@ -625,6 +633,61 @@ fn provider_name(provider: &ProviderConfig, strings: &i18n::Strings) -> String {
             provider.name.replacen("Custom", strings.provider_custom, 1)
         }
         _ => provider.name.clone(),
+    }
+}
+
+/// A provider as a sentence about where words go names it: a Custom one by
+/// its kind and the address it is at (host and port), so that the person
+/// sees where their text is sent ("a custom server (127.0.0.1:18434)"); a
+/// Custom one the user has named by that name and its address; the others
+/// by their name.
+pub(crate) fn provider_where(
+    provider: &ProviderConfig,
+    strings: &i18n::Strings,
+    words: &aster_shell::i18n_panel::PanelText,
+) -> String {
+    if provider.preset != Preset::Custom {
+        return provider_name(provider, strings);
+    }
+    let address = aster_ai::url_origin(&provider.base_url)
+        .map(|origin| {
+            origin
+                .split_once("://")
+                .map_or(origin.as_str(), |(_, rest)| rest)
+                .to_owned()
+        })
+        .unwrap_or_else(|| provider.base_url.trim().chars().take(60).collect());
+    let name = if provider.name.starts_with("Custom") {
+        words.custom_service.to_owned()
+    } else {
+        provider.name.clone()
+    };
+    i18n::fill(
+        &i18n::fill(words.name_at, "name", &name),
+        "address",
+        &address,
+    )
+}
+
+/// Who is asking, in words for the approval card: the assistant by the
+/// provider's name and the model ("Custom / llama3"), an MCP client by its
+/// name. The audit log keeps the raw name.
+fn caller_words(settings: &AiSettings, caller: &str, strings: &i18n::Strings) -> String {
+    match aster_tools::audit::Caller::parse(caller) {
+        aster_tools::audit::Caller::Assistant { provider, model } => {
+            let name = settings
+                .providers
+                .iter()
+                .find(|p| p.id == provider)
+                .map_or(provider.clone(), |p| provider_name(p, strings));
+            if model.is_empty() {
+                name
+            } else {
+                format!("{name} / {model}")
+            }
+        }
+        aster_tools::audit::Caller::Mcp(client) => client,
+        aster_tools::audit::Caller::Other(text) => text,
     }
 }
 
@@ -711,6 +774,16 @@ pub(crate) fn explain_error(
         AiError::Cancelled => strings.ai_stopped.to_owned(),
         AiError::BadResponse(_) => strings.ai_err_bad_response.to_owned(),
         AiError::NotConfigured(_) => strings.ai_err_not_configured.to_owned(),
+        AiError::InvalidAddress(address) => {
+            // What the person typed, when it is known; the parser's own
+            // words otherwise. Shortened, secrets masked.
+            let shown = aster_ai::redact(base_url.unwrap_or(address)).text;
+            let mut short: String = shown.trim().chars().take(80).collect();
+            if shown.trim().chars().count() > 80 {
+                short.push('…');
+            }
+            i18n::fill(strings.ai_err_bad_address, "address", &short)
+        }
         AiError::TooLarge(_) => strings.ai_err_too_large.to_owned(),
         AiError::ContextExceeded { .. } => strings.ai_context_exceeded.to_owned(),
         AiError::ContextTooSmall {
@@ -1163,7 +1236,7 @@ pub fn list_models(ui: &AppWindow, shell: &mut Shell) {
                                         .unwrap_or_else(|| provider.base_url.clone()),
                                 )
                             }
-                            Err(error) => ModelList::Failed(error.to_string()),
+                            Err(error) => ModelList::Failed(error),
                         };
                         if let ModelList::Ready(ids) = &list
                             && let Some(first) = ids.first()
@@ -1186,7 +1259,8 @@ pub fn list_models(ui: &AppWindow, shell: &mut Shell) {
     if let Err(error) = started
         && let Some(ai) = &mut shell.ai
     {
-        ai.models.insert(id, ModelList::Failed(error.to_string()));
+        ai.models
+            .insert(id, ModelList::Failed(AiError::Network(error.to_string())));
     }
     refresh(ui, shell);
 }
@@ -1288,7 +1362,7 @@ pub(crate) fn inline_setup(shell: &Shell) -> Option<InlineSetup> {
     Some(InlineSetup {
         name: provider
             .as_ref()
-            .map(|p| provider_name(p, strings))
+            .map(|p| provider_where(p, strings, aster_shell::i18n_panel::text(shell.language)))
             .unwrap_or_default(),
         provider,
         key,
@@ -2494,7 +2568,13 @@ fn show_card(
     let item = ApprovalItem {
         id: request.id as i32,
         title: title.into(),
-        detail: format!("{} · {}", request.tool.name, request.origin.caller).into(),
+        detail: format!(
+            "{} · {}",
+            aster_shell::i18n_panel::tool_title(shell.language, request.tool.name)
+                .unwrap_or(request.tool.name),
+            caller_words(&ai.settings, &request.origin.caller, strings)
+        )
+        .into(),
         facts: facts.into(),
         removed: removed.into(),
         preview: written.into(),
@@ -3252,3 +3332,6 @@ mod pdf_tests;
 
 #[cfg(test)]
 mod e2e_tests;
+
+#[cfg(test)]
+mod words_tests;

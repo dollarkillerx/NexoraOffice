@@ -677,7 +677,7 @@ pub(super) fn gate(ui: &AppWindow, shell: &mut Shell, message: &str) -> bool {
         && !ai.view.informed.contains(&provider.id)
         && !crate::inline_ai_ui::notice_is_off(shell, &provider.id);
     if first_use {
-        let name = provider_name(&provider, strings);
+        let name = crate::agent::provider_where(&provider, strings, t);
         let words = if aster_ai::is_loopback_url(&provider.base_url) {
             t.first_use_local
         } else {
@@ -985,6 +985,7 @@ pub(crate) fn install_text(ui: &AppWindow, language: Language) {
     words.set_card_read(t.card_read.into());
     words.set_card_ask(t.card_ask.into());
     words.set_card_no(t.card_no.into());
+    words.set_empty_no_provider(t.empty_no_provider.into());
     words.set_empty_add_provider(t.empty_add_provider.into());
     words.set_empty_try(t.empty_try.into());
     words.set_first_continue(inline.notice_continue.into());

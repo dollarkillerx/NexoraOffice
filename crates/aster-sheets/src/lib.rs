@@ -25,6 +25,7 @@ pub mod clipboard;
 pub mod comment;
 pub mod cond;
 pub mod cond_edit;
+pub mod csv;
 pub mod edit;
 pub mod fill;
 pub mod filter;

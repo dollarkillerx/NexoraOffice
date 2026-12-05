@@ -584,12 +584,9 @@ impl SlideView {
         if effects.is_empty() {
             return false;
         }
-        // They play together from the start, each as long after it as its
-        // own delay says.
-        for e in &mut effects {
-            e.start = Start::WithPrevious;
-            e.delay_ms = e.own_delay_ms;
-        }
+        // One after another, as the preview of PowerPoint plays them,
+        // without waiting for clicks.
+        sequence_preview(&mut effects);
         let step = Step {
             effects,
             auto: true,
@@ -613,5 +610,24 @@ impl SlideView {
         }
         self.end_show();
         true
+    }
+}
+
+/// Give `effects` the delays that play them in a row (see
+/// [`SlideView::preview_effects`]): all in one automatic step, so each
+/// one's `delay_ms` is the time from the start of the preview.
+fn sequence_preview(effects: &mut [aster_slides::Effect]) {
+    // When everything so far has finished, and where the last group began.
+    let mut finished: u32 = 0;
+    let mut group: u32 = 0;
+    for (i, e) in effects.iter_mut().enumerate() {
+        if i == 0 {
+            group = 0;
+        } else if e.start != Start::WithPrevious {
+            group = finished;
+        }
+        e.delay_ms = group.saturating_add(e.own_delay_ms);
+        e.start = Start::WithPrevious;
+        finished = finished.max(e.delay_ms.saturating_add(e.duration_ms));
     }
 }

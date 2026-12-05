@@ -106,6 +106,15 @@ export global SlideMenu {
 }
 
 export component SlideFormDialog inherits Rectangle {
+    // A dialog stands over this one (the colour or the gradient dialog):
+    // when it goes the keyboard comes back to the card, so that Escape and
+    // Return work without a click.
+    in property <bool> covered;
+    changed covered => {
+        if (!root.covered) {
+            scope.focus();
+        }
+    }
     background: #00000040;
 
     TouchArea {
@@ -114,7 +123,7 @@ export component SlideFormDialog inherits Rectangle {
         }
     }
 
-    FocusScope {
+    scope := FocusScope {
         init => {
             // Keys go to this dialog and never to the slide behind it.
             if (SlideForm.focus-row < 0) {
@@ -156,7 +165,7 @@ export component SlideFormDialog inherits Rectangle {
                     wrap: word-wrap;
                 }
 
-                Flickable {
+                body-flick := Flickable {
                     content-height: body.preferred-height;
                     height: min(body.preferred-height, root.height - 2 * Tokens.space-lg - 2 * Tokens.control-height - 5 * Tokens.space-lg);
                     body := VerticalLayout {
@@ -219,11 +228,29 @@ export component SlideFormDialog inherits Rectangle {
                                     color: Tokens.text-secondary;
                                 }
 
-                                PickList {
+                                pick := PickList {
                                     items: row.options;
                                     selected: row.selected;
                                     chosen(choice) => {
                                         SlideForm.chose(index, choice);
+                                    }
+                                }
+
+                                // The form scrolls when it is taller than the
+                                // window: a few ticks after it opens, when the
+                                // layout is done, bring the chosen row of this
+                                // list into view (the later ticks cover a layout
+                                // that settles late; none runs after that, so
+                                // the person's own scrolling is left alone).
+                                Timer {
+                                    property <int> ticks;
+                                    interval: 40ms;
+                                    running: row.selected >= 0 && self.ticks < 6;
+                                    triggered => {
+                                        self.ticks += 1;
+                                        if (pick.row-top + Tokens.control-height > body-flick.absolute-position.y + body-flick.height) {
+                                            body-flick.content-y = min(0px, max(body-flick.height - body-flick.content-height, body-flick.content-y - (pick.row-top + Tokens.control-height - body-flick.absolute-position.y - body-flick.height)));
+                                        }
                                     }
                                 }
                             }

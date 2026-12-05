@@ -326,7 +326,7 @@ impl TextSurface {
             layout_cx: LayoutContext::default(),
             editor,
             resources: Resources::new(),
-            ctx: RenderContext::new(1, 1),
+            ctx: crate::render_context(1, 1),
             pixmap: Pixmap::new(1, 1),
             width: 0,
             height: 0,
@@ -412,7 +412,7 @@ impl TextSurface {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.ctx = RenderContext::new(width, height);
+        self.ctx = crate::render_context(width, height);
         self.pixmap = Pixmap::new(width, height);
         self.relayout();
     }

@@ -2210,6 +2210,13 @@ Writer 标签现在是真的 Word 文档：`.docx` 和 `.docm` 文件可以打�
 
 **记住的开关**（`src/settings.rs`）：数据文件夹（`ASTER_DATA_DIR` 或系统默认）里的 `settings` 文件，每行一个 `key=value`；现在只有 `show_marks`（“视图 → 显示编辑标记”）。启动时在做第一个文档之前读，改了在存储线程上写（和 `reviewer` 文件一样）；不认识的行原样留着、重写时带上；缺失、空、过大（64 KiB 以上）、不是文本或乱了的文件都读成默认值，不会 panic。别的开关以后在 `Settings` 里加一个字段。
 
+## 文档区的画面怎么画出来（流畅度）
+
+- **每个显示帧只画一次**（`src/frames.rs`、`main.rs` 里的 `present`、`request_frame`、`draw_frame`）：输入处理里调 `present`，它马上做不用画面的那部分（表面的大小和光标闪烁、滚动条的范围、Markdown 的着色、Word 的页码和缩放），然后只登记“要画一帧”，用一个零延迟的单次定时器在已排队的事件处理完之后调 `draw_frame`；同一个显示帧里来了十次鼠标移动就是十次 `present`、一次 `draw_frame`，画的是最新的状态。输入法候选窗的位置要等画完才知道（表格和幻灯片的视图是画的时候算出来的），所以放在 `draw_frame` 里。放映和演讲者视图仍在自己的时刻画（`present_show`）。测试里默认还是马上画（`frames::defer_in_tests` 可以打开真正的行为，`ui_tests/frame_tests.rs` 用它）。
+- **没画新东西就不再拷贝**：`Surface::needs_render` 说上一帧之后有没有变；`host::frame` 在调用方还拿着这个表面上一次的图（`frames::is_shown`）且没变时返回 `Frame::Unchanged`，不拷贝像素；放映同理（`frames::held_show`）。画了新的时仍要拷贝一份给 Slint（表面自己的 `Pixmap` 还要留着做下一帧和导出，没有办法让两边共用同一块内存）。
+- **画的线程**：`aster-surface` 里所有 vello_cpu 的画布都从 `render_context` 来，默认在调用的线程上画，不再每个画布一个线程池；环境变量 `ASTER_RENDER_THREADS=N` 可以换回线程池（用来对比）。测量见 `crates/aster-surface/examples/frame_cost.rs`。
+- **`ASTER_FRAME_LOG=文件名`**：设了之后每画一帧往这个文件追加一行，如 `surface=slides size=1740x1000 render_ms=3.412 copy_ms=0.981 presents=7`（文档种类、像素大小、`render` 的毫秒数、拷贝成 Slint 图像的毫秒数、折进这一帧的 `present` 次数；Markdown 的预览单独一行，种类是 `preview`）。不设就什么都不记（每帧只多读三次时钟）。
+
 ## 外壳里哪些是真的
 
 | 部分 | 状态 |

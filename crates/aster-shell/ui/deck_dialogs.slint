@@ -20,6 +20,9 @@ import { ChipGrid, Chips, CheckLine, MessageLine, PickList } from "dialog_parts.
 // (see the numbers in the Rust files).
 export global DeckForm {
     in-out property <int> open;
+    // Raised each time a dialog over the one that is up closes: its first
+    // field takes the keyboard again.
+    in-out property <int> refocus;
     callback accept(int);
     callback cancel();
     callback changed(int);
@@ -267,7 +270,15 @@ component ColourField inherits HorizontalLayout {
     callback pick();
     callback accepted();
     spacing: Tokens.space-md;
-    LabeledInput {
+    // Counts the times a dialog over this one closed: the first field takes
+    // the keyboard back, as when the dialog opened.
+    property <int> regained: DeckForm.refocus;
+    changed regained => {
+        if (root.first) {
+            input.focus-input();
+        }
+    }
+    input := LabeledInput {
         label: root.label;
         text <=> root.text;
         init => {
@@ -318,6 +329,20 @@ component Card inherits Rectangle {
     // A field of the dialog takes the keyboard when it appears (its own
     // `init` runs before the card's, so the card must not take it back).
     in property <bool> field-first: false;
+    // A dialog stands over this one (the colour or the gradient dialog).
+    // When it goes, the keyboard comes back here: to the first field when
+    // there is one (see `ColourField`), else to the card, so that Escape and
+    // Return work again without a click.
+    in property <bool> covered;
+    changed covered => {
+        if (!root.covered) {
+            if (root.field-first) {
+                DeckForm.refocus += 1;
+            } else {
+                scope.focus();
+            }
+        }
+    }
     background: #00000040;
 
     TouchArea {
@@ -326,7 +351,7 @@ component Card inherits Rectangle {
         }
     }
 
-    FocusScope {
+    scope := FocusScope {
         init => {
             if (!root.field-first) {
                 self.focus();
@@ -896,11 +921,23 @@ component NumberDialog inherits Card {
 
 // The dialog that is up (see `DeckForm.open`).
 export component DeckDialogs inherits Rectangle {
-    if DeckForm.open == 1: BackgroundDialog { }
-    if DeckForm.open == 2: SlideSizeDialog { }
-    if DeckForm.open == 3: FooterDialog { }
-    if DeckForm.open == 4: SlideLinkDialog { }
-    if DeckForm.open == 5: NumberDialog { }
+    // A dialog of the window stands over the one that is up.
+    in property <bool> covered;
+    if DeckForm.open == 1: BackgroundDialog {
+        covered: root.covered;
+    }
+    if DeckForm.open == 2: SlideSizeDialog {
+        covered: root.covered;
+    }
+    if DeckForm.open == 3: FooterDialog {
+        covered: root.covered;
+    }
+    if DeckForm.open == 4: SlideLinkDialog {
+        covered: root.covered;
+    }
+    if DeckForm.open == 5: NumberDialog {
+        covered: root.covered;
+    }
 }
 
 // What the slide show says over the slide: the number being typed for a

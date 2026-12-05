@@ -772,6 +772,10 @@ pub(crate) fn present_show(ui: &AppWindow, shell: &mut Shell) -> bool {
             scale,
         )
     });
+    let key = shell
+        .tabs
+        .active_id()
+        .map(|id| (id, width.max(1), height.max(1)));
     let Some(tab) = shell.active_slides() else {
         return false;
     };
@@ -779,7 +783,21 @@ pub(crate) fn present_show(ui: &AppWindow, shell: &mut Shell) -> bool {
         return false;
     }
     tab.view.resize(width.max(1), height.max(1), scale);
-    let frame = aster_surface::host::render_frame(&mut tab.view);
+    // Nothing new to draw: the picture of the last frame again, not a new
+    // copy of the same pixels.
+    let frame = match key.and_then(crate::frames::held_show) {
+        Some(held) if !aster_surface::Surface::needs_render(&tab.view) => Some(held),
+        _ => match aster_surface::host::frame(&mut tab.view, false) {
+            aster_surface::host::Frame::New(image, times) => {
+                if let Some(key) = key {
+                    crate::frames::hold_show(&image, key);
+                }
+                crate::frames::log("show", (width, height), times, 1);
+                Some(image)
+            }
+            _ => None,
+        },
+    };
     if let Some(frame) = frame {
         if slides_presenter::active(shell) {
             slides_presenter::sync_show(ui, shell, frame);

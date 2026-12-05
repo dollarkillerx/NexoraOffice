@@ -407,6 +407,30 @@ fn rectangle(app: &App) -> usize {
     shape_count(app) - 1
 }
 
+/// The menu element sits at the corner of the pane it opens in: its popup's
+/// place is counted from there, and an element without a place of its own
+/// is centred in its parent (the popup then opened half a pane away from
+/// the pointer).
+#[test]
+fn the_context_menu_element_sits_at_the_corner_of_the_pane() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let a = rectangle(&app);
+    with_slides(&app, |tab| tab.view.escape());
+    refresh(&app);
+    right_click(ui, middle_of(&app, a));
+    assert!(!rows(ui).is_empty());
+    let pane = ElementHandle::find_by_element_id(ui, "AppWindow::editor-pane")
+        .next()
+        .expect("the document pane")
+        .absolute_position();
+    let menu = ElementHandle::find_by_element_id(ui, "AppWindow::context-menu")
+        .next()
+        .expect("the context menu")
+        .absolute_position();
+    assert_eq!((menu.x, menu.y), (pane.x, pane.y));
+}
+
 #[test]
 fn a_right_click_on_a_shape_selects_it_and_opens_the_menu_with_the_state_of_its_twins() {
     let app = slides_app();
@@ -1031,4 +1055,54 @@ fn the_dialogs_of_a_workbook_close_when_the_tab_changes() {
     }
     assert!(!ui.get_prompt_open());
     assert!(app.shell.borrow().prompt.is_none());
+}
+
+#[test]
+fn the_direction_list_of_the_text_box_dialog_opens_on_the_chosen_row() {
+    let app = title_selected();
+    let ui = &app.ui;
+    let names = crate::slides_context::direction_names(strings(&app));
+    for (chosen, name) in names.iter().enumerate() {
+        // Give the box this direction through the dialog, then open it again.
+        choose(ui, 252);
+        let rows = ui.global::<SlideForm>().get_rows();
+        let direction_row = (0..rows.row_count())
+            .find(|&i| rows.row_data(i).unwrap().label.as_str() == strings(&app).textdir_menu)
+            .unwrap();
+        ui.global::<SlideForm>()
+            .invoke_chose(direction_row as i32, chosen as i32);
+        ui.global::<SlideForm>().invoke_accept();
+        choose(ui, 252);
+        let rows = ui.global::<SlideForm>().get_rows();
+        // The dialog opens on the box's own direction.
+        assert_eq!(
+            rows.row_data(direction_row).unwrap().selected,
+            chosen as i32,
+            "{name}"
+        );
+        for _ in 0..8 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+            slint::platform::update_timers_and_animations();
+        }
+        // The direction list is the tallest of the form's lists.
+        let list = ElementHandle::find_by_element_id(ui, "PickList::list")
+            .max_by(|a, b| a.size().height.total_cmp(&b.size().height))
+            .expect("the list");
+        let (top, height) = (list.absolute_position().y, list.size().height);
+        let row = ElementHandle::find_by_accessible_label(ui, name)
+            .filter(|e| {
+                e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+            })
+            .last()
+            .unwrap_or_else(|| panic!("no row {name}"));
+        let y = row.absolute_position().y;
+        let h = row.size().height;
+        assert!(
+            y >= top - 0.5 && y + h <= top + height + 0.5,
+            "{name}: the row is at {y}..{}, the list shows {top}..{}",
+            y + h,
+            top + height
+        );
+        ui.global::<SlideForm>().invoke_cancel();
+    }
 }

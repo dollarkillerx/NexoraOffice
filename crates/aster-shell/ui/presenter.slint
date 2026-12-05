@@ -215,6 +215,10 @@ component PvStrip inherits Rectangle {
 export component PresenterView inherits Rectangle {
     // A key of the show (Slint's key text, shift): the show's own keys.
     callback key(string, bool);
+    // Room for the window buttons that sit over the top left corner of the
+    // window (macOS): the same inset the tab strip leaves. The first row
+    // starts after it.
+    in property <length> leading-inset;
     // The notes are scrolled to the top again when the slide changes.
     property <bool> narrow: root.width < 760px;
     property <bool> short: root.height < 520px;
@@ -247,7 +251,8 @@ export component PresenterView inherits Rectangle {
             HorizontalLayout {
                 height: 34px;
                 spacing: 10px;
-                Text {
+                padding-left: root.leading-inset;
+                clock-text := Text {
                     text: PresenterForm.clock;
                     font-size: Tokens.font-xl;
                     font-weight: 600;
@@ -320,10 +325,19 @@ export component PresenterView inherits Rectangle {
 
             // The slide on screen, the next thing and the notes. At the
             // smallest sizes the next thing and the notes go under the slide.
-            if !root.narrow: HorizontalLayout {
-                spacing: 12px;
+            // The shares are worked out from the space, never from what the
+            // parts would like to be (a slide picture, an end note or long
+            // notes), so that they stay what they are from slide to slide.
+            if !root.narrow: Rectangle {
+                vertical-stretch: 1;
+                // Three parts of five for the slide on screen.
+                property <length> gap: 12px;
+                property <length> left-width: max(0px, (self.width - self.gap) * 0.6);
                 VerticalLayout {
-                    horizontal-stretch: 3;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.left-width;
+                    height: parent.height;
                     spacing: 4px;
                     PvCaption {
                         text: PresenterForm.t-current;
@@ -335,11 +349,17 @@ export component PresenterView inherits Rectangle {
                     }
                 }
 
-                VerticalLayout {
-                    horizontal-stretch: 2;
-                    spacing: 8px;
+                wide-right := Rectangle {
+                    x: parent.left-width + parent.gap;
+                    y: 0px;
+                    width: max(0px, parent.width - self.x);
+                    height: parent.height;
+                    property <length> half: max(0px, (self.height - 8px) / 2);
                     VerticalLayout {
-                        vertical-stretch: 1;
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.half;
                         spacing: 4px;
                         PvCaption {
                             text: PresenterForm.next-kind == 0 ? PresenterForm.t-next-step : PresenterForm.t-next-slide;
@@ -352,7 +372,10 @@ export component PresenterView inherits Rectangle {
                     }
 
                     VerticalLayout {
-                        vertical-stretch: 1;
+                        x: 0px;
+                        y: parent.half + 8px;
+                        width: parent.width;
+                        height: parent.half;
                         spacing: 4px;
                         PvCaption {
                             text: PresenterForm.t-notes;
@@ -365,10 +388,17 @@ export component PresenterView inherits Rectangle {
                 }
             }
 
-            if root.narrow: VerticalLayout {
-                spacing: 8px;
+            if root.narrow: Rectangle {
+                vertical-stretch: 1;
+                // Three parts of five for the slide on screen, the rest
+                // for the next thing and the notes side by side.
+                property <length> gap: 8px;
+                property <length> top-height: max(0px, (self.height - self.gap) * 0.6);
                 VerticalLayout {
-                    vertical-stretch: 3;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.top-height;
                     spacing: 4px;
                     PvCaption {
                         text: PresenterForm.t-current;
@@ -380,32 +410,34 @@ export component PresenterView inherits Rectangle {
                     }
                 }
 
-                HorizontalLayout {
-                    vertical-stretch: 2;
-                    spacing: 8px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
-                        PvCaption {
-                            text: PresenterForm.next-kind == 0 ? PresenterForm.t-next-step : PresenterForm.t-next-slide;
-                        }
-
-                        PvPicture {
-                            source: PresenterForm.next;
-                            note: PresenterForm.next-kind == 2 ? PresenterForm.t-end-of-show : "";
-                        }
+                narrow-next := VerticalLayout {
+                    x: 0px;
+                    y: parent.top-height + parent.gap;
+                    width: max(0px, (parent.width - 8px) / 2);
+                    height: max(0px, parent.height - self.y);
+                    spacing: 4px;
+                    PvCaption {
+                        text: PresenterForm.next-kind == 0 ? PresenterForm.t-next-step : PresenterForm.t-next-slide;
                     }
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
-                        PvCaption {
-                            text: PresenterForm.t-notes;
-                        }
+                    PvPicture {
+                        source: PresenterForm.next;
+                        note: PresenterForm.next-kind == 2 ? PresenterForm.t-end-of-show : "";
+                    }
+                }
 
-                        PvNotes {
-                            slide: root.cur;
-                        }
+                VerticalLayout {
+                    x: max(0px, (parent.width - 8px) / 2) + 8px;
+                    y: parent.top-height + parent.gap;
+                    width: max(0px, (parent.width - 8px) / 2);
+                    height: max(0px, parent.height - self.y);
+                    spacing: 4px;
+                    PvCaption {
+                        text: PresenterForm.t-notes;
+                    }
+
+                    PvNotes {
+                        slide: root.cur;
                     }
                 }
             }

@@ -843,7 +843,7 @@ impl SlideView {
             return None;
         }
         let page = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
-        let ctx = std::mem::replace(&mut self.ctx, vello_cpu::RenderContext::new(width, height));
+        let ctx = std::mem::replace(&mut self.ctx, crate::render_context(width, height));
         let mut pixmap = vello_cpu::Pixmap::new(width, height);
         self.ctx.reset();
         self.draw_slide(index, page, false);
@@ -947,7 +947,14 @@ impl SlideView {
                 } else {
                     self.show.starts.get(i).copied().unwrap_or(self.show.now)
                 };
-                self.show.now.saturating_sub(start) as f64
+                let age = self.show.now.saturating_sub(start);
+                // A step that was not just started is over, however it was
+                // reached: a slide entered backwards, or a step taken back
+                // (`step_started` is then that of a step that is gone).
+                if self.show.settled && i + 1 == self.show.played {
+                    return age.max(step_end(&self.show.steps, self.show.played)) as f64;
+                }
+                age as f64
             })
             .collect();
         let look = look_of_in(
@@ -1191,3 +1198,11 @@ mod text_seam_tests;
 #[cfg(test)]
 #[path = "show_paint_seam_tests.rs"]
 mod paint_seam_tests;
+
+#[cfg(test)]
+#[path = "show_back_tests.rs"]
+mod back_tests;
+
+#[cfg(test)]
+#[path = "preview_sequence_tests.rs"]
+mod preview_sequence_tests;

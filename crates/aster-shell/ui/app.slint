@@ -9909,6 +9909,13 @@ export component AppWindow inherits Window {
                 leave => {
                     scope.focus();
                 }
+                undo-keys(redo) => {
+                    if (redo) {
+                        root.edit-redo();
+                    } else {
+                        root.edit-undo();
+                    }
+                }
                 animate width {
                     duration: 140ms;
                     easing: ease-out;
@@ -10366,8 +10373,12 @@ export component AppWindow inherits Window {
             root.pic-cancel();
         }
     }
-    if SlideForm.open: SlideFormDialog { }
-    if DeckForm.open != 0: DeckDialogs { }
+    if SlideForm.open: SlideFormDialog {
+        covered: root.grad-open || root.colour-open;
+    }
+    if DeckForm.open != 0: DeckDialogs {
+        covered: root.grad-open || root.colour-open;
+    }
     if ShowSetForm.open: ShowSettingsDialog { }
 
     // Over the background dialog too: its "more gradient options" opens this.
@@ -10749,6 +10760,7 @@ export component AppWindow inherits Window {
     // The presenter view: the same show, for the person presenting (the
     // audience has its own window).
     if root.presenting && PresenterForm.on: PresenterView {
+        leading-inset: root.leading-inset;
         key(text, shift) => {
             root.show-key(text, shift);
         }

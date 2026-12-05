@@ -865,3 +865,84 @@ fn steps_play_in_the_audience_window_and_the_next_step_is_pictured() {
     );
     assert_eq!(form(ui).get_next_kind(), 2, "nothing is left after it");
 }
+
+// --- The layout of the view ---
+
+fn element_size(app: &App, id: &str) -> (f32, f32) {
+    let found: Vec<_> = ElementHandle::find_by_element_id(&app.ui, id).collect();
+    let element = found.first().unwrap_or_else(|| panic!("{id} is there"));
+    let size = element.size();
+    (size.width, size.height)
+}
+
+/// The width of the column with the next thing (wide) or of the part with
+/// it (narrow) on every slide of a four-slide deck: the last has no
+/// picture of what follows, only a note.
+fn next_widths(app: &App, id: &str) -> Vec<f32> {
+    let mut widths = vec![];
+    for n in 0..4 {
+        widths.push(element_size(app, id).0);
+        if n < 3 {
+            ui_next(app);
+        }
+    }
+    assert_eq!(form(&app.ui).get_next_kind(), 2, "the last slide");
+    widths
+}
+
+fn presenter_layout_app(width: f32, height: f32) -> App {
+    let app = deck(4);
+    presenter_view(&app, true);
+    start(&app);
+    app.ui.window().set_size(LogicalSize::new(width, height));
+    app
+}
+
+#[test]
+fn the_right_column_keeps_its_share_on_the_last_slide() {
+    let app = presenter_layout_app(1200.0, 800.0);
+    let widths = next_widths(&app, "PresenterView::wide-right");
+    assert!(
+        widths.iter().all(|w| (w - widths[0]).abs() < 0.5),
+        "{widths:?}"
+    );
+    // Two parts of five, less the padding and the gap.
+    let total = app.ui.window().size().width as f32 / app.ui.window().scale_factor();
+    let share = (total - 20.0 - 12.0) * 0.4;
+    assert!((widths[0] - share).abs() < 2.0, "{widths:?} of {total}");
+}
+
+#[test]
+fn the_right_column_keeps_its_share_with_long_notes() {
+    let app = presenter_layout_app(1200.0, 800.0);
+    form(&app.ui).set_notes("A very long note that goes on and on. ".repeat(200).into());
+    let wide = next_widths(&app, "PresenterView::wide-right");
+    assert!(wide.iter().all(|w| (w - wide[0]).abs() < 0.5), "{wide:?}");
+}
+
+#[test]
+fn the_part_with_the_next_thing_keeps_its_share_in_the_narrow_layout() {
+    let app = presenter_layout_app(700.0, 600.0);
+    form(&app.ui).set_notes("A very long note that goes on and on. ".repeat(200).into());
+    let narrow = next_widths(&app, "PresenterView::narrow-next");
+    assert!(
+        narrow.iter().all(|w| (w - narrow[0]).abs() < 0.5),
+        "{narrow:?}"
+    );
+    assert!(narrow[0] > 100.0, "{narrow:?}");
+}
+
+#[test]
+fn the_clock_starts_after_the_room_for_the_window_buttons() {
+    let app = presenter_layout_app(1200.0, 800.0);
+    let x = |app: &App| {
+        let found: Vec<_> =
+            ElementHandle::find_by_element_id(&app.ui, "PresenterView::clock-text").collect();
+        found[0].absolute_position().x
+    };
+    app.ui.set_leading_inset(0.0);
+    let plain = x(&app);
+    app.ui.set_leading_inset(76.0);
+    assert!(x(&app) >= 76.0, "{} under the buttons", x(&app));
+    assert!((x(&app) - plain - 76.0).abs() < 0.5);
+}

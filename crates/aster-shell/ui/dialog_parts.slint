@@ -95,12 +95,26 @@ export component PickList inherits Rectangle {
     in property <int> selected;
     in property <int> max-rows: 6;
     callback chosen(int);
+    // Where the chosen row is in the window now (for a form that scrolls
+    // and has to bring it into view).
+    out property <length> row-top: list.absolute-position.y + list.content-y + max(0, root.selected) * Tokens.control-height;
     height: min(root.items.length, root.max-rows) * Tokens.control-height + 2px;
     border-radius: Tokens.radius-md;
     border-width: 1px;
     border-color: Tokens.hairline;
     clip: true;
-    Flickable {
+    // The chosen row stays in view when the choice changes (by a key, or
+    // from outside).
+    changed selected => {
+        if (root.selected >= 0) {
+            if (root.selected * Tokens.control-height < -list.content-y) {
+                list.content-y = -root.selected * Tokens.control-height;
+            } else if ((root.selected + 1) * Tokens.control-height > -list.content-y + list.height) {
+                list.content-y = list.height - (root.selected + 1) * Tokens.control-height;
+            }
+        }
+    }
+    list := Flickable {
         content-height: root.items.length * Tokens.control-height;
         init => {
             // Put the chosen row in the middle of the view, as far as the

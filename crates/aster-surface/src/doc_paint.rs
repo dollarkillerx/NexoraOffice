@@ -88,7 +88,7 @@ impl DocPainter {
     pub fn render(&mut self, page: &Page, scale: f64) -> Pixmap {
         let width = (f64::from(page.width) * scale).ceil().clamp(1.0, 16_000.0) as u16;
         let height = (f64::from(page.height) * scale).ceil().clamp(1.0, 16_000.0) as u16;
-        let mut ctx = RenderContext::new(width, height);
+        let mut ctx = crate::render_context(width, height);
         self.paint_page(&mut ctx, page, 0.0, 0.0, scale);
         ctx.flush();
         let mut pixmap = Pixmap::new(width, height);

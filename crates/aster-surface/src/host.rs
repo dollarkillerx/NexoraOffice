@@ -162,20 +162,64 @@ fn han_fallback_order(language: &str) -> Vec<&'static str> {
     families
 }
 
-/// Render the surface at its current size and wrap the frame for a Slint `Image`.
-/// Returns `None` while the surface has no area.
-pub fn render_frame(surface: &mut dyn Surface) -> Option<Image> {
+/// Where a frame's time went, in milliseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameTimes {
+    /// In the surface's `render`.
+    pub render_ms: f64,
+    /// Turning the pixels into an image for Slint.
+    pub copy_ms: f64,
+}
+
+/// What [`frame`] found.
+pub enum Frame {
+    /// The surface has no area.
+    Empty,
+    /// The surface drew nothing new and the caller already holds its last
+    /// picture: nothing was copied.
+    Unchanged,
+    /// The surface's picture.
+    New(Image, FrameTimes),
+}
+
+/// Render the surface at its current size and wrap the frame for a Slint
+/// `Image`. `held` says the caller still has the picture this surface drew
+/// last: then a surface that has nothing new to draw gives
+/// [`Frame::Unchanged`] and its pixels are not copied again.
+pub fn frame(surface: &mut dyn Surface, held: bool) -> Frame {
     let (width, height, _) = surface.size();
     if width == 0 || height == 0 {
-        return None;
+        return Frame::Empty;
     }
+    if held && !surface.needs_render() {
+        return Frame::Unchanged;
+    }
+    let started = std::time::Instant::now();
     let pixmap = surface.render();
+    let rendered = std::time::Instant::now();
     let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
         pixmap.data_as_u8_slice(),
         u32::from(width),
         u32::from(height),
     );
-    Some(Image::from_rgba8_premultiplied(buffer))
+    let image = Image::from_rgba8_premultiplied(buffer);
+    let copied = std::time::Instant::now();
+    Frame::New(
+        image,
+        FrameTimes {
+            render_ms: (rendered - started).as_secs_f64() * 1000.0,
+            copy_ms: (copied - rendered).as_secs_f64() * 1000.0,
+        },
+    )
+}
+
+/// Render the surface at its current size and wrap the frame for a Slint
+/// `Image`. Returns `None` while the surface has no area.
+pub fn render_frame(surface: &mut dyn Surface) -> Option<Image> {
+    match frame(surface, false) {
+        Frame::New(image, _) => Some(image),
+        Frame::Empty | Frame::Unchanged => None,
+    }
 }
 
 /// Tell the platform where the candidate window belongs. `origin` is the

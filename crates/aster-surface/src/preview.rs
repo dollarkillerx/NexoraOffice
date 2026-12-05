@@ -1462,7 +1462,7 @@ impl PreviewView {
             layout: None,
             background: [0xff, 0xff, 0xff, 0xff],
             scroll: 0.0,
-            ctx: RenderContext::new(1, 1),
+            ctx: crate::render_context(1, 1),
             pixmap: Pixmap::new(1, 1),
             resources: Resources::new(),
             width: 0,
@@ -1509,7 +1509,7 @@ impl PreviewView {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.ctx = RenderContext::new(width.max(1), height.max(1));
+        self.ctx = crate::render_context(width.max(1), height.max(1));
         self.pixmap = Pixmap::new(width.max(1), height.max(1));
         self.drawn = None;
         self.clamp();
@@ -2614,7 +2614,7 @@ mod tests {
         let runs = layout.texts[0].paragraph.draw_runs(0.0, 1000.0);
         let run = &runs[0];
         let lean = |skew: Option<f32>| {
-            let mut ctx = RenderContext::new(200, 200);
+            let mut ctx = crate::render_context(200, 200);
             let mut resources = Resources::new();
             let mut pixmap = Pixmap::new(200, 200);
             ctx.set_paint(Color::from_rgba8(255, 255, 255, 255));

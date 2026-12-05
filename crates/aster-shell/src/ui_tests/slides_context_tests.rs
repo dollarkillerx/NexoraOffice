@@ -407,6 +407,30 @@ fn rectangle(app: &App) -> usize {
     shape_count(app) - 1
 }
 
+/// The menu element sits at the corner of the pane it opens in: its popup's
+/// place is counted from there, and an element without a place of its own
+/// is centred in its parent (the popup then opened half a pane away from
+/// the pointer).
+#[test]
+fn the_context_menu_element_sits_at_the_corner_of_the_pane() {
+    let app = slides_app();
+    let ui = &app.ui;
+    let a = rectangle(&app);
+    with_slides(&app, |tab| tab.view.escape());
+    refresh(&app);
+    right_click(ui, middle_of(&app, a));
+    assert!(!rows(ui).is_empty());
+    let pane = ElementHandle::find_by_element_id(ui, "AppWindow::editor-pane")
+        .next()
+        .expect("the document pane")
+        .absolute_position();
+    let menu = ElementHandle::find_by_element_id(ui, "AppWindow::context-menu")
+        .next()
+        .expect("the context menu")
+        .absolute_position();
+    assert_eq!((menu.x, menu.y), (pane.x, pane.y));
+}
+
 #[test]
 fn a_right_click_on_a_shape_selects_it_and_opens_the_menu_with_the_state_of_its_twins() {
     let app = slides_app();

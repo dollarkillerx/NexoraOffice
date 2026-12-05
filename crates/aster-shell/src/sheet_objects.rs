@@ -1117,7 +1117,10 @@ mod tests {
         let per = started.elapsed() / 20;
         let started = std::time::Instant::now();
         let _ = tab.save_changes_for_tests();
-        println!("100000 cells: a nudge {per:?}, save_changes {:?}", started.elapsed());
+        println!(
+            "100000 cells: a nudge {per:?}, save_changes {:?}",
+            started.elapsed()
+        );
         assert!(per < std::time::Duration::from_millis(250), "{per:?}");
     }
 }

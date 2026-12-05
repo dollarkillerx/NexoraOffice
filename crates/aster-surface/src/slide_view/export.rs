@@ -41,8 +41,8 @@ use krilla::paint::{
     Stop, StrokeDash,
 };
 use krilla::surface::Surface;
-use vello_cpu::kurbo::{Affine, BezPath, Rect, Shape as _};
 use vello_cpu::Pixmap;
+use vello_cpu::kurbo::{Affine, BezPath, Rect, Shape as _};
 
 use super::export_turned::pdf_body_paragraph;
 use super::fills::{FillAt, sample};

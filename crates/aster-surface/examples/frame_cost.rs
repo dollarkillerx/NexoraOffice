@@ -22,8 +22,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use aster_surface::doc_view::{DocView, Move, Zoom};
 use aster_surface::cell_editor::EditMode;
+use aster_surface::doc_view::{DocView, Move, Zoom};
 use aster_surface::preview::{PreviewBuilder, PreviewStyle, PreviewView};
 use aster_surface::sheet_view::{SheetKey, SheetView};
 use aster_surface::slide_view::{NewShape, SlideView};
@@ -197,12 +197,9 @@ fn slides() {
     view.insert_shape(NewShape::TextBox);
     view.type_text("x");
     row("slides", "caret blink", |n| {
-        timed!(
-            || view.set_caret_on(n % 2 == 0),
-            || {
-                view.render();
-            },
-        )
+        timed!(|| view.set_caret_on(n % 2 == 0), || {
+            view.render();
+        },)
     });
     row("slides", "typed character", |n| {
         timed!(
@@ -402,12 +399,9 @@ fn sheet() {
     });
     view.render();
     row("sheet", "caret blink", |n| {
-        timed!(
-            || view.set_caret_on(n % 2 == 0),
-            || {
-                view.render();
-            },
-        )
+        timed!(|| view.set_caret_on(n % 2 == 0), || {
+            view.render();
+        },)
     });
     view.select(CellRef::new(5, 2));
     view.begin_edit(EditMode::Enter, Some("1".into()));
@@ -510,12 +504,9 @@ fn writer() {
     });
     view.render();
     row("writer", "caret blink", |n| {
-        timed!(
-            || view.set_caret_on(n % 2 == 0),
-            || {
-                view.render();
-            },
-        )
+        timed!(|| view.set_caret_on(n % 2 == 0), || {
+            view.render();
+        },)
     });
     row("writer", "typed character", |n| {
         timed!(
@@ -585,12 +576,9 @@ fn markdown() {
     view.set_selection(200, 200);
     view.render();
     row("markdown", "caret blink", |n| {
-        timed!(
-            || view.set_caret_on(n % 2 == 0),
-            || {
-                view.render();
-            },
-        )
+        timed!(|| view.set_caret_on(n % 2 == 0), || {
+            view.render();
+        },)
     });
     row("markdown", "typed character", |n| {
         timed!(

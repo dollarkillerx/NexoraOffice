@@ -3074,7 +3074,7 @@ fn request_frame(ui: &AppWindow, shell: &mut Shell) {
     } else if !waiting {
         let ui = ui.clone_strong();
         Timer::single_shot(Duration::ZERO, move || {
-            deliver(ui, Box::new(|ui, shell| draw_frame(ui, shell)));
+            deliver(ui, Box::new(draw_frame));
         });
     }
 }
@@ -14494,12 +14494,12 @@ mod ui_tests {
 
     mod dialog_stability_tests;
     mod format_mark_tests;
+    mod frame_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;
     mod slides_chars_tests;
     mod slides_clip_text_tests;
-    mod frame_tests;
     mod slides_clock_tests;
     mod slides_composing_tests;
     mod slides_context_tests;

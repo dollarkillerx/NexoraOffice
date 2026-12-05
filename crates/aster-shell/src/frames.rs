@@ -23,6 +23,9 @@ use aster_surface::host::FrameTimes;
 
 use aster_shell::tabs::TabId;
 
+/// A show's picture and whose it is, at what size in pixels.
+type HeldShow = (slint::Image, (TabId, u16, u16));
+
 thread_local! {
     /// Requests to draw since the last frame was drawn.
     static REQUESTS: Cell<u32> = const { Cell::new(0) };
@@ -31,7 +34,7 @@ thread_local! {
     /// The tab whose picture is in Slint's `frame` property.
     static SHOWN: Cell<Option<TabId>> = const { Cell::new(None) };
     /// See [`held_show`].
-    static SHOW: RefCell<Option<(slint::Image, (TabId, u16, u16))>> = const { RefCell::new(None) };
+    static SHOW: RefCell<Option<HeldShow>> = const { RefCell::new(None) };
     /// The log file: not looked for yet, absent, or open.
     static LOG: RefCell<Option<Option<File>>> = const { RefCell::new(None) };
     /// Tests draw at once unless they ask for the real behaviour.

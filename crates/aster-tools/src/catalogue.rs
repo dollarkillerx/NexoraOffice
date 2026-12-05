@@ -430,7 +430,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "get_outline",
         title: "Get outline",
-        description: "The headings of a document with their levels and line numbers (in a Word document: the block number of each heading and its page; in a presentation: every slide's number and title).",
+        description: "The headings of a document with their levels and line numbers (in a Word document: the block number of each heading and its page; in a presentation: every slide's number and title; in a PDF: its bookmarks with their level and page, or none when it has no outline).",
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
@@ -440,7 +440,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "get_selection",
         title: "Get selection",
-        description: "The text the user has selected in a document, and the line and column range of the selection. Empty text means only a caret. In a spreadsheet: the sheet, the selected range and the active cell. In a presentation: the slide in front, the handles of the selected shapes and the selected text.",
+        description: "The text the user has selected in a document, and the line and column range of the selection. Empty text means only a caret. In a spreadsheet: the sheet, the selected range and the active cell. In a presentation: the slide in front, the handles of the selected shapes and the selected text. In a Word document: also the block the caret is in (`caret_block`, as read_word numbers them). In a PDF: the selected text and the page in front.",
         capability: Capability::Read,
         annotations: READ,
         on_document: true,
@@ -495,7 +495,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "list_documents",
         title: "List documents",
-        description: "The documents open in Aster Office that you may see: id, title, file path, kind, whether they have unsaved changes, and your access level to each.",
+        description: "The documents open in Aster Office that you may see: id, title, file path, kind (markdown, word, spreadsheet, presentation or pdf), whether they have unsaved changes, and your access level to each. The kind tells which tools to use on it.",
         capability: Capability::List,
         annotations: READ,
         on_document: false,
@@ -734,7 +734,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "search_document",
         title: "Search document",
-        description: "Find a text or regular expression in a document. Returns the matching lines with their line numbers, at most 200. In a presentation the text is looked for literally (no regular expressions) and each match is listed with its slide and the handle of its shape (or `notes`).",
+        description: "Find a text or regular expression in a document. Returns the matching lines with their line numbers, at most 200. In a presentation the text is looked for literally (no regular expressions) and each match is listed with its slide and the handle of its shape (or `notes`). In a PDF the matching lines are listed with their page and the line within the page (the first 3000 pages are searched; pages without text, such as scans, cannot be).",
         capability: Capability::Read,
         annotations: READ,
         on_document: true,

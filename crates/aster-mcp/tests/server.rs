@@ -612,7 +612,31 @@ fn prompts_are_listed_and_filled_in() {
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["summarize_document", "proofread_document"]);
+    assert_eq!(
+        names,
+        [
+            "summarize_document",
+            "proofread_document",
+            "translate_document",
+            "rewrite_selection"
+        ]
+    );
+    let translate = client.request(
+        4,
+        "prompts/get",
+        json!({"name": "translate_document", "arguments": {"document_id": "2", "language": "Japanese"}}),
+    );
+    let text = translate["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("Japanese") && text.contains("get_selection"));
+    let rewrite = client.request(5, "prompts/get", json!({"name": "rewrite_selection"}));
+    assert!(
+        rewrite["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("replace_selection")
+    );
     let prompt = client.request(
         2,
         "prompts/get",

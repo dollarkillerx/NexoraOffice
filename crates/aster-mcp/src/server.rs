@@ -643,6 +643,9 @@ mod unix {
                         Resource::Sheet(document) => {
                             invoke("read_sheet", &protocol::sheet_arguments(document))
                         }
+                        Resource::Pdf(document) => {
+                            invoke("read_pdf", &protocol::pdf_arguments(document))
+                        }
                     };
                     protocol::read_result(&resource, &result)
                 }

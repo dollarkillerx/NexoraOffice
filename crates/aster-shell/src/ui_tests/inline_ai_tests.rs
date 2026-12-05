@@ -577,6 +577,17 @@ fn ask_ai_in_the_right_click_menu_opens_the_panel_with_the_selection_as_a_chip()
     let rows = app.ui.global::<ContextForm>().get_entries();
     let labels: Vec<String> = rows.iter().map(|row| row.label.to_string()).collect();
     assert!(labels.contains(&strings.menu_ask.to_string()), "{labels:?}");
+    // The two ways of asking have two names: the selection to the panel,
+    // and the small prompt at the caret under it (also the Edit menu's).
+    assert!(
+        labels.contains(&strings.menu_ask_caret.to_string()),
+        "{labels:?}"
+    );
+    assert_ne!(strings.menu_ask, strings.menu_ask_caret);
+    assert_eq!(
+        app.ui.global::<InlineAi>().get_menu_title(),
+        strings.menu_ask_caret
+    );
     let before = app.ui.get_ai_focus_count();
     assert!(!app.ui.get_assistant_open());
     app.ui.invoke_context_run(900);
@@ -589,4 +600,16 @@ fn ask_ai_in_the_right_click_menu_opens_the_panel_with_the_selection_as_a_chip()
         .find(|chip| chip.kind == 1)
         .expect("a selection chip");
     assert_eq!(selection.label, "选中的 22 个字");
+}
+
+#[test]
+fn the_right_click_row_at_the_caret_opens_the_prompt() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    let _dir = setup(&app, &server);
+    markdown(&app, (0, 5));
+    app.ui.invoke_context_requested(30.0, 30.0);
+    app.ui.invoke_context_run(901);
+    assert_ne!(form(&app).state(), 0, "the prompt at the caret is open");
+    assert!(!app.ui.get_assistant_open());
 }

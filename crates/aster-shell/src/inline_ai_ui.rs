@@ -40,6 +40,9 @@ use crate::{AppWindow, Content, ContextEntry, ContextForm, InlineAi, Shell, agen
 /// The Ask AI row of the context menu (`context-run` in `app.slint`).
 pub(crate) const ASK_ROW: i32 = 900;
 
+/// The row under it that opens the small prompt at the caret.
+pub(crate) const ASK_AT_CARET_ROW: i32 = 901;
+
 /// The most of a selection that goes to the assistant as a chip, in
 /// characters (the context block shows fewer; the model reads the rest
 /// with `get_selection`).
@@ -104,7 +107,7 @@ fn strings(shell: &Shell) -> &'static InlineStrings {
 pub(crate) fn install_text(ui: &AppWindow, language: Language) {
     let t = i18n_inline::text(language);
     let form = ui.global::<InlineAi>();
-    form.set_menu_title(t.menu_ask.into());
+    form.set_menu_title(t.menu_ask_caret.into());
     form.set_t_hint_ask(t.hint_ask.into());
     form.set_t_hint_stop(t.hint_stop.into());
     form.set_t_hint_accept(t.hint_accept.into());
@@ -757,6 +760,11 @@ pub(crate) fn requested(ui: &AppWindow, shell: &mut Shell, x: f32, y: f32) -> bo
             rule: true,
         },
         row(strings_ask(shell), ASK_ROW, editable && !composing),
+        row(
+            i18n_inline::text(shell.language).menu_ask_caret,
+            ASK_AT_CARET_ROW,
+            editable && !composing,
+        ),
     ];
     let form = ui.global::<ContextForm>();
     form.set_entries(ModelRc::new(VecModel::from(rows)));

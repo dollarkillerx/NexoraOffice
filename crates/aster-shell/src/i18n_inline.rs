@@ -11,7 +11,11 @@ use crate::i18n::Language;
 /// The texts, one field each.
 #[derive(Clone, Copy, Debug)]
 pub struct InlineStrings {
+    /// The right-click row that sends the selection to the assistant's panel.
     pub menu_ask: &'static str,
+    /// The Edit menu's item (and the right-click row under the first): the
+    /// small prompt at the caret.
+    pub menu_ask_caret: &'static str,
     pub ph_text: &'static str,
     pub ph_formula: &'static str,
     pub hint_ask: &'static str,
@@ -47,6 +51,7 @@ impl InlineStrings {
     pub fn all(&self) -> Vec<(&'static str, &'static str)> {
         vec![
             ("menu_ask", self.menu_ask),
+            ("menu_ask_caret", self.menu_ask_caret),
             ("ph_text", self.ph_text),
             ("ph_formula", self.ph_formula),
             ("hint_ask", self.hint_ask),
@@ -95,6 +100,7 @@ pub fn text(language: Language) -> &'static InlineStrings {
 
 static ZH_HANS: InlineStrings = InlineStrings {
     menu_ask: "问 AI…",
+    menu_ask_caret: "在光标处问 AI…",
     ph_text: "告诉 AI 要怎么写，例如：把这段改得正式一点",
     ph_formula: "说说这个单元格要算什么，例如：B 列的合计",
     hint_ask: "回车 提问    Esc 关闭",
@@ -127,6 +133,7 @@ static ZH_HANS: InlineStrings = InlineStrings {
 
 static ZH_HANT: InlineStrings = InlineStrings {
     menu_ask: "問 AI…",
+    menu_ask_caret: "在游標處問 AI…",
     ph_text: "告訴 AI 要怎麼寫，例如：把這段改得正式一點",
     ph_formula: "說說這個儲存格要算什麼，例如：B 欄的合計",
     hint_ask: "Enter 提問    Esc 關閉",
@@ -159,6 +166,7 @@ static ZH_HANT: InlineStrings = InlineStrings {
 
 static JA: InlineStrings = InlineStrings {
     menu_ask: "AI に質問…",
+    menu_ask_caret: "カーソル位置で AI に質問…",
     ph_text: "AI に頼むことを入力。例：この段落をもっと丁寧に",
     ph_formula: "このセルで計算したいことを入力。例：B 列の合計",
     hint_ask: "Enter で質問    Esc で閉じる",
@@ -191,6 +199,7 @@ static JA: InlineStrings = InlineStrings {
 
 static EN: InlineStrings = InlineStrings {
     menu_ask: "Ask AI…",
+    menu_ask_caret: "Ask AI at the caret…",
     ph_text: "Tell the AI what to write, for example: make this paragraph more formal",
     ph_formula: "Say what this cell should work out, for example: the total of column B",
     hint_ask: "Enter asks    Esc closes",
@@ -223,6 +232,7 @@ static EN: InlineStrings = InlineStrings {
 
 static FR: InlineStrings = InlineStrings {
     menu_ask: "Demander à l'IA…",
+    menu_ask_caret: "Demander à l'IA au curseur…",
     ph_text: "Dites à l'IA quoi écrire, par exemple : rends ce paragraphe plus formel",
     ph_formula: "Dites ce que cette cellule doit calculer, par exemple : le total de la colonne B",
     hint_ask: "Entrée demande    Échap ferme",
@@ -255,6 +265,7 @@ static FR: InlineStrings = InlineStrings {
 
 static DE: InlineStrings = InlineStrings {
     menu_ask: "KI fragen…",
+    menu_ask_caret: "KI an der Schreibmarke fragen…",
     ph_text: "Sagen Sie der KI, was sie schreiben soll, z. B.: Mach diesen Absatz förmlicher",
     ph_formula: "Sagen Sie, was diese Zelle berechnen soll, z. B.: die Summe der Spalte B",
     hint_ask: "Eingabe fragt    Esc schließt",
@@ -287,6 +298,7 @@ static DE: InlineStrings = InlineStrings {
 
 static ES: InlineStrings = InlineStrings {
     menu_ask: "Preguntar a la IA…",
+    menu_ask_caret: "Preguntar a la IA en el cursor…",
     ph_text: "Dile a la IA qué escribir, por ejemplo: haz este párrafo más formal",
     ph_formula: "Di qué debe calcular esta celda, por ejemplo: el total de la columna B",
     hint_ask: "Intro pregunta    Esc cierra",
@@ -319,6 +331,7 @@ static ES: InlineStrings = InlineStrings {
 
 static KO: InlineStrings = InlineStrings {
     menu_ask: "AI에게 묻기…",
+    menu_ask_caret: "커서 위치에서 AI에게 묻기…",
     ph_text: "AI에게 쓸 내용을 알려 주세요. 예: 이 문단을 더 격식 있게",
     ph_formula: "이 셀에서 계산할 내용을 알려 주세요. 예: B열의 합계",
     hint_ask: "Enter 질문    Esc 닫기",
@@ -387,6 +400,7 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for language in Language::ALL {
             assert!(seen.insert(text(language).menu_ask), "{language:?}");
+            assert_ne!(text(language).menu_ask, text(language).menu_ask_caret);
         }
     }
 }

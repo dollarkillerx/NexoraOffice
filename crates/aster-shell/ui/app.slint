@@ -1475,6 +1475,8 @@ export component AppWindow inherits Window {
             root.edit-paste();
         } else if (action == 900) {
             InlineAi.ask-in-panel();
+        } else if (action == 901) {
+            InlineAi.ask();
         } else if (action >= 2000) {
             root.format(action - 2000);
             root.menu-marks();

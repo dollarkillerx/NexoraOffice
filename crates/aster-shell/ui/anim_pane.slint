@@ -151,8 +151,15 @@ component AnimField inherits VerticalLayout {
     callback committed(string);
     property <bool> dirty;
     spacing: 4px;
+    // Label and box sit together: the field is as high as the two and no
+    // higher, whatever height its row is offered.
+    max-height: 18px + 4px + Tokens.control-height;
+    horizontal-stretch: 1;
 
-    Text {
+    caption := Text {
+        height: 18px;
+        vertical-alignment: center;
+        horizontal-alignment: left;
         text: root.label;
         font-size: Tokens.font-sm;
         color: Tokens.text-secondary;
@@ -193,6 +200,57 @@ component AnimField inherits VerticalLayout {
                     root.dirty = false;
                     root.committed(self.text);
                 }
+            }
+        }
+    }
+}
+
+// Choices in a grid of equal cells, `columns` to a row, so that none is
+// wider than the pane (a row of chips side by side is cut by the pane's
+// edge in the longer languages): a name too long for its cell is elided and
+// the button's accessible label has the whole name. `marks` says which are
+// chosen, `ons` which can be chosen (the others are dimmed).
+component ChipCells inherits Rectangle {
+    in property <[string]> items;
+    in property <[bool]> marks;
+    in property <[bool]> ons;
+    in property <int> columns: 2;
+    callback chosen(int);
+    property <int> cols: max(1, root.columns);
+    property <length> gap: Tokens.space-xs;
+    property <length> cell-width: (root.width - (root.cols - 1) * root.gap) / root.cols;
+    height: max(0px, ceil(root.items.length / root.cols) * (Tokens.control-height + root.gap) - root.gap);
+    for item[k] in root.items: Rectangle {
+        x: mod(k, root.cols) * (root.cell-width + root.gap);
+        y: floor(k / root.cols) * (Tokens.control-height + root.gap);
+        width: root.cell-width;
+        height: Tokens.control-height;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: root.marks[k] ? Tokens.accent : Tokens.hairline;
+        background: root.marks[k] ? Tokens.accent-soft : cell-touch.has-hover ? Tokens.hover : transparent;
+        opacity: root.ons[k] || root.marks[k] ? 1.0 : 0.45;
+        accessible-role: button;
+        accessible-label: item;
+        accessible-checkable: true;
+        accessible-checked: root.marks[k];
+        accessible-action-default => {
+            root.chosen(k);
+        }
+        Text {
+            x: Tokens.space-sm;
+            width: parent.width - 2 * Tokens.space-sm;
+            text: item;
+            font-size: Tokens.font-sm;
+            color: root.marks[k] ? Tokens.accent : Tokens.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        cell-touch := TouchArea {
+            clicked => {
+                root.chosen(k);
             }
         }
     }
@@ -400,7 +458,7 @@ export component AnimPane inherits Rectangle {
                 wrap: word-wrap;
             }
 
-            Rectangle {
+            list-box := Rectangle {
                 vertical-stretch: 1;
                 min-height: 60px;
                 border-radius: Tokens.radius-md;
@@ -499,6 +557,7 @@ export component AnimPane inherits Rectangle {
             }
 
             if AnimForm.has-directions: VerticalLayout {
+                vertical-stretch: 0;
                 spacing: 4px;
                 Text {
                     text: AnimForm.t-direction;
@@ -506,42 +565,19 @@ export component AnimPane inherits Rectangle {
                     color: Tokens.text-secondary;
                 }
 
-                HorizontalLayout {
-                    spacing: Tokens.space-xs;
-                    alignment: start;
-                    for name[k] in AnimForm.sub-names: Rectangle {
-                        height: Tokens.control-height;
-                        width: dir-label.preferred-width + 2 * Tokens.space-md;
-                        border-radius: Tokens.radius-md;
-                        border-width: 1px;
-                        border-color: AnimForm.sub-mark[k] ? Tokens.accent : Tokens.hairline;
-                        background: AnimForm.sub-mark[k] ? Tokens.accent-soft : dir-touch.has-hover ? Tokens.hover : transparent;
-                        opacity: AnimForm.sub-on[k] || AnimForm.sub-mark[k] ? 1.0 : 0.45;
-                        accessible-role: button;
-                        accessible-label: name;
-                        accessible-checkable: true;
-                        accessible-checked: AnimForm.sub-mark[k];
-                        accessible-action-default => {
-                            AnimForm.command(486 + k);
-                        }
-                        dir-label := Text {
-                            text: name;
-                            font-size: Tokens.font-sm;
-                            color: AnimForm.sub-mark[k] ? Tokens.accent : Tokens.text;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-
-                        dir-touch := TouchArea {
-                            clicked => {
-                                AnimForm.command(486 + k);
-                            }
-                        }
+                ChipCells {
+                    items: AnimForm.sub-names;
+                    marks: AnimForm.sub-mark;
+                    ons: AnimForm.sub-on;
+                    columns: 2;
+                    chosen(k) => {
+                        AnimForm.command(486 + k);
                     }
                 }
             }
 
             if AnimForm.one-row: VerticalLayout {
+                vertical-stretch: 0;
                 spacing: 4px;
                 Text {
                     text: AnimForm.t-start;
@@ -549,23 +585,23 @@ export component AnimPane inherits Rectangle {
                     color: Tokens.text-secondary;
                 }
 
-                HorizontalLayout {
-                    spacing: Tokens.space-xs;
-                    alignment: start;
-                    Chips {
-                        items: AnimForm.t-starts;
-                        selected: AnimForm.start-index;
-                        opacity: AnimForm.can-start ? 1.0 : 0.45;
-                        chosen(index) => {
-                            if (AnimForm.can-start) {
-                                AnimForm.set-start(index);
-                            }
+                ChipCells {
+                    items: AnimForm.t-starts;
+                    marks: [AnimForm.start-index == 0, AnimForm.start-index == 1, AnimForm.start-index == 2];
+                    ons: [AnimForm.can-start, AnimForm.can-start, AnimForm.can-start];
+                    columns: 1;
+                    opacity: AnimForm.can-start ? 1.0 : 0.45;
+                    chosen(index) => {
+                        if (AnimForm.can-start) {
+                            AnimForm.set-start(index);
                         }
                     }
                 }
 
                 HorizontalLayout {
                     spacing: Tokens.space-md;
+                    vertical-stretch: 0;
+                    max-height: 18px + 4px + Tokens.control-height;
                     AnimField {
                         label: AnimForm.t-duration;
                         text <=> AnimForm.dur-text;

@@ -1109,3 +1109,95 @@ fn the_saved_file_has_the_effects_and_a_reopened_pane_lists_them() {
         ]
     );
 }
+
+// --- The pane's layout ---
+
+/// The first element with this id (`Component::name`), its place and size
+/// in the window: (x, y, width, height).
+fn placed(ui: &AppWindow, id: &str, nth: usize) -> (f32, f32, f32, f32) {
+    let e = ElementHandle::find_by_element_id(ui, id)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no element {id} number {nth}"));
+    let at = e.absolute_position();
+    let size = e.size();
+    (at.x, at.y, size.width, size.height)
+}
+
+#[test]
+fn the_panes_fields_sit_under_their_labels_and_no_chip_leaves_the_pane() {
+    let app = slides_app();
+    let ui = &app.ui;
+    rectangle(&app);
+    // Fly In has four directions: the pane shows every row of chips.
+    item(&app, ADD_FADE);
+    item(&app, ADD_FLY_IN);
+    open_pane(&app);
+    for language in aster_shell::i18n::Language::ALL {
+        ui.invoke_set_language(language.index() as i32);
+        // The pane slides open over 140 ms.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+        let f = form(ui);
+        assert!(f.get_one_row() && f.get_has_directions());
+        let name = format!("language {}", language.index());
+        let (px, _, pw, _) = placed(ui, "AppWindow::anim-pane", 0);
+        let right = px + pw;
+        // Every chip, of the directions and of the starts, lies inside.
+        let chips: Vec<String> = (0..f.get_sub_names().row_count())
+            .filter_map(|i| f.get_sub_names().row_data(i))
+            .chain((0..f.get_t_starts().row_count()).filter_map(|i| f.get_t_starts().row_data(i)))
+            .map(|s| s.to_string())
+            .collect();
+        assert!(chips.len() >= 7, "{name}");
+        for chip in &chips {
+            let found = ElementHandle::find_by_accessible_label(ui, chip)
+                .next()
+                .unwrap_or_else(|| panic!("{name}: no chip {chip:?}"));
+            let at = found.absolute_position();
+            let size = found.size();
+            assert!(at.x >= px, "{name}: {chip:?} starts left of the pane");
+            assert!(
+                at.x + size.width <= right + 0.5,
+                "{name}: {chip:?} ends at {} past the pane's edge {right}",
+                at.x + size.width
+            );
+        }
+        // Each label is right over its own box.
+        for k in 0..2 {
+            let (cx, cy, _, ch) = placed(ui, "AnimField::caption", k);
+            let (ix, iy, _, _) = placed(ui, "AnimField::input", k);
+            assert!(
+                (iy - (cy + ch)).abs() <= 6.0,
+                "{name}: box {k} is {} px under its label",
+                iy - (cy + ch)
+            );
+            assert!(
+                (ix - cx).abs() <= 12.0,
+                "{name}: box {k} starts at {ix}, its label at {cx}"
+            );
+        }
+        // The two boxes are side by side, the delay's to the right.
+        let first = placed(ui, "AnimField::input", 0);
+        let second = placed(ui, "AnimField::input", 1);
+        assert!((first.1 - second.1).abs() < 1.0, "{name}");
+        assert!(second.0 > first.0 + first.2 - 1.0, "{name}");
+        // The spare height is the list's: it is tall, and the boxes sit
+        // right under the start chips instead of at the pane's bottom.
+        let (_, _, _, lh) = placed(ui, "AnimPane::list-box", 0);
+        let (_, py, _, ph) = placed(ui, "AppWindow::anim-pane", 0);
+        assert!(lh > 150.0, "{name}: the list is {lh} px high");
+        let last_chip =
+            ElementHandle::find_by_accessible_label(ui, &f.get_t_starts().row_data(2).unwrap())
+                .next()
+                .unwrap();
+        let chip_bottom = last_chip.absolute_position().y + last_chip.size().height;
+        assert!(
+            first.1 - chip_bottom < 40.0,
+            "{name}: the boxes are {} px under the start chips",
+            first.1 - chip_bottom
+        );
+        assert!(
+            (py + ph) - (first.1 + first.3) < 120.0,
+            "{name}: the boxes are far from the pane's bottom"
+        );
+    }
+}

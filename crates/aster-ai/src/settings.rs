@@ -146,6 +146,25 @@ impl AiSettings {
         }
     }
 
+    /// Make sure there is an entry for each ready-made provider (a file
+    /// written by hand, or by an older version, may lack some); they go at
+    /// the end. Something is selected afterwards.
+    pub fn ensure_presets(&mut self) {
+        for preset in [Preset::Anthropic, Preset::OpenAi, Preset::DeepSeek] {
+            if !self.providers.iter().any(|p| p.preset == preset) {
+                let id = if self.provider(preset.key()).is_none() {
+                    preset.key().to_string()
+                } else {
+                    format!("{}-preset", preset.key())
+                };
+                self.providers.push(ProviderConfig::from_preset(id, preset));
+            }
+        }
+        if self.selected_provider().is_none() {
+            self.selected = self.providers.first().map(|p| p.id.clone());
+        }
+    }
+
     /// Add an entry for a server of the user's own (the "Custom" preset,
     /// which speaks `kind`) and give back its id. Several can exist side by
     /// side, say Ollama and LM Studio; the id and the name are made unique.

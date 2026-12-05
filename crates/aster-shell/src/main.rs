@@ -1748,6 +1748,15 @@ fn apply_language(ui: &AppWindow, language: Language) {
     s.set_ai_key_hint(strings.ai_key_hint.into());
     s.set_ai_insecure(strings.ai_insecure.into());
     s.set_ai_allow_insecure(strings.ai_allow_insecure.into());
+    s.set_ai_thought(strings.ai_thought.into());
+    s.set_ai_add_provider(strings.ai_add_provider.into());
+    s.set_ai_add_openai_compat(strings.ai_add_openai_compat.into());
+    s.set_ai_add_anthropic_compat(strings.ai_add_anthropic_compat.into());
+    s.set_ai_remove_provider(strings.ai_remove_provider.into());
+    s.set_ai_protocol(strings.ai_protocol.into());
+    s.set_ai_context(strings.ai_context.into());
+    s.set_ai_context_auto(strings.ai_context_auto.into());
+    s.set_ai_test_connection(strings.ai_test_connection.into());
     s.set_ai_refresh_models(strings.ai_refresh_models.into());
     s.set_ai_key_save(strings.ai_key_save.into());
     s.set_ai_key_delete(strings.ai_key_delete.into());
@@ -7959,6 +7968,21 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
     }));
     ui.on_ai_answer(handler!(|ui, shell, id, choice| {
         agent::answer(&ui, shell, id, choice);
+    }));
+    ui.on_ai_add_provider(handler!(|ui, shell, kind| {
+        agent::add_provider(&ui, shell, kind);
+    }));
+    ui.on_ai_remove_provider(handler!(|ui, shell| {
+        agent::remove_provider(&ui, shell);
+    }));
+    ui.on_ai_set_protocol(handler!(|ui, shell, protocol| {
+        agent::set_protocol(&ui, shell, protocol);
+    }));
+    ui.on_ai_set_context(handler!(|ui, shell, choice| {
+        agent::set_context(&ui, shell, choice);
+    }));
+    ui.on_ai_test_connection(handler!(|ui, shell| {
+        agent::test_connection(&ui, shell);
     }));
     ui.on_ai_set_provider(handler!(|ui, shell, index| {
         agent::set_provider(&ui, shell, index);
@@ -14392,6 +14416,7 @@ mod ui_tests {
         }
     }
 
+    mod assistant_local_tests;
     mod dialog_stability_tests;
     mod format_mark_tests;
     mod slides_anim_tests;

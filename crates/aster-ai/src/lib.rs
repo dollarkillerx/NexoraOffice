@@ -11,6 +11,13 @@
 //! A turn is stopped with an [`AtomicBool`](std::sync::atomic::AtomicBool)
 //! the caller sets.
 //!
+//! Servers people run at home (Ollama, LM Studio, llama.cpp, vLLM) are
+//! first-class: [`provider::probe`] finds out whether one takes tools and
+//! streams, a request it refuses for its tools is asked again without
+//! them, history is fitted to a per-provider context budget ([`budget`]),
+//! thinking is kept apart from the answer, and the tests use a scripted
+//! fake server ([`testing`], cargo feature `testing`).
+//!
 //! What goes to a provider is kept byte for byte stable from one request to
 //! the next where it can be: a fixed system prompt, the tool list sorted by
 //! name, and per-turn context only inside the user's message. That is what

@@ -67,6 +67,8 @@ component ChatRow inherits VerticalLayout {
     // This is the last answer, which can be asked again.
     in property <bool> last;
     in property <bool> running;
+    // The thinking row is opened.
+    in-out property <bool> thought-open;
     // 0 copy, 1 insert at the caret, 2 replace the selection, 3 ask again.
     callback act(int);
 
@@ -160,6 +162,36 @@ component ChatRow inherits VerticalLayout {
         font-size: Tokens.font-md;
         color: #d1242f;
         wrap: word-wrap;
+    }
+
+    // The model's thinking: dim, two lines until opened.
+    if root.item.kind == 5: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: (thought-open ? "▾ " : "▸ ") + Strings.ai-thought;
+            font-size: Tokens.font-sm;
+            color: Tokens.text-tertiary;
+            accessible-role: button;
+            accessible-label: self.text;
+            accessible-expanded: root.thought-open;
+            TouchArea {
+                clicked => {
+                    root.thought-open = !root.thought-open;
+                }
+            }
+        }
+
+        Rectangle {
+            height: root.thought-open ? thought-text.preferred-height : min(thought-text.preferred-height, 34px);
+            clip: true;
+            thought-text := Text {
+                width: root.available;
+                text: root.item.text;
+                font-size: Tokens.font-sm;
+                color: Tokens.text-tertiary;
+                wrap: word-wrap;
+            }
+        }
     }
 
     if root.item.kind == 4: Text {
@@ -445,6 +477,8 @@ export component AssistantPanel inherits Rectangle {
     in property <bool> quick-limited;
     // 0 the conversation, 1 settings.
     in-out property <int> page;
+    // The row of new-provider choices is open.
+    in-out property <bool> adding;
     // Settings.
     in property <int> provider;
     in-out property <string> base-url;
@@ -465,6 +499,22 @@ export component AssistantPanel inherits Rectangle {
     // The selected provider's models, and what listing them came to.
     in property <[string]> models;
     in property <string> models-state;
+    // The providers, by name, and whether the selected one is a Custom
+    // entry (its protocol can be chosen and it can be removed).
+    in property <[string]> providers;
+    in property <bool> provider-custom-selected;
+    // 0 Anthropic, 1 OpenAI-compatible.
+    in property <int> protocol;
+    // 0 automatic, then 4k, 8k, 16k, 32k, 128k.
+    in property <int> context-choice;
+    in property <string> context-note;
+    in property <string> test-state;
+    in property <bool> test-busy;
+    callback add-provider(int);
+    callback remove-provider();
+    callback set-protocol(int);
+    callback set-context(int);
+    callback test-connection();
     // Earlier conversations of this run, most recent first.
     in property <[string]> chats;
     in property <bool> can-insert;
@@ -798,25 +848,104 @@ export component AssistantPanel inherits Rectangle {
                     text: Strings.ai-provider;
                 }
 
-                HorizontalLayout {
+                VerticalLayout {
                     spacing: 2px;
-                    for name[index] in ["Claude", "OpenAI", "DeepSeek", Strings.provider-custom]: Rectangle {
+                    for name[index] in root.providers: Rectangle {
                         height: 26px;
-                        horizontal-stretch: 1;
                         border-radius: Tokens.radius-sm;
                         background: root.provider == index ? Tokens.accent-soft : provider-touch.has-hover ? Tokens.hover : Tokens.fill;
+                        accessible-role: button;
+                        accessible-label: name;
+                        accessible-checked: root.provider == index;
                         Text {
+                            x: Tokens.space-sm;
+                            width: parent.width - 2 * Tokens.space-sm;
+                            height: parent.height;
                             text: name;
                             font-size: Tokens.font-sm;
                             font-weight: root.provider == index ? 600 : 400;
                             color: root.provider == index ? Tokens.accent : Tokens.text-secondary;
-                            horizontal-alignment: center;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
 
                         provider-touch := TouchArea {
                             clicked => {
                                 root.set-provider(index);
+                            }
+                        }
+                    }
+                }
+
+                // A new entry for a server of the user's own: the address
+                // of Ollama or LM Studio filled in, or any other server
+                // that speaks one of the two formats.
+                HorizontalLayout {
+                    spacing: Tokens.space-sm;
+                    alignment: end;
+                    if root.adding: TextButton {
+                        text: "Ollama";
+                        clicked => {
+                            root.adding = false;
+                            root.add-provider(0);
+                        }
+                    }
+
+                    if root.adding: TextButton {
+                        text: "LM Studio";
+                        clicked => {
+                            root.adding = false;
+                            root.add-provider(1);
+                        }
+                    }
+
+                    if root.adding: TextButton {
+                        text: Strings.ai-add-openai-compat;
+                        clicked => {
+                            root.adding = false;
+                            root.add-provider(2);
+                        }
+                    }
+
+                    if root.adding: TextButton {
+                        text: Strings.ai-add-anthropic-compat;
+                        clicked => {
+                            root.adding = false;
+                            root.add-provider(3);
+                        }
+                    }
+
+                    if !root.adding: TextButton {
+                        text: "+ " + Strings.ai-add-provider;
+                        clicked => {
+                            root.adding = true;
+                        }
+                    }
+                }
+
+                // The protocol of a Custom entry.
+                if root.provider-custom-selected: HorizontalLayout {
+                    spacing: 2px;
+                    for name[index] in ["Anthropic", "OpenAI"]: Rectangle {
+                        height: 26px;
+                        horizontal-stretch: 1;
+                        border-radius: Tokens.radius-sm;
+                        background: root.protocol == index ? Tokens.accent-soft : protocol-touch.has-hover ? Tokens.hover : Tokens.fill;
+                        accessible-role: button;
+                        accessible-label: Strings.ai-protocol + " " + name;
+                        accessible-checked: root.protocol == index;
+                        Text {
+                            text: Strings.ai-protocol + " · " + name;
+                            font-size: Tokens.font-sm;
+                            font-weight: root.protocol == index ? 600 : 400;
+                            color: root.protocol == index ? Tokens.accent : Tokens.text-secondary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        protocol-touch := TouchArea {
+                            clicked => {
+                                root.set-protocol(index);
                             }
                         }
                     }
@@ -941,6 +1070,77 @@ export component AssistantPanel inherits Rectangle {
                     checked: root.allow-insecure;
                     toggled(on) => {
                         root.set-allow-insecure(on);
+                    }
+                }
+
+                // How much one request may hold.
+                Text {
+                    text: Strings.ai-context;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-secondary;
+                }
+
+                HorizontalLayout {
+                    spacing: 2px;
+                    for name[index] in [Strings.ai-context-auto, "4k", "8k", "16k", "32k", "128k"]: Rectangle {
+                        height: 24px;
+                        horizontal-stretch: 1;
+                        border-radius: Tokens.radius-sm;
+                        background: root.context-choice == index ? Tokens.accent-soft : context-touch.has-hover ? Tokens.hover : Tokens.fill;
+                        accessible-role: button;
+                        accessible-label: Strings.ai-context + " " + name;
+                        accessible-checked: root.context-choice == index;
+                        Text {
+                            text: name;
+                            font-size: Tokens.font-sm;
+                            font-weight: root.context-choice == index ? 600 : 400;
+                            color: root.context-choice == index ? Tokens.accent : Tokens.text-secondary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        context-touch := TouchArea {
+                            clicked => {
+                                root.set-context(index);
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.context-note;
+                    font-size: Tokens.font-sm;
+                    color: Tokens.text-tertiary;
+                    wrap: word-wrap;
+                }
+
+                // Finds out whether the server takes tools and streams.
+                HorizontalLayout {
+                    spacing: Tokens.space-sm;
+                    Text {
+                        text: root.test-state;
+                        font-size: Tokens.font-sm;
+                        color: Tokens.text-secondary;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+
+                    TextButton {
+                        text: Strings.ai-test-connection;
+                        clicked => {
+                            root.test-connection();
+                        }
+                    }
+                }
+
+                if root.provider-custom-selected: HorizontalLayout {
+                    alignment: end;
+                    TextButton {
+                        text: Strings.ai-remove-provider;
+                        clicked => {
+                            root.remove-provider();
+                        }
                     }
                 }
 

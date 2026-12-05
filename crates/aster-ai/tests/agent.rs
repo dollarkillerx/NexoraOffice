@@ -121,6 +121,7 @@ fn a_text_reply_streams_and_finishes() {
         document_title: Some("Notes.md".into()),
         selection: None,
         selected_cells: None,
+        no_tools: false,
     };
     let conversation = vec![user_message("Hi", &context)];
     let turn = run_turn(&*provider, conversation, &never, &AgentOptions::default());

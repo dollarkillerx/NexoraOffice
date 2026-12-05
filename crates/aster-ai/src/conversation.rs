@@ -101,6 +101,9 @@ pub struct TurnContext {
     pub selection: Option<String>,
     /// In a spreadsheet: the selected cells, like `Sheet1!B2:C5`.
     pub selected_cells: Option<String>,
+    /// The model is used without tools: the context then says only what is
+    /// shown, and not how to read more of it.
+    pub no_tools: bool,
 }
 
 /// The most of a selection put in the context, in characters; the model can
@@ -122,7 +125,7 @@ impl TurnContext {
             return None;
         }
         let mut out = String::from("<context>\n");
-        if let Some(id) = &self.document_id {
+        if let Some(id) = self.document_id.as_ref().filter(|_| !self.no_tools) {
             out.push_str(&format!("Current document id: {}\n", one_line(id)));
         }
         if let Some(title) = &self.document_title {
@@ -137,7 +140,11 @@ impl TurnContext {
         if let Some(selection) = self.selection.as_deref().filter(|s| !s.is_empty()) {
             let count = selection.chars().count();
             let shown: String = selection.chars().take(MAX_SELECTION_CHARS).collect();
-            if count > MAX_SELECTION_CHARS {
+            if count > MAX_SELECTION_CHARS && self.no_tools {
+                out.push_str(&format!(
+                    "Selected text (only the first {MAX_SELECTION_CHARS} of {count} characters are shown):\n"
+                ));
+            } else if count > MAX_SELECTION_CHARS {
                 out.push_str(&format!(
                     "Selected text (the first {MAX_SELECTION_CHARS} of {count} characters; get_selection reads all of it):\n"
                 ));
@@ -244,6 +251,24 @@ mod tests {
         assert!(back_to_last_request(&mut conversation));
         assert!(conversation.is_empty());
         assert!(!back_to_last_request(&mut conversation));
+    }
+
+    #[test]
+    fn without_tools_the_context_does_not_point_at_tools() {
+        let context = TurnContext {
+            document_id: Some("4".into()),
+            document_title: Some("Notes".into()),
+            selection: Some("x".repeat(5000)),
+            no_tools: true,
+            ..TurnContext::default()
+        };
+        let block = context.block().unwrap();
+        assert!(
+            !block.contains("document id") && !block.contains("get_selection"),
+            "{block}"
+        );
+        assert!(block.contains("Current document title: Notes"));
+        assert!(block.contains("only the first 4000 of 5000"));
     }
 
     #[test]

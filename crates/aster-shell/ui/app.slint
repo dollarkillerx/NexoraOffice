@@ -132,6 +132,13 @@ export component AppWindow inherits Window {
     in property <bool> ai-can-insert;
     in property <int> ai-last-reply: -1;
     in property <string> ai-models-state;
+    in property <[string]> ai-providers;
+    in property <bool> ai-provider-custom;
+    in property <int> ai-protocol;
+    in property <int> ai-context-choice;
+    in property <string> ai-context-note;
+    in property <string> ai-test-state;
+    in property <bool> ai-test-busy;
     in property <bool> ai-insecure;
     in property <bool> ai-allow-insecure;
     // The link dialog: open, for an image, and what its fields hold.
@@ -788,6 +795,11 @@ export component AppWindow inherits Window {
     callback ai-set-access(int);
     callback ai-answer(int, int);
     callback ai-set-provider(int);
+    callback ai-add-provider(int);
+    callback ai-remove-provider();
+    callback ai-set-protocol(int);
+    callback ai-set-context(int);
+    callback ai-test-connection();
     callback ai-set-base-url(string);
     callback ai-set-model(string);
     callback ai-save-key(string);
@@ -9924,6 +9936,28 @@ export component AppWindow inherits Window {
                 mcp-setup-json: root.mcp-setup-json;
                 models: root.ai-models;
                 models-state: root.ai-models-state;
+                providers: root.ai-providers;
+                provider-custom-selected: root.ai-provider-custom;
+                protocol: root.ai-protocol;
+                context-choice: root.ai-context-choice;
+                context-note: root.ai-context-note;
+                test-state: root.ai-test-state;
+                test-busy: root.ai-test-busy;
+                add-provider(kind) => {
+                    root.ai-add-provider(kind);
+                }
+                remove-provider => {
+                    root.ai-remove-provider();
+                }
+                set-protocol(protocol) => {
+                    root.ai-set-protocol(protocol);
+                }
+                set-context(choice) => {
+                    root.ai-set-context(choice);
+                }
+                test-connection => {
+                    root.ai-test-connection();
+                }
                 chats: root.ai-chats;
                 mcp-client-names: root.mcp-client-names;
                 disconnect-client(index) => {

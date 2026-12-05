@@ -22,8 +22,8 @@ use std::collections::HashMap;
 
 use aster_ai::provider::Preset;
 use aster_ai::{
-    AgentEvent, AiError, AiSettings, InvokerExecutor, KeyStore, ProviderConfig, SystemKeyStore,
-    TurnContext, TurnEnd, connect, tool_defs, user_message,
+    AgentEvent, AiError, AiSettings, ContextBudget, InvokerExecutor, KeyStore, ProviderConfig,
+    ProviderKind, SystemKeyStore, TurnContext, TurnEnd, connect, tool_defs, user_message,
 };
 use aster_markdown::Selection;
 use aster_mcp::{McpClient, McpConfig, McpEvents, McpServer};
@@ -123,6 +123,24 @@ pub struct Assistant {
     /// The connections of the MCP clients the settings page lists, in its
     /// order, for its "Disconnect" buttons.
     mcp_connections: Vec<u64>,
+    /// Providers and models found to take no tools (the server refused
+    /// them in a turn), for the rest of the run: asked without tools.
+    no_tools: std::collections::HashSet<(String, String)>,
+    /// The provider and model the running turn uses.
+    turn_provider: Option<(String, String)>,
+    /// The thinking being streamed, by row.
+    thinking: Option<usize>,
+    thinking_text: String,
+    /// What "test connection" came to, by provider id.
+    tests: HashMap<String, TestState>,
+}
+
+/// What testing a provider's connection came to.
+#[derive(Clone, Debug)]
+enum TestState {
+    Running,
+    Passed { tools: bool, streaming: bool },
+    Failed(AiError),
 }
 
 /// A conversation put aside while another is on screen.
@@ -142,6 +160,8 @@ enum ModelList {
     Loading,
     Ready(Vec<String>),
     Failed(String),
+    /// The server on this computer is not running.
+    Down(String),
 }
 
 impl Assistant {
@@ -164,10 +184,11 @@ impl Assistant {
             Arc::new(Cards { ui: weak }),
             Arc::new(audit),
         ));
-        let settings = settings_file
+        let mut settings = settings_file
             .as_deref()
             .map(AiSettings::load)
             .unwrap_or_default();
+        settings.ensure_presets();
         let items = Rc::new(VecModel::default());
         let approval_items = Rc::new(VecModel::default());
         ui.set_ai_items(ModelRc::from(items.clone()));
@@ -201,6 +222,11 @@ impl Assistant {
             turn_stop: None,
             turn_chat: None,
             mcp_connections: Vec::new(),
+            no_tools: Default::default(),
+            turn_provider: None,
+            thinking: None,
+            thinking_text: String::new(),
+            tests: HashMap::new(),
         });
         if mcp_enabled {
             set_mcp(ui, shell, true);
@@ -345,12 +371,73 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
     ui.set_ai_last_reply(last_reply.map_or(-1, |row| row as i32));
 
     let provider = ai.settings.selected_provider().cloned();
-    ui.set_ai_provider(provider.as_ref().map_or(0, |p| {
-        Preset::ALL
+    ui.set_ai_providers(crate::model(
+        ai.settings
+            .providers
             .iter()
-            .position(|preset| *preset == p.preset)
+            .map(|p| SharedString::from(provider_label(p, strings)))
+            .collect(),
+    ));
+    ui.set_ai_provider(provider.as_ref().map_or(0, |p| {
+        ai.settings
+            .providers
+            .iter()
+            .position(|other| other.id == p.id)
             .unwrap_or(0) as i32
     }));
+    ui.set_ai_provider_custom(
+        provider
+            .as_ref()
+            .is_some_and(|p| p.preset == Preset::Custom),
+    );
+    ui.set_ai_protocol(
+        provider
+            .as_ref()
+            .map_or(1, |p| i32::from(p.kind != ProviderKind::Anthropic)),
+    );
+    ui.set_ai_context_choice(provider.as_ref().map_or(0, |p| {
+        ContextBudget::CHOICES
+            .iter()
+            .position(|choice| *choice == p.context)
+            .unwrap_or(0) as i32
+    }));
+    ui.set_ai_context_note(
+        provider
+            .as_ref()
+            .map(|p| {
+                i18n::fill(
+                    strings.ai_context_note,
+                    "tokens",
+                    &p.context_tokens().to_string(),
+                )
+            })
+            .unwrap_or_default()
+            .into(),
+    );
+    let test = provider.as_ref().and_then(|p| ai.tests.get(&p.id));
+    ui.set_ai_test_busy(matches!(test, Some(TestState::Running)));
+    ui.set_ai_test_state(
+        match (test, provider.as_ref()) {
+            (Some(TestState::Running), _) => strings.ai_test_running.to_owned(),
+            (Some(TestState::Passed { tools, streaming }), _) => {
+                let word = |yes: &bool| {
+                    if *yes {
+                        strings.ai_cap_yes
+                    } else {
+                        strings.ai_cap_no
+                    }
+                };
+                i18n::fill(
+                    &i18n::fill(strings.ai_test_ok, "tools", word(tools)),
+                    "streaming",
+                    word(streaming),
+                )
+            }
+            (Some(TestState::Failed(error)), Some(p)) => explain_failure(error, p, strings, true),
+            _ => String::new(),
+        }
+        .into(),
+    );
     if let Some(provider) = &provider {
         ui.set_ai_base_url(provider.base_url.clone().into());
         ui.set_ai_model(provider.model.clone().into());
@@ -396,6 +483,10 @@ pub fn refresh(ui: &AppWindow, shell: &mut Shell) {
         Some(ModelList::Failed(error)) => (
             Vec::new(),
             i18n::fill(strings.ai_models_failed, "error", error),
+        ),
+        Some(ModelList::Down(address)) => (
+            Vec::new(),
+            i18n::fill(strings.ai_models_down, "address", address),
         ),
         None if provider
             .as_ref()
@@ -483,28 +574,264 @@ fn save_settings(ai: &Assistant) {
     }
 }
 
-/// Choose a provider: one of the ready-made ones, or the custom one.
+/// A provider's name as the list shows it: the ready-made ones by their
+/// product names, a Custom entry in the language of the interface unless
+/// the user named it, and a mark when its connection was tested.
+fn provider_label(provider: &ProviderConfig, strings: &i18n::Strings) -> String {
+    let name = match provider.preset {
+        Preset::Anthropic if provider.name == "Anthropic" => "Claude".to_owned(),
+        Preset::Custom if provider.name.starts_with("Custom") => {
+            provider.name.replacen("Custom", strings.provider_custom, 1)
+        }
+        _ => provider.name.clone(),
+    };
+    if provider.verified {
+        format!("{name} · {}", strings.ai_verified_mark)
+    } else {
+        name
+    }
+}
+
+/// What a failed request to a provider's server comes to in plain words:
+/// a server on this computer that is not running is said so, a refused key
+/// is said so, anything else carries the server's own message.
+fn explain_failure(
+    error: &AiError,
+    provider: &ProviderConfig,
+    strings: &i18n::Strings,
+    testing: bool,
+) -> String {
+    let address =
+        || aster_ai::url_origin(&provider.base_url).unwrap_or_else(|| provider.base_url.clone());
+    match error {
+        AiError::Network(_) if aster_ai::is_loopback_url(&provider.base_url) => {
+            i18n::fill(strings.ai_models_down, "address", &address())
+        }
+        AiError::Network(message) if testing => {
+            i18n::fill(strings.ai_test_network, "error", message)
+        }
+        AiError::Auth { .. } if testing => strings.ai_test_auth.to_owned(),
+        AiError::NotConfigured(_) if testing && provider.model.trim().is_empty() => {
+            strings.ai_test_no_model.to_owned()
+        }
+        other if testing => i18n::fill(strings.ai_test_failed, "error", &other.to_string()),
+        other => i18n::fill(strings.ai_models_failed, "error", &other.to_string()),
+    }
+}
+
+/// Choose a provider: the position in the list on the settings page.
 pub fn set_provider(ui: &AppWindow, shell: &mut Shell, index: i32) {
     let Some(ai) = &mut shell.ai else {
         return;
     };
-    let Some(preset) = Preset::ALL.get(index.max(0) as usize).copied() else {
+    let Some(provider) = ai.settings.providers.get(index.max(0) as usize) else {
         return;
     };
     ai.key_note = None;
-    let id = match ai.settings.providers.iter().find(|p| p.preset == preset) {
-        Some(provider) => provider.id.clone(),
-        None => {
-            let provider = ProviderConfig::from_preset(preset.key(), preset);
-            let id = provider.id.clone();
-            ai.settings.providers.push(provider);
-            id
-        }
-    };
-    ai.settings.selected = Some(id);
+    ai.settings.selected = Some(provider.id.clone());
     save_settings(ai);
     refresh(ui, shell);
     list_models_if_new(ui, shell);
+}
+
+/// Add an entry for a server of the user's own and select it: 0 Ollama, 1
+/// LM Studio (their usual addresses filled in), 2 any OpenAI-compatible
+/// server (llama.cpp's address), 3 an Anthropic-compatible gateway.
+pub fn add_provider(ui: &AppWindow, shell: &mut Shell, kind: i32) {
+    let Some(ai) = &mut shell.ai else {
+        return;
+    };
+    let (kind, url, name) = match kind {
+        0 => (
+            ProviderKind::OpenAiCompatible,
+            "http://localhost:11434/v1",
+            Some("Ollama"),
+        ),
+        1 => (
+            ProviderKind::OpenAiCompatible,
+            "http://localhost:1234/v1",
+            Some("LM Studio"),
+        ),
+        3 => (ProviderKind::Anthropic, "http://localhost:4000", None),
+        _ => (
+            ProviderKind::OpenAiCompatible,
+            "http://localhost:8080/v1",
+            None,
+        ),
+    };
+    let id = ai.settings.add_custom(kind, url);
+    if let Some(name) = name {
+        let taken = ai
+            .settings
+            .providers
+            .iter()
+            .filter(|p| p.name.starts_with(name))
+            .count();
+        if let Some(entry) = ai.settings.providers.iter_mut().find(|p| p.id == id) {
+            entry.name = if taken == 0 {
+                name.to_owned()
+            } else {
+                format!("{name} {}", taken + 1)
+            };
+        }
+    }
+    ai.settings.selected = Some(id);
+    ai.key_note = None;
+    save_settings(ai);
+    refresh(ui, shell);
+    list_models_if_new(ui, shell);
+}
+
+/// Remove the selected entry if it is a Custom one, with its key.
+pub fn remove_provider(ui: &AppWindow, shell: &mut Shell) {
+    let Some(ai) = &mut shell.ai else {
+        return;
+    };
+    let Some(provider) = ai.settings.selected_provider().cloned() else {
+        return;
+    };
+    if provider.preset != Preset::Custom {
+        return;
+    }
+    let _ = ai.keys.delete(&provider.id);
+    ai.has_key.remove(&provider.id);
+    ai.models.remove(&provider.id);
+    ai.tests.remove(&provider.id);
+    ai.keys_cleared.remove(&provider.id);
+    ai.settings.remove_provider(&provider.id);
+    ai.settings.ensure_presets();
+    save_settings(ai);
+    refresh(ui, shell);
+    list_models_if_new(ui, shell);
+}
+
+/// A Custom entry's protocol: 0 Anthropic, anything else OpenAI.
+pub fn set_protocol(ui: &AppWindow, shell: &mut Shell, protocol: i32) {
+    if let Some(ai) = &mut shell.ai
+        && let Some(provider) = selected_mut(ai)
+        && provider.preset == Preset::Custom
+    {
+        let kind = if protocol == 0 {
+            ProviderKind::Anthropic
+        } else {
+            ProviderKind::OpenAiCompatible
+        };
+        if provider.kind != kind {
+            provider.kind = kind;
+            provider.verified = false;
+            provider.capabilities = Default::default();
+            let id = provider.id.clone();
+            ai.models.remove(&id);
+            ai.tests.remove(&id);
+            save_settings(ai);
+        }
+    }
+    refresh(ui, shell);
+    list_models_if_new(ui, shell);
+}
+
+/// The context budget of the selected provider: 0 automatic, then 4k, 8k,
+/// 16k, 32k, 128k.
+pub fn set_context(ui: &AppWindow, shell: &mut Shell, choice: i32) {
+    if let Some(ai) = &mut shell.ai
+        && let Some(provider) = selected_mut(ai)
+        && let Some(choice) = ContextBudget::CHOICES.get(choice.max(0) as usize)
+    {
+        provider.context = *choice;
+        save_settings(ai);
+    }
+    refresh(ui, shell);
+}
+
+/// Test the selected provider on a thread of its own: its models are
+/// listed, a tiny request with a probe tool finds out whether it takes
+/// tools and streams, and the answer is kept with the entry.
+pub fn test_connection(ui: &AppWindow, shell: &mut Shell) {
+    let Some(ai) = &mut shell.ai else {
+        return;
+    };
+    let Some(provider) = ai.settings.selected_provider().cloned() else {
+        return;
+    };
+    if matches!(ai.tests.get(&provider.id), Some(TestState::Running)) {
+        return;
+    }
+    let key = ai.keys.get(&provider.id).ok().flatten();
+    ai.tests.insert(provider.id.clone(), TestState::Running);
+    let id = provider.id.clone();
+    let weak = ui.as_weak();
+    let started = std::thread::Builder::new()
+        .name("aster-probe".into())
+        .spawn(move || {
+            let never = AtomicBool::new(false);
+            let found = aster_ai::probe(&provider, key, &never);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                deliver(
+                    ui,
+                    Box::new(move |ui, shell| {
+                        let Some(ai) = &mut shell.ai else {
+                            return;
+                        };
+                        finish_test(ai, &provider.id, found);
+                        refresh(ui, shell);
+                    }),
+                );
+            });
+        });
+    if let Err(error) = started
+        && let Some(ai) = &mut shell.ai
+    {
+        ai.tests
+            .insert(id, TestState::Failed(AiError::Network(error.to_string())));
+    }
+    refresh(ui, shell);
+}
+
+/// Keep what a test found with the entry it was for.
+pub(crate) fn finish_test(ai: &mut Assistant, id: &str, found: aster_ai::ProbeResult) {
+    let Some(entry) = ai.settings.providers.iter_mut().find(|p| p.id == id) else {
+        ai.tests.remove(id);
+        return;
+    };
+    if found.ok {
+        entry.capabilities = found.capabilities;
+        entry.verified = true;
+        if entry.model.trim().is_empty() {
+            entry.model = found.model.clone();
+        }
+        // What the server was found to do replaces what a refused request
+        // earlier in this run made of it.
+        ai.no_tools.remove(&(entry.id.clone(), entry.model.clone()));
+        ai.tests.insert(
+            id.to_owned(),
+            TestState::Passed {
+                tools: found.capabilities.tools,
+                streaming: found.capabilities.streaming,
+            },
+        );
+    } else {
+        entry.verified = false;
+        ai.tests.insert(
+            id.to_owned(),
+            TestState::Failed(
+                found
+                    .error
+                    .unwrap_or_else(|| AiError::Network("no answer".into())),
+            ),
+        );
+    }
+    if !found.models.is_empty() {
+        let mut ids: Vec<String> = found
+            .models
+            .into_iter()
+            .map(|m| m.id)
+            .filter(|id| can_chat(id))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ai.models.insert(id.to_owned(), ModelList::Ready(ids));
+    }
+    save_settings(ai);
 }
 
 fn selected_mut(ai: &mut Assistant) -> Option<&mut ProviderConfig> {
@@ -545,8 +872,13 @@ pub fn set_base_url(ui: &AppWindow, shell: &mut Shell, url: &str) {
             }
         }
         if changed {
-            // Another endpoint, other models.
+            // Another endpoint, other models, nothing known about it.
             ai.models.remove(&id);
+            ai.tests.remove(&id);
+            if let Some(entry) = ai.settings.providers.iter_mut().find(|p| p.id == id) {
+                entry.verified = false;
+                entry.capabilities = Default::default();
+            }
         }
         save_settings(ai);
     }
@@ -558,7 +890,17 @@ pub fn set_model(ui: &AppWindow, shell: &mut Shell, model: &str) {
     if let Some(ai) = &mut shell.ai
         && let Some(provider) = selected_mut(ai)
     {
-        provider.model = model.trim().to_owned();
+        let model = model.trim().to_owned();
+        if provider.model != model {
+            // Tools and streaming are the model's as much as the server's.
+            provider.verified = false;
+            provider.capabilities = Default::default();
+            let id = provider.id.clone();
+            ai.tests.remove(&id);
+        }
+        if let Some(provider) = selected_mut(ai) {
+            provider.model = model;
+        }
         save_settings(ai);
     }
     refresh(ui, shell);
@@ -647,6 +989,14 @@ pub fn list_models(ui: &AppWindow, shell: &mut Shell) {
                                 ids.sort();
                                 ids.dedup();
                                 ModelList::Ready(ids)
+                            }
+                            Err(AiError::Network(_))
+                                if aster_ai::is_loopback_url(&provider.base_url) =>
+                            {
+                                ModelList::Down(
+                                    aster_ai::url_origin(&provider.base_url)
+                                        .unwrap_or_else(|| provider.base_url.clone()),
+                                )
                             }
                             Err(error) => ModelList::Failed(error.to_string()),
                         };
@@ -825,16 +1175,29 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
     if text.is_empty() {
         return;
     }
-    let context = context(shell);
+    let mut context = context(shell);
     let Some(ai) = &mut shell.ai else {
         return;
     };
     if ai.cancel.is_some() {
         return;
     }
-    let Some(provider) = ai.settings.selected_provider().cloned() else {
+    let Some(mut provider) = ai.settings.selected_provider().cloned() else {
         return;
     };
+    // A server that refused tools earlier in this run, or was found not to
+    // take them, is asked without. Then the message carries only what the
+    // user has put in front of the model: the title and the selected text
+    // of the document, when the document's level allows reading (nothing
+    // else of it, since the tools that read it are not offered).
+    if ai
+        .no_tools
+        .contains(&(provider.id.clone(), provider.model.clone()))
+    {
+        provider.capabilities.tools = false;
+    }
+    context.no_tools = !provider.capabilities.tools;
+    ai.turn_provider = Some((provider.id.clone(), provider.model.clone()));
     let key = ai.keys.get(&provider.id).ok().flatten();
     ai.push(0, text.clone(), String::new(), 0);
     ai.conversation.push(user_message(&text, &context));
@@ -924,14 +1287,49 @@ pub fn send(ui: &AppWindow, shell: &mut Shell, text: &str) {
     refresh(ui, shell);
 }
 
+/// Put the streamed thinking into its row.
+fn flush_thinking(ai: &mut Assistant) {
+    if let Some(row) = ai.thinking
+        && let Some(mut item) = ai.items.row_data(row)
+        && item.kind == 5
+    {
+        item.text = ai.thinking_text.as_str().into();
+        ai.items.set_row_data(row, item);
+    }
+}
+
+/// The most of the thinking kept on screen, in bytes: the end of it.
+const MAX_THINKING_SHOWN: usize = 40_000;
+
 /// Put the streamed text into its row.
 fn flush_stream(ai: &mut Assistant) {
+    flush_thinking(ai);
     if let Some(row) = ai.streaming
         && let Some(mut item) = ai.items.row_data(row)
     {
         item.text = ai.streaming_text.as_str().into();
         ai.items.set_row_data(row, item);
     }
+}
+
+/// For the UI tests, which have no event loop: keep the assistant's
+/// settings and keys in memory, and show events as a turn would send them.
+#[cfg(test)]
+pub(crate) fn isolate(shell: &mut Shell) {
+    if let Some(ai) = &mut shell.ai {
+        ai.settings_file = None;
+        ai.keys = Arc::new(aster_ai::MemoryKeyStore::default());
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn feed(ui: &AppWindow, shell: &mut Shell, events: Vec<AgentEvent>) {
+    if let Some(ai) = &shell.ai
+        && let Ok(mut inbox) = ai.inbox.lock()
+    {
+        inbox.extend(events);
+    }
+    drain(ui, shell);
 }
 
 /// Show the events that have come in from the running turn, in order.
@@ -960,10 +1358,54 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
         return;
     }
     for event in events {
-        if !matches!(event, AgentEvent::TextDelta(_)) {
+        if !matches!(
+            event,
+            AgentEvent::TextDelta(_) | AgentEvent::ThinkingDelta(_)
+        ) {
             flush_stream(ai);
         }
+        // Thinking ends with the first thing that is not thinking.
+        if !matches!(event, AgentEvent::ThinkingDelta(_)) {
+            flush_thinking(ai);
+            ai.thinking = None;
+        }
         match event {
+            AgentEvent::ThinkingDelta(delta) => {
+                // The reply below it, if there was one, is another row.
+                ai.streaming = None;
+                match ai.thinking {
+                    Some(row) if ai.items.row_data(row).is_some_and(|item| item.kind == 5) => {
+                        ai.thinking_text.push_str(&delta);
+                        if ai.thinking_text.len() > MAX_THINKING_SHOWN {
+                            let mut cut = ai.thinking_text.len() - MAX_THINKING_SHOWN;
+                            while !ai.thinking_text.is_char_boundary(cut) {
+                                cut += 1;
+                            }
+                            ai.thinking_text.drain(..cut);
+                        }
+                        flush_thinking(ai);
+                    }
+                    _ => {
+                        ai.push(5, delta.clone(), String::new(), 0);
+                        ai.thinking = Some(ai.items.row_count() - 1);
+                        ai.thinking_text = delta;
+                    }
+                }
+            }
+            AgentEvent::ToolsUnsupported => {
+                if let Some(pair) = ai.turn_provider.clone() {
+                    ai.no_tools.insert(pair);
+                }
+                ai.push(4, strings.ai_no_tools.to_owned(), String::new(), 0);
+            }
+            AgentEvent::HistoryTrimmed { dropped, shortened } => {
+                let text = i18n::fill(
+                    &i18n::fill(strings.ai_history_trimmed, "dropped", &dropped.to_string()),
+                    "shortened",
+                    &shortened.to_string(),
+                );
+                ai.push(4, text, String::new(), 0);
+            }
             AgentEvent::TextDelta(delta) => match ai.streaming {
                 Some(row) if row < ai.items.row_count() => ai.streaming_text.push_str(&delta),
                 _ => {
@@ -1002,12 +1444,23 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
             }
             AgentEvent::Error(error) => {
                 ai.streaming = None;
-                ai.push(
-                    3,
-                    i18n::fill(strings.ai_error, "message", &error.to_string()),
-                    String::new(),
-                    0,
-                );
+                let message = match &error {
+                    AiError::ContextExceeded { .. } => strings.ai_context_exceeded.to_owned(),
+                    AiError::ContextTooSmall {
+                        needed_tokens,
+                        budget_tokens,
+                    } => i18n::fill(
+                        &i18n::fill(
+                            strings.ai_context_too_small,
+                            "needed",
+                            &needed_tokens.to_string(),
+                        ),
+                        "budget",
+                        &budget_tokens.to_string(),
+                    ),
+                    other => i18n::fill(strings.ai_error, "message", &other.to_string()),
+                };
+                ai.push(3, message, String::new(), 0);
             }
             AgentEvent::Redacted { .. } | AgentEvent::StepFinished { .. } => {}
         }

@@ -748,3 +748,58 @@ fn an_empty_panel_offers_three_requests_that_fit_the_document() {
     let suggestions: Vec<i32> = panel(&app).get_suggestions().iter().collect();
     assert_eq!(suggestions.len(), 3, "{suggestions:?}");
 }
+
+#[test]
+fn the_empty_panels_suggestions_are_worded_for_the_kind_in_front_and_change_with_the_tab() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    start(&app, &server);
+    let names = |app: &App| -> Vec<String> {
+        refresh(app);
+        panel(app)
+            .get_suggestion_names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect()
+    };
+    let strings = app.shell.borrow().language.strings();
+    let generic = vec![
+        strings.ai_quick_rewrite.to_owned(),
+        strings.ai_quick_proofread.to_owned(),
+        strings.ai_quick_summarize.to_owned(),
+    ];
+    assert_eq!(names(&app), generic);
+    // A workbook: the first three of its own five.
+    let workbook = app.shell.borrow_mut().open_untitled(DocKind::Sheets);
+    {
+        let mut shell = app.shell.borrow_mut();
+        shell.tabs.activate(workbook);
+    }
+    let own: Vec<String> = aster_shell::quick_actions::labels(
+        app.shell.borrow().language,
+        aster_tools::Kind::Spreadsheet,
+    )
+    .unwrap()
+    .iter()
+    .take(3)
+    .map(|label| (*label).to_owned())
+    .collect();
+    assert_eq!(names(&app), own);
+    assert_ne!(own, generic);
+    // Back to the Markdown tab: the generic words again.
+    let markdown = app
+        .shell
+        .borrow()
+        .tabs
+        .tabs()
+        .iter()
+        .find(|tab| tab.kind == DocKind::Markdown)
+        .unwrap()
+        .id;
+    app.shell.borrow_mut().tabs.activate(markdown);
+    assert_eq!(names(&app), generic);
+    // Slides and Word have the generic ones.
+    let slides = app.shell.borrow_mut().open_untitled(DocKind::Slides);
+    app.shell.borrow_mut().tabs.activate(slides);
+    assert_eq!(names(&app), generic);
+}

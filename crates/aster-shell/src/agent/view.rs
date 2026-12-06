@@ -622,6 +622,7 @@ pub(crate) fn refresh_chips(ui: &AppWindow, shell: &mut Shell) {
     };
     let (_, gathered) = gather(shell, &omit);
     let suggestions = suggestions_for(shell);
+    let names = suggestion_names(shell, &suggestions);
     let Some(ai) = &shell.ai else {
         return;
     };
@@ -629,6 +630,7 @@ pub(crate) fn refresh_chips(ui: &AppWindow, shell: &mut Shell) {
     let state = ui.global::<PanelState>();
     state.set_chips(ModelRc::from(ai.view.chips.clone()));
     state.set_suggestions(ModelRc::new(VecModel::from(suggestions)));
+    state.set_suggestion_names(ModelRc::new(VecModel::from(names)));
 }
 
 /// "Ask AI…": the selection goes with the next message as a chip, and the
@@ -676,6 +678,33 @@ fn suggestions_for(shell: &Shell) -> Vec<i32> {
         .filter(|action| availability(kind, **action).is_ok())
         .take(3)
         .map(|action| action.index() as i32)
+        .collect()
+}
+
+/// The words of the suggestions: what the quick action buttons say on the
+/// document in front (a workbook has its own five), the generic names
+/// elsewhere.
+fn suggestion_names(shell: &Shell, suggestions: &[i32]) -> Vec<SharedString> {
+    let strings = shell.language.strings();
+    let generic = [
+        strings.ai_quick_rewrite,
+        strings.ai_quick_proofread,
+        strings.ai_quick_summarize,
+        strings.ai_quick_continue,
+        strings.ai_quick_translate,
+    ];
+    let own = shell
+        .tabs
+        .active()
+        .and_then(|tab| tool_kind(tab.kind))
+        .and_then(|kind| aster_shell::quick_actions::labels(shell.language, kind));
+    suggestions
+        .iter()
+        .filter_map(|which| usize::try_from(*which).ok())
+        .map(|which| {
+            let name = own.as_ref().map_or(generic[which], |own| own[which]);
+            SharedString::from(name)
+        })
         .collect()
 }
 

@@ -421,19 +421,19 @@ export component AssistantPanel inherits Rectangle {
                             color: Tokens.text-tertiary;
                         }
 
-                        for which in PanelState.suggestions: Rectangle {
+                        for which[at] in PanelState.suggestions: Rectangle {
                             height: 28px;
                             border-radius: 14px;
                             border-width: 1px;
                             border-color: Tokens.hairline;
                             background: suggest-touch.has-hover ? Tokens.hover : transparent;
                             accessible-role: button;
-                            accessible-label: root.quick-names[which];
+                            accessible-label: PanelState.suggestion-names[at];
                             Text {
                                 x: Tokens.space-md;
                                 width: parent.width - 2 * Tokens.space-md;
                                 height: parent.height;
-                                text: root.quick-names[which];
+                                text: PanelState.suggestion-names[at];
                                 font-size: Tokens.font-sm;
                                 color: Tokens.text-secondary;
                                 vertical-alignment: center;

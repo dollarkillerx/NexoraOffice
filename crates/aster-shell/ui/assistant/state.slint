@@ -51,6 +51,9 @@ export global PanelState {
     // The quick actions (0 rewrite, 1 proofread, ...) offered as suggestions
     // in an empty conversation, at most three, fitting the document in front.
     in property <[int]> suggestions;
+    // The words of each suggestion, as the quick action buttons wear them
+    // on the document in front.
+    in property <[string]> suggestion-names;
     // The notice before the first message to a provider.
     in property <bool> first-use-open;
     in property <string> first-use-text;

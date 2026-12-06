@@ -1496,8 +1496,13 @@ pub(crate) fn ask_alert(ui: &AppWindow, shell: &mut Shell) {
     } else {
         owned(&d.a_info)
     };
+    let message = if alert.message.is_empty() {
+        d.a_default
+    } else {
+        alert.message.as_str()
+    };
     let rows = vec![
-        Row::note(alert.message.as_str()),
+        Row::note(message),
         Row::note(d.a_question),
         Row::chips("", choices, 0),
     ];

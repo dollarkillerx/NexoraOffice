@@ -604,7 +604,12 @@ pub enum Refusal {
     /// An entry the cell's list rule does not allow: what the rule says
     /// (empty for the default message), and whether the entry was kept
     /// (a warning or information rule) or is still being typed (stop).
-    NotOnList { message: String, kept: bool },
+    NotOnList {
+        message: String,
+        kept: bool,
+        /// The rule is a list: its refusal tells to pick from the arrow.
+        list: bool,
+    },
     /// What a data command says, in the interface language already.
     Data(String),
     /// A picture or chart command that was not carried out.
@@ -707,7 +712,15 @@ impl SheetSave {
         let bytes = if let Some((sheet, state)) = &self.csv {
             crate::sheet_csv::encode(&self.workbook, *sheet, state).map_err(SaveError::Encode)?
         } else if self.whole {
-            let changes = crate::sheet_csv::full_changes(&self.workbook);
+            let changes = crate::sheet_csv::full_changes(
+                &self.workbook,
+                &self
+                    .changes
+                    .zooms
+                    .iter()
+                    .map(|(&i, &z)| (i, z))
+                    .collect::<Vec<_>>(),
+            );
             aster_ooxml::xlsx_save::save((*self.source).clone(), &self.workbook, &changes)
                 .map_err(|err| other(&err))?
         } else {
@@ -786,6 +799,10 @@ pub struct SheetTab {
     /// A column or row being dragged, its size before, and how far the
     /// pointer was from its edge when the drag started.
     resizing: Option<(Resize, f64, f64)>,
+    /// The button is down on a cell press: only then does a drag stretch
+    /// the selection. A press that something else took (a filter button, a
+    /// link jump, a picture) clears it until the next cell press.
+    pub cell_press: bool,
     /// The file as last read or saved: saving starts from it.
     pub source: Arc<Vec<u8>>,
     /// How many cell formats that file has. Styles past these were added by
@@ -879,6 +896,7 @@ impl SheetTab {
             refusal: None,
             alert: None,
             resizing: None,
+            cell_press: false,
             filling: None,
             file_styles: view_styles,
             source,
@@ -1005,9 +1023,15 @@ impl SheetTab {
             return self.commit(language);
         };
         if style == aster_sheets::ErrorStyle::Stop {
+            let list = self
+                .view
+                .workbook()
+                .validation_at(self.view.sheet_index(), at)
+                .is_some_and(|rule| rule.allow == aster_sheets::validation::Allow::List);
             self.refusal = Some(Refusal::NotOnList {
                 message,
                 kept: false,
+                list,
             });
             return Vec::new();
         }
@@ -1521,7 +1545,11 @@ impl SheetTab {
             source: self.source.clone(),
             workbook: self.view.workbook().clone(),
             changes: if self.csv.is_some() {
-                aster_ooxml::xlsx_save::Changes::default()
+                // Written whole, with the zoom of each sheet the person set.
+                aster_ooxml::xlsx_save::Changes {
+                    zooms: self.view.changed_zooms().into_iter().collect(),
+                    ..Default::default()
+                }
             } else {
                 self.save_changes()
             },
@@ -1580,13 +1608,14 @@ impl SheetTab {
         } else {
             self.save_changes()
         };
+        let zooms = self.view.changed_zooms();
         let cost = self.record_cost.clone();
         move || {
             let started = std::time::Instant::now();
             // A workbook of fields is recorded whole, made here on the
             // writer's thread.
             let changes = if fields {
-                crate::sheet_csv::full_changes(&workbook)
+                crate::sheet_csv::full_changes(&workbook, &zooms)
             } else {
                 changes
             };
@@ -2800,9 +2829,11 @@ impl SheetTab {
             );
             return self.sort_range(sheet, range, at.col, descending);
         }
+        let mut header_row = None;
         let range = if selection.first == selection.last {
             let region = current.current_region(at);
-            if current.has_header(region, at.col) {
+            if current.has_header(region) {
+                header_row = Some(region.first);
                 CellRange::new(
                     CellRef::new(region.first.row + 1, region.first.col),
                     region.last,
@@ -2813,7 +2844,15 @@ impl SheetTab {
         } else {
             selection
         };
-        self.sort_range(sheet, range, at.col, descending)
+        let changes = self.sort_range(sheet, range, at.col, descending)?;
+        // The whole list stays selected, its header too, as in Excel: a
+        // Filter next goes on the header row.
+        if let Some(first) = header_row {
+            let last = self.view.selection().last;
+            self.view.select(first);
+            self.view.extend_to(last);
+        }
+        Ok(changes)
     }
 
     /// Sort the rows of a range by one of its columns. One undo step; the
@@ -4266,7 +4305,8 @@ mod tests {
         );
         assert_eq!(text(&tab, "C4").as_deref(), Some("東京"));
         assert_eq!(text(&tab, "D6").as_deref(), Some("197"));
-        assert_eq!(tab.view.selection(), CellRange::parse("C4:D6").unwrap());
+        // The list stays selected with its header row.
+        assert_eq!(tab.view.selection(), CellRange::parse("C3:D6").unwrap());
         tab.undo();
         assert_eq!(text(&tab, "C4").as_deref(), Some("大阪"));
         // Merged cells refuse.

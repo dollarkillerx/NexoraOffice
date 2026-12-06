@@ -255,8 +255,10 @@ fn the_zoom_keys_scale_the_sheet_and_show_in_the_status_bar() {
     assert_eq!(zoom(&app), 110);
     assert_eq!(ui.get_status_zoom().as_str(), "110%");
     assert!(ui.get_zoom_enabled());
-    command(ui, "-");
-    command(ui, "-");
+    // Cmd+- deletes cells on a workbook (as in Excel); zooming out is the
+    // status bar's and the View menu's.
+    ui.invoke_zoom_out();
+    ui.invoke_zoom_out();
     assert_eq!(zoom(&app), 90);
     command(ui, "0");
     assert_eq!(zoom(&app), 100);

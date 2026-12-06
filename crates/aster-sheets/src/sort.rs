@@ -95,23 +95,33 @@ impl Sheet {
         }
     }
 
-    /// Whether the first row of a block looks like a header: all text,
-    /// over a column whose next value is not.
-    pub fn has_header(&self, range: CellRange, key: u32) -> bool {
+    /// Whether the first row of a block looks like a header, as Excel
+    /// guesses it: every cell of that row that is not blank is plain text,
+    /// and in some column the row under it holds something that is not
+    /// text (a number, a date, a truth value).
+    pub fn has_header(&self, range: CellRange) -> bool {
         if range.rows() < 2 {
             return false;
         }
         let first = range.first.row;
-        let header: Vec<&Cell> = (range.first.col..=range.last.col)
-            .filter_map(|col| self.cell(CellRef::new(first, col)))
-            .filter(|c| !c.is_blank())
-            .collect();
-        let all_text = !header.is_empty()
-            && header
-                .iter()
-                .all(|c| matches!(c.value, Value::Text(_)) && c.formula.is_none());
-        let below = self.cell(CellRef::new(first + 1, key));
-        all_text && below.is_some_and(|c| !matches!(c.value, Value::Text(_)))
+        let mut texts = 0;
+        for col in range.first.col..=range.last.col {
+            let Some(cell) = self
+                .cell(CellRef::new(first, col))
+                .filter(|c| !c.is_blank())
+            else {
+                continue;
+            };
+            if !matches!(cell.value, Value::Text(_)) || cell.formula.is_some() {
+                return false;
+            }
+            texts += 1;
+        }
+        texts > 0
+            && (range.first.col..=range.last.col).any(|col| {
+                self.cell(CellRef::new(first + 1, col))
+                    .is_some_and(|c| !c.is_blank() && !matches!(c.value, Value::Text(_)))
+            })
     }
 }
 
@@ -402,6 +412,21 @@ mod tests {
     }
 
     #[test]
+    fn a_header_is_guessed_from_text_over_something_that_is_not_text() {
+        // Text over text in the first column, numbers in the second.
+        let book = book(&[&["名前", "点"], &["b", "3"], &["a", "2"]]);
+        let sheet = &book.sheets[0];
+        assert!(sheet.has_header(CellRange::parse("A1:B3").unwrap()));
+        // All text, or numbers in the first row, is no header.
+        let text = self::book(&[&["x", "y"], &["b", "c"], &["a", "d"]]);
+        assert!(!text.sheets[0].has_header(CellRange::parse("A1:B3").unwrap()));
+        let numbers = self::book(&[&["1", "y"], &["2", "3"]]);
+        assert!(!numbers.sheets[0].has_header(CellRange::parse("A1:B2").unwrap()));
+        // A single row has none.
+        assert!(!sheet.has_header(CellRange::parse("A1:B1").unwrap()));
+    }
+
+    #[test]
     fn rows_sort_by_a_column_with_blanks_last() {
         let book = book(&[
             &["名前", "点", "倍"],
@@ -413,7 +438,7 @@ mod tests {
         let sheet = &book.sheets[0];
         let region = sheet.current_region(CellRef::parse("B3").unwrap());
         assert_eq!(region, CellRange::parse("A1:C5").unwrap());
-        assert!(sheet.has_header(region, 1));
+        assert!(sheet.has_header(region));
         let data = CellRange::parse("A2:C5").unwrap();
         let up = book.sort_rows(0, data, 1, false).unwrap();
         assert_eq!(column(&book, &up, 1), ["1", "2", "3", ""]);

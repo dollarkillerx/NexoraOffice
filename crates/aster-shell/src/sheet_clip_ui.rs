@@ -291,8 +291,13 @@ pub(crate) fn follow_link_at_pointer(ui: &AppWindow, shell: &mut Shell, x: f64, 
     let Some(tab) = shell.active_sheet() else {
         return;
     };
-    if let Some(Hit::Cell(at)) = tab.view.hit(x, y) {
-        follow_link(ui, shell, at);
+    if let Some(Hit::Cell(at)) = tab.view.hit(x, y)
+        && follow_link(ui, shell, at)
+        && let Some(tab) = shell.active_sheet()
+    {
+        // The jump is the whole click: the button still being down must
+        // not stretch the new selection back to the cell clicked.
+        tab.cell_press = false;
     }
 }
 

@@ -375,8 +375,11 @@ pub fn export(workbook: &Workbook, sheet: usize, kind: Export) -> Vec<u8> {
 
 /// Every cell and every property of every sheet as changed, for writing a
 /// whole workbook into the empty one: the new sheets are written from
-/// scratch.
-pub fn full_changes(workbook: &Workbook) -> Changes {
+/// scratch, so what a sheet holds is written whatever it is: cells, merged
+/// areas, sizes, formats, frozen panes, filter, notes, print area,
+/// conditional formats (with their looks), validation rules, links, pictures
+/// and charts, and the zoom the person set (`zooms`: sheet and percent).
+pub fn full_changes(workbook: &Workbook, zooms: &[(usize, u16)]) -> Changes {
     let mut changes = Changes {
         formulas_changed: true,
         origins: vec![None; workbook.sheets.len()],
@@ -421,7 +424,22 @@ pub fn full_changes(workbook: &Workbook) -> Changes {
         if !sheet.print_area.is_empty() {
             changes.print_areas.insert(index);
         }
+        if !sheet.cond_formats.is_empty() {
+            changes.conditionals.insert(index);
+        }
+        if !sheet.validations.is_empty() {
+            changes.validations.insert(index);
+        }
+        if !sheet.links().is_empty() {
+            changes.hyperlinks.insert(index);
+        }
+        if !sheet.pictures.is_empty()
+            && let Some(saved) = aster_ooxml::xlsx_save::drawing_changes(&[], &sheet.pictures)
+        {
+            changes.drawings.insert(index, saved);
+        }
     }
+    changes.zooms.extend(zooms.iter().copied());
     changes
 }
 
@@ -606,7 +624,7 @@ mod tests {
     fn a_workbook_written_whole_reads_back_with_every_value() {
         let (_dir, path) = file("名称,数量\n苹果,3\n香蕉,0012\n".as_bytes(), "t.csv");
         let opened = read(&path, Settings::default(), "en").unwrap();
-        let changes = full_changes(&opened.workbook);
+        let changes = full_changes(&opened.workbook, &[]);
         let bytes = aster_ooxml::xlsx_save::save(opened.source.clone(), &opened.workbook, &changes)
             .unwrap();
         let again = aster_ooxml::xlsx::read(bytes).unwrap();

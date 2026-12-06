@@ -1893,6 +1893,7 @@ export component AppWindow inherits Window {
 
             if root.viewer == 1: MenuItem {
                 title: CellsText.t-menu-insert-cells;
+                shortcut: @keys(Control + Shift + "=");
                 enabled: !root.dialog-text && root.can-save;
                 activated => {
                     CellsState.insert-cells();
@@ -1901,6 +1902,7 @@ export component AppWindow inherits Window {
 
             if root.viewer == 1: MenuItem {
                 title: CellsText.t-menu-delete-cells;
+                shortcut: @keys(Control + "-");
                 enabled: !root.dialog-text && root.can-save;
                 activated => {
                     CellsState.delete-cells();

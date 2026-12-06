@@ -121,6 +121,9 @@ pub struct DataStrings {
     pub v_error_message: &'static str,
     pub v_clear_all: &'static str,
     pub a_title: &'static str,
+    /// What a refused entry is told when its rule has no message of its
+    /// own: Excel's default wording.
+    pub a_default: &'static str,
     pub a_warning: [&'static str; 3],
     pub a_info: [&'static str; 2],
     pub a_question: &'static str,
@@ -308,6 +311,7 @@ impl DataStrings {
         all.push(("v_error_message".to_owned(), self.v_error_message));
         all.push(("v_clear_all".to_owned(), self.v_clear_all));
         all.push(("a_title".to_owned(), self.a_title));
+        all.push(("a_default".to_owned(), self.a_default));
         for (i, text) in self.a_warning.iter().enumerate() {
             all.push((format!("a_warning[{i}]"), *text));
         }
@@ -618,6 +622,7 @@ const ZH_HANS: DataStrings = DataStrings {
     v_error_message: "错误信息",
     v_clear_all: "全部清除",
     a_title: "输入的值无效",
+    a_default: "此值与此单元格定义的数据验证限制不匹配。",
     a_warning: ["是: 保留输入的值", "否: 继续编辑", "取消: 还原原来的值"],
     a_info: ["确定: 保留输入的值", "取消: 还原原来的值"],
     a_question: "要继续吗?",
@@ -898,6 +903,7 @@ const ZH_HANT: DataStrings = DataStrings {
     v_error_message: "錯誤訊息",
     v_clear_all: "全部清除",
     a_title: "輸入的值不正確",
+    a_default: "此值不符合儲存格所定義的資料驗證限制。",
     a_warning: ["是: 保留輸入的值", "否: 繼續編輯", "取消: 還原原來的值"],
     a_info: ["確定: 保留輸入的值", "取消: 還原原來的值"],
     a_question: "要繼續嗎?",
@@ -1167,6 +1173,7 @@ const JA: DataStrings = DataStrings {
     v_error_message: "エラー メッセージ",
     v_clear_all: "すべてクリア",
     a_title: "入力した値は正しくありません",
+    a_default: "この値は、このセルに定義されているデータ入力規則の制限と一致しません。",
     a_warning: [
         "はい: 入力した値を残す",
         "いいえ: 編集を続ける",
@@ -1456,6 +1463,7 @@ const EN: DataStrings = DataStrings {
     v_error_message: "Error message",
     v_clear_all: "Clear All",
     a_title: "The value is not valid",
+    a_default: "This value doesn't match the data validation restrictions defined for this cell.",
     a_warning: [
         "Yes: keep what was entered",
         "No: keep editing",
@@ -1742,6 +1750,7 @@ const FR: DataStrings = DataStrings {
     v_error_message: "Message d’erreur",
     v_clear_all: "Effacer tout",
     a_title: "La valeur n’est pas valide",
+    a_default: "Cette valeur ne correspond pas aux restrictions de validation des données définies pour cette cellule.",
     a_warning: [
         "Oui : garder la valeur saisie",
         "Non : continuer à modifier",
@@ -2037,6 +2046,7 @@ const DE: DataStrings = DataStrings {
     v_error_message: "Fehlermeldung",
     v_clear_all: "Alle löschen",
     a_title: "Der Wert ist ungültig",
+    a_default: "Der Wert entspricht nicht den Datenüberprüfungseinschränkungen für diese Zelle.",
     a_warning: [
         "Ja: Eingabe behalten",
         "Nein: weiter bearbeiten",
@@ -2329,6 +2339,7 @@ const ES: DataStrings = DataStrings {
     v_error_message: "Mensaje de error",
     v_clear_all: "Borrar todo",
     a_title: "El valor no es válido",
+    a_default: "Este valor no coincide con las restricciones de validación de datos definidas para esta celda.",
     a_warning: [
         "Sí: conservar lo escrito",
         "No: seguir editando",
@@ -2610,6 +2621,7 @@ const KO: DataStrings = DataStrings {
     v_error_message: "오류 메시지",
     v_clear_all: "모두 지우기",
     a_title: "입력한 값이 올바르지 않습니다",
+    a_default: "이 값은 이 셀에 정의된 데이터 유효성 검사 제한과 일치하지 않습니다.",
     a_warning: [
         "예: 입력한 값 유지",
         "아니요: 계속 편집",

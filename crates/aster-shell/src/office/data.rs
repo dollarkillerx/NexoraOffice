@@ -197,7 +197,12 @@ impl SheetTab {
             .workbook()
             .validation_at(sheet, at)
             .cloned()
-            .unwrap_or_default();
+            .unwrap_or_else(|| Validation {
+                // Excel's dialog starts a new rule with "Ignore blank"
+                // ticked; a rule that exists keeps what it has.
+                allow_blank: true,
+                ..Validation::default()
+            });
         let touching: Vec<&Validation> = current
             .validations
             .iter()
@@ -330,7 +335,7 @@ impl SheetTab {
             let region = sheet.current_region(at);
             return SortSetup {
                 range: region,
-                header: sheet.has_header(region, at.col),
+                header: sheet.has_header(region),
                 expand: None,
             };
         }
@@ -341,7 +346,7 @@ impl SheetTab {
         .then_some(region);
         SortSetup {
             range: selection,
-            header: sheet.has_header(selection, selection.first.col),
+            header: sheet.has_header(selection),
             expand,
         }
     }
@@ -385,7 +390,15 @@ impl SheetTab {
                 range.last,
             )
         };
-        self.sort_levels_range(sheet, data, levels, options)
+        let changes = self.sort_levels_range(sheet, data, levels, options)?;
+        // What was sorted is the list, header and all: it is what stays
+        // selected, as in Excel, so that a Filter next goes on the header.
+        if header && data != range && self.view.selection().first == data.first {
+            let last = self.view.selection().last;
+            self.view.select(range.first);
+            self.view.extend_to(last);
+        }
+        Ok(changes)
     }
 
     // --- Filter conditions ---
@@ -814,5 +827,61 @@ mod tests {
             "five entries on 400,000 cells: {after_time:?} with one probe, {before_time:?} with a new one each"
         );
         assert!(after_time < before_time, "{after_time:?} {before_time:?}");
+    }
+
+    #[test]
+    fn a_new_validation_rule_ignores_blanks_and_an_existing_one_keeps_its_own() {
+        let mut tab = tab();
+        select(&mut tab, "B2");
+        assert!(tab.validation_setup().0.allow_blank, "new: ticked");
+        let rule = Validation {
+            allow: Allow::Whole,
+            allow_blank: false,
+            ..Validation::default()
+        };
+        assert!(tab.set_validation(Some(rule)));
+        assert!(!tab.validation_setup().0.allow_blank, "kept as stored");
+        select(&mut tab, "D4");
+        assert!(tab.validation_setup().0.allow_blank);
+    }
+
+    #[test]
+    fn the_sort_dialog_guesses_the_header_and_the_sorted_list_stays_selected_with_it() {
+        let mut tab = tab();
+        // Text over text in column A, numbers only in B: still a header.
+        select(&mut tab, "A3");
+        assert!(tab.sort_setup().header);
+        // A plain list of text has none; neither does a row of numbers.
+        let mut plain = tab_of(&[["b", "x"], ["a", "y"], ["c", "z"]]);
+        select(&mut plain, "A2");
+        assert!(!plain.sort_setup().header);
+        let mut numbers = tab_of(&[["3", "1"], ["2", "5"]]);
+        select(&mut numbers, "A1");
+        assert!(!numbers.sort_setup().header);
+        // The sort leaves the whole list selected, header row included.
+        select(&mut tab, "B5");
+        let setup = tab.sort_setup();
+        assert!(setup.header);
+        let levels = [SortLevel::new(1, true)];
+        tab.sort_by_levels(setup.range, true, &levels, SortOptions::default())
+            .unwrap();
+        assert_eq!(tab.view.selection(), CellRange::parse("A1:B5").unwrap());
+        // The toolbar's sort does the same.
+        select(&mut tab, "B3");
+        tab.sort(false).unwrap();
+        assert_eq!(tab.view.selection(), CellRange::parse("A1:B5").unwrap());
+    }
+
+    fn tab_of(rows: &[[&str; 2]]) -> SheetTab {
+        let mut tab = tab();
+        tab.view.select(at("A1"));
+        tab.view.extend_to(at("B9"));
+        tab.clear_selection();
+        let rows: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| r.iter().map(|c| (*c).to_owned()).collect())
+            .collect();
+        tab.type_cells(at("A1"), &rows, "ja");
+        tab
     }
 }

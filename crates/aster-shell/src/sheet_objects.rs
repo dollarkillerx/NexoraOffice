@@ -1178,4 +1178,172 @@ mod tests {
         );
         assert!(per < std::time::Duration::from_millis(250), "{per:?}");
     }
+
+    /// A rule, a validation, a link, a picture and a chart on `tab`, which
+    /// holds the scores of `s.csv` in A1:B4 (header, then 70, 40, 90).
+    fn dress(tab: &mut SheetTab) {
+        use aster_sheets::Validation;
+        use aster_sheets::cond::{Compare, Kind};
+        use aster_sheets::validation::{Allow, Operator};
+        tab.view.resize(900, 600, 1.0);
+        tab.view.select(CellRef::parse("B2").unwrap());
+        tab.view.extend_to(CellRef::parse("B4").unwrap());
+        let dxf = aster_sheets::cond_edit::Preset::ALL[0].dxf();
+        tab.add_cond_rule(
+            Kind::CellIs {
+                op: Compare::Less,
+                first: "60".into(),
+                second: None,
+            },
+            Some(dxf),
+        )
+        .unwrap();
+        assert!(tab.set_validation(Some(Validation {
+            allow: Allow::Whole,
+            operator: Operator::Between,
+            first: "0".into(),
+            second: "100".into(),
+            ..Validation::default()
+        })));
+        tab.view.select(CellRef::parse("D1").unwrap());
+        tab.set_link(&crate::office::cells::LinkEdit {
+            address: String::new(),
+            location: "A3".into(),
+            display: "go".into(),
+            tooltip: String::new(),
+        })
+        .unwrap();
+        tab.view.select(CellRef::parse("A1").unwrap());
+        tab.view.extend_to(CellRef::parse("B4").unwrap());
+        tab.insert_chart(ChartKind::Column, "Chart").unwrap();
+        tab.view.select(CellRef::parse("F8").unwrap());
+        tab.insert_picture(Arc::from(PNG_1X1), (1, 1), "Picture")
+            .unwrap();
+        assert!(tab.view.set_zoom(150));
+    }
+
+    fn holds_all(book: &Workbook) {
+        let sheet = &book.sheets[0];
+        assert_eq!(sheet.cond_rule_count(), 1, "the conditional format");
+        assert_eq!(sheet.validations.len(), 1, "the validation rule");
+        assert_eq!(sheet.links().len(), 1, "the link");
+        assert_eq!(sheet.pictures.len(), 2, "the chart and the picture");
+        assert!(sheet.pictures.iter().any(|p| p.chart.is_some()));
+        assert!(sheet.pictures.iter().any(|p| p.image.is_some()));
+        assert_eq!(sheet.zoom, 150);
+    }
+
+    fn package_parts(bytes: &[u8]) -> (Vec<String>, Vec<String>) {
+        let mut package = aster_ooxml::package::Package::open(bytes.to_vec()).unwrap();
+        let names = package.part_names();
+        let types = names
+            .iter()
+            .filter_map(|n| package.content_type(n).map(str::to_owned))
+            .collect();
+        let rels: Vec<String> = names
+            .iter()
+            .filter(|n| n.contains("worksheets/sheet"))
+            .flat_map(|n| package.relationships(n).unwrap())
+            .map(|r| r.kind)
+            .collect();
+        (types, rels)
+    }
+
+    #[test]
+    fn a_table_saved_as_a_workbook_keeps_rules_links_pictures_charts_and_zoom() {
+        use crate::office::{Loaded, load};
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("s.csv");
+        std::fs::write(&csv, "名称,分数\n甲,70\n乙,40\n丙,90\n").unwrap();
+        let opened =
+            crate::sheet_csv::read(&csv, crate::sheet_csv::Settings::default(), "en").unwrap();
+        let tokens = theme::Tokens::of(theme::ThemeMode::Light);
+        let mut tab = SheetTab::from_table(opened, csv, &tokens);
+        dress(&mut tab);
+        let out = dir.path().join("s.xlsx");
+        let job = tab.begin_save_to(Some(&out)).unwrap();
+        assert!(job.whole);
+        // The recovery record is made by the same function.
+        let record = tab.snapshot()().expect("the record is made");
+        let record_path = dir.path().join("record.xlsx");
+        std::fs::write(&record_path, &record).unwrap();
+        let Ok(Loaded::Workbook(from_record, _)) = load(&record_path) else {
+            panic!("the record loads");
+        };
+        holds_all(&from_record);
+        let written = job.write(&out).unwrap();
+        let Ok(Loaded::Workbook(again, _)) = load(&out) else {
+            panic!("the saved workbook loads");
+        };
+        holds_all(&again);
+        // The rule's look came along, not only its place.
+        let rule = &again.sheets[0].cond_formats[0].rules[0];
+        assert!(rule.dxf.is_some());
+        // The package has the parts and relationships Excel looks for.
+        let (types, rels) = package_parts(&written);
+        for expected in [
+            "application/vnd.openxmlformats-officedocument.drawing+xml",
+            "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+            "image/png",
+        ] {
+            assert!(types.iter().any(|t| t == expected), "{expected}: {types:?}");
+        }
+        assert!(rels.iter().any(|k| k == "drawing"), "{rels:?}");
+        let again_bytes = std::fs::read(&out).unwrap();
+        let mut package = aster_ooxml::package::Package::open(again_bytes).unwrap();
+        let name = package
+            .part_names()
+            .into_iter()
+            .find(|n| {
+                n.contains("worksheets/sheet")
+                    && package
+                        .relationships(n)
+                        .unwrap()
+                        .iter()
+                        .any(|r| r.kind == "drawing")
+            })
+            .expect("a sheet with a drawing");
+        let sheet_xml = String::from_utf8(package.read(&name).unwrap()).unwrap();
+        assert!(sheet_xml.contains("<conditionalFormatting"), "{sheet_xml}");
+        assert!(sheet_xml.contains("<dataValidations"));
+        assert!(sheet_xml.contains("<hyperlinks"));
+        assert!(sheet_xml.contains("<drawing "));
+        assert!(sheet_xml.contains("zoomScale=\"150\""));
+        let order = |tag: &str| sheet_xml.find(tag).unwrap_or_else(|| panic!("{tag}"));
+        assert!(order("<sheetData") < order("<conditionalFormatting"));
+        assert!(order("<conditionalFormatting") < order("<dataValidations"));
+        assert!(order("<dataValidations") < order("<hyperlinks"));
+        assert!(order("<hyperlinks") < order("<drawing "));
+    }
+
+    #[test]
+    fn a_new_workbook_saves_rules_links_pictures_and_charts() {
+        use crate::office::{Loaded, load};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("new.xlsx");
+        std::fs::write(&file, crate::office::blank_workbook("en")).unwrap();
+        let Ok(Loaded::Workbook(workbook, source)) = load(&file) else {
+            panic!("a blank workbook loads");
+        };
+        let tokens = theme::Tokens::of(theme::ThemeMode::Light);
+        let mut tab = SheetTab::new(workbook, source, Some(file.clone()), &tokens);
+        tab.type_cells(
+            CellRef::parse("A1").unwrap(),
+            &[
+                vec!["名称".to_owned(), "分数".to_owned()],
+                vec!["甲".to_owned(), "70".to_owned()],
+                vec!["乙".to_owned(), "40".to_owned()],
+                vec!["丙".to_owned(), "90".to_owned()],
+            ],
+            "en",
+        );
+        dress(&mut tab);
+        let job = tab.begin_save().unwrap();
+        let written = job.write(&file).unwrap();
+        tab.finish_save(&job, &file, Some(written));
+        let Ok(Loaded::Workbook(again, _)) = load(&file) else {
+            panic!("the saved workbook loads");
+        };
+        holds_all(&again);
+    }
 }

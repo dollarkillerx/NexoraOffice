@@ -2934,13 +2934,21 @@ fn refresh_status(ui: &AppWindow, shell: &mut Shell) {
                 Some(office::Refusal::CellsFilter) => {
                     notice = words.ic_filter.to_owned();
                 }
-                Some(office::Refusal::NotOnList { message, kept }) => {
+                Some(office::Refusal::NotOnList {
+                    message,
+                    kept,
+                    list,
+                }) => {
+                    // The rule's own message first; the list's wording only
+                    // for a list; else Excel's default for every other kind.
                     notice = if !message.is_empty() {
                         message.clone()
                     } else if *kept {
                         strings.list_kept.to_owned()
-                    } else {
+                    } else if *list {
                         strings.list_refused.to_owned()
+                    } else {
+                        language.data_strings().a_default.to_owned()
                     };
                 }
                 None => {
@@ -6236,6 +6244,12 @@ fn sheet_key_pressed(
         sheet_clip_ui::open_link_dialog(ui, shell);
         return true;
     }
+    // Cmd+A: every cell. While a cell is typed into it selects the text.
+    if primary && !tab.view.is_editing() && matches!(text, "a" | "A") {
+        tab.view.select_all();
+        after_sheet_change(ui, shell, Vec::new());
+        return true;
+    }
     if primary && !tab.view.is_editing() {
         let command = match text {
             "b" | "B" => Some(Command::Bold),
@@ -7006,12 +7020,15 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
             || shell.active_markdown().is_some()
             || shell.active_pdf().is_some()
             || shell.active_sheet().is_some();
-        // On a workbook Cmd+Shift+= inserts cells and Cmd+Shift+- deletes
-        // them; Cmd+= and Cmd+- zoom.
+        // On a workbook the keys are Excel for Mac's: Cmd+Shift+= inserts
+        // cells and Cmd+- (or Cmd+Shift+-) deletes them. Cmd+= and Cmd+0
+        // still zoom. What a Mac sends for these differs by keyboard (the
+        // key's own character with Shift held, or the shifted one), so both
+        // are taken; a plain "+" (the number pad) stays zoom in.
         if primary && shell.active_sheet().is_some() && ui.get_dialog_kind() == 0 {
             let opens = match text.as_str() {
-                "+" if shift => Some(false),
-                "_" if shift => Some(true),
+                "+" | "=" if shift => Some(false),
+                "-" | "_" => Some(true),
                 _ => None,
             };
             if let Some(delete) = opens {
@@ -7112,6 +7129,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         match shell.active_content() {
             Some(Content::Markdown(editor)) => editor.pointer_press(x, y, shift, clicks),
             Some(Content::Sheet(tab)) => {
+                tab.cell_press = false;
                 if tab.begin_resize(x, y) || tab.begin_fill(x, y) {
                     present(&ui, shell);
                     return;
@@ -7140,6 +7158,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                     return;
                 };
                 tab.view.press(x, y, shift);
+                tab.cell_press = true;
                 after_sheet_change(&ui, shell, changes);
                 if ui.get_pointer_primary() && !shift {
                     sheet_clip_ui::follow_link_at_pointer(&ui, shell, x, y);
@@ -7189,7 +7208,7 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
                 return;
             }
             Some(Content::Sheet(tab)) => {
-                if !tab.view.is_editing() && tab.view.drag(x, y) {
+                if tab.cell_press && !tab.view.is_editing() && tab.view.drag(x, y) {
                     refresh_viewer(&ui, shell);
                     present(&ui, shell);
                 }
@@ -7223,6 +7242,13 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         if shell.active_doc().is_some() {
             writer_ui::pointer_up(&ui, shell);
             return;
+        }
+        // A drag over cells changed the selection without the status bar
+        // knowing: its statistics are worked out once, on release.
+        if let Some(tab) = shell.active_sheet()
+            && std::mem::take(&mut tab.cell_press)
+        {
+            refresh_status(&ui, shell);
         }
         if sheet_objects_ui::pointer_up(&ui, shell) {
             return;
@@ -9042,6 +9068,12 @@ fn setup(options: Options) -> Result<App, Box<dyn std::error::Error>> {
         {
             editor.preview.select_all();
             present(&ui, shell);
+            return;
+        }
+        if let Some(tab) = shell.active_sheet() {
+            if tab.view.select_all() {
+                after_sheet_change(&ui, shell, Vec::new());
+            }
             return;
         }
         match shell.active_content() {
@@ -14964,6 +14996,7 @@ mod ui_tests {
     mod sheet_object_tests;
     mod sheet_pdf_tests;
     mod sheets_cells_tests;
+    mod sheets_fix_tests;
     mod slides_anim_tests;
     mod slides_assistant_tests;
     mod slides_cells_tests;

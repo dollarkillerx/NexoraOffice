@@ -1247,6 +1247,18 @@ impl SheetView {
         }
     }
 
+    /// Select every cell of the sheet (the corner of the headers does the
+    /// same), keeping the active cell where the selection starts. Refused
+    /// while a cell is being typed into.
+    pub fn select_all(&mut self) -> bool {
+        if self.editor.is_some() {
+            return false;
+        }
+        let (last_row, last_col) = (MAX_ROWS - 1, MAX_COLUMNS - 1);
+        self.select_range(CellRef::default(), CellRef::new(last_row, last_col));
+        true
+    }
+
     /// Select from the active cell `active` to `end`, without scrolling.
     fn select_range(&mut self, active: CellRef, end: CellRef) {
         let place = self.place_mut();

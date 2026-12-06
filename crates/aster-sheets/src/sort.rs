@@ -7,7 +7,8 @@
 //! with its row, its relative references with it, as a paste would move
 //! them. One cell selected sorts the block of data around it, without its
 //! header row if it seems to have one. Rows an autofilter hides are left
-//! where they are.
+//! where they are. Notes and links on one cell move with their row (or
+//! column); a link that covers several cells stays where it is.
 //!
 //! A sort may have several levels (the first column decides, the next ones
 //! break ties), put text in the order of a list (weekdays, months), tell
@@ -41,6 +42,10 @@ pub struct Sorted {
     /// The notes of the range as they are after the sort: they move with
     /// their rows. Empty when the range has none.
     pub comments: Vec<(CellRef, Option<crate::comment::Comment>)>,
+    /// The sheet's links after the sort, when they change: a link on one
+    /// cell moves with its row. A link that covers several cells stays
+    /// where it is (Excel moves cells, and such a link belongs to an area).
+    pub links: Option<Vec<crate::link::Hyperlink>>,
 }
 
 impl Sheet {
@@ -309,10 +314,47 @@ impl Workbook {
                 }
             }
         }
+        // Links on one cell move with their row (or column).
+        let mut target: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        for (to, (from, _)) in moving.iter().zip(&order) {
+            if to != from {
+                target.insert(*from, *to);
+            }
+        }
+        let mut links = None;
+        if !target.is_empty() && !sheet.links().is_empty() {
+            let mut changed = false;
+            let moved: Vec<crate::link::Hyperlink> = sheet
+                .links()
+                .iter()
+                .map(|link| {
+                    let cell = link.range.first;
+                    if link.range.first == link.range.last && range.contains(cell) {
+                        let (item, other) = if by_row {
+                            (cell.col, cell.row)
+                        } else {
+                            (cell.row, cell.col)
+                        };
+                        if let Some(to) = target.get(&item) {
+                            changed = true;
+                            return crate::link::Hyperlink {
+                                range: CellRange::single(at(*to, other)),
+                                ..link.clone()
+                            };
+                        }
+                    }
+                    link.clone()
+                })
+                .collect();
+            if changed {
+                links = Some(moved);
+            }
+        }
         Ok(Sorted {
             range,
             cells,
             comments,
+            links,
         })
     }
 }
@@ -623,6 +665,129 @@ mod tests {
                 .comments
                 .iter()
                 .any(|(at, c)| *at == CellRef::parse("A2").unwrap() && c.is_none())
+        );
+    }
+
+    fn link_cells(sorted: &Sorted, sheet: &Sheet) -> Vec<(String, String)> {
+        let links = sorted
+            .links
+            .clone()
+            .unwrap_or_else(|| sheet.links().to_vec());
+        let mut out: Vec<(String, String)> = links
+            .iter()
+            .map(|l| {
+                (
+                    l.range.first.to_string(),
+                    l.location.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn links_travel_with_their_rows() {
+        use crate::link::Hyperlink;
+        let mut book = book(&[&["b", "2"], &["a", "1"], &["c", "3"]]);
+        book.sheets[0].set_links(vec![
+            Hyperlink::to_place(CellRef::parse("A1").unwrap(), "x!A1"),
+            Hyperlink::to_place(CellRef::parse("B3").unwrap(), "x!A3"),
+        ]);
+        let sorted = book
+            .sort_by(
+                0,
+                CellRange::parse("A1:B3").unwrap(),
+                &[SortLevel::new(0, false)],
+                SortOptions::default(),
+            )
+            .unwrap();
+        // "b" goes from row 1 to row 2, "c" stays in row 3.
+        assert_eq!(
+            link_cells(&sorted, &book.sheets[0]),
+            [
+                ("A2".to_owned(), "x!A1".to_owned()),
+                ("B3".to_owned(), "x!A3".to_owned())
+            ]
+        );
+        // A sort that changes nothing leaves the links alone.
+        let again = book
+            .sort_by(
+                0,
+                CellRange::parse("A2:B2").unwrap(),
+                &[SortLevel::new(0, false)],
+                SortOptions::default(),
+            )
+            .unwrap();
+        assert!(again.links.is_none());
+    }
+
+    #[test]
+    fn links_travel_with_their_columns_and_a_wide_link_stays() {
+        use crate::link::Hyperlink;
+        let mut book = book(&[&["c", "a", "b"], &["3", "1", "2"], &["", "", ""]]);
+        let mut wide = Hyperlink::to_place(CellRef::parse("A3").unwrap(), "x!Z9");
+        wide.range = CellRange::parse("A3:B3").unwrap();
+        book.sheets[0].set_links(vec![
+            Hyperlink::to_place(CellRef::parse("A2").unwrap(), "x!A2"),
+            wide,
+        ]);
+        let sorted = book
+            .sort_by(
+                0,
+                CellRange::parse("A1:C3").unwrap(),
+                &[SortLevel::new(0, false)],
+                SortOptions {
+                    case_sensitive: false,
+                    by_row: true,
+                },
+            )
+            .unwrap();
+        let links = sorted.links.unwrap();
+        // "c" goes from column A to column C; the two-cell link stays.
+        assert!(
+            links
+                .iter()
+                .any(|l| l.range == CellRange::parse("C2").unwrap())
+        );
+        assert!(
+            links
+                .iter()
+                .any(|l| l.range == CellRange::parse("A3:B3").unwrap())
+        );
+        assert_eq!(links.len(), 2);
+    }
+
+    #[test]
+    fn a_link_in_a_row_a_filter_hides_stays() {
+        use crate::link::Hyperlink;
+        let mut book = book(&[&["c"], &["b"], &["a"]]);
+        book.sheets[0].set_links(vec![
+            Hyperlink::to_place(CellRef::parse("A1").unwrap(), "x!A1"),
+            Hyperlink::to_place(CellRef::parse("A2").unwrap(), "x!A2"),
+        ]);
+        book.sheets[0].auto_filter = Some(crate::filter::AutoFilter {
+            range: CellRange::parse("A1:A3").unwrap(),
+            columns: Default::default(),
+            rules: Default::default(),
+            others: Default::default(),
+            hidden: [1u32].into_iter().collect(),
+        });
+        let sorted = book
+            .sort_by(
+                0,
+                CellRange::parse("A1:A3").unwrap(),
+                &[SortLevel::new(0, false)],
+                SortOptions::default(),
+            )
+            .unwrap();
+        // Row 2 (index 1) is hidden: it and its link stay, the rest swap.
+        assert_eq!(
+            link_cells(&sorted, &book.sheets[0]),
+            [
+                ("A2".to_owned(), "x!A2".to_owned()),
+                ("A3".to_owned(), "x!A1".to_owned())
+            ]
         );
     }
 }

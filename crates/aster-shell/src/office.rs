@@ -1129,10 +1129,19 @@ impl SheetTab {
             .filter(|clip| same(&clip.text, text) && !text.is_empty());
         let mut changes = Vec::new();
         let pasted;
+        let steps = self.history.undo.len();
+        // What a cut carries besides cells: its sheet and range, notes, links.
+        let mut carried = None;
         if let Some(clip) = clip {
             let single = clip.range.first == clip.range.last;
             let mut cells = Vec::new();
             if clip.cut {
+                carried = Some((
+                    clip.sheet,
+                    clip.range,
+                    clip.comments.clone(),
+                    clip.links.clone(),
+                ));
                 // Moving: the source is emptied, then the cells land.
                 let cleared: Vec<_> = (0..clip.range.rows())
                     .flat_map(|r| (0..clip.range.cols()).map(move |c| (r, c)))
@@ -1203,7 +1212,20 @@ impl SheetTab {
         }
         self.view.select(pasted.first);
         self.view.extend_to(pasted.last);
-        self.record(changes, styles_before)
+        let recorded = self.record(changes, styles_before);
+        if let Some((from_sheet, from, notes, links)) = carried {
+            let pushed = self.history.undo.len() > steps;
+            self.move_notes_and_links(
+                from_sheet,
+                from,
+                notes,
+                links,
+                pasted,
+                pushed,
+                styles_before,
+            );
+        }
+        recorded
     }
 
     /// Type `rows` of entries into the sheet in front, starting at `start`,
@@ -2914,6 +2936,11 @@ impl SheetTab {
                     ..Step::default()
                 }),
             }
+        }
+        // Links on one cell move with their rows too, in the same step.
+        if let Some(after) = sorted.links {
+            let pushed = self.history.undo.len() > steps;
+            self.move_links_with_sort(sheet, after, pushed, styles_before);
         }
         self.view.select(sorted.range.first);
         self.view.extend_to(sorted.range.last);

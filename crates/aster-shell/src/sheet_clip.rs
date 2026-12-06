@@ -13,6 +13,24 @@ use aster_sheets::{Clip, Hyperlink, LinkGoal};
 
 use super::*;
 
+/// A range given relative to a block, put with the block's corner at
+/// `origin`; `None` when it starts off the sheet.
+fn clamp_range(origin: CellRef, rel: &CellRange) -> Option<CellRange> {
+    let put = |r: CellRef| {
+        CellRef::new(
+            origin.row.saturating_add(r.row),
+            origin.col.saturating_add(r.col),
+        )
+    };
+    let (a, b) = (put(rel.first), put(rel.last));
+    (a.row < MAX_ROWS && a.col < MAX_COLUMNS).then(|| {
+        CellRange::new(
+            a,
+            CellRef::new(b.row.min(MAX_ROWS - 1), b.col.min(MAX_COLUMNS - 1)),
+        )
+    })
+}
+
 /// What a step changed besides cells, notes, merged areas and sizes.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Extra {
@@ -322,6 +340,170 @@ impl SheetTab {
         step.changes = changes.clone();
         self.history.push(step);
         Ok(changes)
+    }
+
+    /// The links of a sorted sheet, put into the step of the sort (the last
+    /// one when `pushed`, else a step of their own).
+    pub(super) fn move_links_with_sort(
+        &mut self,
+        sheet: usize,
+        after: Vec<Hyperlink>,
+        pushed: bool,
+        styles_before: usize,
+    ) {
+        let before = self.view.workbook().sheets[sheet].links().to_vec();
+        self.put_links(sheet, after.clone());
+        match self.history.undo.last_mut() {
+            Some(step) if pushed => step
+                .extra
+                .get_or_insert_with(Box::default)
+                .links
+                .push((sheet, before, after)),
+            _ => self.history.push(Step {
+                styles_before,
+                extra: Some(Box::new(Extra {
+                    links: vec![(sheet, before, after)],
+                    ..Extra::default()
+                })),
+                ..Step::default()
+            }),
+        }
+    }
+
+    /// A cut moved its cells: the notes and links of the source go with
+    /// them (taken off the source, put on the cells that landed, replacing
+    /// what the target had), in the step of the paste.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn move_notes_and_links(
+        &mut self,
+        from_sheet: usize,
+        from: CellRange,
+        notes: Vec<(CellRef, aster_sheets::comment::Comment)>,
+        carried: Vec<Hyperlink>,
+        pasted: CellRange,
+        pushed: bool,
+        styles_before: usize,
+    ) {
+        let sheet = self.view.sheet_index();
+        let book = self.view.workbook();
+        let (Some(source), Some(host)) = (book.sheets.get(from_sheet), book.sheets.get(sheet))
+        else {
+            return;
+        };
+        // Notes: what the source had goes, what the target had goes, the
+        // cut ones arrive.
+        let mut wanted: std::collections::BTreeMap<(usize, CellRef), Option<_>> =
+            std::collections::BTreeMap::new();
+        for at in source.comments.keys().filter(|at| from.contains(**at)) {
+            wanted.insert((from_sheet, *at), None);
+        }
+        let area = CellRange::new(
+            pasted.first,
+            CellRef::new(
+                pasted
+                    .first
+                    .row
+                    .saturating_add(from.rows() - 1)
+                    .min(MAX_ROWS - 1),
+                pasted
+                    .first
+                    .col
+                    .saturating_add(from.cols() - 1)
+                    .min(MAX_COLUMNS - 1),
+            ),
+        );
+        for at in host.comments.keys().filter(|at| area.contains(**at)) {
+            wanted.insert((sheet, *at), None);
+        }
+        for (rel, note) in &notes {
+            let at = CellRef::new(
+                pasted.first.row.saturating_add(rel.row),
+                pasted.first.col.saturating_add(rel.col),
+            );
+            if at.row < MAX_ROWS && at.col < MAX_COLUMNS {
+                wanted.insert((sheet, at), Some(note.clone()));
+            }
+        }
+        let comments: Vec<CommentStep> = wanted
+            .into_iter()
+            .filter_map(|((s, at), after)| {
+                let before = book.sheets.get(s)?.comments.get(&at).cloned();
+                (before != after).then_some((s, at, before, after))
+            })
+            .collect();
+        // Links: the source's leave, the target's are replaced, the cut
+        // ones arrive.
+        let leave = |links: &[Hyperlink], hole: CellRange| -> Vec<Hyperlink> {
+            links
+                .iter()
+                .flat_map(|link| {
+                    aster_sheets::paste::subtract(link.range, hole)
+                        .into_iter()
+                        .map(|range| Hyperlink {
+                            range,
+                            ..link.clone()
+                        })
+                })
+                .collect()
+        };
+        let mut link_steps: Vec<(usize, Vec<Hyperlink>, Vec<Hyperlink>)> = Vec::new();
+        let mut after_source = leave(source.links(), from);
+        if from_sheet == sheet {
+            after_source = leave(&after_source, area);
+            for link in &carried {
+                if let Some(range) = clamp_range(pasted.first, &link.range) {
+                    after_source.push(Hyperlink {
+                        range,
+                        ..link.clone()
+                    });
+                }
+            }
+            link_steps.push((from_sheet, source.links().to_vec(), after_source));
+        } else {
+            link_steps.push((from_sheet, source.links().to_vec(), after_source));
+            let mut after_host = leave(host.links(), area);
+            for link in &carried {
+                if let Some(range) = clamp_range(pasted.first, &link.range) {
+                    after_host.push(Hyperlink {
+                        range,
+                        ..link.clone()
+                    });
+                }
+            }
+            link_steps.push((sheet, host.links().to_vec(), after_host));
+        }
+        let sorted = |links: &[Hyperlink]| {
+            let mut v = links.to_vec();
+            v.sort_by_key(|l| (l.range.first.row, l.range.first.col, l.range.last.row));
+            v
+        };
+        link_steps.retain(|(_, before, after)| sorted(before) != sorted(after));
+        if comments.is_empty() && link_steps.is_empty() {
+            return;
+        }
+        for (s, at, _, after) in &comments {
+            self.put_comment(*s, *at, after.clone());
+        }
+        for (s, _, after) in &link_steps {
+            self.put_links(*s, after.clone());
+        }
+        let extra = Extra {
+            links: link_steps,
+            ..Extra::default()
+        };
+        match self.history.undo.last_mut() {
+            Some(step) if pushed => {
+                step.comments.extend(comments);
+                let mine = step.extra.get_or_insert_with(Box::default);
+                mine.links.extend(extra.links);
+            }
+            _ => self.history.push(Step {
+                styles_before,
+                comments,
+                extra: Some(Box::new(extra)),
+                ..Step::default()
+            }),
+        }
     }
 
     fn put_links(&mut self, sheet: usize, links: Vec<Hyperlink>) {
@@ -1183,5 +1365,183 @@ mod tests {
         assert_eq!(sheet_zoom_step(25, Some(false)), 10);
         assert_eq!(sheet_zoom_step(10, Some(false)), 10);
         assert_eq!(sheet_zoom_step(37, None), 100);
+    }
+
+    fn link_here(tab: &SheetTab, cell: &str) -> Option<String> {
+        tab.view.sheet()?.link_at(at(cell)).map(|l| l.shown())
+    }
+
+    fn linked(tab: &mut SheetTab, cell: &str, text: &str, place: &str) {
+        put(tab, cell, text);
+        select(tab, cell);
+        tab.set_link(&LinkEdit {
+            location: place.into(),
+            ..LinkEdit::default()
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn sorting_moves_links_with_their_rows_in_one_step() {
+        let mut tab = tab();
+        tab.type_cells(
+            at("A1"),
+            &[
+                vec!["名".into(), "分".into()],
+                vec!["甲".into(), "30".into()],
+                vec!["乙".into(), "10".into()],
+                vec!["丙".into(), "20".into()],
+            ],
+            "en",
+        );
+        linked(&mut tab, "C2", "go", "A4");
+        select(&mut tab, "B2");
+        let depth = tab.history.depth();
+        tab.sort(false).unwrap();
+        assert_eq!(tab.history.depth(), depth + 1, "one step");
+        // The row of 甲 (30) went last: its link with it.
+        assert_eq!(value(&tab, "C4"), Some(Value::Text("go".into())));
+        assert_eq!(link_here(&tab, "C4").as_deref(), Some("A4"));
+        assert_eq!(link_here(&tab, "C2"), None);
+        assert!(tab.links_changed.contains(&0));
+        tab.undo();
+        assert_eq!(link_here(&tab, "C2").as_deref(), Some("A4"));
+        assert_eq!(link_here(&tab, "C4"), None);
+        tab.redo();
+        assert_eq!(link_here(&tab, "C4").as_deref(), Some("A4"));
+    }
+
+    #[test]
+    fn a_sorted_link_is_saved_on_the_moved_cell() {
+        use crate::office::{Loaded, load};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sorted.xlsx");
+        std::fs::write(&file, crate::office::blank_workbook("en")).unwrap();
+        let Ok(Loaded::Workbook(workbook, source)) = load(&file) else {
+            panic!("a blank workbook loads");
+        };
+        let tokens = theme::Tokens::of(theme::ThemeMode::Light);
+        let mut tab = SheetTab::new(workbook, source, Some(file.clone()), &tokens);
+        tab.type_cells(
+            at("A1"),
+            &[
+                vec!["名".into(), "分".into()],
+                vec!["甲".into(), "30".into()],
+                vec!["乙".into(), "10".into()],
+                vec!["丙".into(), "20".into()],
+            ],
+            "en",
+        );
+        linked(&mut tab, "C2", "go", "A4");
+        let job = tab.begin_save().unwrap();
+        let written = job.write(&file).unwrap();
+        tab.finish_save(&job, &file, Some(written));
+        select(&mut tab, "B2");
+        tab.sort(false).unwrap();
+        let job = tab.begin_save().unwrap();
+        let written = job.write(&file).unwrap();
+        tab.finish_save(&job, &file, Some(written));
+        let Ok(Loaded::Workbook(again, _)) = load(&file) else {
+            panic!("the saved workbook loads");
+        };
+        let links = again.sheets[0].links();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].range, CellRange::single(at("C4")));
+        assert_eq!(links[0].location.as_deref(), Some("A4"));
+    }
+
+    #[test]
+    fn a_cut_takes_its_link_and_note_along_and_undo_gives_them_back() {
+        let mut tab = tab();
+        linked(&mut tab, "B2", "go", "A9");
+        tab.view.select(at("B2"));
+        tab.set_comment(Some("note")).unwrap();
+        // Something at the target that the cut replaces.
+        linked(&mut tab, "E5", "old", "A1");
+        let text = {
+            select(&mut tab, "B2");
+            tab.copy(true).unwrap()
+        };
+        let depth = tab.history.depth();
+        select(&mut tab, "E5");
+        tab.paste(&text, "en");
+        assert_eq!(tab.history.depth(), depth + 1, "one step");
+        let sheet = tab.view.sheet().unwrap();
+        assert_eq!(link_here(&tab, "E5").as_deref(), Some("A9"));
+        assert_eq!(link_here(&tab, "B2"), None);
+        assert!(sheet.comments.contains_key(&at("E5")));
+        assert!(!sheet.comments.contains_key(&at("B2")));
+        tab.undo();
+        assert_eq!(link_here(&tab, "B2").as_deref(), Some("A9"));
+        assert_eq!(link_here(&tab, "E5").as_deref(), Some("A1"));
+        let sheet = tab.view.sheet().unwrap();
+        assert!(sheet.comments.contains_key(&at("B2")));
+        assert!(!sheet.comments.contains_key(&at("E5")));
+        tab.redo();
+        assert_eq!(link_here(&tab, "E5").as_deref(), Some("A9"));
+    }
+
+    #[test]
+    fn a_cut_to_another_sheet_moves_the_link_there() {
+        let mut tab = tab();
+        linked(&mut tab, "B2", "go", "A9");
+        select(&mut tab, "B2");
+        let text = tab.copy(true).unwrap();
+        tab.view.set_sheet(1);
+        select(&mut tab, "C3");
+        tab.paste(&text, "en");
+        assert_eq!(link_here(&tab, "C3").as_deref(), Some("A9"));
+        tab.view.set_sheet(0);
+        assert_eq!(link_here(&tab, "B2"), None);
+        tab.undo();
+        tab.view.set_sheet(0);
+        assert_eq!(link_here(&tab, "B2").as_deref(), Some("A9"));
+        tab.view.set_sheet(1);
+        assert_eq!(link_here(&tab, "C3"), None);
+    }
+
+    #[test]
+    fn inserted_and_deleted_lines_and_cells_move_links_as_they_move_notes() {
+        let mut tab = tab();
+        linked(&mut tab, "C3", "go", "A9");
+        // Insert a row above.
+        select(&mut tab, "A1");
+        tab.change_lines(false, true).unwrap();
+        assert_eq!(link_here(&tab, "C4").as_deref(), Some("A9"));
+        // Insert a column to the left.
+        tab.change_lines(true, true).unwrap();
+        assert_eq!(link_here(&tab, "D4").as_deref(), Some("A9"));
+        // Delete them again.
+        tab.change_lines(true, false).unwrap();
+        tab.change_lines(false, false).unwrap();
+        assert_eq!(link_here(&tab, "C3").as_deref(), Some("A9"));
+        // Cells: shift right, down, left, up.
+        select(&mut tab, "B3");
+        tab.change_cells(true, true).unwrap();
+        assert_eq!(link_here(&tab, "D3").as_deref(), Some("A9"));
+        tab.change_cells(true, false).unwrap();
+        assert_eq!(link_here(&tab, "C3").as_deref(), Some("A9"));
+        select(&mut tab, "C2");
+        tab.change_cells(false, true).unwrap();
+        assert_eq!(link_here(&tab, "C4").as_deref(), Some("A9"));
+        tab.change_cells(false, false).unwrap();
+        assert_eq!(link_here(&tab, "C3").as_deref(), Some("A9"));
+        // Deleting the cell itself takes its link away.
+        select(&mut tab, "C3");
+        tab.change_cells(false, false).unwrap();
+        assert!(tab.view.sheet().unwrap().links().is_empty());
+    }
+
+    #[test]
+    fn filling_does_not_copy_a_link() {
+        let mut tab = tab();
+        linked(&mut tab, "B2", "go", "A9");
+        let source = range("B2");
+        tab.filling = Some((source, range("B2:B4")));
+        tab.end_fill();
+        assert_eq!(value(&tab, "B4"), Some(Value::Text("go".into())));
+        assert_eq!(link_here(&tab, "B3"), None);
+        assert_eq!(link_here(&tab, "B4"), None);
+        assert_eq!(link_here(&tab, "B2").as_deref(), Some("A9"));
     }
 }

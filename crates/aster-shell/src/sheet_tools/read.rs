@@ -404,10 +404,13 @@ pub(super) fn rule_json(index: usize, info: &aster_sheets::cond_edit::RuleInfo) 
         }
         Kind::Text { test, text } => {
             o.insert("kind".into(), json!("text"));
-            o.insert(
-                "test".into(),
-                json!(format!("{test:?}").to_ascii_lowercase()),
-            );
+            let word = match test {
+                aster_sheets::cond::TextTest::Contains => "contains",
+                aster_sheets::cond::TextTest::NotContains => "not_contains",
+                aster_sheets::cond::TextTest::Begins => "begins_with",
+                aster_sheets::cond::TextTest::Ends => "ends_with",
+            };
+            o.insert("test".into(), json!(word));
             o.insert("value".into(), json!(&**text));
         }
         Kind::Blanks(b) => {

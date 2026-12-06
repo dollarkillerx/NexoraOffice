@@ -33,6 +33,7 @@ pub mod i18n_shapes;
 #[cfg(test)]
 mod i18n_shapes_tests;
 pub mod i18n_sheet_tools;
+pub mod i18n_sheet_words;
 pub mod icons;
 pub mod inline_ai;
 pub mod list_forms;

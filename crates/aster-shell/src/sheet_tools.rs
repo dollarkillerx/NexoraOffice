@@ -22,6 +22,9 @@ mod read;
 mod rules;
 mod scene;
 mod structure;
+mod words;
+#[cfg(test)]
+mod card_tests;
 #[cfg(test)]
 mod tool_tests;
 

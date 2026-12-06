@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 
 use super::args;
 use super::read;
+use super::words;
 use crate::i18n::Language;
-use crate::i18n_sheet_tools::SheetToolText;
 use crate::office::SheetTab;
 
 /// Rows and columns of cells shown as "before".
@@ -38,13 +38,12 @@ fn op_key(tool: &str, args: &Value) -> String {
 }
 
 pub fn card(tab: &SheetTab, tool: &str, a: &Value, language: Language) -> (String, String, String) {
-    let text = language.sheet_tool_text();
     let index = super::sheet_named(tab, a, true).ok();
     let workbook = tab.view.workbook();
     let sheet_name = index
         .and_then(|i| workbook.sheets.get(i))
         .map_or_else(String::new, |s| s.name.clone());
-    let action = text.op(&op_key(tool, a)).to_owned();
+    let action = words::op(language, &op_key(tool, a));
     let target = ["range", "name", "place"]
         .iter()
         .find_map(|k| args::text(a, k))
@@ -55,12 +54,13 @@ pub fn card(tab: &SheetTab, tool: &str, a: &Value, language: Language) -> (Strin
         .copied()
         .collect::<Vec<_>>()
         .join(" · ");
-    let before = index.map_or_else(String::new, |i| before(tab, i, tool, a, text));
-    let after = after(tool, a, text);
+    let before = index.map_or_else(String::new, |i| before(tab, i, tool, a, language));
+    let after = after(tool, a, language);
     (facts, before, after)
 }
 
-fn yes_no(text: &SheetToolText, on: bool) -> &'static str {
+fn yes_no(lang: Language, on: bool) -> &'static str {
+    let text = lang.sheet_tool_text();
     if on { text.yes } else { text.no }
 }
 
@@ -73,28 +73,29 @@ fn cut(value: &str) -> String {
     }
 }
 
-/// A JSON value on one line: `a=1, b=2` for objects, `x; y` for lists.
-fn flat(value: &Value, text: &SheetToolText) -> String {
+/// A JSON value on one line: `a=1, b=2` for objects, `x; y` for lists. The
+/// words of the argument `key` are the interface language's.
+fn flat(value: &Value, key: &str, lang: Language) -> String {
     match value {
-        Value::String(s) => cut(s),
-        Value::Bool(b) => yes_no(text, *b).to_owned(),
+        Value::String(s) => cut(&words::value(lang, key, s).unwrap_or_else(|| s.clone())),
+        Value::Bool(b) => yes_no(lang, *b).to_owned(),
         Value::Number(n) => n.to_string(),
         Value::Null => String::new(),
         Value::Array(items) => items
             .iter()
-            .map(|v| flat(v, text))
+            .map(|v| flat(v, key, lang))
             .collect::<Vec<_>>()
             .join("; "),
         Value::Object(map) => map
             .iter()
-            .map(|(k, v)| format!("{}={}", text.prop(k), flat(v, text)))
+            .map(|(k, v)| format!("{}={}", words::prop(lang, k), flat(v, k, lang)))
             .collect::<Vec<_>>()
             .join(", "),
     }
 }
 
 /// What the call would set, as lines of `name: value`.
-fn after(tool: &str, a: &Value, text: &SheetToolText) -> String {
+fn after(tool: &str, a: &Value, lang: Language) -> String {
     let Some(map) = a.as_object() else {
         return String::new();
     };
@@ -102,13 +103,17 @@ fn after(tool: &str, a: &Value, text: &SheetToolText) -> String {
     if op.starts_with("delete") || op.starts_with("clear") || op.starts_with("unhide") {
         return String::new();
     }
+    if tool == "edit_sheet" && op == "freeze" {
+        let count = |key: &str| a[key].as_u64().unwrap_or(0);
+        return words::freeze(lang, count("rows"), count("columns"));
+    }
     let skipped: &[&str] = match tool {
         "edit_chart" if op != "insert" => &["document", "sheet", "op", "name"],
         _ => &["document", "sheet", "op", "range", "name"],
     };
     map.iter()
         .filter(|(k, v)| !skipped.contains(&k.as_str()) && !v.is_null())
-        .map(|(k, v)| format!("{}: {}", text.prop(k), flat(v, text)))
+        .map(|(k, v)| format!("{}: {}", words::prop(lang, k), flat(v, k, lang)))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -162,6 +167,44 @@ fn looked_at(tab: &SheetTab, sheet: usize, a: &Value) -> Option<CellRange> {
     (first.row <= last.row && first.col <= last.col).then(|| CellRange::new(first, last))
 }
 
+/// The borders of a cell: the sides that have a line, or its style or colour.
+fn borders_of(borders: &aster_sheets::Borders, key: &str, lang: Language) -> String {
+    let sides = [
+        ("top", &borders.top),
+        ("bottom", &borders.bottom),
+        ("left", &borders.left),
+        ("right", &borders.right),
+    ];
+    let first = sides.iter().find_map(|(_, line)| line.as_ref());
+    let say = |key: &str, word: String| words::value(lang, key, &word).unwrap_or(word);
+    match key {
+        "border_style" => first.map_or_else(
+            || say("border", "none".to_owned()),
+            |line| {
+                say(
+                    "border_style",
+                    format!("{:?}", line.style).to_ascii_lowercase(),
+                )
+            },
+        ),
+        "border_color" => first
+            .and_then(|line| line.color)
+            .map_or_else(String::new, read::hex),
+        _ => {
+            let drawn: Vec<String> = sides
+                .iter()
+                .filter(|(_, line)| line.is_some())
+                .map(|(side, _)| say("border", (*side).to_owned()))
+                .collect();
+            if drawn.is_empty() {
+                say("border", "none".to_owned())
+            } else {
+                drawn.join(", ")
+            }
+        }
+    }
+}
+
 fn lines(items: Vec<(String, String)>) -> String {
     items
         .into_iter()
@@ -171,7 +214,7 @@ fn lines(items: Vec<(String, String)>) -> String {
 }
 
 /// What stands where the call acts.
-fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolText) -> String {
+fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, lang: Language) -> String {
     let workbook = tab.view.workbook();
     let op = a["op"].as_str().unwrap_or_default();
     match tool {
@@ -186,22 +229,31 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
             for key in a.as_object().into_iter().flat_map(Map::keys) {
                 let value = match key.as_str() {
                     "number_format" => Some(style.format.code().to_owned()),
-                    "bold" => Some(yes_no(text, style.font.bold).to_owned()),
-                    "italic" => Some(yes_no(text, style.font.italic).to_owned()),
-                    "underline" => Some(yes_no(text, style.font.underline).to_owned()),
-                    "strike" => Some(yes_no(text, style.font.strike).to_owned()),
+                    "bold" => Some(yes_no(lang, style.font.bold).to_owned()),
+                    "italic" => Some(yes_no(lang, style.font.italic).to_owned()),
+                    "underline" => Some(yes_no(lang, style.font.underline).to_owned()),
+                    "strike" => Some(yes_no(lang, style.font.strike).to_owned()),
                     "font_size" => Some(style.font.size.to_string()),
                     "font" => style.font.name.as_deref().map(str::to_owned),
                     "font_color" => style.font.color.map(read::hex),
                     "fill" => style.fill.map(read::hex),
-                    "align" => Some(style.align.map_or("general".to_owned(), |h| {
-                        format!("{h:?}").to_ascii_lowercase()
-                    })),
-                    "valign" => Some(format!("{:?}", style.valign).to_ascii_lowercase()),
-                    "wrap" => Some(yes_no(text, style.wrap).to_owned()),
+                    "align" => {
+                        let word = style.align.map_or("general".to_owned(), |h| {
+                            format!("{h:?}").to_ascii_lowercase()
+                        });
+                        Some(words::value(lang, "align", &word).unwrap_or(word))
+                    }
+                    "valign" => {
+                        let word = format!("{:?}", style.valign).to_ascii_lowercase();
+                        Some(words::value(lang, "valign", &word).unwrap_or(word))
+                    }
+                    "border" | "border_style" | "border_color" => {
+                        Some(borders_of(&style.borders, key, lang))
+                    }
+                    "wrap" => Some(yes_no(lang, style.wrap).to_owned()),
                     "indent" => Some(style.indent.to_string()),
                     "rotation" => Some(style.rotation.to_string()),
-                    "merge" => Some(yes_no(text, sheet_ref.merge_at(first).is_some()).to_owned()),
+                    "merge" => Some(yes_no(lang, sheet_ref.merge_at(first).is_some()).to_owned()),
                     "column_width" => Some(format!(
                         "{:.1}",
                         tab.px_to_chars(sheet_ref.columns.size(first.col))
@@ -212,7 +264,7 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                     _ => None,
                 };
                 if let Some(value) = value {
-                    items.push((text.prop(key).to_owned(), value));
+                    items.push((words::prop(lang, key), value));
                 }
             }
             let mut out = lines(items);
@@ -247,7 +299,7 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
             "move_sheet" => (sheet + 1).to_string(),
             "freeze" => {
                 let (r, c) = workbook.sheets[sheet].frozen;
-                format!("{}: {r}, {}: {c}", text.prop("rows"), text.prop("columns"))
+                words::freeze(lang, u64::from(r), u64::from(c))
             }
             "copy_range" => args::text(a, "to")
                 .and_then(|t| args::cell(t, "to").ok())
@@ -313,13 +365,13 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                             v
                         })
                         .collect();
-                    flat(&Value::Array(here), text)
+                    flat(&Value::Array(here), "", lang)
                 }
                 "filter_set" | "filter_clear" | "filter_off" => {
                     let mut map = Map::new();
                     read::add(tab, sheet, None, &["filter"], &mut map);
                     map.get("filter")
-                        .map_or_else(String::new, |f| flat(f, text))
+                        .map_or_else(String::new, |f| flat(f, "", lang))
                 }
                 _ => String::new(),
             }
@@ -336,7 +388,7 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                         o.remove("name");
                         o.remove("kind");
                     }
-                    flat(&value, text)
+                    flat(&value, "", lang)
                 })
         }
         "conditional_format" => {
@@ -376,7 +428,7 @@ fn before(tab: &SheetTab, sheet: usize, tool: &str, a: &Value, text: &SheetToolT
                     if let Some(o) = v.as_object_mut() {
                         o.remove("index");
                     }
-                    flat(&v, text)
+                    flat(&v, "", lang)
                 })
                 .collect::<Vec<_>>()
                 .join("\n")

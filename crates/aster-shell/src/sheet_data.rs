@@ -956,6 +956,8 @@ fn validation_labels(d: &DataStrings, rows: &mut [Row]) {
     rows[4].label = second.to_owned();
     rows[4].disabled = !second_on;
     rows[5].state = rows[5].state.min(1);
+    // Excel offers the in-cell arrow only for a list; the choice is kept.
+    rows[6].hidden = allow != Allow::List;
 }
 
 /// What a limit typed in the window is in the file: a date or time is its
@@ -1043,7 +1045,7 @@ fn validation_chose(ui: &AppWindow, shell: &mut Shell, index: usize) {
     };
     if index == 1 || index == 2 {
         validation_labels(d, &mut open.rows);
-        for i in [3, 4] {
+        for i in [3, 4, 6] {
             push(ui, &open, i);
         }
     }
@@ -1708,4 +1710,25 @@ pub(crate) fn list_opened(ui: &AppWindow, shell: &mut Shell, col: u32) {
         });
     set_list_kind(ui, d, kind);
     ui.global::<DataMenu>().set_list_filtered(filtered);
+}
+
+#[cfg(test)]
+mod arrow_tests {
+    use super::*;
+
+    #[test]
+    fn the_dropdown_arrow_choice_is_offered_for_a_list_only_and_kept() {
+        let d = Language::En.data_strings();
+        let mut rows = vec![Row::default(); 17];
+        rows[6] = Row::check(d.v_arrow, 1);
+        for (index, allow) in ALLOWS.iter().enumerate() {
+            rows[1].selected = index as i32;
+            validation_labels(d, &mut rows);
+            assert_eq!(rows[6].hidden, *allow != Allow::List, "{allow:?}");
+            // A hidden row is shown as an empty note, its state is kept.
+            let shown = rows[6].to_window();
+            assert_eq!(shown.kind == 4, rows[6].hidden);
+            assert_eq!(rows[6].state, 1);
+        }
+    }
 }

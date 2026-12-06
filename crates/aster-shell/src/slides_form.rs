@@ -60,6 +60,9 @@ pub(crate) struct Row {
     pub state: i32,
     /// A text field that does not apply now (greyed out).
     pub disabled: bool,
+    /// A row that does not apply now and is not shown (it keeps its state,
+    /// which is still read when the form is accepted).
+    pub hidden: bool,
 }
 
 impl Row {
@@ -114,6 +117,19 @@ impl Row {
 
     pub(crate) fn to_window(&self) -> FormRow {
         let options: Vec<SharedString> = self.options.iter().map(SharedString::from).collect();
+        if self.hidden {
+            // An empty note takes the place of a row that does not apply.
+            return FormRow {
+                kind: Kind::Note as i32,
+                label: SharedString::new(),
+                text: SharedString::new(),
+                options: ModelRc::new(VecModel::<SharedString>::default()),
+                selected: -1,
+                state: self.state,
+                enabled: false,
+                columns: 0,
+            };
+        }
         FormRow {
             kind: self.kind as i32,
             label: self.label.as_str().into(),

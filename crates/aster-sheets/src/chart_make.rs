@@ -17,6 +17,14 @@
 //! scatter chart takes a first column of numbers as the x values. A single
 //! cell stands for the block of data around it.
 //!
+//! Several areas that line up (`A1:A13,C1:C13`: the same rows, so the
+//! series are the columns; or the same columns, so the series are the rows)
+//! are read as one block laid side by side, the way Excel reads a selection
+//! of several areas: the first area gives the categories when it is text.
+//! Every series still refers to one run of cells, so the chart is saved as
+//! an ordinary one and follows inserted and deleted lines; the areas read
+//! back from those references.
+//!
 //! # What it keeps and what it does not
 //!
 //! Series are always references to cells (`Sheet1!$B$2:$B$9`); a chart
@@ -166,6 +174,10 @@ pub enum ChartError {
     Irregular,
     /// The chart has no axes (a pie).
     NoAxes,
+    /// Several areas that do not line up: they must all have the same rows
+    /// (the series are the columns) or all the same columns (the series
+    /// are the rows), or the series direction asked for does not fit them.
+    AreasDoNotLineUp,
 }
 
 /// Where a chart's data is: the sheet and the block, and whether its series
@@ -173,8 +185,12 @@ pub enum ChartError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChartData {
     pub sheet: usize,
+    /// All the cells the chart reads, as one block.
     pub range: CellRange,
     pub by_rows: bool,
+    /// The areas the chart reads when they are not one block (`A1:A13` and
+    /// `C1:C13`); one area, the block, otherwise.
+    pub areas: Vec<CellRange>,
 }
 
 /// What a title is asked to be.
@@ -251,6 +267,106 @@ enum Cell3 {
     Text,
 }
 
+/// The cells a chart is made from: a sheet, read as it is, or as the block
+/// that several areas of it make when laid side by side (`lines` maps the
+/// index of a column of that block, or of a row when `by_rows`, to the line
+/// of the sheet it is).
+#[derive(Clone, Copy)]
+struct Grid<'a> {
+    sheet: &'a Sheet,
+    lines: Option<&'a [u32]>,
+    by_rows: bool,
+}
+
+impl<'a> Grid<'a> {
+    fn plain(sheet: &'a Sheet) -> Self {
+        Grid {
+            sheet,
+            lines: None,
+            by_rows: false,
+        }
+    }
+
+    fn real(&self, at: CellRef) -> CellRef {
+        let Some(lines) = self.lines else { return at };
+        if self.by_rows {
+            CellRef::new(
+                lines.get(at.row as usize).copied().unwrap_or(at.row),
+                at.col,
+            )
+        } else {
+            CellRef::new(
+                at.row,
+                lines.get(at.col as usize).copied().unwrap_or(at.col),
+            )
+        }
+    }
+
+    /// A range of the block as the sheet's; only along one line of the
+    /// block, which the series' direction guarantees.
+    fn real_range(&self, range: CellRange) -> CellRange {
+        CellRange::new(self.real(range.first), self.real(range.last))
+    }
+
+    fn cell(&self, at: CellRef) -> Option<&'a crate::model::Cell> {
+        self.sheet.cell(self.real(at))
+    }
+
+    /// What the block covers of the sheet's used part.
+    fn used(&self) -> Option<CellRange> {
+        let used = self.sheet.used_range()?;
+        let Some(lines) = self.lines else {
+            return Some(used);
+        };
+        let last = lines.len().saturating_sub(1) as u32;
+        Some(if self.by_rows {
+            CellRange::new(
+                CellRef::new(0, used.first.col),
+                CellRef::new(last, used.last.col),
+            )
+        } else {
+            CellRange::new(
+                CellRef::new(used.first.row, 0),
+                CellRef::new(used.last.row, last),
+            )
+        })
+    }
+
+    /// The cells of the block that are not empty, in the sheet's own
+    /// places.
+    fn cells_in(&self, range: CellRange) -> Vec<&'a crate::model::Cell> {
+        let Some(lines) = self.lines else {
+            return self.sheet.cells_in(range).map(|(_, c)| c).collect();
+        };
+        let (from, to) = if self.by_rows {
+            (range.first.row, range.last.row)
+        } else {
+            (range.first.col, range.last.col)
+        };
+        let mut out = Vec::new();
+        for k in from..=to.min(lines.len().saturating_sub(1) as u32) {
+            let line = lines[k as usize];
+            let real = if self.by_rows {
+                CellRange::new(
+                    CellRef::new(line, range.first.col),
+                    CellRef::new(line, range.last.col),
+                )
+            } else {
+                CellRange::new(
+                    CellRef::new(range.first.row, line),
+                    CellRef::new(range.last.row, line),
+                )
+            };
+            out.extend(self.sheet.cells_in(real).map(|(_, c)| c));
+        }
+        out
+    }
+
+    fn empty(&self, range: CellRange) -> bool {
+        self.cells_in(range).is_empty()
+    }
+}
+
 /// What a block of cells holds on its first row and column, and in all.
 struct Survey {
     corner: Cell3,
@@ -263,10 +379,9 @@ struct Survey {
 }
 
 impl Survey {
-    fn of(sheet: &Sheet, range: CellRange) -> Self {
+    fn of(grid: Grid, range: CellRange) -> Self {
         let at = |row, col| {
-            sheet
-                .cell(CellRef::new(row, col))
+            grid.cell(CellRef::new(row, col))
                 .map_or(Cell3::Empty, |c| kind_of(&c.value))
         };
         let first = range.first;
@@ -278,7 +393,7 @@ impl Survey {
             col_any: false,
         };
         // The first row and column only: bounded by the sheet's used part.
-        let used = sheet.used_range().unwrap_or(range);
+        let used = grid.used().unwrap_or(range);
         let last_col = range.last.col.min(used.last.col);
         let last_row = range.last.row.min(used.last.row);
         let (mut text, mut number) = (false, false);
@@ -314,10 +429,10 @@ struct Layout {
     by_rows: bool,
 }
 
-fn layout(sheet: &Sheet, range: CellRange, forced: Option<bool>) -> Layout {
+fn layout(grid: Grid, range: CellRange, forced: Option<bool>) -> Layout {
     let wide = range.cols() > 1;
     let tall = range.rows() > 1;
-    let survey = Survey::of(sheet, range);
+    let survey = Survey::of(grid, range);
     let both_labelled = survey.corner == Cell3::Empty && survey.row_any && survey.col_any;
     let label_col = wide && tall && (survey.col_text || both_labelled) && survey.col_any;
     // A header row is text over data: not when the first row has a number
@@ -338,14 +453,14 @@ fn layout(sheet: &Sheet, range: CellRange, forced: Option<bool>) -> Layout {
     }
 }
 
-fn has_numbers(sheet: &Sheet, range: CellRange) -> bool {
-    sheet
-        .cells_in(range)
-        .any(|(_, c)| matches!(c.value, Value::Number(_)))
+fn has_numbers(grid: Grid, range: CellRange) -> bool {
+    grid.cells_in(range)
+        .iter()
+        .any(|c| matches!(c.value, Value::Number(_)))
 }
 
-fn series_for(sheet: &Sheet, range: CellRange, lay: Layout, scatter: bool) -> Vec<Series> {
-    let name = sheet.name.as_str();
+fn series_for(grid: Grid, range: CellRange, lay: Layout, scatter: bool) -> Vec<Series> {
+    let name = grid.sheet.name.as_str();
     let first = range.first;
     let data_first = CellRef::new(
         first.row + u32::from(lay.header_row),
@@ -354,8 +469,18 @@ fn series_for(sheet: &Sheet, range: CellRange, lay: Layout, scatter: bool) -> Ve
     if data_first.row > range.last.row || data_first.col > range.last.col {
         return Vec::new();
     }
-    let cell = |at: CellRef| Some(cell_source(&reference(name, CellRange::single(at))));
-    let line = |a: CellRef, b: CellRef| Some(cell_source(&reference(name, CellRange::new(a, b))));
+    let cell = |at: CellRef| {
+        Some(cell_source(&reference(
+            name,
+            grid.real_range(CellRange::single(at)),
+        )))
+    };
+    let line = |a: CellRef, b: CellRef| {
+        Some(cell_source(&reference(
+            name,
+            grid.real_range(CellRange::new(a, b)),
+        )))
+    };
     let mut out = Vec::new();
     if !lay.by_rows {
         let categories = lay.label_col.then(|| {
@@ -380,7 +505,7 @@ fn series_for(sheet: &Sheet, range: CellRange, lay: Layout, scatter: bool) -> Ve
                 CellRef::new(data_first.row, col),
                 CellRef::new(range.last.row, col),
             );
-            if !has_numbers(sheet, values) {
+            if !has_numbers(grid, values) {
                 continue;
             }
             out.push(Series {
@@ -389,7 +514,7 @@ fn series_for(sheet: &Sheet, range: CellRange, lay: Layout, scatter: bool) -> Ve
                     .then(|| cell(CellRef::new(first.row, col)))
                     .flatten(),
                 categories: x.clone(),
-                values: Some(cell_source(&reference(name, values))),
+                values: Some(cell_source(&reference(name, grid.real_range(values)))),
                 ..Series::default()
             });
         }
@@ -415,7 +540,7 @@ fn series_for(sheet: &Sheet, range: CellRange, lay: Layout, scatter: bool) -> Ve
                 CellRef::new(row, data_first.col),
                 CellRef::new(row, range.last.col),
             );
-            if !has_numbers(sheet, values) {
+            if !has_numbers(grid, values) {
                 continue;
             }
             out.push(Series {
@@ -424,7 +549,7 @@ fn series_for(sheet: &Sheet, range: CellRange, lay: Layout, scatter: bool) -> Ve
                     .then(|| cell(CellRef::new(row, first.col)))
                     .flatten(),
                 categories: x.clone(),
-                values: Some(cell_source(&reference(name, values))),
+                values: Some(cell_source(&reference(name, grid.real_range(values)))),
                 ..Series::default()
             });
         }
@@ -569,6 +694,110 @@ fn assemble(kind: ChartKind, mut series: Vec<Series>, palette: Vec<Rgba>) -> Cha
     }
 }
 
+/// Several areas written as a chart's data, `A1:A13,C1:C13` or
+/// `Sheet2!A1:A13,Sheet2!C1:C13`: the sheet (named once, or on every
+/// area, the same) and the areas, at most 32.
+fn parse_data(text: &str) -> Option<(Option<String>, Vec<CellRange>)> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let (mut quoted, mut start) = (false, 0usize);
+    let mut parts = Vec::new();
+    for (i, c) in text.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            ',' if !quoted => {
+                parts.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        if parts.len() > 32 {
+            return None;
+        }
+    }
+    parts.push(&text[start..]);
+    let mut name: Option<String> = None;
+    let mut areas = Vec::new();
+    for part in parts {
+        let (sheet, range) = parse_range(part)?;
+        if let Some(sheet) = sheet {
+            match &name {
+                Some(first) if !first.eq_ignore_ascii_case(&sheet) => return None,
+                _ => name = Some(sheet),
+            }
+        }
+        areas.push(range);
+    }
+    Some((name, areas))
+}
+
+/// Areas side by side as one block: the lines (columns, or rows) of the
+/// sheet they make in order, the block over them and whether the series run
+/// along rows. The areas must all have the same rows (then the series are
+/// the columns) or the same columns (the series are the rows), and the
+/// direction asked for must be the one they allow.
+fn line_up(
+    sheet: &Sheet,
+    areas: &[CellRange],
+    by_rows: Option<bool>,
+) -> Result<(Vec<u32>, CellRange, bool), ChartError> {
+    let first = areas.first().ok_or(ChartError::BadRange)?;
+    let same_rows = areas
+        .iter()
+        .all(|a| a.first.row == first.first.row && a.last.row == first.last.row);
+    let same_cols = areas
+        .iter()
+        .all(|a| a.first.col == first.first.col && a.last.col == first.last.col);
+    let rows = if same_rows {
+        false
+    } else if same_cols {
+        true
+    } else {
+        return Err(ChartError::AreasDoNotLineUp);
+    };
+    if by_rows.is_some_and(|asked| asked != rows) {
+        return Err(ChartError::AreasDoNotLineUp);
+    }
+    let lines: Vec<u32> = areas
+        .iter()
+        .flat_map(|a| {
+            if rows {
+                a.first.row..=a.last.row
+            } else {
+                a.first.col..=a.last.col
+            }
+        })
+        .take(MAX_SERIES + 2)
+        .collect();
+    if lines.len() > MAX_SERIES + 1 {
+        return Err(ChartError::TooManySeries);
+    }
+    let used = sheet.used_range().ok_or(ChartError::Empty)?;
+    // The shared lines are cut to the sheet's used part, as a single block is.
+    let block = if rows {
+        let (from, to) = (first.first.col, first.last.col.min(used.last.col));
+        if from > to {
+            return Err(ChartError::Empty);
+        }
+        CellRange::new(
+            CellRef::new(0, from),
+            CellRef::new(lines.len() as u32 - 1, to),
+        )
+    } else {
+        let (from, to) = (first.first.row, first.last.row.min(used.last.row));
+        if from > to {
+            return Err(ChartError::Empty);
+        }
+        CellRange::new(
+            CellRef::new(from, 0),
+            CellRef::new(to, lines.len() as u32 - 1),
+        )
+    };
+    Ok((lines, block, rows))
+}
+
 impl Workbook {
     /// A chart of `kind` over the block `selection` stands for on sheet
     /// `sheet`. `by_rows` forces the direction of the series; `None` lets
@@ -585,10 +814,52 @@ impl Workbook {
             .get(sheet)
             .ok_or_else(|| ChartError::UnknownSheet(String::new()))?;
         let block = data_block(target, selection).ok_or(ChartError::Empty)?;
-        let lay = layout(target, block, by_rows);
-        let series = series_for(target, block, lay, kind == ChartKind::Scatter);
+        let series = Self::series_of(
+            Grid::plain(target),
+            block,
+            by_rows,
+            kind == ChartKind::Scatter,
+        )?;
+        Ok(assemble(kind, series, palette_of(self)))
+    }
+
+    /// A chart of `kind` over several areas of sheet `sheet` that line up
+    /// (the same rows, or the same columns), as Excel makes one from a
+    /// selection of several areas: the first area gives the categories when
+    /// it is text, every other column (or row) is a series. `by_rows` may
+    /// only be the direction the areas allow.
+    pub fn make_chart_areas(
+        &self,
+        sheet: usize,
+        areas: &[CellRange],
+        kind: ChartKind,
+        by_rows: Option<bool>,
+    ) -> Result<Chart, ChartError> {
+        let target = self
+            .sheets
+            .get(sheet)
+            .ok_or_else(|| ChartError::UnknownSheet(String::new()))?;
+        let (lines, block, rows) = line_up(target, areas, by_rows)?;
+        let grid = Grid {
+            sheet: target,
+            lines: Some(&lines),
+            by_rows: rows,
+        };
+        let series = Self::series_of(grid, block, Some(rows), kind == ChartKind::Scatter)?;
+        Ok(assemble(kind, series, palette_of(self)))
+    }
+
+    /// The series the block makes, or why there are none.
+    fn series_of(
+        grid: Grid,
+        block: CellRange,
+        by_rows: Option<bool>,
+        scatter: bool,
+    ) -> Result<Vec<Series>, ChartError> {
+        let lay = layout(grid, block, by_rows);
+        let series = series_for(grid, block, lay, scatter);
         if series.is_empty() {
-            return Err(if target.cells_in(block).next().is_none() {
+            return Err(if grid.empty(block) {
                 ChartError::Empty
             } else {
                 ChartError::NoNumbers
@@ -597,7 +868,7 @@ impl Workbook {
         if series.len() > MAX_SERIES {
             return Err(ChartError::TooManySeries);
         }
-        Ok(assemble(kind, series, palette_of(self)))
+        Ok(series)
     }
 
     /// Where a chart's data is, when its series are cells of one sheet
@@ -656,17 +927,60 @@ impl Workbook {
             .sheets
             .iter()
             .position(|s| s.name == name || s.name.eq_ignore_ascii_case(&name))?;
+        let by_rows = direction.unwrap_or(false);
+        // The lines (columns, or rows when the series run along rows) the
+        // chart reads: when some in between are left out, it was made of
+        // several areas.
+        let mut lines: Vec<u32> = areas
+            .iter()
+            .flat_map(|(_, r)| {
+                if by_rows {
+                    r.first.row..=r.last.row
+                } else {
+                    r.first.col..=r.last.col
+                }
+            })
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        let mut found: Vec<CellRange> = Vec::new();
+        for line in lines {
+            let here = if by_rows {
+                CellRange::new(
+                    CellRef::new(line, range.first.col),
+                    CellRef::new(line, range.last.col),
+                )
+            } else {
+                CellRange::new(
+                    CellRef::new(range.first.row, line),
+                    CellRef::new(range.last.row, line),
+                )
+            };
+            match found.last_mut() {
+                Some(last) if by_rows && last.last.row + 1 == line => last.last.row = line,
+                Some(last) if !by_rows && last.last.col + 1 == line => last.last.col = line,
+                _ => found.push(here),
+            }
+        }
         Some(ChartData {
             sheet,
             range,
-            by_rows: direction.unwrap_or(false),
+            by_rows,
+            areas: if found.is_empty() { vec![range] } else { found },
         })
     }
 
     /// The range of a chart's data as the "Select Data" dialog writes it.
     pub fn chart_data_text(&self, chart: &Chart) -> Option<String> {
         let data = self.chart_data(chart)?;
-        Some(reference(&self.sheets.get(data.sheet)?.name, data.range))
+        let name = &self.sheets.get(data.sheet)?.name;
+        Some(
+            data.areas
+                .iter()
+                .map(|area| reference(name, *area))
+                .collect::<Vec<_>>()
+                .join(","),
+        )
     }
 
     /// Whether a chart can be changed here, and if not why.
@@ -689,24 +1003,44 @@ impl Workbook {
         block: CellRange,
         by_rows: Option<bool>,
     ) -> Result<Chart, ChartError> {
-        Self::check_editable(chart)?;
-        let kind = ChartKind::of(chart);
         let target = self
             .sheets
             .get(sheet)
             .ok_or_else(|| ChartError::UnknownSheet(String::new()))?;
-        let lay = layout(target, block, by_rows);
-        let series = series_for(target, block, lay, kind == Some(ChartKind::Scatter));
-        if series.is_empty() {
-            return Err(if target.cells_in(block).next().is_none() {
-                ChartError::Empty
-            } else {
-                ChartError::NoNumbers
-            });
-        }
-        if series.len() > MAX_SERIES {
-            return Err(ChartError::TooManySeries);
-        }
+        self.remade_on(chart, Grid::plain(target), block, by_rows)
+    }
+
+    /// [`Workbook::remade`] over several areas that line up.
+    fn remade_areas(
+        &self,
+        chart: &Chart,
+        sheet: usize,
+        areas: &[CellRange],
+    ) -> Result<Chart, ChartError> {
+        Self::check_editable(chart)?;
+        let target = self
+            .sheets
+            .get(sheet)
+            .ok_or_else(|| ChartError::UnknownSheet(String::new()))?;
+        let (lines, block, rows) = line_up(target, areas, None)?;
+        let grid = Grid {
+            sheet: target,
+            lines: Some(&lines),
+            by_rows: rows,
+        };
+        self.remade_on(chart, grid, block, Some(rows))
+    }
+
+    fn remade_on(
+        &self,
+        chart: &Chart,
+        grid: Grid,
+        block: CellRange,
+        by_rows: Option<bool>,
+    ) -> Result<Chart, ChartError> {
+        Self::check_editable(chart)?;
+        let kind = ChartKind::of(chart);
+        let series = Self::series_of(grid, block, by_rows, kind == Some(ChartKind::Scatter))?;
         let mut out = chart.clone();
         // The looks of the old series carry over to the new ones in turn.
         let old: Vec<Series> = chart
@@ -751,6 +1085,10 @@ impl Workbook {
     pub fn switch_chart_rows_columns(&self, chart: &Chart) -> Result<Chart, ChartError> {
         Self::check_editable(chart)?;
         let data = self.chart_data(chart).ok_or(ChartError::Irregular)?;
+        if data.areas.len() > 1 {
+            // Areas lined up for columns cannot be turned into rows.
+            return Err(ChartError::AreasDoNotLineUp);
+        }
         self.remade(chart, data.sheet, data.range, Some(!data.by_rows))
     }
 
@@ -764,12 +1102,11 @@ impl Workbook {
         text: &str,
     ) -> Result<Chart, ChartError> {
         Self::check_editable(chart)?;
-        let text = text.trim();
-        if text.is_empty() || text.contains(',') && !text.contains('\'') && text.contains(':') {
-            return Err(ChartError::BadRange);
-        }
-        let (name, range) = parse_range(text).ok_or(ChartError::BadRange)?;
-        if range.last.row >= MAX_ROWS || range.last.col >= MAX_COLUMNS {
+        let (name, areas) = parse_data(text).ok_or(ChartError::BadRange)?;
+        if areas
+            .iter()
+            .any(|r| r.last.row >= MAX_ROWS || r.last.col >= MAX_COLUMNS)
+        {
             return Err(ChartError::BadRange);
         }
         let sheet = match name {
@@ -780,6 +1117,10 @@ impl Workbook {
                 .ok_or(ChartError::UnknownSheet(name))?,
             None => host,
         };
+        if areas.len() > 1 {
+            return self.remade_areas(chart, sheet, &areas);
+        }
+        let range = areas[0];
         self.remade(chart, sheet, range, None)
     }
 }
@@ -1414,5 +1755,192 @@ mod tests {
         }));
         let c = b.sheets[0].pictures[0].chart.clone().unwrap();
         assert_eq!(series_refs(&c)[0].2.as_deref(), Some("'Data 1'!$C$3:$C$5"));
+    }
+
+    fn areas(texts: &[&str]) -> Vec<CellRange> {
+        texts.iter().map(|t| CellRange::parse(t).unwrap()).collect()
+    }
+
+    #[test]
+    fn areas_with_the_same_rows_make_series_of_their_columns_with_the_first_as_categories() {
+        let b = book();
+        let chart = b
+            .make_chart_areas(0, &areas(&["A1:A5", "C1:C5"]), ChartKind::Column, None)
+            .unwrap();
+        assert_eq!(
+            series_refs(&chart),
+            vec![(
+                Some("数据!$C$1".to_owned()),
+                Some("数据!$A$2:$A$5".to_owned()),
+                Some("数据!$C$2:$C$5".to_owned()),
+            )]
+        );
+        assert_eq!(
+            b.chart_data_text(&chart).as_deref(),
+            Some("数据!$A$1:$A$5,数据!$C$1:$C$5")
+        );
+        let data = b.chart_data(&chart).unwrap();
+        assert!(!data.by_rows);
+        assert_eq!(data.range, CellRange::parse("A1:C5").unwrap());
+        assert_eq!(data.areas, areas(&["A1:A5", "C1:C5"]));
+        // Two areas of several columns: the first column is the categories,
+        // every other one a series, in the order the areas gave them.
+        let two = b
+            .make_chart_areas(
+                0,
+                &areas(&["C1:C5", "A1:A5", "B1:B5"]),
+                ChartKind::Line,
+                None,
+            )
+            .unwrap();
+        // The first area is numbers: no categories, three series.
+        let refs = series_refs(&two);
+        assert_eq!(refs.len(), 2, "{refs:?}");
+        assert_eq!(refs[0].2.as_deref(), Some("数据!$C$2:$C$5"));
+        assert_eq!(refs[1].2.as_deref(), Some("数据!$B$2:$B$5"));
+        assert_eq!(refs[0].1, None);
+        // Next to each other, they read back as one block.
+        let joined = b
+            .make_chart_areas(0, &areas(&["A1:A5", "B1:B5"]), ChartKind::Bar, None)
+            .unwrap();
+        assert_eq!(
+            b.chart_data_text(&joined).as_deref(),
+            Some("数据!$A$1:$B$5")
+        );
+    }
+
+    #[test]
+    fn areas_with_the_same_columns_make_series_of_their_rows() {
+        let mut sheet = SheetBuilder::new("S", SheetKind::Worksheet);
+        for (col, head) in ["a", "b", "c"].iter().enumerate() {
+            sheet.push(0, Cell::new(col as u32 + 1, text(head)));
+        }
+        for row in [1u32, 3] {
+            sheet.push(row, Cell::new(0, text(&format!("r{row}"))));
+            for col in 1..4u32 {
+                sheet.push(row, Cell::new(col, Value::Number(f64::from(row * col))));
+            }
+        }
+        let b = Workbook {
+            sheets: vec![sheet.finish()],
+            ..Workbook::default()
+        };
+        let chart = b
+            .make_chart_areas(0, &areas(&["A1:D2", "A4:D4"]), ChartKind::Column, None)
+            .unwrap();
+        let refs = series_refs(&chart);
+        assert_eq!(refs.len(), 2, "{refs:?}");
+        assert_eq!(refs[0].0.as_deref(), Some("S!$A$2"));
+        assert_eq!(refs[0].1.as_deref(), Some("S!$B$1:$D$1"));
+        assert_eq!(refs[0].2.as_deref(), Some("S!$B$2:$D$2"));
+        assert_eq!(refs[1].2.as_deref(), Some("S!$B$4:$D$4"));
+        assert!(b.chart_data(&chart).unwrap().by_rows);
+        assert_eq!(
+            b.chart_data_text(&chart).as_deref(),
+            Some("S!$A$1:$D$2,S!$A$4:$D$4")
+        );
+    }
+
+    #[test]
+    fn areas_that_do_not_line_up_or_cannot_run_the_way_asked_are_refused() {
+        let b = book();
+        for bad in [["A1:A5", "C1:C4"], ["A1:A5", "B2:C5"]] {
+            assert_eq!(
+                b.make_chart_areas(0, &areas(&bad), ChartKind::Column, None)
+                    .err(),
+                Some(ChartError::AreasDoNotLineUp),
+                "{bad:?}"
+            );
+        }
+        // Columns of the same rows cannot have their series in rows.
+        assert_eq!(
+            b.make_chart_areas(
+                0,
+                &areas(&["A1:A5", "C1:C5"]),
+                ChartKind::Column,
+                Some(true)
+            )
+            .err(),
+            Some(ChartError::AreasDoNotLineUp)
+        );
+        // The data text of a chart can name areas, and mismatches are the
+        // same refusal; text that is no areas is a bad range.
+        let chart = b
+            .make_chart(
+                0,
+                CellRange::parse("A1:C5").unwrap(),
+                ChartKind::Column,
+                None,
+            )
+            .unwrap();
+        let set = b.set_chart_data(&chart, 0, "数据!A1:A5,C1:C5").unwrap();
+        assert_eq!(
+            b.chart_data_text(&set).as_deref(),
+            Some("数据!$A$1:$A$5,数据!$C$1:$C$5")
+        );
+        assert_eq!(
+            b.set_chart_data(&chart, 0, "A1:A5,C1:C4"),
+            Err(ChartError::AreasDoNotLineUp)
+        );
+        assert_eq!(
+            b.set_chart_data(&chart, 0, "A1:A5,,C1"),
+            Err(ChartError::BadRange)
+        );
+        assert_eq!(
+            b.set_chart_data(&chart, 0, "数据!A1:A5,Other!C1:C5"),
+            Err(ChartError::BadRange)
+        );
+        // Switching rows and columns is not possible on such a chart.
+        assert_eq!(
+            b.switch_chart_rows_columns(&set).err(),
+            Some(ChartError::AreasDoNotLineUp)
+        );
+    }
+
+    #[test]
+    fn a_chart_over_areas_follows_inserted_and_deleted_columns() {
+        use crate::model::{Anchor, Picture, Placement};
+        use crate::structure::Lines;
+        let mut b = book();
+        let chart = b
+            .make_chart_areas(0, &areas(&["A1:A5", "C1:C5"]), ChartKind::Column, None)
+            .unwrap();
+        b.sheets[0].pictures.push(Picture::new(
+            Placement::OneCell {
+                from: Anchor::default(),
+                width: 100.0,
+                height: 100.0,
+            },
+            None,
+            "Chart 1".into(),
+            Some(Arc::new(chart)),
+        ));
+        let columns = |insert, at, count| Lines {
+            columns: true,
+            at,
+            count,
+            insert,
+        };
+        // A column between the areas pushes the second one right.
+        b.restructure(0, &columns(true, 1, 1));
+        let c = b.sheets[0].pictures[0].chart.clone().unwrap();
+        assert_eq!(
+            b.chart_data_text(&c).as_deref(),
+            Some("数据!$A$1:$A$5,数据!$D$1:$D$5")
+        );
+        // A column in front moves both; deleting the one between the areas
+        // pulls the second back.
+        b.restructure(0, &columns(true, 0, 1));
+        let c = b.sheets[0].pictures[0].chart.clone().unwrap();
+        assert_eq!(
+            b.chart_data_text(&c).as_deref(),
+            Some("数据!$B$1:$B$5,数据!$E$1:$E$5")
+        );
+        b.restructure(0, &columns(false, 2, 1));
+        let c = b.sheets[0].pictures[0].chart.clone().unwrap();
+        assert_eq!(
+            b.chart_data_text(&c).as_deref(),
+            Some("数据!$B$1:$B$5,数据!$D$1:$D$5")
+        );
     }
 }

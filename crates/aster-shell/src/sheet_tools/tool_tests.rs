@@ -1395,3 +1395,109 @@ fn what_the_tools_did_survives_a_save_and_a_reload() {
     );
     assert_eq!(sheet.auto_filter.as_ref().unwrap().hidden.len(), 2);
 }
+
+fn chart_refs(
+    chart: &aster_sheets::chart::Chart,
+) -> Vec<(Option<String>, Option<String>, Option<String>)> {
+    chart.plots[0]
+        .series
+        .iter()
+        .map(|s| {
+            let f = |x: &Option<aster_sheets::chart::Source>| {
+                x.as_ref().and_then(|s| s.formula.clone())
+            };
+            (f(&s.name), f(&s.categories), f(&s.values))
+        })
+        .collect()
+}
+
+#[test]
+fn edit_chart_charts_columns_that_are_not_next_to_each_other() {
+    let mut tab = table();
+    // Names against the third column, leaving the amounts out.
+    let made = edit(
+        &mut tab,
+        "edit_chart",
+        json!({"sheet": "Sheet1", "op": "insert", "type": "column", "data": "A1:A6,C1:C6"}),
+    );
+    // By default the chart stands right of the data.
+    assert_eq!(made["place"], "E1:L15");
+    let (_, chart) = charts(&tab).remove(0);
+    assert_eq!(
+        chart_refs(&chart),
+        vec![(
+            Some("Sheet1!$C$1".to_owned()),
+            Some("Sheet1!$A$2:$A$6".to_owned()),
+            Some("Sheet1!$C$2:$C$6".to_owned()),
+        )]
+    );
+    // It reads back as the areas it was made from.
+    let objects = call(
+        &mut tab,
+        "read_sheet",
+        json!({"sheet": "Sheet1", "include": ["objects"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        objects["objects"][0]["data"],
+        "Sheet1!$A$1:$A$6,Sheet1!$C$1:$C$6"
+    );
+    // One undo step.
+    undo(&mut tab);
+    assert!(charts(&tab).is_empty());
+    tab.redo();
+    // A column put between the areas moves the second one; changing the
+    // data to other areas works the same way, with the sheet named or not.
+    edit(
+        &mut tab,
+        "edit_sheet",
+        json!({"sheet": "Sheet1", "op": "insert_columns", "range": "B"}),
+    );
+    let (_, chart) = charts(&tab).remove(0);
+    assert_eq!(chart_refs(&chart)[0].2.as_deref(), Some("Sheet1!$D$2:$D$6"));
+    edit(
+        &mut tab,
+        "edit_chart",
+        json!({"sheet": "Sheet1", "op": "change", "name": "Chart 1", "data": "Sheet1!A1:A6,Sheet1!C1:C6"}),
+    );
+    let (_, chart) = charts(&tab).remove(0);
+    assert_eq!(chart_refs(&chart)[0].2.as_deref(), Some("Sheet1!$C$2:$C$6"));
+    // Saved and read again, the formulas are the ones Excel would write.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("areas.xlsx");
+    let job = tab.begin_save_to(Some(&file)).unwrap();
+    let written = job.write(&file).unwrap();
+    tab.finish_save(&job, &file, Some(written));
+    let Ok(crate::office::Loaded::Workbook(again, _)) = crate::office::load(&file) else {
+        panic!("the saved file loads");
+    };
+    let chart = again.sheets[0].pictures[0].chart.clone().unwrap();
+    assert_eq!(
+        chart_refs(&chart),
+        vec![(
+            Some("Sheet1!$C$1".to_owned()),
+            Some("Sheet1!$A$2:$A$6".to_owned()),
+            Some("Sheet1!$C$2:$C$6".to_owned()),
+        )]
+    );
+    assert_eq!(
+        again.chart_data_text(&chart).as_deref(),
+        Some("Sheet1!$A$1:$A$6,Sheet1!$C$1:$C$6")
+    );
+    // Areas that do not line up say so; so do series the areas forbid.
+    for (data, series_in) in [("A1:A6,C1:C5", None), ("A1:A6,C1:C6", Some("rows"))] {
+        let mut a = json!({"sheet": "Sheet1", "op": "insert", "type": "line", "data": data});
+        if let Some(w) = series_in {
+            a["series_in"] = json!(w);
+        }
+        let err = call(&mut tab, "edit_chart", a).unwrap_err();
+        assert!(err.contains("do not line up"), "{data}: {err}");
+    }
+    let err = call(
+        &mut tab,
+        "edit_chart",
+        json!({"sheet": "Sheet1", "op": "insert", "type": "line", "data": "A1:A6,Other!C1:C6"}),
+    )
+    .unwrap_err();
+    assert!(err.contains("no sheet named"), "{err}");
+}

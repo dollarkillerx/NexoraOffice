@@ -15,6 +15,8 @@ use crate::office::SheetTab;
 
 mod args;
 mod card;
+#[cfg(test)]
+mod card_tests;
 mod chart;
 mod data;
 mod format;
@@ -22,11 +24,9 @@ mod read;
 mod rules;
 mod scene;
 mod structure;
-mod words;
-#[cfg(test)]
-mod card_tests;
 #[cfg(test)]
 mod tool_tests;
+mod words;
 
 /// At most this many cells are read in one call.
 pub const MAX_READ: usize = 10_000;

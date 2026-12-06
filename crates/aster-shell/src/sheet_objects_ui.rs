@@ -392,6 +392,7 @@ pub(crate) fn problem_text(language: Language, err: &ChartError) -> String {
         ChartError::Parts(parts) => i18n::fill(t.problem_parts, "parts", &parts.join(", ")),
         ChartError::Irregular => t.problem_irregular.to_owned(),
         ChartError::NoAxes => t.problem_no_axes.to_owned(),
+        ChartError::AreasDoNotLineUp => t.problem_areas.to_owned(),
     }
 }
 

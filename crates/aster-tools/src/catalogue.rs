@@ -348,7 +348,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "edit_chart",
         title: "Edit chart",
-        description: "Insert, change or delete a chart on a sheet of a spreadsheet. insert: `data` (cells including their header row and first column, like A1:C6) and `type`; `place` is the cells it covers (F2:M18, or one cell for the usual size), by default right of the data. change and delete name the chart (`name` from read_sheet's objects); change takes any of type, data, series_in, title, legend, data_labels, x_title, y_title, colors. Pictures cannot be inserted. One undo step.",
+        description: "Insert, change or delete a chart on a sheet of a spreadsheet. insert: `data` (cells including their header row and first column, like A1:C6; columns apart: areas with the same rows, like A1:A13,C1:C13, the first one the categories, every other column a series) and `type`; `place` is the cells it covers (F2:M18, or one cell for the usual size), by default right of the data. change and delete name the chart (`name` from read_sheet's objects); change takes any of type, data, series_in, title, legend, data_labels, x_title, y_title, colors. Pictures cannot be inserted. One undo step.",
         capability: Capability::Edit,
         annotations: REPLACE,
         tier: Tier::Extended,
@@ -362,7 +362,7 @@ const TOOLS: &[ToolSpec] = &[
                     "op": { "type": "string", "enum": ["insert", "change", "delete"] },
                     "name": { "type": "string", "description": "The chart's name, from read_sheet." },
                     "type": { "type": "string", "enum": ["column", "stacked_column", "bar", "line", "pie", "doughnut", "area", "scatter"] },
-                    "data": { "type": "string", "description": "Cells to plot, like A1:C6 or Sheet2!A1:C6." },
+                    "data": { "type": "string", "description": "Cells to plot, like A1:C6, Sheet2!A1:C6 or A1:A13,C1:C13." },
                     "series_in": { "type": "string", "enum": ["columns", "rows"], "description": "Default: by the shape of the data." },
                     "title": { "type": "string", "description": "Empty removes it." },
                     "legend": { "type": "string", "enum": ["none", "right", "top", "bottom", "left"] },

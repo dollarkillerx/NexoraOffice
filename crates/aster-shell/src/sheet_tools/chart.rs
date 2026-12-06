@@ -71,7 +71,10 @@ pub(super) fn problem(err: &ChartError) -> String {
         ChartError::Empty => "there is nothing to plot: the cells are empty".to_owned(),
         ChartError::NoNumbers => "the cells hold no numbers to plot".to_owned(),
         ChartError::TooManySeries => "there are more series than a chart holds".to_owned(),
-        ChartError::BadRange => "`data` is not one range of cells like A1:C6".to_owned(),
+        ChartError::BadRange => {
+            "`data` is not a range of cells like A1:C6, or areas like A1:A13,C1:C13".to_owned()
+        }
+        ChartError::AreasDoNotLineUp => "the areas of `data` do not line up: give areas with the same rows (series in columns, like A1:A13,C1:D13) or the same columns (series in rows), and a `series_in` that fits".to_owned(),
         ChartError::UnknownSheet(name) => format!("the data names a sheet that is not here: {name:?}"),
         ChartError::NewStyle => {
             "this chart is of a newer kind (waterfall, histogram ...): it can be moved and deleted, not changed here".to_owned()
@@ -94,6 +97,47 @@ fn object_problem(err: &ObjectError) -> String {
             "the picture or chart command was not carried out".to_owned()
         }
     }
+}
+
+/// `data` as one or several areas, `A1:A13,C1:C13` or `Sheet2!A1:C6`: the
+/// sheet (the one called by default) and the areas, which must all be on
+/// the same sheet.
+fn data_areas(
+    tab: &SheetTab,
+    text: &str,
+    default: usize,
+) -> Result<(usize, Vec<CellRange>), String> {
+    let (mut quoted, mut start) = (false, 0usize);
+    let mut parts = Vec::new();
+    for (i, c) in text.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            ',' if !quoted => {
+                parts.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    if parts.len() > 32 {
+        return Err("`data` names more than 32 areas".to_owned());
+    }
+    let mut sheet = None;
+    let mut areas = Vec::new();
+    for part in parts {
+        // Without a sheet of its own an area is on the sheet of the others.
+        let named = part.contains('!');
+        let (here, range) = data_range(tab, part, default)?;
+        if named {
+            if sheet.is_some_and(|s| s != here) {
+                return Err("the areas of `data` must all be on one sheet".to_owned());
+            }
+            sheet = Some(here);
+        }
+        areas.push(range);
+    }
+    Ok((sheet.unwrap_or(default), areas))
 }
 
 /// `Sheet2!A1:C6` or `A1:C6`: the sheet (the one called by default) and the
@@ -159,11 +203,12 @@ pub(super) fn run(tab: &mut SheetTab, a: &Value) -> Result<(String, Vec<Change>)
                 .ok_or_else(|| format!("`type` is needed: one of {}", KINDS.join(", ")))?;
             let data =
                 args::text(a, "data").ok_or("`data` is needed: the cells to plot, like A1:C6")?;
-            let (data_sheet, range) = data_range(tab, data, sheet)?;
+            let (data_sheet, areas) = data_areas(tab, data, sheet)?;
+            let reach = areas.iter().fold(areas[0], |all, area| all.union(area));
             let by_rows = args::word(a, "series_in", &["columns", "rows"])?
                 .map(|w| w.eq_ignore_ascii_case("rows"));
-            let place = place_range(a, range, data_sheet == sheet)?;
-            tab.insert_chart_placed(kind, "Chart", data_sheet, range, by_rows, place)
+            let place = place_range(a, reach, data_sheet == sheet)?;
+            tab.insert_chart_placed(kind, "Chart", data_sheet, &areas, by_rows, place)
                 .map_err(|e| object_problem(&e))?;
             // The options of the call apply to the new chart too.
             let index = tab.selected_object().ok_or("the chart was not made")?;

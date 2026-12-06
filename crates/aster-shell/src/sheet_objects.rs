@@ -668,24 +668,26 @@ impl SheetTab {
         Ok(())
     }
 
-    /// A chart of `kind` over `data` (a block on sheet `data_sheet`) put on
-    /// the cells `place` covers, as one step. `by_rows` forces the
-    /// direction of the series. The chart is selected.
+    /// A chart of `kind` over `data` (a block on sheet `data_sheet`, or
+    /// several areas of it that line up) put on the cells `place` covers, as
+    /// one step. `by_rows` forces the direction of the series. The chart is
+    /// selected.
     pub fn insert_chart_placed(
         &mut self,
         kind: ChartKind,
         name: &str,
         data_sheet: usize,
-        data: aster_sheets::CellRange,
+        data: &[aster_sheets::CellRange],
         by_rows: Option<bool>,
         place: aster_sheets::CellRange,
     ) -> Result<(), ObjectError> {
         self.check_idle()?;
         let sheet = self.view.sheet_index();
-        let chart = self
-            .view
-            .workbook()
-            .make_chart(data_sheet, data, kind, by_rows)?;
+        let book = self.view.workbook();
+        let chart = match data {
+            [one] => book.make_chart(data_sheet, *one, kind, by_rows)?,
+            many => book.make_chart_areas(data_sheet, many, kind, by_rows)?,
+        };
         let title = self
             .view
             .sheet()

@@ -1,8 +1,9 @@
 //! Two changes to one document in one reply of the model, as a real model
 //! sends them:
-//! the assistant runs a reply's calls side by side, but the invoker asks
-//! about and makes the changes to one document one at a time, so both
-//! approvals hold and neither is "changed while asking".
+//! the assistant runs a reply's calls on one document one after another in
+//! the reply's order (and calls on other documents side by side), and the
+//! invoker asks about and makes the changes to one document one at a time,
+//! so both approvals hold and neither is "changed while asking".
 
 use super::bridge::window;
 use super::e2e_tests::{read, says, turn, undo};
@@ -84,6 +85,13 @@ fn two_rules_in_one_reply_are_both_asked_about_allowed_and_made() {
             .len()
     };
     assert_eq!(rules(&mut shell), 2);
+    // The cards came in the reply's order: the largest first.
+    let order: Vec<Value> = outcome
+        .requests
+        .iter()
+        .map(|r| r.args["bottom"].clone())
+        .collect();
+    assert_eq!(order, [Value::Null, json!(true)]);
     // Each rule is its own undo step.
     undo(&mut shell);
     assert_eq!(rules(&mut shell), 1);
@@ -129,22 +137,14 @@ fn two_line_edits_in_one_reply_are_made_in_turn_the_second_against_the_new_text(
         "{:?}",
         outcome.results
     );
-    // The two calls run side by side and either may take the document
-    // first. Whichever comes second named its line in the old text, but its
-    // card was made against the text after the first change, and that is
-    // what it showed and what it changed.
+    // The calls of one reply on one document run in the reply's order: the
+    // first changes lines 1 to 2 of the new text, and the second, whose
+    // card was made against that text, names line 3, which is now "b".
     let text = |shell: &mut Shell| shell.markdown(id).unwrap().document.text().to_string();
-    let after_both = text(&mut shell);
-    let after_first = match after_both.as_str() {
-        // Line 1 first: line 3 is now "b".
-        "X1\nX2\nC\nc\n" => "X1\nX2\nb\nc\n",
-        // Line 3 first: line 1 is still "a".
-        "X1\nX2\nb\nC\n" => "a\nb\nC\n",
-        other => panic!("unexpected text {other:?}"),
-    };
+    assert_eq!(text(&mut shell), "X1\nX2\nC\nc\n");
     // Each change is its own undo step.
     undo(&mut shell);
-    assert_eq!(text(&mut shell), after_first);
+    assert_eq!(text(&mut shell), "X1\nX2\nb\nc\n");
     undo(&mut shell);
     assert_eq!(text(&mut shell), "a\nb\nc\n");
 }

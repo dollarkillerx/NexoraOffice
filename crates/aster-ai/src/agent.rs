@@ -1,7 +1,8 @@
 //! The agent loop: one user turn, which may take several model requests.
 //! The model answers; when it stops to use tools, the calls are run (up to
-//! [`MAX_PARALLEL_TOOL_CALLS`] at the same time), their results go back in one user
-//! message, and the model is asked again, until it finishes, is cut off,
+//! [`MAX_PARALLEL_TOOL_CALLS`] at the same time; calls on one document run one
+//! after another in the reply's order, calls on different documents side by
+//! side), their results go back in one user message, and the model is asked again, until it finishes, is cut off,
 //! declines, runs out of steps, or the user stops it.
 //!
 //! The conversation is kept valid for the next request whatever happens:
@@ -82,8 +83,8 @@ impl Default for AgentOptions {
 }
 
 /// Runs the model's tool calls. Called from several threads at once (up to
-/// [`MAX_PARALLEL_TOOL_CALLS`]) when a reply has several calls, and it may
-/// block (an approval can take
+/// [`MAX_PARALLEL_TOOL_CALLS`]) when a reply has several calls on different
+/// documents (calls on one document never overlap), and it may block (an approval can take
 /// minutes).
 pub trait ToolExecutor: Sync {
     fn execute(&self, name: &str, input: &Value) -> ToolResult;
@@ -245,11 +246,23 @@ pub enum AgentEvent {
         output: u64,
         cached: u64,
     },
-    /// A tool call is about to run (or to be refused, for invalid input).
+    /// A tool call is part of the reply and will run (or be refused, for
+    /// invalid input). Sent for every call of a reply up front, so a
+    /// caller can show all of them at once; the call may still be waiting
+    /// for an earlier call on the same document ([`AgentEvent::ToolCallRunning`]
+    /// says when it begins).
     ToolCallStarted {
         id: String,
         name: String,
         input: Value,
+    },
+    /// A worker begins the call now. Sent once per call that is run, after
+    /// its [`AgentEvent::ToolCallStarted`] and before its
+    /// [`AgentEvent::ToolCallFinished`]; never for a call refused for invalid
+    /// input or one no thread could be started for. Calls on one document
+    /// get it in the reply's order, each only after the one before ended.
+    ToolCallRunning {
+        id: String,
     },
     /// A tool call ended. `result` is what the model gets, after masking;
     /// `redacted` counts what was masked.
@@ -666,34 +679,46 @@ fn execute_with(
             None => valid.push(index),
         }
     }
-    // A few worker threads take the calls from a shared queue, in order,
-    // so a reply with many calls never starts more than `max_threads`
+    // The calls that name one document run one after another, in the
+    // reply's order: each is a chain, and a chain is one unit of work for
+    // one worker. Reads wait in the chain too, which costs nothing: the
+    // turn waits for every call of the reply anyway. Chains on different
+    // documents run side by side. A few worker threads take the chains from
+    // a shared queue, so a reply never starts more than `max_threads`
     // threads, and a call that blocks on an approval holds up only its own
-    // worker.
+    // chain's worker.
+    let chains = chains(calls, &valid);
     let next = AtomicUsize::new(0);
-    let valid = &valid;
+    let chains = &chains;
     let next = &next;
     thread::scope(|scope| {
         let (tx, rx) = mpsc::channel();
-        let workers = max_threads.max(1).min(valid.len());
+        let workers = max_threads.max(1).min(chains.len());
         let mut started = 0;
         for worker in 0..workers {
             let tx = tx.clone();
             let work = move || {
                 loop {
-                    let Some(&index) = valid.get(next.fetch_add(1, Ordering::SeqCst)) else {
+                    let Some(chain) = chains.get(next.fetch_add(1, Ordering::SeqCst)) else {
                         return;
                     };
-                    let call = &calls[index];
-                    let result = catch_unwind(AssertUnwindSafe(|| {
-                        executor.execute(&call.name, &call.input)
-                    }))
-                    .unwrap_or_else(|_| ToolResult {
-                        text: "The tool failed unexpectedly.".into(),
-                        is_error: true,
-                    });
-                    if tx.send((index, result)).is_err() {
-                        return;
+                    for &index in chain {
+                        let call = &calls[index];
+                        if tx.send(Progress::Running(index)).is_err() {
+                            return;
+                        }
+                        // A panic gives this call an error result; the
+                        // rest of the chain still runs.
+                        let result = catch_unwind(AssertUnwindSafe(|| {
+                            executor.execute(&call.name, &call.input)
+                        }))
+                        .unwrap_or_else(|_| ToolResult {
+                            text: "The tool failed unexpectedly.".into(),
+                            is_error: true,
+                        });
+                        if tx.send(Progress::Done(index, result)).is_err() {
+                            return;
+                        }
                     }
                 }
             };
@@ -716,21 +741,28 @@ fn execute_with(
         if started == 0 {
             // Not one thread: no call can run. Taking every call from the
             // queue gives each its error result below, rather than none.
-            while let Some(&index) = valid.get(next.fetch_add(1, Ordering::SeqCst)) {
-                finished(
-                    index,
-                    ToolResult {
-                        text: NO_THREAD_RESULT.into(),
-                        is_error: true,
-                    },
-                    sink,
-                );
+            while let Some(chain) = chains.get(next.fetch_add(1, Ordering::SeqCst)) {
+                for &index in chain {
+                    finished(
+                        index,
+                        ToolResult {
+                            text: NO_THREAD_RESULT.into(),
+                            is_error: true,
+                        },
+                        sink,
+                    );
+                }
             }
         }
         // The workers that did start drain the whole queue between them.
         // When the last one ends, its sender goes and this loop ends.
-        for (index, result) in rx {
-            finished(index, result, sink);
+        for progress in rx {
+            match progress {
+                Progress::Running(index) => sink(AgentEvent::ToolCallRunning {
+                    id: calls[index].id.clone(),
+                }),
+                Progress::Done(index, result) => finished(index, result, sink),
+            }
         }
     });
     calls
@@ -748,6 +780,46 @@ fn execute_with(
             }
         })
         .collect()
+}
+
+/// What a worker reports to the thread that sends the events.
+enum Progress {
+    Running(usize),
+    Done(usize, ToolResult),
+}
+
+/// Split the valid calls into chains by the document they name, each chain
+/// in the reply's order, the chains in the order of their first call. The
+/// document is the input's `"document"` when it is a string or a number.
+/// Calls without one (for most tools: the front document) form one chain of
+/// their own, and so do calls whose input is not an object, one each; the
+/// invoker's own gate still orders what these do to a document that others
+/// name.
+fn chains(calls: &[Call], valid: &[usize]) -> Vec<Vec<usize>> {
+    let mut chains: Vec<Vec<usize>> = Vec::new();
+    let mut by_key: std::collections::HashMap<Option<String>, usize> =
+        std::collections::HashMap::new();
+    for &index in valid {
+        let key = match &calls[index].input {
+            Value::Object(map) => Some(match map.get("document") {
+                Some(Value::String(id)) => Some(id.clone()),
+                Some(Value::Number(id)) => Some(id.to_string()),
+                _ => None,
+            }),
+            _ => None,
+        };
+        match key {
+            Some(key) => {
+                let at = *by_key.entry(key).or_insert_with(|| {
+                    chains.push(Vec::new());
+                    chains.len() - 1
+                });
+                chains[at].push(index);
+            }
+            None => chains.push(vec![index]),
+        }
+    }
+    chains
 }
 
 /// The result for a call whose input was not a JSON object: the model is
@@ -1069,6 +1141,165 @@ mod tests {
             assert_eq!(text, &index.to_string());
             assert!(!is_error);
         }
+    }
+
+    fn call_on(id: &str, input: Value) -> Call {
+        Call {
+            id: id.into(),
+            name: "list_documents".into(),
+            input,
+            raw_input: None,
+        }
+    }
+
+    /// Runs the calls with a log of begin/end marks per call id.
+    fn run_logged(
+        calls: &[Call],
+        pause: std::time::Duration,
+        panic_on: Option<&'static str>,
+    ) -> (Vec<ContentBlock>, Vec<String>, Vec<AgentEvent>) {
+        let log = std::sync::Mutex::new(Vec::new());
+        let executor = |_: &str, input: &Value| {
+            let id = input["id"].as_str().unwrap().to_string();
+            log.lock().unwrap().push(format!("begin {id}"));
+            std::thread::sleep(pause);
+            if panic_on == Some(id.as_str()) {
+                log.lock().unwrap().push(format!("end {id}"));
+                panic!("boom");
+            }
+            log.lock().unwrap().push(format!("end {id}"));
+            ToolResult {
+                text: id,
+                is_error: false,
+            }
+        };
+        let mut events = Vec::new();
+        let results = execute_with(calls, &executor, false, &mut |e| events.push(e), 4, &|_| {
+            true
+        });
+        (results, log.into_inner().unwrap(), events)
+    }
+
+    #[test]
+    fn calls_on_one_document_run_in_reply_order_and_never_overlap() {
+        for _ in 0..10 {
+            let calls: Vec<Call> = (0..4)
+                .map(|n| {
+                    call_on(
+                        &format!("c{n}"),
+                        json!({"id": format!("c{n}"), "document": "1"}),
+                    )
+                })
+                .collect();
+            let (results, log, _) = run_logged(&calls, std::time::Duration::from_millis(5), None);
+            assert_eq!(
+                log,
+                [
+                    "begin c0", "end c0", "begin c1", "end c1", "begin c2", "end c2", "begin c3",
+                    "end c3"
+                ]
+            );
+            let results = ids_and_texts(&results);
+            assert_eq!(results[3], ("c3".into(), "c3".into(), false));
+        }
+    }
+
+    #[test]
+    fn calls_on_two_documents_overlap() {
+        let calls = vec![
+            call_on("a", json!({"id": "a", "document": "1"})),
+            call_on("b", json!({"id": "b", "document": "2"})),
+        ];
+        let (_, log, _) = run_logged(&calls, std::time::Duration::from_millis(150), None);
+        let begins: Vec<&String> = log.iter().take(2).collect();
+        assert!(
+            begins.iter().all(|mark| mark.starts_with("begin")),
+            "both began before either ended: {log:?}"
+        );
+    }
+
+    #[test]
+    fn a_number_names_a_document_like_its_string_and_a_missing_name_is_one_chain() {
+        let calls = vec![
+            call_on("a", json!({"id": "a", "document": 1})),
+            call_on("b", json!({"id": "b", "document": "1"})),
+            call_on("c", json!({"id": "c"})),
+            call_on("d", json!({"id": "d"})),
+            call_on("e", json!({"id": "e", "document": "2"})),
+            Call {
+                id: "f".into(),
+                name: "x".into(),
+                input: json!([1]),
+                raw_input: None,
+            },
+        ];
+        let valid: Vec<usize> = (0..calls.len()).collect();
+        assert_eq!(
+            chains(&calls, &valid),
+            vec![vec![0, 1], vec![2, 3], vec![4], vec![5]]
+        );
+    }
+
+    #[test]
+    fn a_panic_in_a_chain_gives_that_call_an_error_and_the_rest_still_runs() {
+        let calls: Vec<Call> = (0..3)
+            .map(|n| {
+                call_on(
+                    &format!("c{n}"),
+                    json!({"id": format!("c{n}"), "document": "1"}),
+                )
+            })
+            .collect();
+        let (results, log, _) = run_logged(&calls, std::time::Duration::ZERO, Some("c0"));
+        let results = ids_and_texts(&results);
+        assert!(results[0].2 && results[0].1 == "The tool failed unexpectedly.");
+        assert_eq!(results[1], ("c1".into(), "c1".into(), false));
+        assert_eq!(results[2], ("c2".into(), "c2".into(), false));
+        assert_eq!(log.len(), 6);
+    }
+
+    #[test]
+    fn running_comes_once_per_call_between_started_and_finished_in_chain_order() {
+        let mut calls: Vec<Call> = (0..3)
+            .map(|n| {
+                call_on(
+                    &format!("c{n}"),
+                    json!({"id": format!("c{n}"), "document": "1"}),
+                )
+            })
+            .collect();
+        calls.push(Call {
+            id: "bad".into(),
+            name: "x".into(),
+            input: json!({}),
+            raw_input: Some("{".into()),
+        });
+        let (_, _, events) = run_logged(&calls, std::time::Duration::ZERO, None);
+        let position = |wanted: &dyn Fn(&AgentEvent) -> bool| events.iter().position(wanted);
+        let mut running_order = Vec::new();
+        for id in ["c0", "c1", "c2"] {
+            let started =
+                position(&|e| matches!(e, AgentEvent::ToolCallStarted { id: i, .. } if i == id))
+                    .unwrap();
+            let running: Vec<usize> = events
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| matches!(e, AgentEvent::ToolCallRunning { id: i } if i == id))
+                .map(|(at, _)| at)
+                .collect();
+            assert_eq!(running.len(), 1, "{id}");
+            let finished =
+                position(&|e| matches!(e, AgentEvent::ToolCallFinished { id: i, .. } if i == id))
+                    .unwrap();
+            assert!(started < running[0] && running[0] < finished, "{id}");
+            running_order.push(running[0]);
+        }
+        assert!(running_order.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::ToolCallRunning { id } if id == "bad"))
+        );
     }
 
     #[test]

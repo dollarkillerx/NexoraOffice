@@ -3378,3 +3378,6 @@ mod sheet_tests;
 
 #[cfg(test)]
 mod words_tests;
+
+#[cfg(test)]
+mod one_at_a_time_tests;

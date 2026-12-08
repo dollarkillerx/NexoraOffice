@@ -242,7 +242,7 @@ impl Assistant {
             mcp_error: None,
             settings,
             settings_file,
-            keys: Arc::new(SystemKeyStore),
+            keys: Arc::new(aster_ai::CachedKeyStore::new(SystemKeyStore)),
             conversation: Vec::new(),
             conversation_id: 1,
             cancel: None,

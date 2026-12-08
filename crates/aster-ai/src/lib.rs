@@ -60,6 +60,6 @@ pub use provider::{
 pub use redact::{Redacted, redact, redact_parts, redact_secrets, secret_ranges};
 pub use retry::RetryPolicy;
 pub use settings::{
-    AiSettings, KeyStore, KeyStoreError, MAX_STEPS_LIMIT, MemoryKeyStore, SystemKeyStore,
-    forget_header_values, header_values_id, save_header_values, with_header_values,
+    AiSettings, CachedKeyStore, KeyStore, KeyStoreError, MAX_STEPS_LIMIT, MemoryKeyStore,
+    SystemKeyStore, forget_header_values, header_values_id, save_header_values, with_header_values,
 };

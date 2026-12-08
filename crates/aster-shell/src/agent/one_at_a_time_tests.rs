@@ -129,21 +129,22 @@ fn two_line_edits_in_one_reply_are_made_in_turn_the_second_against_the_new_text(
         "{:?}",
         outcome.results
     );
-    // The second call named line 3 of the old text ("c"); its card was
-    // made against the text after the first change, where line 3 is "b",
-    // and that is what it showed and what it changed.
-    assert_eq!(
-        shell.markdown(id).unwrap().document.text().to_string(),
-        "X1\nX2\nC\nc\n"
-    );
+    // The two calls run side by side and either may take the document
+    // first. Whichever comes second named its line in the old text, but its
+    // card was made against the text after the first change, and that is
+    // what it showed and what it changed.
+    let text = |shell: &mut Shell| shell.markdown(id).unwrap().document.text().to_string();
+    let after_both = text(&mut shell);
+    let after_first = match after_both.as_str() {
+        // Line 1 first: line 3 is now "b".
+        "X1\nX2\nC\nc\n" => "X1\nX2\nb\nc\n",
+        // Line 3 first: line 1 is still "a".
+        "X1\nX2\nb\nC\n" => "a\nb\nC\n",
+        other => panic!("unexpected text {other:?}"),
+    };
+    // Each change is its own undo step.
     undo(&mut shell);
-    assert_eq!(
-        shell.markdown(id).unwrap().document.text().to_string(),
-        "X1\nX2\nb\nc\n"
-    );
+    assert_eq!(text(&mut shell), after_first);
     undo(&mut shell);
-    assert_eq!(
-        shell.markdown(id).unwrap().document.text().to_string(),
-        "a\nb\nc\n"
-    );
+    assert_eq!(text(&mut shell), "a\nb\nc\n");
 }

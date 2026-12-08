@@ -6,11 +6,26 @@
 //! moment the tool runs, a cancelled call stops and is refused; a question
 //! waiting for the user is withdrawn through [`Approver::withdraw`]. Once
 //! the tool runs it is not stopped.
+//!
+//! **One change at a time on a document.** A call that changes an open
+//! document (an edit or a save, whether or not it needs a card) takes that
+//! document's gate before it takes its fingerprint, and keeps it until its
+//! change is made or refused. A second changing call on the same document
+//! waits for the gate: its card is shown only after the first was answered
+//! and its change made, against the document as it is then. Without this,
+//! two cards of one reply were shown at once against the same version, and
+//! the first change voided the second approval. The wait is not part of the
+//! approval timeout (that starts when the card is shown), and a cancelled
+//! call stops waiting at once without showing a card. Calls on different
+//! documents, reads, and calls without a document do not wait. Lock order:
+//! a call holds at most one gate; the gate table's mutex is only held
+//! briefly (never while asking or running), and the token's `asking` lock is
+//! taken only after the gate is held and never together with the table's.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -260,6 +275,24 @@ pub struct Invoker {
     allowed: Mutex<HashSet<(String, &'static str, String)>>,
     next_request: AtomicU64,
     timeout: Duration,
+    /// Documents with a changing call in progress (see the module doc).
+    gates: Mutex<HashSet<String>>,
+    gate_freed: Condvar,
+}
+
+/// The gate of one document, held by a changing call. Released on drop.
+struct GateGuard<'a> {
+    invoker: &'a Invoker,
+    key: String,
+}
+
+impl Drop for GateGuard<'_> {
+    fn drop(&mut self) {
+        let mut gates = self.invoker.gates();
+        gates.remove(&self.key);
+        drop(gates);
+        self.invoker.gate_freed.notify_all();
+    }
 }
 
 /// What a call targets once its arguments are understood.
@@ -284,6 +317,34 @@ impl Invoker {
             allowed: Mutex::new(HashSet::new()),
             next_request: AtomicU64::new(1),
             timeout: APPROVAL_TIMEOUT,
+            gates: Mutex::new(HashSet::new()),
+            gate_freed: Condvar::new(),
+        }
+    }
+
+    fn gates(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.gates.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait for the gate of `key`; `None` when `token` is cancelled first.
+    fn take_gate(&self, key: &str, token: &CallToken) -> Option<GateGuard<'_>> {
+        let mut gates = self.gates();
+        loop {
+            if token.is_cancelled() {
+                return None;
+            }
+            if gates.insert(key.to_owned()) {
+                return Some(GateGuard {
+                    invoker: self,
+                    key: key.to_owned(),
+                });
+            }
+            // `cancel` wakes this up; the timeout is only a safety net.
+            gates = self
+                .gate_freed
+                .wait_timeout(gates, Duration::from_millis(200))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
     }
 
@@ -362,6 +423,9 @@ impl Invoker {
         if let (false, Some(id)) = (already, asking) {
             self.approver.withdraw(id);
         }
+        // Wake a call waiting for a document's gate so it sees the cancel.
+        drop(self.gates());
+        self.gate_freed.notify_all();
     }
 
     fn call_inner(
@@ -431,6 +495,27 @@ impl Invoker {
             _ => None,
         };
         let document_key = document.as_ref().map(|d| d.id.clone()).unwrap_or_default();
+        // One change at a time on a document. Taken before the verdict is
+        // finished (a "allow for this session" answered meanwhile counts)
+        // and before the fingerprint.
+        let _gate = if document.is_some()
+            && matches!(tool.capability, Capability::Edit | Capability::Save)
+            && matches!(verdict, Verdict::Allow | Verdict::Ask(_))
+        {
+            match self.take_gate(&document_key, token) {
+                Some(gate) => Some(gate),
+                None => {
+                    record.verdict = if matches!(verdict, Verdict::Ask(_)) {
+                        "ask"
+                    } else {
+                        "allow"
+                    };
+                    return cancelled(origin, record);
+                }
+            }
+        } else {
+            None
+        };
         if let Verdict::Ask(_) = verdict
             && self.allowed.lock().is_ok_and(|allowed| {
                 allowed.contains(&(origin.session.clone(), tool.name, document_key.clone()))
@@ -526,7 +611,14 @@ impl Invoker {
                 ToolResult::ok(text)
             }
             Err(error) => {
-                record.error = Some("the tool reported an error".to_owned());
+                record.error = Some(
+                    if error == CHANGED_WHILE_ASKING {
+                        "the document changed while the user was deciding; the approved change was not made"
+                    } else {
+                        "the tool reported an error"
+                    }
+                    .to_owned(),
+                );
                 ToolResult::error(error)
             }
         }
@@ -659,6 +751,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((tool.name.to_owned(), args.clone()));
+            if matches!(tool.name, "insert_text" | "replace_lines") {
+                *self.version.lock().unwrap() += 1;
+            }
             match tool.name {
                 "create_document" => Ok(json!({"document": "9"}).to_string()),
                 "read_document" => Ok("1: 你好".to_owned()),
@@ -1081,10 +1176,189 @@ mod tests {
         let result = invoker.call(&ai(), "replace_lines", &args);
         assert_eq!(result, ToolResult::error(CHANGED_WHILE_ASKING));
         assert!(host.runs.lock().unwrap().is_empty());
+        let record = invoker.audit().recent().pop().unwrap();
+        assert_eq!(
+            record.error.as_deref(),
+            Some(
+                "the document changed while the user was deciding; the approved change was not made"
+            )
+        );
         // Unchanged while asking: it runs.
         let (invoker, host, _) = setup(Approval::Allow);
         assert!(!invoker.call(&ai(), "replace_lines", &args).is_error);
         assert_eq!(host.runs.lock().unwrap().len(), 1);
+    }
+
+    /// Hands every question to the test and waits for the test's answer.
+    struct ScriptedApprover {
+        asked: Mutex<std::sync::mpsc::Sender<ApprovalRequest>>,
+        answers: Mutex<std::sync::mpsc::Receiver<Approval>>,
+        timeouts: Mutex<Vec<Duration>>,
+    }
+
+    type Asked = std::sync::mpsc::Receiver<ApprovalRequest>;
+    type Answers = std::sync::mpsc::Sender<Approval>;
+
+    impl Approver for ScriptedApprover {
+        fn ask(&self, request: ApprovalRequest, timeout: Duration) -> Approval {
+            self.timeouts.lock().unwrap().push(timeout);
+            let _ = self.asked.lock().unwrap().send(request);
+            self.answers
+                .lock()
+                .unwrap()
+                .recv_timeout(timeout)
+                .unwrap_or(Approval::TimedOut)
+        }
+    }
+
+    fn scripted(timeout: Duration) -> (Arc<Invoker>, Arc<FakeHost>, Asked, Answers) {
+        let doc = |id: &str| DocumentInfo {
+            id: id.into(),
+            title: format!("{id}.md"),
+            path: Some(format!("/notes/{id}.md").into()),
+            kind: "markdown".into(),
+            modified: false,
+        };
+        let host = Arc::new(FakeHost {
+            documents: vec![doc("1"), doc("3")],
+            runs: Mutex::new(Vec::new()),
+            version: Mutex::new(1),
+            silent: Mutex::new(false),
+        });
+        let (asked_tx, asked) = std::sync::mpsc::channel();
+        let (answers_tx, answers) = std::sync::mpsc::channel();
+        let approver = Arc::new(ScriptedApprover {
+            asked: Mutex::new(asked_tx),
+            answers: Mutex::new(answers),
+            timeouts: Mutex::new(Vec::new()),
+        });
+        let mut policy = Policy::default();
+        policy.set_folder("/notes".into(), Level::Ask);
+        let invoker = Arc::new(
+            Invoker::new(
+                Arc::new(Mutex::new(policy)),
+                host.clone(),
+                approver,
+                Arc::new(Audit::in_memory()),
+            )
+            .with_timeout(timeout),
+        );
+        (invoker, host, asked, answers_tx)
+    }
+
+    fn insert_on(
+        invoker: &Arc<Invoker>,
+        document: &str,
+        token: &CallToken,
+    ) -> std::thread::JoinHandle<ToolResult> {
+        let (invoker, token, document) = (invoker.clone(), token.clone(), document.to_owned());
+        std::thread::spawn(move || {
+            invoker.call_with(
+                &ai(),
+                "insert_text",
+                &json!({"document": document, "text": "x"}),
+                &token,
+            )
+        })
+    }
+
+    const SECOND: Duration = Duration::from_secs(5);
+    const BRIEF: Duration = Duration::from_millis(300);
+
+    #[test]
+    fn changes_to_one_document_are_asked_about_and_made_one_at_a_time() {
+        let (invoker, host, asked, answers) = scripted(Duration::from_secs(30));
+        let first = insert_on(&invoker, "1", &CallToken::new());
+        asked.recv_timeout(SECOND).unwrap();
+        let second = insert_on(&invoker, "1", &CallToken::new());
+        // The second card does not appear while the first is open.
+        assert!(asked.recv_timeout(BRIEF).is_err());
+        answers.send(Approval::Allow).unwrap();
+        // Now it does, against the document as the first change left it.
+        asked.recv_timeout(SECOND).unwrap();
+        assert_eq!(host.runs.lock().unwrap().len(), 1);
+        assert_eq!(*host.version.lock().unwrap(), 2);
+        answers.send(Approval::Allow).unwrap();
+        assert!(!first.join().unwrap().is_error);
+        let second = second.join().unwrap();
+        assert!(!second.is_error, "{}", second.text);
+        assert_eq!(host.runs.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_refused_first_card_lets_the_second_be_asked() {
+        let (invoker, host, asked, answers) = scripted(Duration::from_secs(30));
+        let first = insert_on(&invoker, "1", &CallToken::new());
+        asked.recv_timeout(SECOND).unwrap();
+        let second = insert_on(&invoker, "1", &CallToken::new());
+        answers.send(Approval::Deny).unwrap();
+        asked.recv_timeout(SECOND).unwrap();
+        answers.send(Approval::Allow).unwrap();
+        assert_eq!(first.join().unwrap(), ToolResult::error(DECLINED));
+        assert!(!second.join().unwrap().is_error);
+        assert_eq!(host.runs.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn changes_to_different_documents_are_asked_about_together() {
+        let (invoker, _, asked, answers) = scripted(Duration::from_secs(30));
+        let first = insert_on(&invoker, "1", &CallToken::new());
+        let second = insert_on(&invoker, "3", &CallToken::new());
+        asked.recv_timeout(SECOND).unwrap();
+        asked.recv_timeout(SECOND).unwrap();
+        answers.send(Approval::Allow).unwrap();
+        answers.send(Approval::Allow).unwrap();
+        // (The fake host has one version for all documents, so one of the
+        // two approvals may be stale here; only the two cards matter.)
+        let _ = (first.join().unwrap(), second.join().unwrap());
+    }
+
+    #[test]
+    fn a_call_cancelled_while_waiting_stops_at_once_and_never_asks() {
+        let (invoker, host, asked, answers) = scripted(Duration::from_secs(30));
+        let first = insert_on(&invoker, "1", &CallToken::new());
+        asked.recv_timeout(SECOND).unwrap();
+        let token = CallToken::new();
+        let second = insert_on(&invoker, "1", &token);
+        assert!(asked.recv_timeout(BRIEF).is_err());
+        let started = std::time::Instant::now();
+        invoker.cancel(&token);
+        assert_eq!(
+            second.join().unwrap(),
+            ToolResult::error(CANCELLED_BY_CALLER)
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(asked.try_recv().is_err());
+        let record = invoker.audit().recent().pop().unwrap();
+        assert_eq!(record.verdict, "ask");
+        assert_eq!(record.approval, None);
+        // The first call is not disturbed, and the gate is free again.
+        answers.send(Approval::Allow).unwrap();
+        assert!(!first.join().unwrap().is_error);
+        let third = insert_on(&invoker, "1", &CallToken::new());
+        asked.recv_timeout(SECOND).unwrap();
+        answers.send(Approval::Allow).unwrap();
+        assert!(!third.join().unwrap().is_error);
+        assert_eq!(host.runs.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn waiting_for_the_gate_does_not_use_up_the_approval_time() {
+        let (invoker, host, asked, answers) = scripted(Duration::from_millis(900));
+        let first = insert_on(&invoker, "1", &CallToken::new());
+        asked.recv_timeout(SECOND).unwrap();
+        let second = insert_on(&invoker, "1", &CallToken::new());
+        std::thread::sleep(Duration::from_millis(600));
+        answers.send(Approval::Allow).unwrap();
+        asked.recv_timeout(SECOND).unwrap();
+        // Counted from the first call's start, the second card would be
+        // out of time by now; it has its whole time from being shown.
+        std::thread::sleep(Duration::from_millis(600));
+        answers.send(Approval::Allow).unwrap();
+        assert!(!first.join().unwrap().is_error);
+        let second = second.join().unwrap();
+        assert!(!second.is_error, "{}", second.text);
+        assert_eq!(host.runs.lock().unwrap().len(), 2);
     }
 
     #[test]

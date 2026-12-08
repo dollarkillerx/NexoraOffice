@@ -6,6 +6,18 @@
 //! store (Keychain, Credential Manager, the Secret Service or keyutils)
 //! behind the [`KeyStore`] trait, under the service `Aster Office` and the
 //! account `ai.provider.<id>.key`.
+//!
+//! Each stored item is read from the system store at most once per run, by
+//! wrapping it in [`CachedKeyStore`]. Reading is what makes the system ask
+//! ("<app> wants to use confidential information stored in ..."): a build
+//! the system does not know yet (every ad hoc signed test build, and every
+//! new version) is asked about once per read, and a person who answers
+//! "Allow" instead of "Always Allow" would otherwise be asked on every
+//! request. A key found once is kept in memory until the app quits, so a key
+//! changed or deleted by another program (or another running copy) in the
+//! meantime is seen only after a restart. A lookup that finds nothing is not
+//! kept, and neither is an error (the person pressed "Deny", the store was
+//! locked): the next call asks again.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -441,6 +453,70 @@ impl KeyStore for SystemKeyStore {
     }
 }
 
+/// Reads each item of the inner store at most once: a key found earlier is
+/// answered from memory (see the module doc for why). A lookup that finds
+/// nothing is not remembered: it does not make the system ask, and not
+/// remembering it lets a key saved by another running copy show up. Errors
+/// are not remembered either. No `Debug`, so keys cannot end up in a log.
+///
+/// One lock covers the map and is held while the inner store is called, so
+/// two threads asking for the same missing key reach the store once (one
+/// prompt, not two). It cannot deadlock: the inner store never calls back
+/// into this wrapper, and the lock is taken in no other place while another
+/// lock is held. In the shell every call comes from the UI thread's
+/// callbacks (worker threads receive the key by value), so the lock is only
+/// ever waited for by a caller who would be waiting on the same prompt.
+pub struct CachedKeyStore<S: KeyStore> {
+    inner: S,
+    known: Mutex<HashMap<String, String>>,
+}
+
+impl<S: KeyStore> CachedKeyStore<S> {
+    pub fn new(inner: S) -> Self {
+        Self {
+            inner,
+            known: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn known(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+        self.known
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl<S: KeyStore> KeyStore for CachedKeyStore<S> {
+    fn get(&self, provider_id: &str) -> Result<Option<String>, KeyStoreError> {
+        let mut known = self.known();
+        if let Some(key) = known.get(provider_id) {
+            return Ok(Some(key.clone()));
+        }
+        let found = self.inner.get(provider_id)?;
+        if let Some(key) = &found {
+            known.insert(provider_id.to_string(), key.clone());
+        }
+        Ok(found)
+    }
+
+    fn set(&self, provider_id: &str, key: &str) -> Result<(), KeyStoreError> {
+        let mut known = self.known();
+        // Whatever happens, the old value is not current any more.
+        known.remove(provider_id);
+        self.inner.set(provider_id, key)?;
+        known.insert(provider_id.to_string(), key.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, provider_id: &str) -> Result<(), KeyStoreError> {
+        let mut known = self.known();
+        // Forgotten even when the inner delete fails: a key that may or may
+        // not be gone is not used from memory.
+        known.remove(provider_id);
+        self.inner.delete(provider_id)
+    }
+}
+
 /// Keys in memory only: for tests, and for a session where the user chose
 /// not to store the key. No `Debug`, so keys cannot end up in a log.
 #[derive(Default)]
@@ -685,6 +761,152 @@ mod tests {
         let broken = dir.path().join("broken.json");
         fs::write(&broken, "{ not json").unwrap();
         assert_eq!(AiSettings::load(&broken), AiSettings::default());
+    }
+
+    #[derive(Default)]
+    struct Counting {
+        keys: Mutex<HashMap<String, String>>,
+        gets: std::sync::atomic::AtomicUsize,
+        fail_get: std::sync::atomic::AtomicBool,
+        fail_set: std::sync::atomic::AtomicBool,
+        fail_delete: std::sync::atomic::AtomicBool,
+    }
+
+    impl Counting {
+        fn gets(&self) -> usize {
+            self.gets.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn flag(flag: &std::sync::atomic::AtomicBool, on: bool) {
+            flag.store(on, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn failing(flag: &std::sync::atomic::AtomicBool) -> bool {
+            flag.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl KeyStore for Counting {
+        fn get(&self, id: &str) -> Result<Option<String>, KeyStoreError> {
+            self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if Self::failing(&self.fail_get) {
+                return Err(KeyStoreError("denied".into()));
+            }
+            Ok(self.keys.lock().unwrap().get(id).cloned())
+        }
+        fn set(&self, id: &str, key: &str) -> Result<(), KeyStoreError> {
+            if Self::failing(&self.fail_set) {
+                return Err(KeyStoreError("locked".into()));
+            }
+            self.keys.lock().unwrap().insert(id.into(), key.into());
+            Ok(())
+        }
+        fn delete(&self, id: &str) -> Result<(), KeyStoreError> {
+            if Self::failing(&self.fail_delete) {
+                return Err(KeyStoreError("locked".into()));
+            }
+            self.keys.lock().unwrap().remove(id);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_cached_key_is_read_from_the_store_once() {
+        let cache = CachedKeyStore::new(Counting::default());
+        cache
+            .inner
+            .keys
+            .lock()
+            .unwrap()
+            .insert("a".into(), "k1".into());
+        assert_eq!(cache.get("a").unwrap().as_deref(), Some("k1"));
+        assert_eq!(cache.get("a").unwrap().as_deref(), Some("k1"));
+        assert_eq!(cache.inner.gets(), 1);
+    }
+
+    #[test]
+    fn an_error_is_not_remembered_and_nor_is_no_entry() {
+        let cache = CachedKeyStore::new(Counting::default());
+        Counting::flag(&cache.inner.fail_get, true);
+        assert!(cache.get("a").is_err());
+        Counting::flag(&cache.inner.fail_get, false);
+        assert_eq!(cache.get("a").unwrap(), None);
+        assert_eq!(cache.inner.gets(), 2);
+        // Not remembered: a key saved by another copy shows up.
+        cache
+            .inner
+            .keys
+            .lock()
+            .unwrap()
+            .insert("a".into(), "k1".into());
+        assert_eq!(cache.get("a").unwrap().as_deref(), Some("k1"));
+        assert_eq!(cache.inner.gets(), 3);
+    }
+
+    #[test]
+    fn set_is_remembered_and_a_failed_set_leaves_no_stale_value() {
+        let cache = CachedKeyStore::new(Counting::default());
+        cache.set("a", "k1").unwrap();
+        assert_eq!(cache.get("a").unwrap().as_deref(), Some("k1"));
+        assert_eq!(cache.inner.gets(), 0);
+        Counting::flag(&cache.inner.fail_set, true);
+        assert!(cache.set("a", "k2").is_err());
+        // The inner store still has k1; the next get reads it.
+        assert_eq!(cache.get("a").unwrap().as_deref(), Some("k1"));
+        assert_eq!(cache.inner.gets(), 1);
+    }
+
+    #[test]
+    fn delete_forgets_the_key_even_when_the_store_refuses() {
+        let cache = CachedKeyStore::new(Counting::default());
+        cache.set("a", "k1").unwrap();
+        cache.delete("a").unwrap();
+        assert_eq!(cache.get("a").unwrap(), None);
+        assert_eq!(cache.inner.gets(), 1);
+        cache.set("a", "k1").unwrap();
+        Counting::flag(&cache.inner.fail_delete, true);
+        assert!(cache.delete("a").is_err());
+        assert_eq!(cache.get("a").unwrap().as_deref(), Some("k1"));
+        assert_eq!(cache.inner.gets(), 2);
+    }
+
+    #[test]
+    fn two_threads_asking_at_once_reach_the_store_once() {
+        let cache = std::sync::Arc::new(CachedKeyStore::new(Counting::default()));
+        cache
+            .inner
+            .keys
+            .lock()
+            .unwrap()
+            .insert("a".into(), "k1".into());
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let cache = cache.clone();
+                std::thread::spawn(move || cache.get("a").unwrap())
+            })
+            .collect();
+        for handle in handles {
+            assert_eq!(handle.join().unwrap().as_deref(), Some("k1"));
+        }
+        assert_eq!(cache.inner.gets(), 1);
+    }
+
+    #[test]
+    fn header_values_go_through_the_cache_as_before() {
+        let mut gateway = ProviderConfig::from_preset("gw", Preset::Custom);
+        gateway.extra_headers = vec![ExtraHeader::new("x-team", "blue-secret")];
+        let mut stored = gateway.clone();
+        for header in &mut stored.extra_headers {
+            header.value.clear();
+        }
+        let cache = CachedKeyStore::new(Counting::default());
+        save_header_values(&cache, "gw", &gateway.extra_headers).unwrap();
+        let filled = with_header_values(&stored, &cache);
+        assert_eq!(filled.extra_headers, gateway.extra_headers);
+        let again = with_header_values(&stored, &cache);
+        assert_eq!(again.extra_headers, gateway.extra_headers);
+        assert_eq!(cache.inner.gets(), 0);
+        forget_header_values(&cache, "gw");
+        assert!(with_header_values(&stored, &cache).extra_headers.is_empty());
     }
 
     #[test]

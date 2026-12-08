@@ -245,15 +245,16 @@ fn tag_of(language: Language, state: i32) -> &'static str {
         2 => t.tag_failed,
         3 => t.tag_waiting,
         4 => t.tag_denied,
+        5 => t.tag_queued,
         _ => t.tag_done,
     }
 }
 
 /// How a group of calls stands: waiting if one waits, running if one runs,
-/// then failed, declined, done.
+/// queued behind another call, then failed, declined, done.
 fn group_state(states: impl Iterator<Item = i32>) -> i32 {
     let states: Vec<i32> = states.collect();
-    for first in [3, 0, 2, 4] {
+    for first in [3, 0, 5, 2, 4] {
         if states.contains(&first) {
             return first;
         }
@@ -289,9 +290,9 @@ pub(super) fn tool_started(
         kind: 2,
         text: name.as_str().into(),
         detail: target.into(),
-        state: 0,
+        state: 5,
         title: title.as_str().into(),
-        tag: tag_of(language, 0).into(),
+        tag: tag_of(language, 5).into(),
         summary: summary.as_str().into(),
         ..Default::default()
     };
@@ -314,7 +315,7 @@ pub(super) fn tool_started(
             }
             vec![line_of(&head, head.state)]
         };
-        lines.push(line_of(&item, 0));
+        lines.push(line_of(&item, 5));
         let line = lines.len() - 1;
         let state = group_state(lines.iter().map(|l| l.state));
         head.kind = 6;
@@ -336,7 +337,7 @@ pub(super) fn tool_started(
                 row: rows - 1,
                 line: Some(line),
                 name,
-                state: 0,
+                state: 5,
             },
         );
         return;
@@ -349,7 +350,7 @@ pub(super) fn tool_started(
             row: rows,
             line: None,
             name,
-            state: 0,
+            state: 5,
         },
     );
 }
@@ -407,16 +408,32 @@ pub(super) fn tool_finished(
     ai.view.calls.remove(id);
 }
 
+/// A worker begins a call that was queued behind another on its document.
+/// A call whose card is already on screen (the card can come first) stays
+/// waiting for the answer.
+pub(super) fn tool_running(ai: &mut Assistant, language: Language, id: &str) {
+    if ai.view.calls.get(id).is_some_and(|call| call.state == 5) {
+        set_call(ai, language, id, 0, None);
+    }
+}
+
 /// A question about a call is on screen (waiting), or was answered
 /// (running again, or declined).
 pub(super) fn tool_asked(ai: &mut Assistant, language: Language, tool: &str, state: i32) {
-    let from = if state == 3 { 0 } else { 3 };
+    // A card can come before the event that says its call began.
+    let from = |at: i32| {
+        if state == 3 {
+            at == 0 || at == 5
+        } else {
+            at == 3
+        }
+    };
     let id = ai
         .view
         .calls
         .iter()
-        .filter(|(_, call)| call.name == tool && call.state == from)
-        .min_by_key(|(_, call)| (call.row, call.line))
+        .filter(|(_, call)| call.name == tool && from(call.state))
+        .min_by_key(|(_, call)| (call.state != 0, call.row, call.line))
         .map(|(id, _)| id.clone());
     if let Some(id) = id {
         set_call(ai, language, &id, state, None);

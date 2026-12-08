@@ -803,3 +803,120 @@ fn the_empty_panels_suggestions_are_worded_for_the_kind_in_front_and_change_with
     app.shell.borrow_mut().tabs.activate(slides);
     assert_eq!(names(&app), generic);
 }
+
+#[test]
+fn a_call_that_waits_for_the_one_before_says_so_until_it_begins_and_then_asks() {
+    let app = app_opening(DocKind::Markdown);
+    let server = FakeServer::start(vec![]);
+    start(&app, &server);
+    let started = |id: &str| AgentEvent::ToolCallStarted {
+        id: id.into(),
+        name: "replace_lines".into(),
+        input: serde_json::json!({"document": "1", "start_line": 1, "end_line": 1, "text": "x"}),
+    };
+    let running = |id: &str| AgentEvent::ToolCallRunning { id: id.into() };
+    let done = |id: &str| AgentEvent::ToolCallFinished {
+        id: id.into(),
+        name: "replace_lines".into(),
+        result: ToolResult {
+            text: "ok".into(),
+            is_error: false,
+        },
+        redacted: 0,
+    };
+    let ask = |state: i32| {
+        agent::mark_asked_for_test(&mut app.shell.borrow_mut(), "replace_lines", state);
+    };
+    let tags = |app: &App| -> Vec<String> { rows(app).iter().map(|r| r.tag.to_string()).collect() };
+    for language in aster_shell::i18n::Language::ALL {
+        assert!(!i18n_panel::text(language).tag_queued.is_empty());
+    }
+    feed(&app, vec![started("a"), started("b"), running("a")]);
+    let t = words(&app);
+    assert_eq!(tags(&app), [t.tag_running, t.tag_queued]);
+    // The first card is open: the first waits for the answer, the second
+    // still waits for the first.
+    ask(3);
+    assert_eq!(tags(&app), [t.tag_waiting, t.tag_queued]);
+    // Answered: the first runs again; it ends and the second begins.
+    ask(0);
+    assert_eq!(tags(&app), [t.tag_running, t.tag_queued]);
+    feed(&app, vec![done("a"), running("b")]);
+    assert_eq!(tags(&app), [t.tag_done, t.tag_running]);
+    ask(3);
+    assert_eq!(tags(&app), [t.tag_done, t.tag_waiting]);
+    // A card that comes before the event of its call beginning wins.
+    feed(&app, vec![done("b"), started("c")]);
+    ask(3);
+    feed(&app, vec![running("c")]);
+    assert_eq!(tags(&app)[2], t.tag_waiting);
+}
+
+#[test]
+fn the_cells_given_to_the_model_and_shown_in_the_label_are_cut_to_the_used_range() {
+    let app = app_opening(DocKind::Sheets);
+    let server = FakeServer::start(vec![]);
+    start(&app, &server);
+    allow_reading(&app);
+    let at = |text: &str| aster_sheets::CellRef::parse(text).unwrap();
+    let range = |text: &str| aster_sheets::CellRange::parse(text).unwrap();
+    {
+        let mut shell = app.shell.borrow_mut();
+        let tab = shell.active_sheet().expect("a workbook");
+        let rows: Vec<Vec<String>> = (0..20)
+            .map(|row| (0..6).map(|col| format!("{}", row * 10 + col)).collect())
+            .collect();
+        tab.type_cells(at("A1"), &rows, "en-US");
+    }
+    let sheet = {
+        let mut shell = app.shell.borrow_mut();
+        let tab = shell.active_sheet().unwrap();
+        tab.view.sheet().unwrap().name.clone()
+    };
+    // What the model gets and what the label says, for each selection.
+    let seen = |selection: &str| -> (String, String) {
+        {
+            let mut shell = app.shell.borrow_mut();
+            let tab = shell.active_sheet().unwrap();
+            tab.view.select_span(range(selection));
+        }
+        refresh(&app);
+        let sent = agent::context(&mut app.shell.borrow_mut())
+            .selected_cells
+            .unwrap();
+        let label = chips(&app).last().unwrap().1.clone();
+        (sent, label)
+    };
+    let expect = |selection: &str, used: &str| {
+        let wanted = format!("{sheet}!{used}");
+        assert_eq!(seen(selection), (wanted.clone(), wanted), "{selection}");
+    };
+    // A whole row, a whole column, select all, a block that runs past the
+    // data, and one inside it.
+    expect("A14:XFD14", "A14:F14");
+    expect("C1:C1048576", "C1:C20");
+    expect("A1:XFD1048576", "A1:F20");
+    expect("B5:K30", "B5:F20");
+    expect("B2:C3", "B2:C3");
+    // Entirely below the data: the top-left cell.
+    expect("A100:XFD100", "A100");
+    expect("H3:J9", "H3");
+    // The sheet's own selection is still the whole row.
+    {
+        let mut shell = app.shell.borrow_mut();
+        let tab = shell.active_sheet().unwrap();
+        tab.view.select_span(range("A14:XFD14"));
+        assert_eq!(tab.view.selection().to_string(), "A14:XFD14");
+    }
+    let _ = agent::context(&mut app.shell.borrow_mut());
+    assert_eq!(
+        app.shell
+            .borrow_mut()
+            .active_sheet()
+            .unwrap()
+            .view
+            .selection()
+            .to_string(),
+        "A14:XFD14"
+    );
+}

@@ -1377,6 +1377,33 @@ pub(crate) fn inline_setup(shell: &Shell) -> Option<InlineSetup> {
 
 // --- Conversation ----------------------------------------------------------
 
+/// The selection as the model gets it: a selection that runs past the used
+/// part of the sheet (a whole row, a whole column, select all) is cut to the
+/// used range, so the model is not handed 16384 columns of nothing. One
+/// entirely outside the used range, or on an empty sheet, becomes its
+/// top-left cell. The sheet's own selection is not changed.
+fn clip_to_used(
+    selection: aster_sheets::CellRange,
+    used: Option<aster_sheets::CellRange>,
+) -> aster_sheets::CellRange {
+    let Some(used) = used else {
+        return aster_sheets::CellRange::single(selection.first);
+    };
+    if !selection.intersects(&used) {
+        return aster_sheets::CellRange::single(selection.first);
+    }
+    aster_sheets::CellRange::new(
+        aster_sheets::CellRef::new(
+            selection.first.row.max(used.first.row),
+            selection.first.col.max(used.first.col),
+        ),
+        aster_sheets::CellRef::new(
+            selection.last.row.min(used.last.row),
+            selection.last.col.min(used.last.col),
+        ),
+    )
+}
+
 /// What the user is looking at, for the model: the document in front if the
 /// assistant may see it, and the selection in it.
 #[cfg(test)]
@@ -1488,7 +1515,9 @@ fn gather_document(
         // Where the user is in the workbook; the cells themselves are read
         // with read_sheet.
         let sheet = tab.view.sheet().map_or("", |sheet| sheet.name.as_str());
-        let cells = format!("{sheet}!{}", tab.view.selection());
+        // Only the used part goes to the model and into the label.
+        let used = tab.view.sheet().and_then(|sheet| sheet.used_range());
+        let cells = format!("{sheet}!{}", clip_to_used(tab.view.selection(), used));
         gathered.cells = Some(cells.clone());
         context.selected_cells = Some(cells);
         return context;
@@ -1836,6 +1865,7 @@ fn drain(ui: &AppWindow, shell: &mut Shell) {
                     .and_then(|doc| titles.get(doc).map(String::as_str));
                 view::tool_started(ai, language, id, name, &input, document);
             }
+            AgentEvent::ToolCallRunning { id } => view::tool_running(ai, language, &id),
             AgentEvent::ToolCallFinished {
                 id,
                 result,
@@ -2635,6 +2665,16 @@ fn take_card(_ui: &AppWindow, shell: &mut Shell, id: i32) -> Option<mpsc::Sender
         ai.approval_items.remove(row);
     }
     Some(answer)
+}
+
+/// What showing a card (state 3) or answering it (0 allowed, 4 denied) does
+/// to the tool rows, for the tests that have no real card.
+#[cfg(test)]
+pub fn mark_asked_for_test(shell: &mut Shell, tool: &str, state: i32) {
+    let language = shell.language;
+    if let Some(ai) = &mut shell.ai {
+        view::tool_asked(ai, language, tool, state);
+    }
 }
 
 /// The user answered a card: 0 deny, 1 allow, 2 allow for this chat.

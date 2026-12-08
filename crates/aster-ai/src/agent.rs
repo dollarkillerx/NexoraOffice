@@ -1,9 +1,10 @@
 //! The agent loop: one user turn, which may take several model requests.
 //! The model answers; when it stops to use tools, the calls are run (up to
-//! [`MAX_PARALLEL_TOOL_CALLS`] at the same time; calls on one document run one
-//! after another in the reply's order, calls on different documents side by
-//! side), their results go back in one user message, and the model is asked again, until it finishes, is cut off,
-//! declines, runs out of steps, or the user stops it.
+//! [`MAX_PARALLEL_TOOL_CALLS`] at the same time; calls on one document run
+//! one after another in the reply's order, calls on different documents
+//! side by side), their results go back in one user message, and the model
+//! is asked again, until it finishes, is cut off, declines, runs out of
+//! steps, or the user stops it.
 //!
 //! The conversation is kept valid for the next request whatever happens:
 //! every tool call gets a result, run or not. Calls in a reply that did not
@@ -84,8 +85,8 @@ impl Default for AgentOptions {
 
 /// Runs the model's tool calls. Called from several threads at once (up to
 /// [`MAX_PARALLEL_TOOL_CALLS`]) when a reply has several calls on different
-/// documents (calls on one document never overlap), and it may block (an approval can take
-/// minutes).
+/// documents (calls on one document never overlap), and it may block (an
+/// approval can take minutes).
 pub trait ToolExecutor: Sync {
     fn execute(&self, name: &str, input: &Value) -> ToolResult;
 }

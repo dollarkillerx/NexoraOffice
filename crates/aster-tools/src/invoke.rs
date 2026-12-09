@@ -670,8 +670,12 @@ fn cancelled(origin: &Origin, record: &mut AuditRecord) -> ToolResult {
 /// What a call returns when the person answers an approval card with "no".
 pub const DECLINED: &str = "the user declined this action";
 
-/// What a call returns when the person does not answer in time.
-pub const NOT_ANSWERED: &str = "the user did not answer in time; the action was not taken";
+/// What a call returns when the person does not answer in time. It asks
+/// the caller not to try again by itself: a real MCP client (Claude Code)
+/// tried the same edit twice more after a timeout, each time making the
+/// person wait for another card nobody was watching.
+pub const NOT_ANSWERED: &str = "the user did not answer in time; the action was not taken. \
+Do not try it again on your own: tell the user, and ask before trying again";
 
 const READ_ONLY_REFUSAL: &str = "you have read-only access to this; changes are not allowed";
 const NOT_ALLOWED_PREFIX: &str = "not allowed: ";
@@ -710,6 +714,15 @@ fn canonical(path: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_timeout_asks_the_caller_not_to_try_again_by_itself() {
+        assert!(
+            NOT_ANSWERED.starts_with("the user did not answer in time; the action was not taken. ")
+        );
+        assert!(NOT_ANSWERED.contains("ask before trying again"));
+        assert!(!NOT_ANSWERED.contains('\n'));
+    }
 
     struct FakeHost {
         documents: Vec<DocumentInfo>,

@@ -298,10 +298,21 @@ async fn opening_a_link_never_lowers_a_role_and_counts_arrivals_only() {
     assert_eq!(ok(&opened)["workbook"]["role"], "edit");
     assert_eq!(member(&list(&w).await, "eddie").unwrap()["role"], "edit");
     assert_eq!(count(&w, &w.link_view.0).await, 1);
-    // The viewer opens the edit link: raised, and counted once.
+    // The viewer was added by name: no link changes that, and nothing is
+    // counted.
     let opened = rpc_as(
         s,
         &w.viewer,
+        "share.open",
+        json!({ "secret": w.link_edit.1 }),
+    )
+    .await;
+    assert_eq!(ok(&opened)["workbook"]["role"], "view");
+    assert_eq!(count(&w, &w.link_edit.0).await, 2);
+    // Someone with no role takes the link, counted once.
+    let opened = rpc_as(
+        s,
+        &w.stranger,
         "share.open",
         json!({ "secret": w.link_edit.1 }),
     )
@@ -310,7 +321,7 @@ async fn opening_a_link_never_lowers_a_role_and_counts_arrivals_only() {
     assert_eq!(count(&w, &w.link_edit.0).await, 3);
     let again = rpc_as(
         s,
-        &w.viewer,
+        &w.stranger,
         "share.open",
         json!({ "secret": w.link_edit.1 }),
     )
@@ -516,4 +527,83 @@ async fn share_peek_and_open_work_over_rpc_before_there_is_a_socket() {
     )
     .await;
     assert_eq!(error_class(&token), "forbidden/account_only");
+}
+
+#[tokio::test]
+async fn a_member_by_name_is_left_alone_by_links_and_one_by_link_takes_a_higher_link() {
+    let w = world().await;
+    let s = &w.server;
+    // A viewer by name opening an edit link stays a viewer by name, and
+    // keeps the workbook when the link is revoked.
+    let opened = rpc_as(
+        s,
+        &w.viewer,
+        "share.open",
+        json!({ "secret": w.link_edit.1 }),
+    )
+    .await;
+    assert_eq!(ok(&opened)["workbook"]["role"], "view");
+    let shown = list(&w).await;
+    assert_eq!(member(&shown, "vera").unwrap()["via_link"], json!(null));
+    ok(&rpc_as(
+        s,
+        &w.owner,
+        "share.link_revoke",
+        json!({ "workbook": w.wb, "link": w.link_edit.0 }),
+    )
+    .await);
+    assert!(can_read(&w, &w.viewer).await);
+    assert_eq!(
+        can_write(&w, &w.viewer, "op-name-00000000001").await,
+        "forbidden/read_only"
+    );
+    // A member through a view link opening an edit link takes the edit
+    // link; revoking it removes them.
+    let view = ok(&rpc_as(
+        s,
+        &w.owner,
+        "share.link_create",
+        json!({ "workbook": w.wb, "role": "view", "guests": true }),
+    )
+    .await)["link"]
+        .clone();
+    let edit = ok(&rpc_as(
+        s,
+        &w.owner,
+        "share.link_create",
+        json!({ "workbook": w.wb, "role": "edit", "guests": true }),
+    )
+    .await)["link"]
+        .clone();
+    ok(&rpc_as(
+        s,
+        &w.stranger,
+        "share.open",
+        json!({ "secret": view["secret"] }),
+    )
+    .await);
+    assert_eq!(
+        member(&list(&w).await, "stan").unwrap()["via_link"],
+        view["id"]
+    );
+    let up = rpc_as(
+        s,
+        &w.stranger,
+        "share.open",
+        json!({ "secret": edit["secret"] }),
+    )
+    .await;
+    assert_eq!(ok(&up)["workbook"]["role"], "edit");
+    assert_eq!(
+        member(&list(&w).await, "stan").unwrap()["via_link"],
+        edit["id"]
+    );
+    ok(&rpc_as(
+        s,
+        &w.owner,
+        "share.link_revoke",
+        json!({ "workbook": w.wb, "link": edit["id"] }),
+    )
+    .await);
+    assert!(!can_read(&w, &w.stranger).await);
 }

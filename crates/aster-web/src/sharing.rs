@@ -255,7 +255,18 @@ async fn open(hub: &Arc<Hub>, who: &Identity, secret: &str) -> ApiResult<Value> 
     match who {
         Identity::Account { account, .. } => {
             let have = hub.role_on(who, &workbook.id).await?;
-            if have.is_none_or(|have| have < link.role.role()) {
+            // The owner and people added by name are not changed by any
+            // link; only someone with no role, or who came through a link
+            // that gives less, takes this one.
+            let by_name = workbook.owner.as_deref() == Some(account.id.as_str())
+                || hub
+                    .store
+                    .list_members(&workbook.id)
+                    .await
+                    .map_err(store_error)?
+                    .iter()
+                    .any(|(m, a)| a.id == account.id && m.via_link.is_none());
+            if !by_name && have.is_none_or(|have| have < link.role.role()) {
                 hub.store
                     .upsert_member(&MemberRow {
                         workbook: workbook.id.clone(),

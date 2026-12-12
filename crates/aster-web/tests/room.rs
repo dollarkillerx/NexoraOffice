@@ -7,7 +7,7 @@ use aster_web::error::{Kind, reason};
 use aster_web::protocol::{
     Axis, ClearWhat, EntryType, Op, Scope, StylePatch, UserKind, VersionKind,
 };
-use aster_web::room::{Cmd, Outbox};
+use aster_web::room::{Caller, Cmd, Hub, Outbox};
 use common::*;
 
 async fn new_book(hub: &std::sync::Arc<aster_web::room::Hub>) -> String {
@@ -605,4 +605,151 @@ async fn a_room_loaded_again_answers_with_its_formulas_already_calculated() {
     // No waiting for the calculation: the first read already has it.
     assert_eq!(shown(&hub, &wb, 1, 1, 0).await.as_deref(), Some("16"));
     assert_eq!(shown(&hub, &wb, 1, 2, 0).await.as_deref(), Some("20"));
+}
+
+/// Two people whose usual colours are the same.
+fn colliding() -> (Caller, Caller) {
+    use aster_web::room::person;
+    let first = person("collide-first-0000", "First");
+    for n in 0..500 {
+        let other = person(&format!("collide-other-{n:04}"), "Second");
+        if other.color == first.color {
+            let wrap = |user| Caller { user, ai: false };
+            return (wrap(first), wrap(other));
+        }
+    }
+    panic!("no colliding id found");
+}
+
+async fn join(
+    hub: &std::sync::Arc<Hub>,
+    wb: &str,
+    conn: u64,
+    who: &Caller,
+) -> Vec<aster_web::protocol::Presence> {
+    let (out, rx) = Outbox::new();
+    std::mem::forget(rx);
+    hub.ask(wb, |reply| Cmd::Join {
+        conn,
+        user: who.user.clone(),
+        out: out.clone(),
+        reply,
+    })
+    .await
+    .unwrap()
+    .users
+}
+
+#[tokio::test]
+async fn each_member_of_a_room_has_a_colour_of_their_own() {
+    let hub = hub();
+    let wb = new_book(&hub).await;
+    let (a, b) = colliding();
+    assert_eq!(a.user.color, b.user.color);
+    let users = join(&hub, &wb, 1, &a).await;
+    assert_eq!(users[0].user.color, a.user.color, "the usual one when free");
+    let users = join(&hub, &wb, 2, &b).await;
+    assert_eq!(users.len(), 2);
+    assert_ne!(users[0].user.color, users[1].user.color);
+    let theirs = users
+        .iter()
+        .find(|p| p.user.id == b.user.id)
+        .unwrap()
+        .user
+        .color
+        .clone();
+    assert!(aster_web::ids::PALETTE.contains(&theirs.as_str()));
+    // A change made by the second person is shown in the room's colour.
+    let (out, mut rx) = Outbox::new();
+    hub.ask(&wb, |reply| Cmd::Join {
+        conn: 3,
+        user: caller(9).user,
+        out: out.clone(),
+        reply,
+    })
+    .await
+    .unwrap();
+    hub.apply(&wb, &b, &op_id(1), 0, put(1, &[(0, 0, "x")]))
+        .await
+        .unwrap();
+    let mut by = None;
+    while let Ok(text) = rx.try_recv() {
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if v["method"] == "op.applied" {
+            by = Some(v["params"]["by"]["color"].as_str().unwrap().to_owned());
+        }
+    }
+    assert_eq!(by.as_deref(), Some(theirs.as_str()));
+    let history = hub.history(&wb, None, Some(10)).await.unwrap().entries;
+    assert_eq!(history[0].by.color, theirs);
+    // A token that is not a member also avoids the colours of the present.
+    let token = Caller {
+        user: aster_web::protocol::User {
+            kind: aster_web::protocol::UserKind::Ai,
+            ..a.user.clone()
+        },
+        ai: true,
+    };
+    let token = Caller {
+        user: aster_web::protocol::User {
+            id: "t_other".into(),
+            ..token.user
+        },
+        ai: true,
+    };
+    hub.apply(&wb, &token, &op_id(2), 1, put(1, &[(1, 0, "y")]))
+        .await
+        .unwrap();
+    let history = hub.history(&wb, None, Some(10)).await.unwrap().entries;
+    let ai = history.iter().find(|e| e.by.id == "t_other").unwrap();
+    let present: Vec<String> = join_colors(&hub, &wb).await;
+    assert!(
+        !present.contains(&ai.by.color),
+        "{present:?} {}",
+        ai.by.color
+    );
+}
+
+async fn join_colors(hub: &std::sync::Arc<Hub>, wb: &str) -> Vec<String> {
+    let (out, rx) = Outbox::new();
+    std::mem::forget(rx);
+    let me = caller(77);
+    let users = hub
+        .ask(wb, |reply| Cmd::Join {
+            conn: 99,
+            user: me.user.clone(),
+            out: out.clone(),
+            reply,
+        })
+        .await
+        .unwrap()
+        .users;
+    hub.tell(wb, Cmd::Leave { conn: 99 }).await;
+    users
+        .into_iter()
+        .filter(|p| p.user.id != caller(77).user.id)
+        .map(|p| p.user.color)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_colour_is_free_again_when_its_member_leaves() {
+    let hub = hub();
+    let wb = new_book(&hub).await;
+    let (a, b) = colliding();
+    join(&hub, &wb, 1, &a).await;
+    let users = join(&hub, &wb, 2, &b).await;
+    assert_ne!(users[0].user.color, users[1].user.color);
+    hub.tell(&wb, Cmd::Leave { conn: 1 }).await;
+    hub.tell(&wb, Cmd::Leave { conn: 2 }).await;
+    // Alone again: the usual colour. A rejoin of the first keeps theirs, and
+    // the second is moved aside again.
+    let users = join(&hub, &wb, 3, &b).await;
+    assert_eq!(users[0].user.color, b.user.color);
+    let users = join(&hub, &wb, 4, &a).await;
+    let mine = users.iter().find(|p| p.user.id == a.user.id).unwrap();
+    assert_ne!(mine.user.color, b.user.color);
+    hub.tell(&wb, Cmd::Leave { conn: 3 }).await;
+    let users = join(&hub, &wb, 5, &caller(5)).await;
+    assert_eq!(users.len(), 2);
 }

@@ -17,6 +17,10 @@ Usage: aster-web [options]
   --listen <addr>          where to listen (default 127.0.0.1:8787)
   --static-dir <dir>       serve the client from this folder instead of the one inside the binary
   --allow-origin <origin>  let pages of this origin call the server, such as http://localhost:5173 (repeatable)
+  --allow-host <host[:port]>  also answer requests whose Host header is this name (repeatable), for a proxy or a domain.
+                           Without it, only the listening address answers: on 127.0.0.1 or [::1] the names localhost, 127.0.0.1
+                           and [::1] with the port; on another address that address with the port; on 0.0.0.0 or [::]
+                           (the machine's addresses are not known) the loopback names. Other Host names get 403.
   --schema <name>          keep the tables in this PostgreSQL schema instead of the default one
   --memory                 keep everything in memory (lost when the server stops): for trying it out
   --help                   this text
@@ -54,6 +58,7 @@ fn options() -> Options {
             }
             "--static-dir" => config.static_dir = Some(PathBuf::from(value("a folder"))),
             "--allow-origin" => config.allow_origins.push(value("an origin")),
+            "--allow-host" => config.allow_hosts.push(value("a host name")),
             "--memory" => memory = true,
             "--schema" => {
                 let name = value("a schema name");
@@ -93,7 +98,9 @@ async fn main() {
         }
     };
     let hub = Hub::new(store, Duration::from_secs(120));
-    let app = router(hub, options.config);
+    let mut config = options.config;
+    config.listen = Some(options.listen);
+    let app = router(hub, config);
     let listener = match tokio::net::TcpListener::bind(options.listen).await {
         Ok(listener) => listener,
         Err(error) => fail(&format!("cannot listen on {}: {error}", options.listen)),

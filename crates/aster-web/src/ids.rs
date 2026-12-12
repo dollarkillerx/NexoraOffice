@@ -6,8 +6,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 /// Twelve colours people and AI callers are told apart by. Fixed, so the
 /// same id has the same colour in every room and after every restart.
 pub const PALETTE: [&str; 12] = [
-    "#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#008080", "#f032e6", "#9a6324",
-    "#800000", "#808000", "#000075", "#469990",
+    "#e6194b", "#4a7bf0", "#f58231", "#a45ee0", "#2fae4e", "#e040b0", "#c99a00", "#12a4a4",
+    "#a0522d", "#5a4fcf", "#7fa800", "#00a0d0",
 ];
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -121,6 +121,10 @@ mod tests {
         assert_eq!(id, user_id("abcdefghijklmnop"));
         assert_eq!(color_of(&id), color_of(&id));
         assert!(PALETTE.contains(&color_of(&id)));
+        let mut sorted = PALETTE.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), PALETTE.len());
         assert!(
             is_plain_id("abcdefghijklmnop")
                 && !is_plain_id("short")

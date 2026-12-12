@@ -130,11 +130,12 @@ pub async fn server() -> Server {
     server_with(aster_web::http::Config::default()).await
 }
 
-pub async fn server_with(config: aster_web::http::Config) -> Server {
+pub async fn server_with(mut config: aster_web::http::Config) -> Server {
     let hub = Hub::new(Arc::new(MemoryStore::new()), Duration::from_secs(30));
-    let app = aster_web::http::router(hub.clone(), config);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    config.listen = Some(addr);
+    let app = aster_web::http::router(hub.clone(), config);
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
@@ -169,10 +170,22 @@ pub async fn http(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> Answer {
+    let host = server.addr.to_string();
+    http_as(server, &host, method, path, headers, body).await
+}
+
+/// Like [`http`], with a `Host` header of the caller's choosing.
+pub async fn http_as(
+    server: &Server,
+    host: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Answer {
     let mut stream = TcpStream::connect(server.addr).await.unwrap();
     let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Length: {}\r\n",
-        server.addr,
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n",
         body.len()
     );
     for (name, value) in headers {

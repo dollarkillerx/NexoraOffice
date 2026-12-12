@@ -16,13 +16,7 @@ npm test           # vitest，只跑一次
 
 ## 开发时连真实服务器
 
-服务器会拒绝陌生的 `Host` 和 `Origin` 头，所以开发时要这样启动它：
-
-```sh
---allow-origin http://localhost:5173
-```
-
-也就是把这个参数加在服务器的启动命令上，然后在浏览器里打开 `http://localhost:5173`。Vite 的代理要把服务器自己的 `Host` 发给它（集成分支上的 `vite.config.ts` 会设置 `changeOrigin`，本目录这一份还没有）。
+服务器会拒绝陌生的 `Host` 和 `Origin` 头，所以开发时启动服务器要加上 `--allow-origin http://localhost:5173`，然后在浏览器里打开 `http://localhost:5173`。`vite.config.ts` 里的代理设了 `changeOrigin`，转发时把 `Host` 换成服务器自己的地址，所以不需要再加 `--allow-host`。
 
 不想起服务器时，用 `npm run dev` 打开 `http://localhost:5173/?fake=1`，页面会改用假服务器。
 

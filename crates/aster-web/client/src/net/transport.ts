@@ -2,7 +2,7 @@
 // request and gets a promise, hands on notifications, and says whether it is
 // connected. The WebSocket and the in-memory fake server both implement it.
 
-import type { ErrorCode, InvalidOpReason, MethodName, Methods, Notification, RpcErrorBody } from "../protocol";
+import type { ErrorCode, ErrorReason, MethodName, Methods, Notification, RpcErrorBody } from "../protocol";
 
 export type ConnectionState = "connecting" | "open" | "closed";
 
@@ -32,8 +32,13 @@ export class RpcError extends Error {
     return this.data?.code;
   }
 
-  get reason(): InvalidOpReason | undefined {
+  get reason(): ErrorReason | undefined {
     return this.data?.reason;
+  }
+
+  /** Seconds to wait before trying again, when the server says so (`too_many_attempts`). */
+  get retryAfter(): number | undefined {
+    return this.data?.retry_after;
   }
 }
 

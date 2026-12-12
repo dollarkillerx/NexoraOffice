@@ -1,19 +1,87 @@
 // The developer page (`?fake=1`): the whole client against an in-memory
 // server, with two simulated co-editors so presence, flashes and AI changes
-// can be seen without a real server. Not part of the product.
+// can be seen without a real server. `&as=` picks who the browser is when the
+// page opens (see FAKE_STARTS). Not part of the product.
 
 import { Client } from "../net/client";
-import { FakeServer, type FakeTransport } from "../net/fake";
-import type { Style, User } from "../protocol";
+import { FakeServer, type FakeBrowser } from "../net/fake";
+import type { Account, Style, User } from "../protocol";
 
-export function createFakeServer(): { server: FakeServer; transport: FakeTransport } {
-  const server = new FakeServer({ latencyMs: 25 });
-  seedSales(server);
-  seedBig(server);
-  server.createWorkbook("Empty spreadsheet");
-  const transport = server.connect();
-  transport.autoReconnectMs = 1500;
-  return { server, transport };
+/** The states `?fake=1&as=…` can start in; the first is the default. */
+export const FAKE_STARTS = ["admin", "setup", "signedout", "viewer", "guest", "mustchange"] as const;
+export type FakeStart = (typeof FAKE_STARTS)[number];
+
+export function parseFakeStart(search: string): FakeStart {
+  const v = new URLSearchParams(search).get("as");
+  return (FAKE_STARTS as readonly string[]).includes(v ?? "") ? (v as FakeStart) : "admin";
+}
+
+/**
+ * Made-up credentials of the developer page's accounts. They exist only in
+ * the in-memory fake; the page shows them in its dev menu.
+ */
+export const FAKE_PEOPLE = {
+  admin: { username: "lin", displayName: "小林", password: "fake-admin-pass" },
+  mika: { username: "mika", displayName: "Mika", password: "fake-mika-pass" },
+  viewer: { username: "yang", displayName: "杨磊", password: "fake-yang-pass" },
+  newcomer: { username: "ana", displayName: "Ana", password: "fake-ana-pass" },
+  sleeper: { username: "jun", displayName: "Jun", password: "fake-jun-pass" },
+} as const;
+export const FAKE_SETUP_CODE = "FAKE-CODE";
+
+export type FakeWorld = {
+  server: FakeServer;
+  /** The cookie jar of the page itself. */
+  browser: FakeBrowser;
+  sim: Simulation;
+  start: FakeStart;
+  /** The sales workbook's share links, for the dev menu: one takes guests, one is for accounts only. */
+  links: { guests: string; accountsOnly: string };
+};
+
+export function createFakeWorld(start: FakeStart): FakeWorld {
+  const server = new FakeServer({ latencyMs: 25, setupCode: FAKE_SETUP_CODE });
+  const auth = server.auth;
+  let admin: Account | undefined;
+  let mika: Account | undefined;
+  let viewer: Account | undefined;
+  let newcomer: Account | undefined;
+  if (start !== "setup") {
+    // With no account at all the first-run page is shown, and the first account takes over the workbooks.
+    const p = FAKE_PEOPLE;
+    admin = auth.add({ username: p.admin.username, displayName: p.admin.displayName, password: p.admin.password, admin: true });
+    mika = auth.add({ username: p.mika.username, displayName: p.mika.displayName, password: p.mika.password });
+    viewer = auth.add({ username: p.viewer.username, displayName: p.viewer.displayName, password: p.viewer.password });
+    newcomer = auth.add({ username: p.newcomer.username, displayName: p.newcomer.displayName, password: p.newcomer.password, mustChange: true });
+    const sleeper = auth.add({ username: p.sleeper.username, displayName: p.sleeper.displayName, password: p.sleeper.password });
+    server.auth.accountUpdate(server.signedInBrowser(admin), { account: sleeper.id, disabled: true });
+  }
+  const owner = admin?.id ?? null;
+  const sales = seedSales(server, owner);
+  seedBig(server, owner);
+  server.createWorkbook("Empty spreadsheet", owner);
+  if (mika && admin && viewer) {
+    sales.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
+    sales.members.set(viewer.id, { account: viewer.id, username: viewer.username, display_name: viewer.display_name, role: "view", via_link: null, added_at: Date.now() - 3_600_000 });
+    const budget = server.createWorkbook("Mika's budget", mika.id);
+    budget.members.set(admin.id, { account: admin.id, username: admin.username, display_name: admin.display_name, role: "edit", via_link: null, added_at: Date.now() - 7_200_000 });
+    const notes = server.createWorkbook("Read-only notes", mika.id);
+    notes.members.set(admin.id, { account: admin.id, username: admin.username, display_name: admin.display_name, role: "view", via_link: null, added_at: Date.now() - 7_200_000 });
+  }
+  sales.links.push(
+    { id: "l_1", secret: "GuestsMayUseThisLink1", role: "view", guests: true, created_at: Date.now() - 86_400_000, opens: 3 },
+    { id: "l_2", secret: "AccountsOnlyLinkSecret", role: "edit", guests: false, created_at: Date.now() - 3_600_000, opens: 0 },
+  );
+  sales.nextLink = 3;
+
+  const browser = server.browser;
+  if (start === "admin" && admin) auth.signIn(browser, admin.id);
+  else if (start === "viewer" && viewer) auth.signIn(browser, viewer.id);
+  else if (start === "mustchange" && newcomer) auth.signIn(browser, newcomer.id);
+  else if (start === "guest") auth.signInGuest(browser, "Guest", ["l_1"]);
+
+  const sim = startSimulation(server, mika);
+  return { server, browser, sim, start, links: { guests: "GuestsMayUseThisLink1", accountsOnly: "AccountsOnlyLinkSecret" } };
 }
 
 const HEADER = ["Name", "Region", "Q1", "Q2", "Q3", "Q4", "Total"];
@@ -26,8 +94,8 @@ const ROWS: [string, string, number, number, number, number][] = [
   ["Lea", "West", 88, 91, 79, 85.5],
 ];
 
-function seedSales(server: FakeServer): void {
-  const wb = server.createWorkbook("销售统计 Sales");
+function seedSales(server: FakeServer, ownerId: string | null) {
+  const wb = server.createWorkbook("销售统计 Sales", ownerId);
   const sheet = wb.sheets[0]!;
   const author = { id: "u_seed", name: "Aster", color: "#7c5ce0", kind: "person" as const };
   const sid = sheet.id;
@@ -62,6 +130,7 @@ function seedSales(server: FakeServer): void {
   seedShowcase(server, wb, author);
   // A named version to play with.
   server.saveNamedVersion(wb.id, "First draft", author);
+  return wb;
 }
 
 /** A sheet that shows what the painter can draw: every border style, text that runs over, ####, wrapped lines. */
@@ -99,8 +168,8 @@ function seedShowcase(server: FakeServer, wb: ReturnType<FakeServer["createWorkb
   server.applyAs(wbId, author, { type: "resize", sheet: sid, axis: "row", index: 9, count: 1, size: 70 });
 }
 
-function seedBig(server: FakeServer): void {
-  const wb = server.createWorkbook("Big sheet · 100,000 × 200");
+function seedBig(server: FakeServer, ownerId: string | null): void {
+  const wb = server.createWorkbook("Big sheet · 100,000 × 200", ownerId);
   const sheet = wb.sheets[0]!;
   sheet.base = {
     rows: 100_000,
@@ -118,14 +187,14 @@ function seedBig(server: FakeServer): void {
 
 export type Simulation = { stop(): void; mikeEdits(): void; claudeWrites(): void };
 
-/** Two co-editors on the sales workbook: Mika (a person) and Claude (an AI token). */
-export function startSimulation(server: FakeServer): Simulation {
+/** Two co-editors on the sales workbook: Mika (a person with an account) and Claude (an AI token). Nobody, when there is no Mika yet. */
+export function startSimulation(server: FakeServer, mikaAccount: Account | undefined): Simulation {
   const wb = [...server.workbooks.values()].find((w) => w.title.startsWith("销售统计"));
-  if (!wb) return { stop() {}, mikeEdits() {}, claudeWrites() {} };
+  if (!wb || !mikaAccount) return { stop() {}, mikeEdits() {}, claudeWrites() {} };
   const sheetId = wb.sheets[0]!.id;
-  const transport = server.connect();
+  const transport = server.connect(server.signedInBrowser(mikaAccount));
   transport.autoReconnectMs = 1000;
-  const mika = new Client(transport, { clientId: "c_mika_simulated_user01", name: "Mika" });
+  const mika = new Client(transport);
   let joined = false;
   const join = () => {
     joined = false;

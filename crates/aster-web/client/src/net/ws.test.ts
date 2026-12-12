@@ -134,14 +134,14 @@ describe("WebSocketTransport", () => {
 });
 
 describe("Client", () => {
-  it("says hello after every connect and becomes ready", async () => {
+  it("says hello with no parameters after every connect and becomes ready", async () => {
     vi.useFakeTimers();
     const sockets: FakeSocket[] = [];
     const t = new WebSocketTransport({ url: "ws://x", random: () => 0, factory: () => { const s = new FakeSocket(); sockets.push(s); return s; } });
-    const client = new Client(t, { clientId: "c_aaaaaaaaaaaaaaaaaaaa", name: "Ann" });
+    const client = new Client(t);
     expect(client.status).toBe("connecting");
     sockets[0]!.open();
-    expect(sockets[0]!.sent[0]).toMatchObject({ method: "session.hello", params: { client_id: "c_aaaaaaaaaaaaaaaaaaaa", name: "Ann" } });
+    expect(sockets[0]!.sent[0]).toMatchObject({ method: "session.hello", params: {} });
     sockets[0]!.reply({ jsonrpc: "2.0", id: sockets[0]!.sent[0]!.id, result: { user: { id: "u1", name: "Ann", color: "#000000", kind: "person" }, server: { version: "1" } } });
     await vi.advanceTimersByTimeAsync(0);
     expect(client.status).toBe("ready");

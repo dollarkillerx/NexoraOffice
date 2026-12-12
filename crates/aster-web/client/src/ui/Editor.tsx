@@ -14,6 +14,7 @@ import { Session } from "../store/session";
 import { ActionSheet, ContextMenu, type MenuItem } from "./common";
 import { useConfirm } from "./confirm";
 import { useApp, useT } from "./ctx";
+import { toAppError } from "./errors";
 import { FormulaBar, PhoneCellStrip } from "./FormulaBar";
 import { useLayoutMode, useSelector, useVisualViewport } from "./hooks";
 import { type PanelKind, PanelHost } from "./Panels";
@@ -33,10 +34,20 @@ export function Editor({ workbookId }: { workbookId: string }) {
     const store = new DocStore();
     const session = new Session(app.client, store, workbookId);
     const off = session.errors.on(app.showError);
+    const offEvents = session.events.on((e) => {
+      if (e.type === "removed") {
+        // The owner took the access away: the workbook is gone from under us, so say so and go to the list.
+        app.toast(app.t("access.removed"), "error");
+        app.navigate("/");
+      } else {
+        app.toast(app.t(e.role === "view" ? "access.nowView" : e.role === "edit" ? "access.nowEdit" : "access.nowOwner"));
+      }
+    });
     session.start();
     setCtx({ store, session });
     return () => {
       off();
+      offEvents();
       session.dispose();
       setCtx(null);
     };
@@ -52,9 +63,17 @@ function EditorBody({ store, session, onRetry }: { store: DocStore; session: Ses
   const t = useT();
   const { navigate } = useApp();
   const layout = useLayoutMode();
+  const { guest } = useApp();
   const loadState = useSelector(store, (s) => s.loadState);
   const title = useSelector(store, (s) => s.title);
+  const role = useSelector(store, (s) => s.role);
   const [panel, setPanel] = useState<PanelKind | null>(null);
+  // A panel the new role does not offer (sharing after the owner handed over, AI access after a drop to `view`) closes.
+  const panelAllowed = panel !== "share" || role === "owner";
+  const aiAllowed = panel !== "access" || (!guest && (role === "owner" || role === "edit"));
+  useEffect(() => {
+    if (!panelAllowed || !aiAllowed) setPanel(null);
+  }, [panelAllowed, aiAllowed]);
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   const apiRef = useRef<GridApi | null>(null);
   useVisualViewport(layout.phone);
@@ -83,6 +102,7 @@ function EditorBody({ store, session, onRetry }: { store: DocStore; session: Ses
 
   if (loadState === "not_found") return <NotFoundPage onBack={() => navigate("/")} />;
   if (loadState === "failed") return <FailedPage onRetry={onRetry} onBack={() => navigate("/")} />;
+  if (loadState === "removed") return <div className="page-loading" aria-busy="true" />;
   if (loadState === "loading") return <div className="page-loading" aria-busy="true" role="status"><span className="spinner" />{t("common.loading")}</div>;
 
   const dockedPanel = panel && panel !== "menu";
@@ -129,23 +149,23 @@ function PreviewBanner({ store, session }: { store: DocStore; session: Session }
   const { lang, toast, showError } = useApp();
   const confirm = useConfirm();
   const pv = useSelector(store, (s) => s.previewVersion);
+  const canEdit = useSelector(store, (s) => s.canEdit);
   if (!pv) return null;
   const label = pv.name || t("versions.kind.auto");
   const restore = async () => {
     if (!(await confirm({ title: t("versions.restoreTitle", { name: label }), message: t("versions.restoreBody"), confirm: t("versions.restore") }))) return;
     try {
-      session.closePreview();
-      await session.client.request("version.restore", { workbook: session.workbookId, version: pv.id });
+      await session.restoreVersion(pv.id);
       toast(t("versions.restored"));
-    } catch {
-      showError({ kind: "unknown" });
+    } catch (e) {
+      showError(toAppError(e));
     }
   };
   return (
     <div className="preview-banner" role="status">
       <span>{t("versions.banner", { name: label, when: dateTime(pv.at, lang) })}</span>
       <span className="spacer" />
-      <button type="button" className="btn" onClick={() => void restore()}>{t("versions.restore")}</button>
+      {canEdit && <button type="button" className="btn" onClick={() => void restore()}>{t("versions.restore")}</button>}
       <button type="button" className="btn primary" onClick={() => session.closePreview()}>{t("versions.backToNow")}</button>
     </div>
   );

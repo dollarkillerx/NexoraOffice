@@ -1,14 +1,28 @@
-// A tiny router: two routes, the History API, and nothing else.
+// A tiny router: the few routes of the client, the History API, and nothing else.
 
 import { useEffect, useState } from "react";
 
-export type Route = { page: "home" } | { page: "editor"; id: string } | { page: "unknown" };
+export type Route =
+  | { page: "home" }
+  | { page: "editor"; id: string }
+  /** `/s/{secret}`: a share link. */
+  | { page: "share"; secret: string }
+  | { page: "accounts" }
+  | { page: "unknown" };
 
 export function parseRoute(pathname: string): Route {
   if (pathname === "/" || pathname === "") return { page: "home" };
+  if (/^\/accounts\/?$/.test(pathname)) return { page: "accounts" };
   const m = /^\/w\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
   if (m) return { page: "editor", id: m[1]! };
+  const s = /^\/s\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
+  if (s) return { page: "share", secret: s[1]! };
   return { page: "unknown" };
+}
+
+/** The link a person copies to share a workbook: the server's own address and the link's secret. */
+export function shareLinkUrl(origin: string, secret: string): string {
+  return `${origin}/s/${secret}`;
 }
 
 export function navigate(path: string, replace = false): void {

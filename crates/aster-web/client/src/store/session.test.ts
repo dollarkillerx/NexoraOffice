@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cellKey } from "./data";
-import { makeEnv, settle, textAt } from "./testEnv";
+import { addPerson, makeEnv, settle, shareWith, textAt } from "./testEnv";
 
 describe("joining", () => {
   it("joins, takes the workbook info and becomes ready", async () => {
@@ -355,9 +355,8 @@ describe("cells.updated", () => {
 describe("people and titles", () => {
   it("follows presence, users and renames", async () => {
     const env = await makeEnv();
-    const second = env.server.connect();
-    const { Client } = await import("../net/client");
-    const c2 = new Client(second, { clientId: "c_secondsecondsecond02", name: "Ann" });
+    const { transport: second, client: c2, account: annAccount } = addPerson(env, "Ann");
+    shareWith(env, annAccount.id, "edit");
     await settle();
     await c2.request("session.join", { workbook: env.wbId });
     await c2.request("session.presence", { sheet: env.sheetId, selection: { r0: 1, c0: 1, r1: 2, c1: 2 }, active: { r: 1, c: 1 }, editing: true });
@@ -396,11 +395,10 @@ describe("version preview", () => {
 describe("colours", () => {
   it("come from the room: a clashing second person gets another colour, ours included", async () => {
     const env = await makeEnv();
-    const { Client } = await import("../net/client");
     // Both say hello with the same colour; the room has to tell them apart.
     env.server.setBaseColor("Tester", "#2563eb");
-    const second = env.server.connect();
-    const c2 = new Client(second, { clientId: "c_secondsecondsecond02", name: "Ann" });
+    const { transport: second, client: c2, account: annAccount } = addPerson(env, "Ann");
+    shareWith(env, annAccount.id, "edit");
     await settle();
     env.server.setBaseColor("Ann", "#2563eb");
     expect(env.store.me?.color).toBe("#2563eb");

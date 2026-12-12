@@ -588,6 +588,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
     // What the file held and the server does not show is still there.
     let mut package = aster_ooxml::Package::open(down.body).unwrap();
     assert!(package.has("xl/charts/chart1.xml"));
+    assert!(package.has("xl/media/image1.png"));
     assert!(
         String::from_utf8(package.read("xl/worksheets/sheet1.xml").unwrap())
             .unwrap()

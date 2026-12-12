@@ -697,6 +697,11 @@ fn part(bytes: &[u8], name: &str) -> Option<String> {
         .then(|| String::from_utf8(package.read(name).unwrap()).unwrap())
 }
 
+fn raw(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+    let mut package = aster_ooxml::Package::open(bytes.to_vec()).unwrap();
+    package.has(name).then(|| package.read(name).unwrap())
+}
+
 fn rich() -> Book {
     Book::from_xlsx(super::fixture::workbook(), None, 0).expect("the fixture reads")
 }
@@ -706,13 +711,17 @@ fn what_the_file_holds_but_the_server_does_not_show_survives_edits_and_a_downloa
     let source = super::fixture::workbook();
     let mut book = rich();
     let sheet = &book.workbook().sheets[0];
-    assert_eq!(sheet.pictures.len(), 1, "the chart is read");
+    assert_eq!(
+        sheet.pictures.len(),
+        2,
+        "the chart and the picture are read"
+    );
     assert_eq!(sheet.cond_formats.len(), 1);
     assert_eq!(sheet.validations.len(), 1);
     // Nothing changed: the same file, part for part.
     let same = book.save().unwrap();
     for name in super::fixture::KEPT_PARTS {
-        assert_eq!(part(&same, name), part(&source, name), "{name}");
+        assert_eq!(raw(&same, name), raw(&source, name), "{name}");
     }
     // Edits of every kind the server makes.
     run(
@@ -757,7 +766,11 @@ fn what_the_file_holds_but_the_server_does_not_show_survives_edits_and_a_downloa
     // The parts for the chart are still there, and so is the file's own
     // conditional format and validation.
     for name in super::fixture::KEPT_PARTS {
-        assert!(part(&saved, name).is_some(), "{name} is gone");
+        assert!(raw(&saved, name).is_some(), "{name} is gone");
+        if name.contains("media/") {
+            // The drawing and the chart follow inserted rows; a picture is byte for byte.
+            assert_eq!(raw(&saved, name), raw(&source, name), "{name} changed");
+        }
     }
     let sheet_xml = part(&saved, "xl/worksheets/sheet1.xml").unwrap();
     assert!(sheet_xml.contains("conditionalFormatting"), "{sheet_xml}");
@@ -768,7 +781,7 @@ fn what_the_file_holds_but_the_server_does_not_show_survives_edits_and_a_downloa
     assert_eq!(again.sheets.len(), 2);
     assert_eq!(again.sheets[1].name, "Notes");
     let first = &again.sheets[0];
-    assert_eq!(first.pictures.len(), 1);
+    assert_eq!(first.pictures.len(), 2);
     assert_eq!(first.cond_formats.len(), 1);
     assert_eq!(first.validations.len(), 1);
     let value = |r: u32, c: u32| first.cell(CellRef::new(r, c)).map(|c| c.value.clone());

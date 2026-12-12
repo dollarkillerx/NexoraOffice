@@ -291,7 +291,8 @@ result says what was answered).
   guests (`not_found` when there is no such link, `sign_in_required` when it
   does not take guests); the new guest may open that link's workbook. With a
   guest session: changes the name, and a `secret` adds that link's workbook.
-  An account gets `forbidden`: it opens links with `share.open`.
+  With no session and no `secret` the answer is `-32602`. An account gets
+  `forbidden` (with no reason): it opens links with `share.open`.
 - `auth.change_password`: a wrong `old_password` is `bad_credentials` and
   counts as a failed sign-in. It ends the account's other sessions and
   clears `must_change_password`.
@@ -320,7 +321,9 @@ result says what was answered).
   workbooks and its place in other people's workbooks stay.
 - An administrator cannot change `admin` or `disabled` on their own account
   and cannot use `account.set_password` on it (`own_account`), so one
-  working administrator always remains.
+  working administrator always remains. `account.update` on the caller's
+  own account answers `own_account` whenever `admin` or `disabled` is
+  given, whatever its value.
 - Accounts are not deleted in this version.
 
 ### Sharing
@@ -369,7 +372,7 @@ type ShareLink = {
   role: "edit" | "view";
   guests: boolean;              // false: only signed-in accounts may use it
   created_at: number;
-  opens: number;                // how many times share.open or auth.guest used it
+  opens: number;                // how many accounts and guests came through it
 };
 ```
 
@@ -390,7 +393,12 @@ type ShareLink = {
   higher one, nothing changes; otherwise they become a member with the
   link's role and `via_link` set. From a guest: the link must take guests
   (`sign_in_required`); the guest may then open the workbook with the
-  link's role. An unknown secret is `not_found`.
+  link's role. An unknown secret is `not_found`. Calling it again changes
+  nothing and answers the workbook: a client uses it to learn which
+  workbook a link leads to (a guest calls it right after `auth.guest`).
+- `opens` counts arrivals, not calls: one for each time `share.open` or
+  `auth.guest` gives an account or a guest session the link for the first
+  time.
 - A guest's role on a workbook is the highest among the links of that
   workbook that the guest came through and that still take guests.
 - `share.link_update`: a new `role` becomes the role of the members who

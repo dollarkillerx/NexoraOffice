@@ -1,197 +1,134 @@
-# aster-web
+# aster-web：网页版的服务器
 
-The server of Aster Office Web: spreadsheets that several people edit at
-once, over JSON-RPC on a WebSocket, with an MCP endpoint for AI clients,
-PostgreSQL for storage and the built browser client served from the same
-binary. It reuses the model crates of the desktop application
-(`aster-sheets`, `aster-calc`, `aster-ooxml`), so a workbook reads, calculates
-and saves exactly as it does there.
+Aster Office 网页版的服务器：让多人同时编辑同一份表格。客户端通过 WebSocket 上的 JSON-RPC 与它通信，AI 客户端走 MCP 端点，数据存在 PostgreSQL 里，构建好的浏览器客户端也由同一个可执行文件提供。它复用桌面版的模型 crate（`aster-sheets`、`aster-calc`、`aster-ooxml`），所以一个工作簿的读取、计算和保存与桌面版完全一致。
 
-The contract with the client is `api/protocol.md` (with `api/examples.json`,
-which the tests check the Rust types against). This file is about the server.
+与客户端的约定写在 `api/protocol.md`（以及 `api/examples.json`，测试会拿 Rust 类型去对照它）。本文只讲服务器。
 
-## Running it
+## 运行
 
-You need a PostgreSQL (any recent version). With Apple's `container` tool:
+需要一个 PostgreSQL（任何较新的版本都行）。用 Apple 的 `container` 工具起一个，数据放在命名卷里，端口只发布到 127.0.0.1：
 
 ```sh
-container run -d --name aster-pg -p 5432:5432 \
-  -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=aster postgres:18
-export DATABASE_URL=postgres://postgres:change-me@127.0.0.1:5432/aster
+container run -d --name aster-pg \
+  -v aster-pg-data:/var/lib/postgresql \
+  -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_PASSWORD=<自己定的密码> -e POSTGRES_DB=aster \
+  postgres:18
+export DATABASE_URL=postgres://postgres:<自己定的密码>@127.0.0.1:5432/aster
 cargo run --release -p aster-web -- --listen 127.0.0.1:8787
 ```
 
-Any other PostgreSQL works the same; only `DATABASE_URL` changes. There is no
-TLS to the database (this version is meant for a trusted network or the same
-machine).
+别的 PostgreSQL 用法相同，只需改 `DATABASE_URL`。到数据库的连接没有 TLS：这一版面向可信网络或同一台机器。
 
-| Option | |
+| 选项 | 说明 |
 |---|---|
-| `--listen <addr>` | where to listen, default `127.0.0.1:8787` |
-| `--static-dir <dir>` | serve the client from this folder instead of the copy inside the binary |
-| `--allow-origin <origin>` | let pages of this origin call the server (repeatable), e.g. `http://localhost:5173` for the Vite dev server |
-| `--schema <name>` | keep the tables in this PostgreSQL schema instead of the default one (several servers or tests can share a database) |
-| `--allow-host <host[:port]>` | also answer requests whose `Host` header is this name (repeatable), for a proxy or a domain. Without it only the listening address answers: on a loopback address the names `localhost`, `127.0.0.1` and `[::1]` with the listening port; on another address that address with its port; on `0.0.0.0` or `[::]` (the machine's addresses are not known) the loopback names. Any other `Host`, or none, gets 403. This stops DNS rebinding |
-| `--memory` | no database: everything lives in memory and is lost at exit. For trying it out |
+| `--listen <addr>` | 监听的地址，默认 `127.0.0.1:8787` |
+| `--static-dir <dir>` | 从这个文件夹提供客户端，而不是用嵌在可执行文件里的那份 |
+| `--allow-origin <origin>` | 允许这个来源的页面调用服务器（可重复），例如 Vite 开发服务器的 `http://localhost:5173` |
+| `--allow-host <host[:port]>` | 同时接受 `Host` 头为这个名字的请求（可重复），用于反向代理或域名。见下面“Host 检查” |
+| `--schema <name>` | 把表建在这个 PostgreSQL schema 里，而不是默认的那个（多个服务器或测试可以共用一个数据库） |
+| `--memory` | 不用数据库：一切都在内存里，退出即丢。只用来试玩 |
 
-The tables are created at start from the files in `migrations/`, applied in
-order by a small runner (`schema_migrations` says which ran; an advisory lock
-keeps two servers starting together from running one twice). If the database
-cannot be reached the server prints one line and exits with status 1.
+启动时按顺序执行 `migrations/` 里的文件建表，由一个很小的迁移器负责（`schema_migrations` 记录哪些已经执行；咨询锁保证两个服务器同时启动时不会把同一个迁移跑两遍）。连不上数据库时，服务器打印一行错误，以状态码 1 退出。
 
-Stop it with Ctrl-C. Every change is already stored when it is answered, so
-nothing is lost whenever it stops.
+用 Ctrl-C 停止。每一次修改在应答之前就已经存下了，所以随时停掉都不会丢数据。
 
-## The client
+### Host 检查
 
-`build.rs` embeds `client/dist` into the binary when that folder exists
-(build the client first: `npm run build` in `client/`); otherwise the server
-serves one small "client not built" page. `--static-dir` overrides both.
+为了防住 DNS 重绑定（别的网站把自己的域名解析到本机，再用页面去调用服务器），每个请求的 `Host` 头都要检查，所有路由都一样，包括静态文件和 `/ws`：
 
-## Connecting an AI client
+- 监听回环地址（`127.0.0.1`、`[::1]`）时：`Host` 必须是 `localhost`、`127.0.0.1` 或 `[::1]`，并带上监听的端口；只有监听端口是 80 时才可以省略端口。
+- 监听其他地址时：`Host` 必须是那个地址加端口，回环名字不再接受。
+- 监听 `0.0.0.0` 或 `[::]` 时：本机有哪些地址无从得知，所以只接受上面的回环名字。
+- `--allow-host` 可以再加名字。只写 `host`，匹配不带端口或带监听端口的请求；写成 `host:port`，端口必须一致。
+- 其他任何 `Host`，或者没有 `Host` 头，一律返回 HTTP 403，正文是常见的 `{"error": …}`。
 
-Make a token for a workbook (the client's workbook menu does this, or call
-`token.create`), then:
+`Origin` 的检查另有一套，保持不变：同源（`Origin` 与 `Host` 一致）或在 `--allow-origin` 里的来源才会被应答。
+
+### 开发时用 Vite
+
+客户端的 Vite 开发服务器（默认 `http://localhost:5173`）需要以 `--allow-origin http://localhost:5173` 启动服务器。Vite 的代理会自己改写 `Host` 头，改成服务器的地址，所以不需要为它加 `--allow-host`。
+
+## 客户端
+
+`build.rs` 在 `client/dist` 存在时把它嵌进可执行文件（先构建客户端：在 `client/` 里执行 `npm run build`），否则服务器只提供一个“客户端还没有构建”的小页面。`--static-dir` 两者都能覆盖。
+
+## 接入 AI 客户端
+
+先为一个工作簿创建令牌（客户端的工作簿菜单可以做，或者直接调用 `token.create`），然后：
 
 ```sh
 claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
-  --header "Authorization: Bearer ast_<the token>"
+  --header "Authorization: Bearer ast_<令牌>"
 ```
 
-The token is shown once. The server keeps only its SHA-256. A token belongs
-to one workbook and is `read` or `edit`. Its tools are `workbook_info`,
-`read_sheet`, `write_cells`, `format_cells`, `add_sheet`, `list_versions` and
-`save_version`. Its changes are numbered, stored and shown to everyone like a
-person's, under the token's name with `kind: "ai"`, and a person can restore
-an earlier version to take them back. A formula that could reach outside the
-workbook (`WEBSERVICE`, external links) is refused for tokens, not for
-people. Every call is counted on the token.
+令牌只显示一次，服务器只保存它的 SHA-256。一个令牌属于一个工作簿，权限是 `read` 或 `edit`。它能用的工具有 `workbook_info`、`read_sheet`、`write_cells`、`format_cells`、`add_sheet`、`list_versions` 和 `save_version`。它做的修改和人做的一样有编号、被存下、被所有人看到，署名是令牌的名字，`kind` 为 `"ai"`；人可以恢复到更早的版本来撤销它们。可能伸到工作簿之外的公式（`WEBSERVICE`、外部链接）会被拒绝，只对令牌拒绝，对人不拒绝。每次调用都记在令牌上。
 
-## How it works
+## 它是怎么工作的
 
-### Rooms
+### 房间
 
-One tokio task per open workbook. It is loaded when someone first needs it
-and dropped 120 seconds after the last connection has left and no
-calculation is outstanding. Everything that changes the workbook, from a
-person or an AI token, goes through the room's one queue, so there is one
-order: the order of `seq`.
+每个打开的工作簿对应一个 tokio 任务。有人第一次用到它时才加载，最后一个连接离开且没有未完成的计算后，再过 120 秒释放。所有改动工作簿的操作，无论来自人还是 AI 令牌，都走房间唯一的一条队列，因此只有一种顺序：`seq` 的顺序。
 
-A change is applied (`Book::apply`), then **written to the `ops` table**, and
-only then is it announced to the room (`op.applied`) and answered to the
-caller. If the write fails the room is thrown away and loaded again from the
-database, so a room never runs ahead of what is stored.
+一次修改先被应用（`Book::apply`），然后**写入 `ops` 表**，之后才向房间广播（`op.applied`）并回复调用者。写入失败时，这个房间会被丢弃并从数据库重新加载，所以房间不会跑到已存数据的前面。
 
-Formulas are calculated on a thread of the room's own: the room sends it what
-changed, it sends results back as `cells.updated`. A result that belongs to
-an older generation (rows were inserted since) is dropped. A formula that the
-engine cannot read, or that refers to its own cell (the engine gives up on
-the whole workbook for such a formula), is refused when it is typed, with
-`invalid_op` reason `bad_formula`.
+公式在房间自己的线程上计算：房间把改动发给它，它把结果以 `cells.updated` 送回。属于旧一代的结果（期间插入了行）会被丢弃。计算引擎读不懂的公式，或者引用自己所在单元格的公式（引擎会因此放弃整个工作簿的计算），在输入时就被拒绝，错误是 `invalid_op`，原因 `bad_formula`。从存储加载出来的房间，在第一次计算完成之前不应答任何人，等待期间到达的请求排队；否则读者会看到空白的公式结果。
 
-Each connection has a bounded queue of outgoing messages (512). When it is
-full the connection is cut and the client joins again. A connection that
-sends more than 200 messages a second for a few seconds is cut. A WebSocket
-that sends garbage gets a JSON-RPC error and stays open.
+每个连接有一条有上限（512 条）的发送队列，满了就切断这个连接，客户端重新加入即可。一秒内发送超过 200 条消息、持续几秒的连接也会被切断。往 WebSocket 里发垃圾数据只会得到一个 JSON-RPC 错误，连接保持打开。
 
-### Storage and replay
+### 存储与重放
 
-Storage is one interface (`store::Storage`) with two implementations, in
-memory (`MemoryStore`, for the tests and `--memory`) and PostgreSQL
-(`pg::PgStore`, plain SQL through sqlx, no compile-time query checking).
+存储是一个接口（`store::Storage`），有两个实现：内存版（`MemoryStore`，用于测试和 `--memory`）和 PostgreSQL 版（`pg::PgStore`，通过 sqlx 写纯 SQL，没有编译期查询检查）。
 
-| Table | |
+| 表 | 内容 |
 |---|---|
-| `workbooks` | id, title, `seq` (the number of the last change), times in ms |
-| `ops` | one row per change: `seq`, `op_id` (unique per workbook, so a change sent again is recognised), who, when, the `record` as `jsonb` (what replays it), a `note` for the history, and `target_seq` / `ref_version` for undo, redo and restore |
-| `versions` | a full .xlsx (`bytea`) with its `seq`, kind (`origin`, `named`, `auto`, `before_restore`) and the sheet ids it had |
-| `tokens` | scope, SHA-256 of the secret, counters, revoked flag |
+| `workbooks` | id、标题、`seq`（最后一次修改的编号）、毫秒时间 |
+| `ops` | 每次修改一行：`seq`、`op_id`（每个工作簿内唯一，重发的修改因此能被认出）、谁、何时、`record`（`jsonb`，重放用的内容）、给历史记录看的 `note`，以及撤销、重做和恢复用的 `target_seq` / `ref_version` |
+| `versions` | 一份完整的 .xlsx（`bytea`），带 `seq`、类型（`origin`、`named`、`auto`、`before_restore`）和当时的工作表 id |
+| `tokens` | 权限、密钥的 SHA-256、计数、是否已撤销 |
 
-The state of a workbook is **the latest stored .xlsx plus the changes after
-it**. There is one function, `Book::apply`, for a change that has just
-arrived and for one read back from the table; it takes no clock and no random
-numbers (the time a change was made is stored with it, and a date typed
-without a year takes its year from that time; stored changes are the
-*resolved* ones, already moved past rows inserted since the author's
-`base_seq`). `tests/replay.rs` runs 700 seeded random changes of every kind
-(four seeds, and once on PostgreSQL), drops the room, loads it again, and
-compares every cell, style, size and sheet name; the same state is also
-saved to .xlsx and read back and compared.
+一个工作簿的状态是**最新一份存下来的 .xlsx，加上它之后的各次修改**。新到的修改和从表里读回的修改走的是同一个函数 `Book::apply`，它不读时钟，也不用随机数（修改发生的时间和修改一起存下，没写年份的日期取这个时间的年份；存下的是**已解析**的修改，即已经越过作者的 `base_seq` 之后插入的行）。`tests/replay.rs` 用四个种子各跑 700 次涉及每一种类型的随机修改（另外在 PostgreSQL 上跑一遍），丢掉房间再加载，逐个比较单元格、样式、尺寸和工作表名；同一个状态还会存成 .xlsx 再读回来比较。
 
-The file the load starts from is the newest version that no later undo or
-redo reaches back past; the file the workbook started from always qualifies.
+加载时的起点，是最新的、没有被后来的撤销或重做回溯越过的那个版本；工作簿最初的文件总是满足这个条件。
 
-Sheet ids are a stable counter stored with each version, never reused. The
-file keeps everything the server does not show (charts, pictures,
-conditional formats, validation, defined names, other sheets' parts): saving
-goes through `aster-ooxml`'s `save`, which rewrites only the parts that
-changed.
+工作表 id 是随每个版本存下的稳定计数器，永不重用。文件里服务器不显示的内容（图表、图片、条件格式、数据验证、已定义名称、其他工作表的部件）都保留：保存走 `aster-ooxml` 的 `save`，只重写有变化的部件。
 
-### Versions and history
+### 版本与历史
 
-An automatic version is taken after every 200 changes and when the last
-person leaves a changed workbook (or the room is dropped with changes since
-the last version). The newest 20 automatic versions are kept, plus any a
-`restore` refers to; named versions and the ones kept before a restore stay
-forever. A version is a plain .xlsx, loadable at any time, whatever the code
-looked like when it was made. Restoring first saves the current state as
-`before_restore`, then makes the workbook equal to the chosen version as a
-change of its own; the history and all versions stay.
+每 200 次修改自动存一个版本；最后一个人离开且有未存的修改时（或房间在上次版本之后有修改就被释放时）也存一个。自动版本保留最新的 20 个，外加被某次 `restore` 引用的那些；命名版本和恢复之前存下的版本永远保留。一个版本就是一份普通 .xlsx，不管当时代码长什么样，任何时候都能加载。恢复时先把当前状态存为 `before_restore`，再把工作簿变成所选版本，这本身是一次独立的修改；历史和所有版本都留着。
 
-### Undo and redo
+### 撤销与重做
 
-Per caller, **in memory**. They are lost when the room is dropped or the
-server restarts (the history in the database is not lost). An undo is a
-change of its own, stored as such, that names the change it takes back; it
-answers `conflict` when someone changed what it would put back.
+按调用者区分，**存在内存里**。房间被释放或服务器重启后就没有了（数据库里的历史不会丢）。一次撤销本身是一次独立的修改，被存下来，并写明它撤回的是哪次修改；如果有人改动了它要放回去的内容，它会返回 `conflict`。涉及结构的修改（插入删除行列、工作表）也一样：撤销之前只要有别的变化，就返回 `conflict`。
 
-### Presence
+### 在线状态
 
-In memory only. A user's id is a hash of the `client_id` (the id other people
-see cannot be used to speak as them); the usual colour is one of 12 fixed
-colours chosen from the id (`session.hello` answers it). Inside a room every
-present member has a colour of their own while the palette lasts: the usual
-one if free, else the first free palette colour, kept until they leave. Tokens
-and HTTP callers that change something follow the same rule, so `by.color` in
-`op.applied`, `workbook.reset`, `users` and the stored history is the room's
-colour.
+只在内存里。用户的 id 是 `client_id` 的哈希（别人看到的 id 不能用来冒充他说话）。每个人有一个“惯用颜色”，由 id 从 12 种固定颜色里选出，`session.hello` 返回的就是它。
 
-## What is deliberately missing
+**在同一个工作簿里，只要调色板还够，每个在场的成员都有自己独占的颜色**：惯用颜色在这个房间里空着就用它，否则取调色板里第一个空闲的颜色，直到离开都不变；离开后这个颜色就空出来了，之后重新加入，惯用颜色空着就仍然用惯用颜色。调色板 12 色已经用完时，才退回惯用颜色。修改工作簿的令牌和 HTTP 调用者也遵守同一条规则，所以 `session.join` 的 `users`、`users.changed`、`presence.changed`、`op.applied.by`、`workbook.reset.by` 和存下的历史行里，`color` 都是房间里的颜色。调色板按色相错开排列，相邻的两个颜色不会相近，在白底和 `#1e1e1d` 上都看得清；这是凭眼睛挑的，没有量过对比度。
 
-- **Accounts.** A person is a `client_id` the browser makes up and a display
-  name; anyone who can reach the server can read and change every workbook.
-  Run it on a trusted network or behind something that authenticates.
-- **HTTPS.** Put a reverse proxy in front. (`Origin` is checked against the
-  `Host` header, so the proxy must pass `Host` on, and the domain must be
-  given with `--allow-host`.)
-- **More than one server process.** Rooms live in the process; two processes
-  on one database would each have their own room for the same workbook.
-- **Approval of AI edits.** A token with `edit` writes at once; undo is a
-  person restoring a version.
-- **Undo that survives a restart.**
-- Cell comments, filters, tables, charts and pictures are kept in the file
-  but not shown or edited.
+## 故意没有的东西
 
-## Known limits of this version
+- **账号。** 一个人就是浏览器自己编出来的 `client_id` 加一个显示名；谁能连上服务器，谁就能读和改每个工作簿。请放在可信网络里，或者放在能做认证的东西后面。
+- **HTTPS。** 前面放一个反向代理。`Origin` 是拿 `Host` 头来比对的，所以代理必须把 `Host` 原样传过来，并且域名要用 `--allow-host` 告诉服务器。
+- **多个服务器进程。** 房间在进程里；两个进程共用一个数据库，会各自为同一个工作簿开一个房间。
+- **对 AI 修改的审批。** 有 `edit` 权限的令牌直接写入；撤销靠人恢复到某个版本。
+- **重启后仍然能撤销。**
+- 单元格批注、筛选、表格、图表和图片：文件里保留，但不显示也不能编辑。
 
-- A cell that is empty and formatted in a way that shows nothing (bold, a
-  number format) is not kept in an .xlsx, as in Excel: a room loaded again
-  from a saved version has lost that format of an empty cell, while the room
-  that was live still has it.
-- `SheetMeta.rows` and `cols` only grow while a room is open; they are exact
-  again after it is loaded.
-- Whole-row and whole-column formats are not visible to the client (they are
-  kept and saved).
-- A request over 4 MiB on `/ws` between 4 and 8 MiB is answered with
-  `too_large`; over 8 MiB the transport closes the connection.
+## 这一版已知的局限
 
-## Tests
+- 一个空的、格式又不显示任何东西的单元格（加粗、数字格式）不会存进 .xlsx，Excel 也是如此：从存下的版本重新加载的房间会丢掉这类空单元格的格式，而一直在线的房间还有。
+- `SheetMeta.rows` 和 `cols` 在房间开着的时候只增不减，重新加载后就准了。
+- 整行、整列的格式客户端看不到（文件里保留，也会存下）。
+- `/ws` 上 4 MiB 到 8 MiB 之间的请求会得到 `too_large`；超过 8 MiB 传输层直接关连接。
+- 计算的 `Cancel` 没有接上：计算不会在中途取消，只是过期的结果被丢弃。
+
+## 测试
 
 ```sh
-cargo test -p aster-web                       # without a database: PostgreSQL tests print "skipped"
+cargo test -p aster-web                       # 没有数据库：PostgreSQL 的测试打印 "skipped"
 ASTER_WEB_TEST_DATABASE_URL=postgres://... cargo test -p aster-web
 ```
 
-The PostgreSQL tests each use a schema of their own and drop it afterwards;
-point `ASTER_WEB_TEST_DATABASE_URL` at a throwaway database, never at the one
-in use.
+PostgreSQL 的测试各自用一个自己的 schema，结束后删掉；请把 `ASTER_WEB_TEST_DATABASE_URL` 指向一个可以随便丢的数据库，千万不要指向正在使用的那个。

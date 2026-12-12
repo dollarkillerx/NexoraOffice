@@ -357,3 +357,8 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
   .side-panel { display: none; }
   .toast-host { bottom: calc(120px + var(--safe-bottom)); }
 }
+
+/* On a phone the bottom corner holds the toolbar; keep the developer button clear of it. */
+@media (max-width: 699px) {
+  .dev-bar { bottom: auto; top: 60px; right: 8px; left: auto; align-items: flex-end; }
+}

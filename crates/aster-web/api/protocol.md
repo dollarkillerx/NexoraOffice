@@ -76,6 +76,7 @@ administrator. When the server can be reached from other machines (it
 listens on an address that is not loopback, or `--public-url` is given),
 `auth.setup` also needs the **setup code** that the server prints when it
 starts with no accounts; a loopback-only server does not ask for it.
+Wrong codes are limited the way failed sign-ins are (`too_many_attempts`).
 Workbooks that existed before the first account become that account's.
 
 ### Browsers from other sites
@@ -341,7 +342,9 @@ account) or through a **share link**.
 | an account | `workbook.create`, `POST /api/workbooks` |
 
 An AI token counts as `view` (scope `read`) or `edit` (scope `edit`) on its
-one workbook and is never an account. Without any role the workbook is
+one workbook and is never an account. Whatever its scope, a token may not
+call `workbook.rename`, `version.restore`, `workbook.list` or
+`workbook.create` (`account_only`): those stay with people. Without any role the workbook is
 `not_found`; with too low a one the answer is `forbidden` with the reason
 from section 3.
 
@@ -389,9 +392,11 @@ type ShareLink = {
   guest card and the sign-in page. `title` is the workbook's title when the
   link takes guests and null when it does not. An unknown secret is
   `not_found`.
-- `share.open`, from an account: when the caller already has that role or a
-  higher one, nothing changes; otherwise they become a member with the
-  link's role and `via_link` set. From a guest: the link must take guests
+- `share.open`, from an account: the owner, and a member who was added by
+  name, are not changed by any link (the role the owner chose stands).
+  Otherwise, when the caller already has the link's role or a higher one,
+  nothing changes; if not, they become a member with the link's role and
+  `via_link` set. From a guest: the link must take guests
   (`sign_in_required`); the guest may then open the workbook with the
   link's role. An unknown secret is `not_found`. Calling it again changes
   nothing and answers the workbook: a client uses it to learn which
@@ -562,7 +567,8 @@ this one time; the server keeps only its SHA-256. Guests and callers that
 are themselves tokens get `account_only` from all three methods.
 
 The owner sees and may revoke every token of the workbook; another account
-with `edit` sees and may revoke only the ones it made. A token works only
+with `edit` sees and may revoke only the ones it made (someone else's is
+`not_found` to it). A token works only
 while the account that made it is enabled and could still do the same
 itself: `view` or more for a `read` token, `edit` or more for an `edit`
 token. Tokens made before there were accounts count as the owner's.

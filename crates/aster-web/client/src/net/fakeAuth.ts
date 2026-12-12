@@ -127,6 +127,11 @@ export class FakeAuth {
     browser.session = token;
   }
 
+  /** The session runs out on the server (30 days unused) with nobody told: the browser still holds its cookie. For tests. */
+  expire(browser: FakeBrowser): void {
+    if (browser.session) this.sessions.delete(browser.session);
+  }
+
   private dropOwn(browser: FakeBrowser): void {
     if (browser.session) this.sessions.delete(browser.session);
     browser.session = null;

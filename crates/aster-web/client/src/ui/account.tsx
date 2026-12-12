@@ -28,6 +28,7 @@ export function NameDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <Modal
+      full
       title={t("menu.changeName")}
       onClose={onClose}
       actions={
@@ -52,6 +53,7 @@ export function PasswordDialog({ onClose }: { onClose: () => void }) {
   const form = "change-password-form";
   return (
     <Modal
+      full
       title={t("changepw.dialogTitle")}
       onClose={onClose}
       actions={

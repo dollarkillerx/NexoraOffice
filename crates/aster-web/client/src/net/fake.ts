@@ -589,13 +589,13 @@ export class FakeServer {
 
   private openLink(token: string | null, secret: string): Methods["share.open"]["result"] {
     const caller = this.auth.callerOf(token) ?? fail("unauthorized", "sign in first");
+    if (caller.kind === "account" && caller.account.must_change_password) fail("forbidden", "change your password first", "password_change_required");
     const found = this.findLink(String(secret)) ?? fail("not_found", "no such link");
     const { wb, link } = found;
     if (caller.kind === "guest") {
       if (!link.guests) fail("forbidden", "this link needs an account", "sign_in_required");
       this.auth.updateGuest(token!, null, [link.id]);
     } else {
-      if (caller.account.must_change_password) fail("forbidden", "change your password first", "password_change_required");
       const have = this.roleOf(wb, caller);
       if (!have || RANK[have] < RANK[link.role]) {
         wb.members.set(caller.account.id, {

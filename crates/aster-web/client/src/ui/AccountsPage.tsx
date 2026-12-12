@@ -187,7 +187,7 @@ function HandoverPassword({ value, onChange, autoFocus }: { value: string; onCha
 function HandedOver({ title, password, onClose }: { title: string; password: string; onClose: () => void }) {
   const { t, toast } = useApp();
   return (
-    <Modal title={title} onClose={onClose} actions={<button type="button" className="btn primary" onClick={onClose}>{t("common.done")}</button>}>
+    <Modal full title={title} onClose={onClose} actions={<button type="button" className="btn primary" onClick={onClose}>{t("common.done")}</button>}>
       <p>{t("accounts.handOver")}</p>
       <div className="copy-row">
         <code>{password}</code>
@@ -225,6 +225,7 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: (a: Ac
   if (made) return <HandedOver title={t("accounts.created", { name: made.account.display_name })} password={made.password} onClose={onClose} />;
   return (
     <Modal
+      full
       title={t("accounts.createTitle")}
       onClose={onClose}
       actions={
@@ -276,6 +277,7 @@ function ResetDialog({ account, onClose }: { account: Account; onClose: () => vo
   if (done !== null) return <HandedOver title={t("accounts.resetDone", { name: account.display_name })} password={done} onClose={onClose} />;
   return (
     <Modal
+      full
       title={t("accounts.resetTitle", { name: account.display_name })}
       onClose={onClose}
       actions={
@@ -314,6 +316,7 @@ function RenameDialog({ account, onClose, onDone }: { account: Account; onClose:
   };
   return (
     <Modal
+      full
       title={t("accounts.renameTitle", { name: account.display_name })}
       onClose={onClose}
       actions={

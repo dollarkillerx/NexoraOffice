@@ -19,6 +19,7 @@ members = [
     "crates/aster-surface",
     "crates/aster-text",
     "crates/aster-tools",
+    "crates/aster-web",
     "crates/aster-workspace",
     "crates/aster-writer",
     "spikes/g1-ime",
@@ -149,6 +150,18 @@ flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 # The formula engine (ADR 0002), only through `aster-calc`. Exact version: an
 # upgrade means re-running G5's measurements and its 69-formula comparison.
 formualizer = { version = "=0.15.0", default-features = false, features = ["workbook", "eval", "common", "parse", "system-clock"] }
+# The web server (crates/aster-web): one async runtime, one HTTP and WebSocket
+# framework, and PostgreSQL. No TLS here: the server speaks plain HTTP and
+# sits behind whatever terminates HTTPS. sqlx's query macros and its migrate
+# macro are left out so building never needs a database or extra proc-macros.
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres"] }
+serde = { version = "1.0", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+# Random token secrets and their SHA-256. Already in the tree through rustls.
+ring = "0.17"
+tokio-tungstenite = "0.28"
 
 [profile.dev]
 opt-level = 1

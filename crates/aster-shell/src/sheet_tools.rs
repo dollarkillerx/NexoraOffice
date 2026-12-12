@@ -331,58 +331,7 @@ pub fn fingerprint(tab: &SheetTab, args: &Value) -> String {
     }
 }
 
-/// Why a formula could reach outside the workbook once the file is opened
-/// in Excel or LibreOffice, which would run it: `None` for one that cannot.
-/// Our engine runs none of these, but the saved file would. Looked for
-/// anywhere in the formula, string literals included, so the check errs on
-/// the side of refusing.
-pub fn reaches_outside(formula: &str) -> Option<&'static str> {
-    // Newer functions are stored with a prefix (`_xlfn.WEBSERVICE`).
-    let upper = formula
-        .to_uppercase()
-        .replace("_XLFN.", "")
-        .replace("_XLWS.", "");
-    const FUNCTIONS: &[(&str, &str)] = &[
-        ("WEBSERVICE(", "WEBSERVICE fetches a web address"),
-        ("FILTERXML(", "FILTERXML works on fetched data"),
-        ("HYPERLINK(", "HYPERLINK opens an address when clicked"),
-        ("RTD(", "RTD talks to another program"),
-        ("CALL(", "CALL runs code from a library"),
-        ("REGISTER.ID(", "REGISTER.ID loads code from a library"),
-        ("IMPORTXML(", "IMPORTXML fetches a web address"),
-        ("IMPORTDATA(", "IMPORTDATA fetches a web address"),
-        ("IMPORTHTML(", "IMPORTHTML fetches a web address"),
-        ("IMPORTFEED(", "IMPORTFEED fetches a web address"),
-        ("IMPORTRANGE(", "IMPORTRANGE reads another spreadsheet"),
-        ("IMAGE(", "IMAGE fetches a picture from an address"),
-    ];
-    for (name, why) in FUNCTIONS {
-        // A name, not the end of a longer one (`MYCALL(`).
-        let mut from = 0;
-        while let Some(at) = upper[from..].find(name).map(|at| at + from) {
-            let before = upper[..at].chars().next_back();
-            if !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
-                return Some(why);
-            }
-            from = at + name.len();
-        }
-    }
-    if formula.contains('|') {
-        return Some("a | is how DDE links to another program are written");
-    }
-    if formula.contains('[') || formula.contains(']') {
-        return Some("[…] is how other workbooks are referred to");
-    }
-    if formula.contains("\\\\") || formula.contains("//") {
-        return Some("it names a network share or a web address");
-    }
-    for scheme in ["HTTP:", "HTTPS:", "FILE:", "FTP:", "SMB:", "MAILTO:"] {
-        if upper.contains(scheme) {
-            return Some("it names an address outside the workbook");
-        }
-    }
-    None
-}
+pub use aster_sheets::formula::reaches_outside;
 
 /// The first entry that would write a formula reaching outside the
 /// workbook: its cell and why.

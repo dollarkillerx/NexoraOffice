@@ -1,0 +1,23 @@
+[package]
+name = "aster-web"
+version.workspace = true
+license.workspace = true
+description = "The web version's server: multi-user spreadsheets over JSON-RPC, MCP for AI clients, PostgreSQL storage"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aster-sheets = { workspace = true }
+aster-calc = { workspace = true }
+aster-ooxml = { workspace = true }
+tokio = { workspace = true }
+axum = { workspace = true }
+sqlx = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+futures-util = { workspace = true }
+ring = { workspace = true }
+
+[dev-dependencies]
+tokio-tungstenite = { workspace = true }

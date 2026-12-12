@@ -3,10 +3,15 @@
 # development the workflows are switched off and this is the gate: run it
 # before merging anything into main.
 #
-#   scripts/ci.sh             format, lint, tests and licences of the workspace
+#   scripts/ci.sh             format, lint, tests and licences of the workspace,
+#                             and the type check, tests and build of the web
+#                             client (crates/aster-web/client)
 #   scripts/ci.sh --spikes    also the G4 and G5 spikes, which are workspaces of
 #                             their own and take minutes to build
 #   scripts/ci.sh --package   also build the installer for this system
+#
+# The web server's PostgreSQL tests run when ASTER_WEB_TEST_DATABASE_URL names
+# a database they may fill and empty; without it they say they were skipped.
 #
 # Stops at the first step that fails. It checks one system only: what a build
 # on the other two would have found, it cannot find.
@@ -40,7 +45,24 @@ step "lint"
 cargo clippy --locked --workspace --all-targets -- -D warnings
 
 step "test"
+if [ -n "${ASTER_WEB_TEST_DATABASE_URL:-}" ]; then
+    echo "the web server's PostgreSQL tests run against ASTER_WEB_TEST_DATABASE_URL"
+else
+    echo "the web server's PostgreSQL tests are skipped: ASTER_WEB_TEST_DATABASE_URL is not set"
+fi
 cargo test --locked --workspace
+
+# The web client is checked with npm, which is not part of the Rust toolchain.
+step "web client"
+if npm --version >/dev/null 2>&1; then
+    (cd crates/aster-web/client &&
+        npm ci --no-audit --no-fund &&
+        npm run typecheck &&
+        npm test &&
+        npm run build)
+else
+    echo "skipped: npm is not installed"
+fi
 
 step "licences"
 python3 packaging/licenses.py --check

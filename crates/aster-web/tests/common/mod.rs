@@ -174,9 +174,9 @@ pub mod fixture;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio_tungstenite::tungstenite::Message;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
 
 /// A server on a free port with an in-memory store.
 pub struct Server {
@@ -238,7 +238,6 @@ pub async fn server_with(config: aster_web::http::Config) -> Server {
     server.admin = setup(&server, "lin", "Lin", code.as_deref()).await;
     server
 }
-
 
 /// The first account.
 pub async fn setup(
@@ -581,7 +580,6 @@ impl Client {
     }
 }
 
-
 // --- A workbook with everyone around it ---
 
 /// A workbook of `olive` shared in every way there is, and the people who
@@ -621,7 +619,13 @@ pub fn ok(answer: &Value) -> &Value {
 
 /// A guest's session from a link.
 pub async fn become_guest(server: &Server, name: &str, secret: &str) -> Login {
-    let answer = post_rpc(server, &[], "auth.guest", json!({ "name": name, "secret": secret })).await;
+    let answer = post_rpc(
+        server,
+        &[],
+        "auth.guest",
+        json!({ "name": name, "secret": secret }),
+    )
+    .await;
     let body = answer.json();
     ok(&body);
     let value = answer.cookie_value(&server.cookie_name).expect("a cookie");
@@ -640,35 +644,97 @@ pub async fn world() -> World {
     let linker = make_user(&server, "lena").await;
     let stranger = make_user(&server, "stan").await;
     let spare = make_user(&server, "sam").await;
-    let created = rpc_as(&server, &owner, "workbook.create", json!({ "title": "World" })).await;
+    let created = rpc_as(
+        &server,
+        &owner,
+        "workbook.create",
+        json!({ "title": "World" }),
+    )
+    .await;
     let wb = ok(&created)["workbook"]["id"].as_str().unwrap().to_owned();
-    ok(&rpc_as(&server, &owner, "op.apply", json!({ "workbook": wb, "op_id": "op-world-0000000001", "base_seq": 0,
-        "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "1" }] } })).await);
-    let version = rpc_as(&server, &owner, "version.create", json!({ "workbook": wb, "name": "Kept" })).await;
+    ok(&rpc_as(
+        &server,
+        &owner,
+        "op.apply",
+        json!({ "workbook": wb, "op_id": "op-world-0000000001", "base_seq": 0,
+        "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "1" }] } }),
+    )
+    .await);
+    let version = rpc_as(
+        &server,
+        &owner,
+        "version.create",
+        json!({ "workbook": wb, "name": "Kept" }),
+    )
+    .await;
     let version = ok(&version)["version"]["id"].as_str().unwrap().to_owned();
     for (who, role) in [("eddie", "edit"), ("vera", "view")] {
-        ok(&rpc_as(&server, &owner, "share.add", json!({ "workbook": wb, "username": who, "role": role })).await);
+        ok(&rpc_as(
+            &server,
+            &owner,
+            "share.add",
+            json!({ "workbook": wb, "username": who, "role": role }),
+        )
+        .await);
     }
     let mut links = Vec::new();
-    for (role, guests) in [("edit", true), ("view", true), ("edit", true), ("view", false)] {
-        let made = rpc_as(&server, &owner, "share.link_create", json!({ "workbook": wb, "role": role, "guests": guests })).await;
+    for (role, guests) in [
+        ("edit", true),
+        ("view", true),
+        ("edit", true),
+        ("view", false),
+    ] {
+        let made = rpc_as(
+            &server,
+            &owner,
+            "share.link_create",
+            json!({ "workbook": wb, "role": role, "guests": guests }),
+        )
+        .await;
         let link = &ok(&made)["link"];
-        links.push((link["id"].as_str().unwrap().to_owned(), link["secret"].as_str().unwrap().to_owned()));
+        links.push((
+            link["id"].as_str().unwrap().to_owned(),
+            link["secret"].as_str().unwrap().to_owned(),
+        ));
     }
     let link_spare = links.pop().unwrap();
     let link_closing = links.pop().unwrap();
     let link_view = links.pop().unwrap();
     let link_edit = links.pop().unwrap();
-    ok(&rpc_as(&server, &linker, "share.open", json!({ "secret": link_edit.1 })).await);
+    ok(&rpc_as(
+        &server,
+        &linker,
+        "share.open",
+        json!({ "secret": link_edit.1 }),
+    )
+    .await);
     let guest_edit = become_guest(&server, "Guest E", &link_edit.1).await;
     let guest_view = become_guest(&server, "Guest V", &link_view.1).await;
     let guest_closed = become_guest(&server, "Guest C", &link_closing.1).await;
-    ok(&rpc_as(&server, &owner, "share.link_update", json!({ "workbook": wb, "link": link_closing.0, "guests": false })).await);
-    let spare_made = rpc_as(&server, &owner, "token.create", json!({ "workbook": wb, "name": "spare", "scope": "read" })).await;
+    ok(&rpc_as(
+        &server,
+        &owner,
+        "share.link_update",
+        json!({ "workbook": wb, "link": link_closing.0, "guests": false }),
+    )
+    .await);
+    let spare_made = rpc_as(
+        &server,
+        &owner,
+        "token.create",
+        json!({ "workbook": wb, "name": "spare", "scope": "read" }),
+    )
+    .await;
     let spare_token = ok(&spare_made)["token"]["id"].as_str().unwrap().to_owned();
     let mut secrets = Vec::new();
     for scope in ["read", "edit"] {
-        let made = rpc_as(&server, &owner, "token.create", json!({ "workbook": wb, "name": scope, "scope": scope })).await;
+        let made = rpc_as(
+            &server,
+            &owner,
+            "token.create",
+            json!({ "workbook": wb, "name": scope, "scope": scope }),
+        )
+        .await;
         secrets.push(ok(&made)["secret"].as_str().unwrap().to_owned());
     }
     World {

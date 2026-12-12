@@ -38,11 +38,26 @@ async fn the_first_account_is_an_administrator_and_there_is_only_one_first() {
     assert_eq!(error_class(&early), "unauthorized");
     // Bad input is refused before anything is made.
     for (params, class) in [
-        (json!({ "username": "ab", "display_name": "A", "password": PASSWORD }), "invalid_op/bad_username"),
-        (json!({ "username": "has space", "display_name": "A", "password": PASSWORD }), "invalid_op/bad_username"),
-        (json!({ "username": "lin", "display_name": "  ", "password": PASSWORD }), "invalid_op/bad_name"),
-        (json!({ "username": "lin", "display_name": "L", "password": "short" }), "invalid_op/bad_password"),
-        (json!({ "username": "lin", "display_name": "L", "password": "x".repeat(129) }), "invalid_op/bad_password"),
+        (
+            json!({ "username": "ab", "display_name": "A", "password": PASSWORD }),
+            "invalid_op/bad_username",
+        ),
+        (
+            json!({ "username": "has space", "display_name": "A", "password": PASSWORD }),
+            "invalid_op/bad_username",
+        ),
+        (
+            json!({ "username": "lin", "display_name": "  ", "password": PASSWORD }),
+            "invalid_op/bad_name",
+        ),
+        (
+            json!({ "username": "lin", "display_name": "L", "password": "short" }),
+            "invalid_op/bad_password",
+        ),
+        (
+            json!({ "username": "lin", "display_name": "L", "password": "x".repeat(129) }),
+            "invalid_op/bad_password",
+        ),
     ] {
         let answer = rpc(&server, &[], "auth.setup", params).await;
         assert_eq!(error_class(&answer), class, "{answer}");
@@ -157,7 +172,9 @@ async fn sign_in_answers_alike_for_a_wrong_password_and_an_unknown_name() {
     make_user(&server, "mika").await;
     let right = login_answer(&server, "MIKA", PASSWORD).await;
     assert!(right.json().get("result").is_some());
-    let wrong = login_answer(&server, "mika", "not the password").await.json();
+    let wrong = login_answer(&server, "mika", "not the password")
+        .await
+        .json();
     let unknown = login_answer(&server, "nobody-here", "not the password")
         .await
         .json();
@@ -184,11 +201,23 @@ async fn six_failures_close_the_name_and_say_when_to_come_back() {
     let server = server().await;
     make_user(&server, "mika").await;
     for _ in 0..6 {
-        let answer = rpc(&server, &[], "auth.login", json!({ "username": "mika", "password": "nope-nope-nope" })).await;
+        let answer = rpc(
+            &server,
+            &[],
+            "auth.login",
+            json!({ "username": "mika", "password": "nope-nope-nope" }),
+        )
+        .await;
         assert_eq!(error_class(&answer), "auth_failed/bad_credentials");
     }
     // Now even the right password is turned away, whatever the case.
-    let answer = rpc(&server, &[], "auth.login", json!({ "username": "Mika", "password": PASSWORD })).await;
+    let answer = rpc(
+        &server,
+        &[],
+        "auth.login",
+        json!({ "username": "Mika", "password": PASSWORD }),
+    )
+    .await;
     assert_eq!(error_class(&answer), "auth_failed/too_many_attempts");
     let wait = answer["error"]["data"]["retry_after"].as_u64().unwrap();
     assert!((590..=600).contains(&wait), "{wait}");
@@ -217,7 +246,9 @@ async fn a_disabled_account_cannot_sign_in_and_loses_its_sessions_and_sockets() 
     let refused = login_answer(&server, "mika", PASSWORD).await.json();
     assert_eq!(error_class(&refused), "auth_failed/disabled");
     // The wrong password of a disabled account is still just wrong.
-    let wrong = login_answer(&server, "mika", "wrong-wrong-wrong").await.json();
+    let wrong = login_answer(&server, "mika", "wrong-wrong-wrong")
+        .await
+        .json();
     assert_eq!(error_class(&wrong), "auth_failed/bad_credentials");
     socket_closes(&mut socket).await;
     // Enabled again, it signs in.
@@ -272,27 +303,64 @@ async fn a_new_account_must_change_its_password_before_anything_else() {
         ("share.peek", json!({ "secret": "x" })),
     ] {
         let answer = rpc_as(&server, &mika, method, params).await;
-        assert_eq!(error_class(&answer), "forbidden/password_change_required", "{method}");
+        assert_eq!(
+            error_class(&answer),
+            "forbidden/password_change_required",
+            "{method}"
+        );
     }
     let mut socket = Client::connect(&server, &mika).await;
     let hello = socket.call("session.hello", json!({})).await;
     assert_eq!(error_class(&hello), "forbidden/password_change_required");
-    let down = http(&server, "GET", &format!("/api/workbooks/{wb}/download"), &[("Cookie", &mika.cookie)], b"").await;
+    let down = http(
+        &server,
+        "GET",
+        &format!("/api/workbooks/{wb}/download"),
+        &[("Cookie", &mika.cookie)],
+        b"",
+    )
+    .await;
     assert_eq!(down.status, 403);
     let me = rpc_as(&server, &mika, "auth.me", json!({})).await;
     assert_eq!(me["result"]["account"]["must_change_password"], true);
     // A bad new password, a wrong old one, then it works.
-    let short = rpc_as(&server, &mika, "auth.change_password", json!({ "old_password": TEMPORARY, "new_password": "short" })).await;
+    let short = rpc_as(
+        &server,
+        &mika,
+        "auth.change_password",
+        json!({ "old_password": TEMPORARY, "new_password": "short" }),
+    )
+    .await;
     assert_eq!(error_class(&short), "invalid_op/bad_password");
-    let wrong = rpc_as(&server, &mika, "auth.change_password", json!({ "old_password": "wrong-wrong-1", "new_password": PASSWORD })).await;
+    let wrong = rpc_as(
+        &server,
+        &mika,
+        "auth.change_password",
+        json!({ "old_password": "wrong-wrong-1", "new_password": PASSWORD }),
+    )
+    .await;
     assert_eq!(error_class(&wrong), "auth_failed/bad_credentials");
-    let done = rpc_as(&server, &mika, "auth.change_password", json!({ "old_password": TEMPORARY, "new_password": PASSWORD })).await;
+    let done = rpc_as(
+        &server,
+        &mika,
+        "auth.change_password",
+        json!({ "old_password": TEMPORARY, "new_password": PASSWORD }),
+    )
+    .await;
     assert_eq!(done["result"], json!({}));
     let me = rpc_as(&server, &mika, "auth.me", json!({})).await;
     assert_eq!(me["result"]["account"]["must_change_password"], false);
-    assert!(rpc_as(&server, &mika, "workbook.list", json!({})).await.get("result").is_some());
+    assert!(
+        rpc_as(&server, &mika, "workbook.list", json!({}))
+            .await
+            .get("result")
+            .is_some()
+    );
     // The old password is gone.
-    assert_eq!(error_class(&login_answer(&server, "mika", TEMPORARY).await.json()), "auth_failed/bad_credentials");
+    assert_eq!(
+        error_class(&login_answer(&server, "mika", TEMPORARY).await.json()),
+        "auth_failed/bad_credentials"
+    );
 }
 
 #[tokio::test]
@@ -310,23 +378,45 @@ async fn changing_the_password_ends_the_other_sessions_and_closes_their_sockets(
     )
     .await;
     assert_eq!(done["result"], json!({}));
-    assert_eq!(error_class(&rpc_as(&server, &second, "workbook.list", json!({})).await), "unauthorized");
+    assert_eq!(
+        error_class(&rpc_as(&server, &second, "workbook.list", json!({})).await),
+        "unauthorized"
+    );
     socket_closes(&mut socket).await;
     // The one that changed it stays signed in.
-    assert!(rpc_as(&server, &first, "workbook.list", json!({})).await.get("result").is_some());
+    assert!(
+        rpc_as(&server, &first, "workbook.list", json!({}))
+            .await
+            .get("result")
+            .is_some()
+    );
 }
 
 #[tokio::test]
 async fn signing_out_ends_the_session_and_clears_the_cookie() {
     let server = server().await;
     let mika = make_user(&server, "mika").await;
-    let out = post_rpc(&server, &[("Cookie", &mika.cookie)], "auth.logout", json!({})).await;
+    let out = post_rpc(
+        &server,
+        &[("Cookie", &mika.cookie)],
+        "auth.logout",
+        json!({}),
+    )
+    .await;
     assert_eq!(out.json()["result"], json!({}));
     let cleared = out.set_cookie(&server.cookie_name).unwrap();
-    assert!(cleared.starts_with(&format!("{}=;", server.cookie_name)) && cleared.contains("Max-Age=0"));
-    assert_eq!(error_class(&rpc_as(&server, &mika, "workbook.list", json!({})).await), "unauthorized");
+    assert!(
+        cleared.starts_with(&format!("{}=;", server.cookie_name)) && cleared.contains("Max-Age=0")
+    );
+    assert_eq!(
+        error_class(&rpc_as(&server, &mika, "workbook.list", json!({})).await),
+        "unauthorized"
+    );
     // Without a session there is nothing to end.
-    assert_eq!(error_class(&rpc(&server, &[], "auth.logout", json!({})).await), "unauthorized");
+    assert_eq!(
+        error_class(&rpc(&server, &[], "auth.logout", json!({})).await),
+        "unauthorized"
+    );
 }
 
 #[tokio::test]
@@ -334,31 +424,119 @@ async fn a_session_runs_out_thirty_days_after_its_last_use_and_is_renewed_at_mos
     let server = server().await;
     let mika = make_user(&server, "mika").await;
     let value = mika.cookie.split_once('=').unwrap().1;
-    let row = server.hub.store.session_by_hash(&secret_hash(value)).await.unwrap().unwrap();
+    let row = server
+        .hub
+        .store
+        .session_by_hash(&secret_hash(value))
+        .await
+        .unwrap()
+        .unwrap();
     let day = 24 * 3600 * 1000;
     // Used a moment ago: no write, no new cookie.
-    let fresh = post_rpc(&server, &[("Cookie", &mika.cookie)], "workbook.list", json!({})).await;
+    let fresh = post_rpc(
+        &server,
+        &[("Cookie", &mika.cookie)],
+        "workbook.list",
+        json!({}),
+    )
+    .await;
     assert!(fresh.set_cookie(&server.cookie_name).is_none());
-    assert_eq!(server.hub.store.get_session(&row.id).await.unwrap().unwrap().last_seen, row.last_seen);
+    assert_eq!(
+        server
+            .hub
+            .store
+            .get_session(&row.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_seen,
+        row.last_seen
+    );
     // Last used two hours ago: written, and the cookie sent again.
     let old = aster_web::now_ms() - 2 * 3600 * 1000;
     server.hub.store.touch_session(&row.id, old).await.unwrap();
-    let again = post_rpc(&server, &[("Cookie", &mika.cookie)], "workbook.list", json!({})).await;
-    assert!(again.set_cookie(&server.cookie_name).unwrap().contains("Max-Age=2592000"));
-    assert!(server.hub.store.get_session(&row.id).await.unwrap().unwrap().last_seen > old);
+    let again = post_rpc(
+        &server,
+        &[("Cookie", &mika.cookie)],
+        "workbook.list",
+        json!({}),
+    )
+    .await;
+    assert!(
+        again
+            .set_cookie(&server.cookie_name)
+            .unwrap()
+            .contains("Max-Age=2592000")
+    );
+    assert!(
+        server
+            .hub
+            .store
+            .get_session(&row.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_seen
+            > old
+    );
     // Twenty-nine days is fine, thirty-one is over.
-    server.hub.store.touch_session(&row.id, aster_web::now_ms() - 29 * day).await.unwrap();
-    assert!(rpc_as(&server, &mika, "workbook.list", json!({})).await.get("result").is_some());
-    server.hub.store.touch_session(&row.id, aster_web::now_ms() - 31 * day).await.unwrap();
-    assert_eq!(error_class(&rpc_as(&server, &mika, "workbook.list", json!({})).await), "unauthorized");
-    assert!(server.hub.store.get_session(&row.id).await.unwrap().is_none());
+    server
+        .hub
+        .store
+        .touch_session(&row.id, aster_web::now_ms() - 29 * day)
+        .await
+        .unwrap();
+    assert!(
+        rpc_as(&server, &mika, "workbook.list", json!({}))
+            .await
+            .get("result")
+            .is_some()
+    );
+    server
+        .hub
+        .store
+        .touch_session(&row.id, aster_web::now_ms() - 31 * day)
+        .await
+        .unwrap();
+    assert_eq!(
+        error_class(&rpc_as(&server, &mika, "workbook.list", json!({})).await),
+        "unauthorized"
+    );
+    assert!(
+        server
+            .hub
+            .store
+            .get_session(&row.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
     // The sweep removes the ones nobody came back to.
     let other = sign_in(&server, "mika", PASSWORD).await;
     let value = other.cookie.split_once('=').unwrap().1;
-    let row = server.hub.store.session_by_hash(&secret_hash(value)).await.unwrap().unwrap();
-    server.hub.store.touch_session(&row.id, aster_web::now_ms() - 40 * day).await.unwrap();
+    let row = server
+        .hub
+        .store
+        .session_by_hash(&secret_hash(value))
+        .await
+        .unwrap()
+        .unwrap();
+    server
+        .hub
+        .store
+        .touch_session(&row.id, aster_web::now_ms() - 40 * day)
+        .await
+        .unwrap();
     assert_eq!(server.hub.sweep_sessions().await.unwrap(), 1);
-    assert!(server.hub.store.get_session(&row.id).await.unwrap().is_none());
+    assert!(
+        server
+            .hub
+            .store
+            .get_session(&row.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -368,11 +546,20 @@ async fn a_cookie_of_the_right_shape_that_was_never_issued_is_nobody() {
     let me = rpc(&server, &[("Cookie", &fake)], "auth.me", json!({})).await;
     assert_eq!(me["result"]["account"], json!(null));
     assert_eq!(me["result"]["guest"], json!(null));
-    assert_eq!(error_class(&rpc(&server, &[("Cookie", &fake)], "workbook.list", json!({})).await), "unauthorized");
+    assert_eq!(
+        error_class(&rpc(&server, &[("Cookie", &fake)], "workbook.list", json!({})).await),
+        "unauthorized"
+    );
     let mut socket = Client::open(&server, Some(&fake)).await;
-    assert_eq!(error_class(&socket.call("session.hello", json!({})).await), "unauthorized");
+    assert_eq!(
+        error_class(&socket.call("session.hello", json!({})).await),
+        "unauthorized"
+    );
     // The socket stays open for the client to read that.
-    assert_eq!(error_class(&socket.call("session.hello", json!({})).await), "unauthorized");
+    assert_eq!(
+        error_class(&socket.call("session.hello", json!({})).await),
+        "unauthorized"
+    );
 }
 
 #[tokio::test]
@@ -382,10 +569,16 @@ async fn the_cookie_has_the_attributes_of_the_protocol() {
     let lin = setup(&server, "lin", "Lin", None).await;
     let answer = login_answer(&server, "lin", PASSWORD).await;
     let line = answer.set_cookie(&server.cookie_name).unwrap();
-    assert_eq!(server.cookie_name, format!("aster_session_{}", server.addr.port()));
+    assert_eq!(
+        server.cookie_name,
+        format!("aster_session_{}", server.addr.port())
+    );
     let (pair, attributes) = line.split_once("; ").unwrap();
     assert_eq!(pair.len(), server.cookie_name.len() + 1 + 43);
-    assert_eq!(attributes, "Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000");
+    assert_eq!(
+        attributes,
+        "Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+    );
     assert!(!lin.cookie.is_empty());
     // Behind an https address: Secure, and the port of that address.
     let server = bare_server_with(public("https://sheets.example.test")).await;
@@ -398,13 +591,28 @@ async fn the_cookie_has_the_attributes_of_the_protocol() {
         json!({ "username": "lin", "display_name": "L", "password": PASSWORD, "code": code }),
     )
     .await;
-    assert!(made.set_cookie("aster_session_443").unwrap().ends_with("; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure"));
+    assert!(
+        made.set_cookie("aster_session_443")
+            .unwrap()
+            .ends_with("; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure")
+    );
     // Behind an http address with a port: not Secure, that port.
     let server = bare_server_with(public("http://192.168.1.20:8787")).await;
     assert_eq!(server.cookie_name, "aster_session_8787");
     let code = server.hub.start_setup().await.unwrap().unwrap();
-    let made = post_rpc(&server, &[], "auth.setup", json!({ "username": "lin", "display_name": "L", "password": PASSWORD, "code": code })).await;
-    assert!(!made.set_cookie("aster_session_8787").unwrap().contains("Secure"));
+    let made = post_rpc(
+        &server,
+        &[],
+        "auth.setup",
+        json!({ "username": "lin", "display_name": "L", "password": PASSWORD, "code": code }),
+    )
+    .await;
+    assert!(
+        !made
+            .set_cookie("aster_session_8787")
+            .unwrap()
+            .contains("Secure")
+    );
 }
 
 #[tokio::test]
@@ -412,19 +620,52 @@ async fn the_public_url_adds_its_host_and_origin_and_nothing_else() {
     let server = bare_server_with(public("https://sheets.example.test")).await;
     let call = br#"{"jsonrpc":"2.0","id":1,"method":"auth.me","params":{}}"#;
     let json_type = ("Content-Type", "application/json");
-    let ok = http_as(&server, "sheets.example.test", "POST", "/rpc", &[json_type, ("Origin", "https://sheets.example.test")], call).await;
+    let ok = http_as(
+        &server,
+        "sheets.example.test",
+        "POST",
+        "/rpc",
+        &[json_type, ("Origin", "https://sheets.example.test")],
+        call,
+    )
+    .await;
     assert_eq!(ok.status, 200);
-    let wrong_host = http_as(&server, "other.example.test", "POST", "/rpc", &[json_type], call).await;
+    let wrong_host = http_as(
+        &server,
+        "other.example.test",
+        "POST",
+        "/rpc",
+        &[json_type],
+        call,
+    )
+    .await;
     assert_eq!(wrong_host.status, 403);
-    let wrong_origin = http_as(&server, "sheets.example.test", "POST", "/rpc", &[json_type, ("Origin", "https://evil.example")], call).await;
+    let wrong_origin = http_as(
+        &server,
+        "sheets.example.test",
+        "POST",
+        "/rpc",
+        &[json_type, ("Origin", "https://evil.example")],
+        call,
+    )
+    .await;
     assert_eq!(wrong_origin.status, 403);
     // Values that are not addresses are refused, and the port is the
     // scheme's when none is given.
-    for bad in ["sheets.example.com", "ftp://x.example", "https://", "http://a/b", "https://a b"] {
+    for bad in [
+        "sheets.example.com",
+        "ftp://x.example",
+        "https://",
+        "http://a/b",
+        "https://a b",
+    ] {
         assert!(PublicUrl::parse(bad).is_err(), "{bad}");
     }
     assert_eq!(PublicUrl::parse("http://a.example/").unwrap().port, 80);
-    assert_eq!(PublicUrl::parse("HTTPS://A.example:8443").unwrap().origin, "https://a.example:8443");
+    assert_eq!(
+        PublicUrl::parse("HTTPS://A.example:8443").unwrap().origin,
+        "https://a.example:8443"
+    );
 }
 
 #[tokio::test]
@@ -433,34 +674,62 @@ async fn only_administrators_manage_accounts() {
     let mika = make_user(&server, "mika").await;
     for (method, params) in [
         ("account.list", json!({})),
-        ("account.create", json!({ "username": "zed", "display_name": "Z", "password": PASSWORD })),
-        ("account.update", json!({ "account": mika.account, "admin": true })),
-        ("account.set_password", json!({ "account": mika.account, "password": PASSWORD })),
+        (
+            "account.create",
+            json!({ "username": "zed", "display_name": "Z", "password": PASSWORD }),
+        ),
+        (
+            "account.update",
+            json!({ "account": mika.account, "admin": true }),
+        ),
+        (
+            "account.set_password",
+            json!({ "account": mika.account, "password": PASSWORD }),
+        ),
     ] {
-        assert_eq!(error_class(&rpc_as(&server, &mika, method, params.clone()).await), "forbidden/admin_only", "{method}");
-        assert_eq!(error_class(&rpc(&server, &[], method, params).await), "unauthorized");
+        assert_eq!(
+            error_class(&rpc_as(&server, &mika, method, params.clone()).await),
+            "forbidden/admin_only",
+            "{method}"
+        );
+        assert_eq!(
+            error_class(&rpc(&server, &[], method, params).await),
+            "unauthorized"
+        );
     }
     let list = rpc_as(&server, &server.admin, "account.list", json!({})).await;
-    let names: Vec<_> = list["result"]["accounts"].as_array().unwrap().iter().map(|a| a["username"].as_str().unwrap().to_owned()).collect();
+    let names: Vec<_> = list["result"]["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["username"].as_str().unwrap().to_owned())
+        .collect();
     assert_eq!(names, ["lin", "mika"]);
-    assert!(!list.to_string().contains("pbkdf2"), "no hash is ever answered");
+    assert!(
+        !list.to_string().contains("pbkdf2"),
+        "no hash is ever answered"
+    );
 }
 
 #[tokio::test]
 async fn accounts_are_made_updated_and_reset_by_administrators() {
     let server = server().await;
     let admin = &server.admin;
-    let create = |name: &str, password: &str| {
-        json!({ "username": name, "display_name": "Zed", "password": password })
-    };
+    let create = |name: &str, password: &str| json!({ "username": name, "display_name": "Zed", "password": password });
     let taken = rpc_as(&server, admin, "account.create", create("LIN", PASSWORD)).await;
     assert_eq!(error_class(&taken), "invalid_op/username_taken");
     for (params, class) in [
         (create("a", PASSWORD), "invalid_op/bad_username"),
         (create("zed", "short"), "invalid_op/bad_password"),
-        (json!({ "username": "zed", "display_name": "", "password": PASSWORD }), "invalid_op/bad_name"),
+        (
+            json!({ "username": "zed", "display_name": "", "password": PASSWORD }),
+            "invalid_op/bad_name",
+        ),
     ] {
-        assert_eq!(error_class(&rpc_as(&server, admin, "account.create", params).await), class);
+        assert_eq!(
+            error_class(&rpc_as(&server, admin, "account.create", params).await),
+            class
+        );
     }
     let zed = make_user(&server, "zed").await;
     // Administrators cannot change their own rights, their own access or
@@ -471,22 +740,63 @@ async fn accounts_are_made_updated_and_reset_by_administrators() {
         json!({ "account": admin.account, "disabled": true }),
         json!({ "account": admin.account, "disabled": false }),
     ] {
-        assert_eq!(error_class(&rpc_as(&server, admin, "account.update", params).await), "invalid_op/own_account");
+        assert_eq!(
+            error_class(&rpc_as(&server, admin, "account.update", params).await),
+            "invalid_op/own_account"
+        );
     }
-    let own = rpc_as(&server, admin, "account.set_password", json!({ "account": admin.account, "password": PASSWORD })).await;
+    let own = rpc_as(
+        &server,
+        admin,
+        "account.set_password",
+        json!({ "account": admin.account, "password": PASSWORD }),
+    )
+    .await;
     assert_eq!(error_class(&own), "invalid_op/own_account");
-    let renamed = rpc_as(&server, admin, "account.update", json!({ "account": admin.account, "display_name": "Lin L." })).await;
+    let renamed = rpc_as(
+        &server,
+        admin,
+        "account.update",
+        json!({ "account": admin.account, "display_name": "Lin L." }),
+    )
+    .await;
     assert_eq!(renamed["result"]["account"]["display_name"], "Lin L.");
     // Others can be promoted.
-    let promoted = rpc_as(&server, admin, "account.update", json!({ "account": zed.account, "admin": true })).await;
+    let promoted = rpc_as(
+        &server,
+        admin,
+        "account.update",
+        json!({ "account": zed.account, "admin": true }),
+    )
+    .await;
     assert_eq!(promoted["result"]["account"]["admin"], true);
-    assert!(rpc_as(&server, &zed, "account.list", json!({})).await.get("result").is_some());
-    let missing = rpc_as(&server, admin, "account.update", json!({ "account": "a_missing", "admin": true })).await;
+    assert!(
+        rpc_as(&server, &zed, "account.list", json!({}))
+            .await
+            .get("result")
+            .is_some()
+    );
+    let missing = rpc_as(
+        &server,
+        admin,
+        "account.update",
+        json!({ "account": "a_missing", "admin": true }),
+    )
+    .await;
     assert_eq!(error_class(&missing), "not_found");
     // A reset ends every session of the account and asks for a new password.
-    let reset = rpc_as(&server, admin, "account.set_password", json!({ "account": zed.account, "password": "handed-over-1" })).await;
+    let reset = rpc_as(
+        &server,
+        admin,
+        "account.set_password",
+        json!({ "account": zed.account, "password": "handed-over-1" }),
+    )
+    .await;
     assert_eq!(reset["result"], json!({}));
-    assert_eq!(error_class(&rpc_as(&server, &zed, "workbook.list", json!({})).await), "unauthorized");
+    assert_eq!(
+        error_class(&rpc_as(&server, &zed, "workbook.list", json!({})).await),
+        "unauthorized"
+    );
     let again = sign_in(&server, "zed", "handed-over-1").await;
     let me = rpc_as(&server, &again, "auth.me", json!({})).await;
     assert_eq!(me["result"]["account"]["must_change_password"], true);
@@ -496,8 +806,20 @@ async fn accounts_are_made_updated_and_reset_by_administrators() {
 async fn the_profile_name_changes_and_the_socket_shows_it_after_hello() {
     let server = server().await;
     let mika = make_user(&server, "mika").await;
-    let bad = rpc_as(&server, &mika, "auth.update_profile", json!({ "display_name": "x".repeat(41) })).await;
+    let bad = rpc_as(
+        &server,
+        &mika,
+        "auth.update_profile",
+        json!({ "display_name": "x".repeat(41) }),
+    )
+    .await;
     assert_eq!(error_class(&bad), "invalid_op/bad_name");
-    let done = rpc_as(&server, &mika, "auth.update_profile", json!({ "display_name": "  Mika K.  " })).await;
+    let done = rpc_as(
+        &server,
+        &mika,
+        "auth.update_profile",
+        json!({ "display_name": "  Mika K.  " }),
+    )
+    .await;
     assert_eq!(done["result"]["account"]["display_name"], "Mika K.");
 }

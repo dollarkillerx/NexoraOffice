@@ -20,8 +20,17 @@ const AO: &str = "forbidden/account_only";
 
 /// The callers, in the order of the columns below.
 const WHO: [&str; 11] = [
-    "owner", "editor", "viewer", "via link", "guest edit", "guest view", "guest closed",
-    "stranger", "nobody", "read token", "edit token",
+    "owner",
+    "editor",
+    "viewer",
+    "via link",
+    "guest edit",
+    "guest view",
+    "guest closed",
+    "stranger",
+    "nobody",
+    "read token",
+    "edit token",
 ];
 
 /// Read the table like this: one line per method, one column per caller.
@@ -82,8 +91,14 @@ fn headers_of(world: &World, who: usize) -> Vec<(String, String)> {
         6 => cookie(&world.guest_closed),
         7 => cookie(&world.stranger),
         8 => Vec::new(),
-        9 => vec![("Authorization".to_owned(), format!("Bearer {}", world.read_token))],
-        _ => vec![("Authorization".to_owned(), format!("Bearer {}", world.edit_token))],
+        9 => vec![(
+            "Authorization".to_owned(),
+            format!("Bearer {}", world.read_token),
+        )],
+        _ => vec![(
+            "Authorization".to_owned(),
+            format!("Bearer {}", world.edit_token),
+        )],
     }
 }
 
@@ -100,8 +115,12 @@ fn passed(class: String) -> String {
 fn params_of(world: &World, method: &str) -> Value {
     let wb = &world.wb;
     match method {
-        "workbook.info" | "version.list" | "share.list" | "token.list" | "session.join" => json!({ "workbook": wb }),
-        "sheet.cells" => json!({ "workbook": wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 3, "c1": 3 } }),
+        "workbook.info" | "version.list" | "share.list" | "token.list" | "session.join" => {
+            json!({ "workbook": wb })
+        }
+        "sheet.cells" => {
+            json!({ "workbook": wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 3, "c1": 3 } })
+        }
         "history.list" => json!({ "workbook": wb }),
         "op.apply" => json!({ "workbook": wb, "op_id": "op-table-0000000001", "base_seq": 1,
             "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 5, "c": 5, "input": "x" }] } }),
@@ -115,7 +134,9 @@ fn params_of(world: &World, method: &str) -> Value {
         "share.add" => json!({ "workbook": wb, "username": "sam", "role": "view" }),
         "share.remove" => json!({ "workbook": wb, "account": world.spare.account }),
         "share.link_create" => json!({ "workbook": wb, "role": "view", "guests": false }),
-        "share.link_update" => json!({ "workbook": wb, "link": world.link_spare.0, "role": "edit" }),
+        "share.link_update" => {
+            json!({ "workbook": wb, "link": world.link_spare.0, "role": "edit" })
+        }
         "share.link_revoke" => json!({ "workbook": wb, "link": world.link_spare.0 }),
         other => panic!("no parameters for {other}"),
     }
@@ -131,17 +152,43 @@ async fn http_class(answer: Answer) -> String {
 async fn call(world: &World, who: usize, method: &str) -> String {
     let server = &world.server;
     let headers = headers_of(world, who);
-    let pairs: Vec<(&str, &str)> = headers.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let pairs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
     match method {
         "GET download" => {
-            http_class(http(server, "GET", &format!("/api/workbooks/{}/download", world.wb), &pairs, b"").await).await
+            http_class(
+                http(
+                    server,
+                    "GET",
+                    &format!("/api/workbooks/{}/download", world.wb),
+                    &pairs,
+                    b"",
+                )
+                .await,
+            )
+            .await
         }
         "GET version download" => {
-            let url = format!("/api/workbooks/{}/versions/{}/download", world.wb, world.version);
+            let url = format!(
+                "/api/workbooks/{}/versions/{}/download",
+                world.wb, world.version
+            );
             http_class(http(server, "GET", &url, &pairs, b"").await).await
         }
         "POST upload" => {
-            http_class(http(server, "POST", "/api/workbooks", &pairs, &fixture::workbook()).await).await
+            http_class(
+                http(
+                    server,
+                    "POST",
+                    "/api/workbooks",
+                    &pairs,
+                    &fixture::workbook(),
+                )
+                .await,
+            )
+            .await
         }
         "session.join" => {
             // Over a socket, which has the cookie and never a token.
@@ -181,7 +228,10 @@ async fn every_method_that_takes_a_workbook_is_in_the_table_and_the_table_holds(
         for (who, want) in expected.iter().enumerate() {
             let got = call(&world, who, method).await;
             if got != *want {
-                wrong.push(format!("{method} as {}: wanted {want}, got {got}", WHO[who]));
+                wrong.push(format!(
+                    "{method} as {}: wanted {want}, got {got}",
+                    WHO[who]
+                ));
             }
         }
     }
@@ -195,14 +245,29 @@ async fn the_methods_that_need_no_workbook_are_held_to_their_callers_too() {
     let headers_for = |who: usize| headers_of(&world, who);
     // (method, params, expected for each of the 11 callers)
     let table: [(&str, Value, [&str; 11]); 3] = [
-        ("workbook.list", json!({}), [OK, OK, OK, OK, OK, OK, OK, OK, UN, AO, AO]),
-        ("workbook.create", json!({}), [OK, OK, OK, OK, AO, AO, AO, OK, UN, AO, AO]),
-        ("share.open", json!({ "secret": world.link_view.1 }), [OK, OK, OK, OK, OK, OK, OK, OK, UN, AO, AO]),
+        (
+            "workbook.list",
+            json!({}),
+            [OK, OK, OK, OK, OK, OK, OK, OK, UN, AO, AO],
+        ),
+        (
+            "workbook.create",
+            json!({}),
+            [OK, OK, OK, OK, AO, AO, AO, OK, UN, AO, AO],
+        ),
+        (
+            "share.open",
+            json!({ "secret": world.link_view.1 }),
+            [OK, OK, OK, OK, OK, OK, OK, OK, UN, AO, AO],
+        ),
     ];
     for (method, params, expected) in table {
         for (who, want) in expected.iter().enumerate() {
             let headers = headers_for(who);
-            let pairs: Vec<(&str, &str)> = headers.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            let pairs: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(a, b)| (a.as_str(), b.as_str()))
+                .collect();
             let got = error_class(&rpc(s, &pairs, method, params.clone()).await);
             // A guest opening a link that takes guests is fine; the closed
             // guest's own link is another one.

@@ -186,6 +186,7 @@ export const zhHans: Dict = {
   "auth.passwordRepeat": "再输入一遍密码",
   "auth.passwordHint": "8 到 128 个字符。",
   "auth.passwordMismatch": "两次输入的密码不一样。",
+  "auth.fillAll": "三项都要填，新密码为 8 到 128 个字符。",
   "auth.show": "显示",
   "auth.hide": "隐藏",
   "auth.signOut": "退出登录",

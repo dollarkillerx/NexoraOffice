@@ -186,6 +186,7 @@ const dict = {
   "auth.passwordRepeat": "Repeat the password",
   "auth.passwordHint": "8 to 128 characters.",
   "auth.passwordMismatch": "The two passwords are not the same.",
+  "auth.fillAll": "Fill in all three fields. The new password has 8 to 128 characters.",
   "auth.show": "Show",
   "auth.hide": "Hide",
   "auth.signOut": "Sign out",

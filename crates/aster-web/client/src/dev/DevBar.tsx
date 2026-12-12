@@ -4,14 +4,13 @@
 
 import { useState } from "react";
 import type { FakeTransport } from "../net/fake";
-import { FAKE_PEOPLE, FAKE_SETUP_CODE, FAKE_STARTS, type FakeWorld } from "./fakeApp";
+import { FAKE_PEOPLE, FAKE_STARTS, type FakeWorld } from "./fakeApp";
 
 export function DevBar({ world, transport }: { world: FakeWorld; transport: FakeTransport | null }) {
   const [open, setOpen] = useState(false);
   const go = (as: string) => {
     window.location.href = `/?fake=1&as=${as}`;
   };
-  const people = FAKE_PEOPLE;
   return (
     <div className="dev-bar">
       <button type="button" className="dev-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>dev</button>
@@ -29,8 +28,11 @@ export function DevBar({ world, transport }: { world: FakeWorld; transport: Fake
           <a href={`/s/${world.links.accountsOnly}?fake=1&as=signedout`}>accounts only (as signed out)</a>
           <a href={`/s/does-not-exist?fake=1&as=signedout`}>no such link</a>
           <hr />
-          <span>Sign-ins: {people.admin.username} / {people.admin.password} (admin), {people.mika.username} / {people.mika.password}, {people.viewer.username} / {people.viewer.password}, {people.newcomer.username} / {people.newcomer.password} (must change)</span>
-          <span>Setup code: {FAKE_SETUP_CODE}</span>
+          <span>Sign in (the passwords change on every reload):</span>
+          {(Object.keys(FAKE_PEOPLE) as (keyof typeof FAKE_PEOPLE)[]).map((k) => (
+            <span key={k}>{FAKE_PEOPLE[k].username} / {world.passwords[k]}{k === "admin" ? " (administrator)" : k === "newcomer" ? " (must change it)" : k === "sleeper" ? " (disabled)" : ""}</span>
+          ))}
+          <span>Setup code: {world.setupCode}</span>
         </div>
       )}
     </div>

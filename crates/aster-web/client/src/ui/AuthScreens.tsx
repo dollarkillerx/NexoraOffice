@@ -151,11 +151,16 @@ export function ChangePasswordForm({ env, id, onDone, children }: { env: AuthEnv
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
   const { busy, error, run } = useSubmit();
+  const [tried, setTried] = useState(false);
   const mismatch = again !== "" && again !== password;
   const ok = oldPassword !== "" && passwordOk(password) && password === again;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!ok) return;
+    if (!ok) {
+      // The dialog's own button is never disabled, so say what is missing.
+      setTried(true);
+      return;
+    }
     void run(async () => {
       await rpc("auth.change_password", { old_password: oldPassword, new_password: password });
       onDone();
@@ -167,6 +172,7 @@ export function ChangePasswordForm({ env, id, onDone, children }: { env: AuthEnv
       <PasswordField t={t} label={t("auth.passwordNew")} value={password} onChange={setPassword} autoComplete="new-password" hint={t("auth.passwordHint")} />
       <PasswordField t={t} label={t("auth.passwordRepeat")} value={again} onChange={setAgain} autoComplete="new-password" />
       {mismatch && <p className="form-error" role="alert">{t("auth.passwordMismatch")}</p>}
+      {tried && !ok && !mismatch && <p className="form-error" role="alert">{t("auth.fillAll")}</p>}
       <FormError t={t} error={error} />
       {children ?? <button type="submit" className="btn primary big wide" disabled={!ok || busy}>{t("changepw.go")}</button>}
     </form>

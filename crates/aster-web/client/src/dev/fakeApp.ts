@@ -5,6 +5,7 @@
 
 import { Client } from "../net/client";
 import { FakeServer, type FakeBrowser } from "../net/fake";
+import { generatePassword } from "../net/password";
 import type { Account, Style, User } from "../protocol";
 
 /** The states `?fake=1&as=…` can start in; the first is the default. */
@@ -17,17 +18,17 @@ export function parseFakeStart(search: string): FakeStart {
 }
 
 /**
- * Made-up credentials of the developer page's accounts. They exist only in
- * the in-memory fake; the page shows them in its dev menu.
+ * The people of the developer page. Their passwords, and the setup code, are
+ * made at random each time the page starts and shown in its dev menu, so
+ * the source holds none.
  */
 export const FAKE_PEOPLE = {
-  admin: { username: "lin", displayName: "小林", password: "fake-admin-pass" },
-  mika: { username: "mika", displayName: "Mika", password: "fake-mika-pass" },
-  viewer: { username: "yang", displayName: "杨磊", password: "fake-yang-pass" },
-  newcomer: { username: "ana", displayName: "Ana", password: "fake-ana-pass" },
-  sleeper: { username: "jun", displayName: "Jun", password: "fake-jun-pass" },
+  admin: { username: "lin", displayName: "小林" },
+  mika: { username: "mika", displayName: "Mika" },
+  viewer: { username: "yang", displayName: "杨磊" },
+  newcomer: { username: "ana", displayName: "Ana" },
+  sleeper: { username: "jun", displayName: "Jun" },
 } as const;
-export const FAKE_SETUP_CODE = "FAKE-CODE";
 
 export type FakeWorld = {
   server: FakeServer;
@@ -35,12 +36,17 @@ export type FakeWorld = {
   browser: FakeBrowser;
   sim: Simulation;
   start: FakeStart;
+  /** What to type to sign in as the people the dev menu names, and the code the setup page asks for. */
+  passwords: Record<keyof typeof FAKE_PEOPLE, string>;
+  setupCode: string;
   /** The sales workbook's share links, for the dev menu: one takes guests, one is for accounts only. */
   links: { guests: string; accountsOnly: string };
 };
 
 export function createFakeWorld(start: FakeStart): FakeWorld {
-  const server = new FakeServer({ latencyMs: 25, setupCode: FAKE_SETUP_CODE });
+  const setupCode = generatePassword(8);
+  const passwords = Object.fromEntries(Object.keys(FAKE_PEOPLE).map((k) => [k, generatePassword()])) as FakeWorld["passwords"];
+  const server = new FakeServer({ latencyMs: 25, setupCode });
   const auth = server.auth;
   let admin: Account | undefined;
   let mika: Account | undefined;
@@ -49,11 +55,11 @@ export function createFakeWorld(start: FakeStart): FakeWorld {
   if (start !== "setup") {
     // With no account at all the first-run page is shown, and the first account takes over the workbooks.
     const p = FAKE_PEOPLE;
-    admin = auth.add({ username: p.admin.username, displayName: p.admin.displayName, password: p.admin.password, admin: true });
-    mika = auth.add({ username: p.mika.username, displayName: p.mika.displayName, password: p.mika.password });
-    viewer = auth.add({ username: p.viewer.username, displayName: p.viewer.displayName, password: p.viewer.password });
-    newcomer = auth.add({ username: p.newcomer.username, displayName: p.newcomer.displayName, password: p.newcomer.password, mustChange: true });
-    const sleeper = auth.add({ username: p.sleeper.username, displayName: p.sleeper.displayName, password: p.sleeper.password });
+    admin = auth.add({ username: p.admin.username, displayName: p.admin.displayName, password: passwords.admin, admin: true });
+    mika = auth.add({ username: p.mika.username, displayName: p.mika.displayName, password: passwords.mika });
+    viewer = auth.add({ username: p.viewer.username, displayName: p.viewer.displayName, password: passwords.viewer });
+    newcomer = auth.add({ username: p.newcomer.username, displayName: p.newcomer.displayName, password: passwords.newcomer, mustChange: true });
+    const sleeper = auth.add({ username: p.sleeper.username, displayName: p.sleeper.displayName, password: passwords.sleeper });
     server.auth.accountUpdate(server.signedInBrowser(admin), { account: sleeper.id, disabled: true });
   }
   const owner = admin?.id ?? null;
@@ -81,7 +87,7 @@ export function createFakeWorld(start: FakeStart): FakeWorld {
   else if (start === "guest") auth.signInGuest(browser, "Guest", ["l_1"]);
 
   const sim = startSimulation(server, mika);
-  return { server, browser, sim, start, links: { guests: "GuestsMayUseThisLink1", accountsOnly: "AccountsOnlyLinkSecret" } };
+  return { server, browser, sim, start, passwords, setupCode, links: { guests: "GuestsMayUseThisLink1", accountsOnly: "AccountsOnlyLinkSecret" } };
 }
 
 const HEADER = ["Name", "Region", "Q1", "Q2", "Q3", "Q4", "Total"];

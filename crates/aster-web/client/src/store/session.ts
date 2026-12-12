@@ -11,7 +11,7 @@ import { MAX_COLS, MAX_ROWS } from "../protocol";
 import { Emitter, OfflineError, RpcError } from "../net/transport";
 import type { Client, ClientStatus } from "../net/client";
 import { newOpId } from "../net/ids";
-import { BLOCK_COLS, BLOCK_ROWS, DocData, blockRange, blocksOf, cellKey } from "./data";
+import { BLOCK_COLS, BLOCK_ROWS, DocData, blockKey, blockRange, blocksOf, cellKey } from "./data";
 import { DocStore, type PendingOp } from "./doc";
 import { rangeCells } from "./a1";
 
@@ -32,7 +32,7 @@ export class Session {
   private unsubscribers: (() => void)[] = [];
   private queue: BlockJob[] = [];
   private inflight = 0;
-  private wanted: { sheet: number; range: Range } | null = null;
+  private wanted: { sheet: number; ranges: Range[] } | null = null;
   private presenceTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
 
@@ -355,25 +355,33 @@ export class Session {
 
   // Reading cells -------------------------------------------------------------------------------
 
-  /** Ask for the blocks that cover `range` that are not loaded or on their way; drops requests for places no longer wanted. */
-  ensure(sheet: number, range: Range): void {
+  /** Ask for the blocks that cover the ranges that are not loaded or on their way; drops requests for places no longer wanted. */
+  ensure(sheet: number, ranges: Range | Range[]): void {
     const data = this.store.data;
     if (!data) return;
-    this.wanted = { sheet, range };
-    const centre = { r: (range.r0 + range.r1) / 2 / BLOCK_ROWS, c: (range.c0 + range.c1) / 2 / BLOCK_COLS };
-    const jobs: BlockJob[] = [];
-    for (const [br, bc] of blocksOf(range)) {
-      const state = data.blockState(sheet, br, bc)?.state;
-      if (state === "loading" || state === "loaded") continue;
-      jobs.push({ data, sheet, br, bc });
-    }
-    jobs.sort((a, b) => Math.hypot(a.br - centre.r, a.bc - centre.c) - Math.hypot(b.br - centre.r, b.bc - centre.c));
+    const list = Array.isArray(ranges) ? ranges : [ranges];
+    this.wanted = { sheet, ranges: list };
+    const jobs: (BlockJob & { distance: number })[] = [];
+    const seen = new Set<number>();
+    list.forEach((range, n) => {
+      const centre = { r: (range.r0 + range.r1) / 2 / BLOCK_ROWS, c: (range.c0 + range.c1) / 2 / BLOCK_COLS };
+      for (const [br, bc] of blocksOf(range)) {
+        const k = blockKey(br, bc);
+        if (seen.has(k)) continue;
+        const state = data.blockState(sheet, br, bc)?.state;
+        if (state === "loading" || state === "loaded") continue;
+        seen.add(k);
+        // What is on screen first (the first range), the margins after.
+        jobs.push({ data, sheet, br, bc, distance: Math.hypot(br - centre.r, bc - centre.c) + n * 1000 });
+      }
+    });
+    jobs.sort((a, b) => a.distance - b.distance);
     this.queue = jobs;
     this.pump();
   }
 
   private reensure(): void {
-    if (this.wanted) this.ensure(this.wanted.sheet, this.wanted.range);
+    if (this.wanted) this.ensure(this.wanted.sheet, this.wanted.ranges);
   }
 
   private pump(): void {

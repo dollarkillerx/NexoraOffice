@@ -7,6 +7,7 @@
 import type { CellView, Op, Presence, Range, SheetMeta, Style, User, WorkbookInfo } from "../protocol";
 import { MAX_COLS, MAX_ROWS } from "../protocol";
 import { normalizeRange, rangeContains } from "./a1";
+import { MergeIndex } from "../grid/geometry";
 import { DocData, cellKey } from "./data";
 import { EMPTY_STYLE, applyStylePatch, guessView } from "./style";
 
@@ -31,6 +32,8 @@ export type EditState = {
   text: string;
   /** Where the caret is: the cell itself or the formula bar / phone edit bar. */
   origin: "cell" | "bar";
+  /** "enter": started by typing, so the arrow keys finish the edit; "edit": started by F2 or a double click, so they move the caret. */
+  mode: "enter" | "edit";
 };
 
 export type Flash = { sheet: number; r: number; c: number; color: string; name: string | null; at: number };
@@ -144,6 +147,15 @@ export class DocStore {
     return this.sheetMeta(this.activeSheet);
   }
 
+  private mergeCache: { merges: SheetMeta["merges"]; index: MergeIndex } | null = null;
+
+  /** The merged blocks of the sheet being shown, indexed for lookups. */
+  mergeIndex(): MergeIndex {
+    const merges = this.currentMeta()?.merges ?? [];
+    if (!this.mergeCache || this.mergeCache.merges !== merges) this.mergeCache = { merges, index: new MergeIndex(merges) };
+    return this.mergeCache.index;
+  }
+
   /** The cell with pending edits laid over it. The returned object is reused by the next call. */
   resolve(sheetId: number, r: number, c: number): Resolved {
     const data = this.data;
@@ -237,9 +249,9 @@ export class DocStore {
 
   // Editing ------------------------------------------------------------------------
 
-  beginEdit(text: string, origin: EditState["origin"]): void {
+  beginEdit(text: string, origin: EditState["origin"], mode: EditState["mode"] = "edit"): void {
     if (this.readOnly) return;
-    this.edit = { sheet: this.activeSheet, r: this.active.r, c: this.active.c, text, origin };
+    this.edit = { sheet: this.activeSheet, r: this.active.r, c: this.active.c, text, origin, mode };
     this.notify();
   }
 

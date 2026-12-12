@@ -714,7 +714,12 @@ export class FakeServer {
     return out as Style;
   }
 
-  // For the developer page ----------------------------------------------
+  // For the developer page and tests ---------------------------------------
+
+  /** Save a named version straight away (the developer page seeds one this way). */
+  saveNamedVersion(wbId: string, name: string, by: User): void {
+    this.saveVersion(this.workbook(wbId), name, "named", by);
+  }
 
   /** An AI author, as the real server names one after its token. */
   aiUser(name: string): User {

@@ -1,57 +1,69 @@
-# aster-web client: the browser editor for Aster Office Web
+# aster-web 客户端：浏览器里的表格
 
-The browser side of the first web version: a multi-user spreadsheet editor in React 19 and TypeScript (strict), built with Vite, with a hand-painted canvas grid. It talks to the server over JSON-RPC on a WebSocket, as written in `../api/protocol.md` (this directory never edits that file). The only runtime dependencies are `react` and `react-dom`; there is no UI kit, router or state library.
+Aster Office Web 第一版的浏览器端：多人同时编辑的电子表格，用 React 19 和 TypeScript（严格模式）写成，用 Vite 构建，表格本身是手绘的 canvas。它通过 WebSocket 上的 JSON-RPC 和服务器通信，协议写在 `../api/protocol.md`（本目录从不修改那个文件）。运行时依赖只有 `react` 和 `react-dom`，没有 UI 库、路由库和状态库。
 
-It was built against the protocol and the in-memory fake server in this directory, and then tried against the real server in an integration test. The sections below say what is real and what is not.
+它最初是对着协议和本目录里的内存假服务器写出来的，之后又在规划者的集成测试里接上真实服务器试过。下面逐项写明哪些是真的、哪些还没有。
 
 ```sh
 npm install
-npm run dev        # Vite; /ws, /rpc, /api and /mcp go to http://127.0.0.1:8787
-npm run build      # type-check, then build to dist/ with hashed file names
+npm run dev        # Vite；/ws、/rpc、/api、/mcp 转发到 http://127.0.0.1:8787
+npm run build      # 先类型检查，再构建到 dist/，文件名带哈希
 npm run typecheck
-npm test           # vitest, run once
+npm test           # vitest，只跑一次
 ```
 
-With `npm run dev`, open `http://localhost:5173/?fake=1` to use the fake server instead of a real one. Run the commands with `nice -n 15` if you share the machine with other builds.
+和别的构建抢机器时，命令前面加 `nice -n 15`。
 
-## The developer page (`?fake=1`)
+## 开发时连真实服务器
 
-With `?fake=1` the page uses `src/net/fake.ts`: a whole server in memory that implements the method set of the protocol (join, cells, `op.apply` with `op_id` and idempotence, undo and redo, versions, history, tokens) and sends the notifications. `src/dev/fakeApp.ts` seeds it with a sales workbook (formats, a merge, frozen rows, a sheet that shows every border style, text running over, `####` and wrapped lines), a 100,000 x 200 generated workbook and an empty one, and starts two simulated co-editors: Mika, who moves and edits, and Claude, an AI user who writes rows. A small `dev` button cuts the connection for four seconds or makes them act at once. The data resets when the page reloads, and the workbook ids are new each time.
+服务器会拒绝陌生的 `Host` 和 `Origin` 头，所以开发时要这样启动它：
 
-The fake is also what the store tests run against, so the protocol rules are tested without a network.
+```sh
+--allow-origin http://localhost:5173
+```
 
-## What works
+也就是把这个参数加在服务器的启动命令上，然后在浏览器里打开 `http://localhost:5173`。Vite 的代理要把服务器自己的 `Host` 发给它（集成分支上的 `vite.config.ts` 会设置 `changeOrigin`，本目录这一份还没有）。
 
-- **Pages.** `/` lists the workbooks (new, upload `.xlsx`, drag and drop on a desktop). `/w/{id}` is the editor. A tiny router on the History API; no library.
-- **Grid.** One canvas on top of a native scroll area (a spacer and a sticky canvas), repainted on `requestAnimationFrame`, sharp on HiDPI. Up to 1,048,576 rows and 16,384 columns; the scroll area is capped at 10 million pixels and the scroll position is scaled. Cells are loaded in blocks of 64 x 32 as they come into view, and cells not loaded yet show as a faint placeholder. Frozen panes, merged cells, row and column resize, selection of cells, rows, columns and everything.
-- **Cell painting.** Fill, text colour, bold, italic, underline, strike, font size, alignment, number formats the server answers. Borders on every side in all six styles (a merged block takes the borders of its top-left cell). Text runs over empty neighbours, to the right for left-aligned text and to the left for right-aligned text; a number or date that does not fit shows as `####`. A cell with `wrap` shows its lines; without `wrap` a line break shows as a space. The client never changes a row height.
-- **Editing.** Typing starts an edit in a transparent textarea over the active cell, so input methods and composition work. Enter, Tab and the arrow keys as in other spreadsheets, including Enter after a run of Tabs going back to the column where the run began. Copy, cut and paste as tab-separated text with quoted fields, in both directions. Undo and redo.
-- **Other people.** Their selections in their own colour. Their name tag shows for about three seconds after they move or edit, then fades to the border and a small corner mark, and shows again while the pointer is on their cell. Cells they change flash. Colours come from the room (`users` in `session.join` and `users.changed`, `presence.changed`, `op.applied.by`), never from `session.hello`. A saved version being previewed shows nobody's cursor.
-- **Panels.** Versions (save, preview, download, restore), history (tap an entry to select its range, also on another sheet), AI access (create and revoke tokens, copy the `claude mcp add` command), people.
-- **Protocol rules** (`src/store/session.ts`): edits show at once and are confirmed or rolled back; an edit that was sent while offline is kept and sent again with the same `op_id` after rejoining; a gap in `seq` starts a rejoin; `reload` re-reads the sheets; `workbook.reset` drops everything; a read answered older than the applied `seq` is read again, at most twice. The answer to `op.apply` and our own `op.applied` may arrive in either order.
-- **Desktop and phone.** The desktop layout is used from 900 px wide. The phone layout is used under 700 px, or with a coarse pointer under 900 px; between 700 and 900 px it is the desktop layout with the side panel lying over the grid. The phone layout fills `100dvh`, respects the safe-area insets, keeps an edit bar above the keyboard by following `visualViewport`, has selection handles, a long-press action sheet and full-screen panels, and a slim read-only strip under the top bar showing the address and content of the active cell (tap it to edit).
-- **Languages.** `zh-Hans` and `en`. Light and dark colours follow the system.
+不想起服务器时，用 `npm run dev` 打开 `http://localhost:5173/?fake=1`，页面会改用假服务器。
 
-## Structure
+## 开发页面（`?fake=1`）
 
-- `src/protocol/`: the protocol types, written by hand, and a test that checks them against `examples.json`.
-- `src/net/`: the WebSocket transport (reconnect with back-off, request timeout), `Client` (says `session.hello` again on every connect), the fake server, identity and upload.
-- `src/store/`: the document store. `data.ts` caches cells sparsely in blocks; `session.ts` holds the protocol rules above; A1 names, clipboard text and selection statistics.
-- `src/grid/`: geometry (prefix sums and binary search), keyboard navigation, the canvas painter, and `GridView` with the input proxy and the phone handles.
-- `src/ui/`: top bar, toolbar, formula bar, sheet tabs, status bar, the four panels, home, toasts, confirmations.
-- `src/i18n/`: the dictionaries.
-- `src/dev/`: the seed data and simulated co-editors of the developer page.
+加上 `?fake=1`，页面使用 `src/net/fake.ts`：一个完全在内存里的服务器，实现了协议的全部方法（加入、读单元格、带 `op_id` 且幂等的 `op.apply`、撤销重做、版本、历史、令牌），也会发通知。`src/dev/fakeApp.ts` 给它放了几份数据：一个销售工作簿（有格式、一处合并、冻结行，另有一张展示所有边框样式、文字溢出、`####` 和自动换行的表）、一个 100,000 × 200 的生成工作簿、一个空工作簿；还启动了两个模拟的协作者：会移动和编辑的 Mika，以及会写入几行的 AI 用户 Claude。页面上的小按钮 `dev` 可以断开连接 4 秒，或者让他们立刻动手。刷新页面数据就重置，工作簿编号每次都不同。
 
-## Adding a language
+存储层的测试也是对着这个假服务器跑的，所以协议规则不用网络就能测。
 
-`src/i18n/en.ts` defines the keys. Copy it to a new file (for example `ja.ts`), type the object as `Dict`, translate the values and keep the `{placeholders}`. Then add one line to `LANGUAGES` in `src/i18n/index.ts`. A missing key is a compile error, and `src/i18n/i18n.test.ts` checks that keys and placeholders match and that every error code the server can answer has a sentence.
+## 现在能用的
 
-## What is not there yet
+- **页面。** `/` 列出工作簿（新建、上传 `.xlsx`、桌面上可拖放）；`/w/{id}` 是编辑器。路由是一个很小的 History API 实现，没有用库。
+- **表格。** 原生滚动区域上面叠一块 canvas（一个撑开的占位元素加一块粘性 canvas），用 `requestAnimationFrame` 重绘，HiDPI 下清晰。最多 1,048,576 行、16,384 列；滚动区域高度上限 1000 万像素，滚动位置按比例换算。单元格按 64 × 32 的块在进入视野时加载，还没加载的显示成淡淡的占位。支持冻结窗格、合并单元格、行列大小调整，以及选中单元格、整行、整列和全部。
+- **单元格绘制。** 填充、文字颜色、加粗、斜体、下划线、删除线、字号、对齐，以及服务器回答的数字格式。四边的边框，六种样式都有（合并块沿用左上角单元格的边框，画在整个块外面）。文字会溢出到右边的空单元格，右对齐的文字溢出到左边；放不下的数字或日期显示成 `####`。设了 `wrap` 的单元格显示多行；没设 `wrap` 时，换行显示为一个空格。客户端从不改行高。
+- **编辑。** 在活动单元格上方放一个透明的 textarea，直接打字就开始编辑，输入法和组字都能用。回车、Tab 和方向键的行为和其他表格一致，包括一串 Tab 之后按回车，回到这串 Tab 开始的那一列。复制、剪切、粘贴用制表符分隔的文本，带引号的字段，两个方向都支持。撤销和重做。
+- **其他人。** 用他们自己的颜色画出选区。名字标签在他们移动或编辑后显示约 3 秒，然后淡成只剩边框和一个小角标；鼠标停在他们的单元格上时再次显示。他们改过的单元格会闪一下。颜色来自房间（`session.join` 和 `users.changed` 里的 `users`、`presence.changed`、`op.applied.by`），不来自 `session.hello`。预览某个保存的版本时，不画任何人的光标。
+- **面板。** 版本（保存、预览、下载、恢复）、历史（点一条记录就选中它的范围，别的工作表上的也行）、AI 访问（创建和撤销令牌，复制 `claude mcp add` 命令）、在线的人。
+- **协议规则**（`src/store/session.ts`）：编辑立刻显示，之后被确认或回滚；离线时发出的编辑会保留，重新加入后用同一个 `op_id` 再发；`seq` 出现缺口就重新加入；`reload` 重新读工作表；`workbook.reset` 丢弃一切；读到的结果比已应用的 `seq` 旧时重读，最多两次。`op.apply` 的回答和我们自己的 `op.applied` 谁先到都可以。
+- **桌面和手机。** 宽度 900 px 起用桌面布局；宽度小于 700 px，或者触屏且小于 900 px，用手机布局；700 到 900 px 之间是桌面布局，侧边面板盖在表格上面。手机布局撑满 `100dvh`，避开安全区，编辑条跟随 `visualViewport` 停在键盘上方，有选区手柄、长按操作菜单和整屏面板；顶栏下面还有一条很薄的只读条，显示活动单元格的地址和内容，点一下就开始编辑，它的高度固定，选区变化时不会把表格顶来顶去。
+- **语言。** `zh-Hans` 和 `en`。浅色和深色跟随系统。
 
-- No test on a real phone or with a real input method; the phone layout was looked at in a browser with a phone-sized window and with touch pointer events.
-- Whole-row and whole-column formats and clears are limited to the used range, because one change may touch at most 50,000 cells.
-- After a page reload the undo button is enabled even when there is nothing to undo; the server's answer corrects it.
-- Text that runs over neighbours does not do so for centred text; the grid line under the run is still drawn.
-- The style field `font` is ignored (the system font is used). Copy uses the text that was typed, so a pasted formula keeps its references.
-- Row height is never changed by the client, so a wrapped cell that needs more lines than its row allows is cut off.
-- The fake server never sends `cells.updated`, and its undo covers cell and size changes only.
+## 结构
+
+- `src/protocol/`：协议类型（手写），以及对照 `examples.json` 的测试。
+- `src/net/`：WebSocket 传输（带退避的重连、请求超时）、`Client`（每次连上都重新 `session.hello`）、假服务器、身份和上传。
+- `src/store/`：文档存储。`data.ts` 把单元格按块稀疏缓存；`session.ts` 实现上面的协议规则；还有 A1 名称、剪贴板文本和选区统计。
+- `src/grid/`：几何（前缀和加二分）、键盘导航、canvas 绘制，以及带输入代理和手机手柄的 `GridView`。
+- `src/ui/`：顶栏、工具栏、公式栏、工作表标签、状态栏、四个面板、首页、提示、确认框。
+- `src/i18n/`：词典。
+- `src/dev/`：开发页面的种子数据和模拟协作者。
+
+## 增加一种语言
+
+`src/i18n/en.ts` 定义所有键。把它复制成新文件（例如 `ja.ts`），把对象的类型写成 `Dict`，翻译每个值，`{占位符}` 保持不变；然后在 `src/i18n/index.ts` 的 `LANGUAGES` 里加一行。少一个键就是编译错误，`src/i18n/i18n.test.ts` 还会检查各语言的键和占位符是否一致，以及服务器可能回答的每个错误码都有对应的句子。
+
+## 还没有的
+
+- 没有在真机上、也没有用真实输入法测过；手机布局只在浏览器里用手机大小的窗口和触摸指针事件看过。
+- 整行、整列的格式和清除被限制在已用范围内，因为一次修改最多只能碰 50,000 个单元格。
+- 刷新页面之后，撤销按钮总是可点，哪怕没有可撤销的；服务器回答后才会纠正。
+- 居中的文字不会溢出到邻格；溢出文字下面的网格线仍然画着。
+- 样式里的 `font` 被忽略（用系统字体）。复制的是输入的文本，所以粘贴公式时引用不会变。
+- 客户端从不改行高，所以需要的行数超过行高的换行单元格会被截掉。
+- 假服务器从不发 `cells.updated`，它的撤销只覆盖单元格和大小的修改。

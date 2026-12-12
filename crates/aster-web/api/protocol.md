@@ -49,6 +49,17 @@ present and is not the server's own origin (or one given with
 `--allow-origin`, which the Vite dev server needs). `/rpc` and `/mcp` also
 refuse any `Content-Type` other than `application/json`.
 
+A page of another site can also reach a local server under a name of its
+own that it points at this machine. So every request's `Host` header must
+name the server: when it listens on a loopback address, `localhost`,
+`127.0.0.1` or `[::1]` with its port; otherwise the address it listens on.
+More names are given with `--allow-host`. Anything else is answered 403.
+
+The file routes and these refusals are not JSON-RPC. Their errors are an
+HTTP status (400, 401, 403, 404, 413) with the body
+`{"error": {"code", "message", "data"}}`, the same `error` object a JSON-RPC
+answer would carry. JSON-RPC answers on `/rpc` are always HTTP 200.
+
 ## 2. Shared shapes
 
 Rows and columns are zero-based integers. A range is inclusive at both ends.
@@ -59,7 +70,8 @@ type Range = { r0: number; c0: number; r1: number; c1: number };
 type User = {
   id: string;            // stable for a client_id or a token; not the client_id itself
   name: string;
-  color: string;         // "#rrggbb", chosen by the server from a fixed palette
+  color: string;         // "#rrggbb", chosen by the server from a fixed palette;
+                         // see "Colours" below
   kind: "person" | "ai";
 };
 
@@ -130,6 +142,13 @@ type Presence = {
 };
 ```
 
+Colours: `session.hello` answers the colour a person usually gets. Inside a
+workbook the room gives everyone present a colour no one else present has,
+for as long as the palette lasts, keeping the usual one when it is free. So
+a client takes every colour, its own included, from `users` (in
+`session.join` and `users.changed`), `presence.changed` and `op.applied`,
+not from `session.hello`.
+
 A `CellView` with only `r` and `c` is a blank cell with the default style: a
 client that receives one removes what it had there.
 
@@ -149,7 +168,7 @@ Standard JSON-RPC codes for malformed calls (`-32700`, `-32600`, `-32601`,
 | -32002 | `not_joined` | The method needs `session.join` first, or a WebSocket. |
 | -32003 | `forbidden` | The token's scope or workbook does not allow it. |
 | -32004 | `conflict` | The change no longer fits: its cell was deleted, or an undo would overwrite someone else's later change. |
-| -32005 | `invalid_op` | The change itself is wrong. `data.reason` says why: `bad_sheet_name`, `name_taken`, `last_sheet`, `out_of_range`, `too_many_cells`, `formula_reaches_outside`, `nothing_to_undo`, `nothing_to_redo`, `bad_style`, `bad_name`. |
+| -32005 | `invalid_op` | The change itself is wrong. `data.reason` says why: `bad_sheet_name`, `name_taken`, `last_sheet`, `out_of_range`, `too_many_cells`, `formula_reaches_outside`, `bad_formula` (it cannot be read, or it refers to its own cell), `structure_blocked` (rows or columns cannot move here, for example through a merged area), `sheet_held` (the sheet cannot be deleted or renamed now), `nothing_to_undo`, `nothing_to_redo`, `bad_style`, `bad_name`. |
 | -32006 | `too_large` | A file or message over the limit. |
 | -32007 | `unauthorized` | No `session.hello` yet, or a bad or revoked token. |
 | -32008 | `bad_file` | The upload is not an .xlsx this server can read. |
@@ -223,12 +242,17 @@ holds every style id the listed cells use.
 - Two people writing the same cell: the later one in the server's order wins.
 - Every accepted change gets the next `seq`, is stored, and is then sent to
   everyone in the workbook, the caller included, as `op.applied`. The caller
-  recognises its own by `op_id`.
+  recognises its own by `op_id`. The `op` in `op.applied` is the change as it
+  was applied: already moved, when `base_seq` was old. The answer to
+  `op.apply` and the caller's own `op.applied` may arrive in either order.
 - `op.undo` undoes the caller's own latest change that is not undone yet;
   `op.redo` puts back the caller's latest undone change. Each is a change of
   its own with a new `seq`. Undo answers `conflict` when someone else has
   since changed a cell it would put back, or changed the structure of the
-  sheet; that change then leaves the caller's undo list.
+  sheet; that change then leaves the caller's undo list. Undoing an insert or
+  delete of rows or columns, or a change to the sheets, answers `conflict`
+  when anything at all has changed since. The undo lists are kept while the
+  workbook is open on the server, not for ever.
 
 ```ts
 type Op =

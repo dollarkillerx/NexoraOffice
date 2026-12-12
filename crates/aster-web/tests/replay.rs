@@ -235,8 +235,7 @@ fn same_sheets(a: &[SheetMeta], b: &[SheetMeta], what: &str) {
     }
 }
 
-async fn run(seed: u64, count: u64) {
-    let hub = hub();
+async fn run(hub: Arc<Hub>, seed: u64, count: u64) {
     let wb = hub
         .create_workbook(Some("Replay".into()), None)
         .await
@@ -349,6 +348,15 @@ async fn run(seed: u64, count: u64) {
 #[tokio::test]
 async fn a_room_loaded_again_is_the_room_that_was_dropped_for_four_seeds() {
     for seed in [1, 2, 3, 4] {
-        run(seed, 700).await;
+        run(hub(), seed, 700).await;
     }
+}
+
+#[tokio::test]
+async fn the_same_on_postgres() {
+    let Some(pg) = pg("the_same_on_postgres").await else {
+        return;
+    };
+    run(pg.hub(), 5, 450).await;
+    pg.finish().await;
 }

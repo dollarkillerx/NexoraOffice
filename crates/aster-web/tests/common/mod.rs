@@ -75,3 +75,40 @@ where
     }
     last
 }
+
+/// A PostgreSQL store in a schema of its own, if the test database is set;
+/// otherwise the test says it was skipped and returns `None`.
+pub struct PgTest {
+    pub store: Arc<aster_web::pg::PgStore>,
+    schema: String,
+}
+
+pub async fn pg(test: &str) -> Option<PgTest> {
+    let Ok(url) = std::env::var("ASTER_WEB_TEST_DATABASE_URL") else {
+        println!("skipped: {test} (ASTER_WEB_TEST_DATABASE_URL is not set)");
+        return None;
+    };
+    let schema = aster_web::ids::new_id("aster_test").unwrap();
+    let store = aster_web::pg::PgStore::connect(&url, Some(&schema))
+        .await
+        .unwrap_or_else(|e| panic!("the test database: {e}"));
+    Some(PgTest {
+        store: Arc::new(store),
+        schema,
+    })
+}
+
+impl PgTest {
+    pub fn hub(&self) -> Arc<Hub> {
+        Hub::new(self.store.clone(), Duration::from_millis(40))
+    }
+
+    pub fn schema(&self) -> &str {
+        &self.schema
+    }
+
+    /// Remove the schema of the test.
+    pub async fn finish(self) {
+        self.store.drop_schema(&self.schema).await.unwrap();
+    }
+}

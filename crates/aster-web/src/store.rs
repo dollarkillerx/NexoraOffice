@@ -236,7 +236,13 @@ impl Storage for MemoryStore {
     ) -> Fut<'a, ()> {
         self.with(|m| {
             m.workbooks.push(row.clone());
-            m.versions.push((origin.clone(), bytes.to_vec()));
+            m.versions.push((
+                VersionRow {
+                    size: bytes.len() as u64,
+                    ..origin.clone()
+                },
+                bytes.to_vec(),
+            ));
         });
         ready(())
     }
@@ -328,7 +334,15 @@ impl Storage for MemoryStore {
     }
 
     fn add_version<'a>(&'a self, row: &'a VersionRow, bytes: &'a [u8]) -> Fut<'a, ()> {
-        self.with(|m| m.versions.push((row.clone(), bytes.to_vec())));
+        self.with(|m| {
+            m.versions.push((
+                VersionRow {
+                    size: bytes.len() as u64,
+                    ..row.clone()
+                },
+                bytes.to_vec(),
+            ))
+        });
         ready(())
     }
 

@@ -370,3 +370,67 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 }
 .cell-strip-addr { flex: none; min-width: 34px; color: var(--accent-text); font-weight: 600; font-variant-numeric: tabular-nums; font-size: 12px; }
 .cell-strip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+
+
+/* Accounts, sharing and read-only ------------------------------------------------------------------ */
+
+.auth-form { display: flex; flex-direction: column; gap: 12px; }
+.welcome-card input:not([type="checkbox"]), .auth-form input:not([type="checkbox"]), .share-form input:not([type="checkbox"]) { min-height: 44px; font-size: 16px; /* 16px stops iOS zooming into the field */ }
+.pw-row { display: flex; gap: 6px; }
+.pw-row input { flex: 1; min-width: 0; }
+.pw-toggle { min-height: 44px; flex: none; }
+.field-hint { color: var(--text-2); font-size: 12px; }
+.form-error { color: var(--danger); font-size: 13px; }
+.form-note { padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--text); }
+.check-row { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.check-row input { width: 18px; height: 18px; }
+.welcome-card .btn.link, .welcome-card button.link { align-self: center; min-height: 44px; }
+.role-select { min-height: 36px; }
+.big-row.danger { color: var(--danger); }
+
+.readonly-tag { flex: none; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--warn-bg); color: var(--text); border: 1px solid var(--line); white-space: nowrap; }
+.top-bar.phone .readonly-tag { padding: 1px 8px; font-size: 11px; }
+.badge.role-edit { background: var(--accent-fill); color: var(--accent-text); }
+.badge.guest-tag { margin-left: 6px; }
+
+.wb-group { display: flex; flex-direction: column; gap: 8px; }
+.group-heading { font-size: 14px; color: var(--text-2); font-weight: 600; }
+.wb-card .badge { margin-left: auto; flex: none; }
+.guest-line { flex-wrap: wrap; justify-content: space-between; }
+
+.accounts-page .home-head { gap: 12px; flex-wrap: wrap; }
+.accounts-page .brand { gap: 4px; }
+.accounts-table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.accounts-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--text-2); padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.accounts-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.accounts-table tr:last-child td { border-bottom: 0; }
+.accounts-table tr.dim td { opacity: 0.6; }
+.accounts-table .row-actions { justify-content: flex-end; }
+.person-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tag-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.account-card .card-actions .btn { min-height: 44px; flex: 1 1 auto; }
+
+.share-form { display: flex; flex-direction: column; gap: 10px; }
+.share-form-row { display: flex; gap: 8px; align-items: center; }
+.share-form-row .role-select { flex: 1; min-height: 44px; }
+.member-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; flex-wrap: wrap; }
+.member-row .row-main { flex: 1; min-width: 120px; }
+.icon-btn.big-touch { width: 44px; height: 44px; }
+.link-card .copy-row code { font-size: 11px; }
+.link-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+
+.dev-menu hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
+.dev-menu span, .dev-menu a { font-size: 11px; max-width: 280px; }
+
+/* Account forms fill the screen on a phone. */
+@media (max-width: 699px), (pointer: coarse) and (max-width: 899px) {
+  .modal-backdrop:has(.modal.full) { padding: 0; }
+  .modal.full { max-width: none; height: 100%; border-radius: 0; overflow-y: auto; padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom)); }
+  .modal.full .modal-body { flex: 1; }
+  .modal.full .modal-actions { flex-direction: column-reverse; }
+  .modal.full .btn { min-height: 48px; }
+  .modal.full input:not([type="checkbox"]) { min-height: 44px; font-size: 16px; }
+  .row-actions .btn { min-height: 44px; }
+  .role-select { min-height: 44px; }
+  .check-row { min-height: 44px; }
+}

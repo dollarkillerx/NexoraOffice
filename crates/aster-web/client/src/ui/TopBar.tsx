@@ -6,10 +6,11 @@ import { LANGUAGES, type Lang } from "../i18n";
 import { commitEdit } from "../grid/actions";
 import type { DocStore } from "../store/doc";
 import type { Session } from "../store/session";
-import { Avatar, FullSheet, IconButton, MenuList, Modal, Popover } from "./common";
+import { useAccountMenu } from "./account";
+import { Avatar, FullSheet, IconButton, MenuList, Popover, type MenuItem } from "./common";
 import { useApp, useT } from "./ctx";
 import { useSelector, shallowEqual } from "./hooks";
-import { IconAi, IconBack, IconDownload, IconGlobe, IconHistory, IconMenu, IconPeople, IconVersions } from "./icons";
+import { IconAi, IconBack, IconDownload, IconGlobe, IconHistory, IconMenu, IconPeople, IconShare, IconVersions } from "./icons";
 import { type PanelKind, userList } from "./Panels";
 import { ConnectionDot } from "./StatusBar";
 
@@ -24,20 +25,12 @@ type Props = {
 function useTitle(store: DocStore, session: Session) {
   const title = useSelector(store, (s) => s.title);
   const readOnly = useSelector(store, (s) => s.readOnly);
-  const { showError } = useApp();
   const [draft, setDraft] = useState<string | null>(null);
   const finish = (save: boolean) => {
     const text = (draft ?? "").trim();
     setDraft(null);
     if (!save || !text || text === title) return;
-    store.title = text;
-    store.notify();
-    session.client.request("workbook.rename", { workbook: session.workbookId, title: text }).catch((e) => {
-      store.title = title;
-      store.notify();
-      showError({ kind: "unknown" });
-      void e;
-    });
+    session.renameWorkbook(text);
   };
   return { title, draft, setDraft, finish, readOnly };
 }
@@ -71,12 +64,26 @@ function Title({ store, session }: { store: DocStore; session: Session }) {
   );
 }
 
+/** The quiet tag that says this person can look but not change. */
+function ReadOnlyTag({ store }: { store: DocStore }) {
+  const t = useT();
+  const viewOnly = useSelector(store, (s) => s.viewOnly);
+  return viewOnly ? <span className="readonly-tag" title={t("top.readOnlyHint")}>{t("top.readOnly")}</span> : null;
+}
+
+/** What the panel buttons offer this person: sharing for the owner, AI access for accounts that can edit. */
+function useOffers(store: DocStore): { share: boolean; ai: boolean } {
+  const { guest } = useApp();
+  const role = useSelector(store, (s) => s.role);
+  return { share: role === "owner", ai: !guest && (role === "owner" || role === "edit") };
+}
+
 function People({ store, onClick }: { store: DocStore; onClick: () => void }) {
   const t = useT();
   const users = useSelector(store, (s) => userList(s.users), (a, b) => a.length === b.length && a.every((u, i) => shallowEqual(u, b[i]!)));
   const shown = users.slice(0, 4);
   return (
-    <button type="button" className="people-btn" onClick={onClick} aria-label={t("top.people", { n: users.length })} title={users.map((u) => u.name).join(", ")}>
+    <button type="button" className="people-btn" onClick={onClick} aria-label={t("top.people", { n: users.length })} title={users.map((u) => (u.guest ? `${u.name} (${t("people.guest")})` : u.name)).join(", ")}>
       {shown.map((u) => <Avatar key={u.id} name={u.name} color={u.color} ai={u.kind === "ai"} />)}
       {users.length > shown.length ? <span className="more-count">+{users.length - shown.length}</span> : null}
     </button>
@@ -86,6 +93,8 @@ function People({ store, onClick }: { store: DocStore; onClick: () => void }) {
 export function TopBar({ store, session, panel, setPanel, phone }: Props) {
   const t = useT();
   const { navigate, downloadUrl, fake, toast } = useApp();
+  const offers = useOffers(store);
+  const account = useAccountMenu();
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const menuBtn = useRef<HTMLButtonElement>(null);
   const users = useSelector(store, (s) => userList(s.users).length);
@@ -100,12 +109,13 @@ export function TopBar({ store, session, panel, setPanel, phone }: Props) {
       <header className="top-bar phone">
         <IconButton label={t("top.back")} onClick={back} className="big"><IconBack /></IconButton>
         <div className="title-wrap"><Title store={store} session={session} /></div>
+        <ReadOnlyTag store={store} />
         <ConnectionPill store={store} />
         <button type="button" className="people-count" onClick={() => setPanel("people")} aria-label={t("top.people", { n: users })}>
           <IconPeople /> {users}
         </button>
         <IconButton label={t("menu.title")} onClick={() => setPanel("menu")} className="big"><IconMenu /></IconButton>
-        {panel === "menu" && <MenuSheet session={session} setPanel={setPanel} />}
+        {panel === "menu" && <MenuSheet session={session} setPanel={setPanel} offers={offers} />}
       </header>
     );
   }
@@ -113,11 +123,13 @@ export function TopBar({ store, session, panel, setPanel, phone }: Props) {
     <header className="top-bar">
       <IconButton label={t("top.back")} onClick={back}><IconBack /></IconButton>
       <div className="title-wrap"><Title store={store} session={session} /></div>
+      <ReadOnlyTag store={store} />
       <People store={store} onClick={() => toggle("people")} />
       <span className="top-sep" aria-hidden="true" />
       <IconButton label={t("panel.versions")} pressed={panel === "versions"} onClick={() => toggle("versions")}><IconVersions /></IconButton>
       <IconButton label={t("panel.history")} pressed={panel === "history"} onClick={() => toggle("history")}><IconHistory /></IconButton>
-      <IconButton label={t("panel.access")} pressed={panel === "access"} onClick={() => toggle("access")}><IconAi /></IconButton>
+      {offers.ai && <IconButton label={t("panel.access")} pressed={panel === "access"} onClick={() => toggle("access")}><IconAi /></IconButton>}
+      {offers.share && <IconButton label={t("panel.share")} pressed={panel === "share"} onClick={() => toggle("share")}><IconShare /></IconButton>}
       <a
         className="icon-btn"
         href={downloadUrl(session.workbookId)}
@@ -136,9 +148,10 @@ export function TopBar({ store, session, panel, setPanel, phone }: Props) {
       <IconButton label={t("menu.title")} buttonRef={menuBtn} expanded={menu !== null} onClick={() => setMenu(menu ? null : menuBtn.current!.getBoundingClientRect())}><IconMenu /></IconButton>
       {menu && (
         <Popover anchor={menu} align="end" onClose={() => setMenu(null)}>
-          <AppMenuItems onClose={() => setMenu(null)} />
+          <AppMenuItems onClose={() => setMenu(null)} accountItems={account.items} />
         </Popover>
       )}
+      {account.dialogs}
     </header>
   );
 }
@@ -148,68 +161,34 @@ function ConnectionPill({ store }: { store: DocStore }) {
   return online ? null : <ConnectionDot store={store} />;
 }
 
-/** Language and name: shared by the desktop popover and the phone sheet. */
-export function AppMenuItems({ onClose }: { onClose: () => void }) {
-  const t = useT();
+/** Language and the account entries (name, password, accounts, sign out): the desktop popover. */
+export function AppMenuItems({ onClose, accountItems }: { onClose: () => void; accountItems: (MenuItem | "sep")[] }) {
   const { lang, setLang } = useApp();
-  const [naming, setNaming] = useState(false);
   return (
-    <>
-      <MenuList
-        onClose={onClose}
-        items={[
-          ...(Object.keys(LANGUAGES) as Lang[]).map((code) => ({ label: LANGUAGES[code].label, checked: lang === code, onSelect: () => setLang(code) })),
-          "sep" as const,
-          { label: t("menu.changeName"), onSelect: () => setNaming(true) },
-        ]}
-      />
-      {naming && <NameDialog onClose={() => setNaming(false)} />}
-    </>
-  );
-}
-
-export function NameDialog({ onClose }: { onClose: () => void }) {
-  const t = useT();
-  const { name, setName } = useApp();
-  const [text, setText] = useState(name);
-  const ok = text.trim().length >= 1 && text.trim().length <= 40;
-  const save = () => {
-    if (!ok) return;
-    setName(text.trim());
-    onClose();
-  };
-  return (
-    <Modal
-      title={t("menu.changeName")}
+    <MenuList
       onClose={onClose}
-      actions={
-        <>
-          <button type="button" className="btn" onClick={onClose}>{t("common.cancel")}</button>
-          <button type="button" className="btn primary" disabled={!ok} onClick={save}>{t("common.save")}</button>
-        </>
-      }
-    >
-      <label className="field">
-        <span>{t("name.label")}</span>
-        <input value={text} maxLength={40} autoFocus onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) save(); }} />
-      </label>
-    </Modal>
+      items={[
+        ...(Object.keys(LANGUAGES) as Lang[]).map((code) => ({ label: LANGUAGES[code].label, checked: lang === code, onSelect: () => setLang(code) })),
+        "sep" as const,
+        ...accountItems,
+      ]}
+    />
   );
 }
 
-/** The phone's menu: the panels and the download, then language and name. */
-function MenuSheet({ session, setPanel }: { session: Session; setPanel: (p: PanelKind | null) => void }) {
+/** The phone's menu: the panels and the download, then language and the account entries. */
+function MenuSheet({ session, setPanel, offers }: { session: Session; setPanel: (p: PanelKind | null) => void; offers: { share: boolean; ai: boolean } }) {
   const t = useT();
   const { downloadUrl, fake, toast, lang, setLang } = useApp();
-  const [naming, setNaming] = useState(false);
+  const account = useAccountMenu();
   const go = (k: PanelKind) => setPanel(k);
   return (
     <FullSheet title={t("menu.title")} onClose={() => setPanel(null)}>
       <div className="menu-sheet">
         <button type="button" className="big-row" onClick={() => go("versions")}><IconVersions /> {t("panel.versions")}</button>
         <button type="button" className="big-row" onClick={() => go("history")}><IconHistory /> {t("panel.history")}</button>
-        <button type="button" className="big-row" onClick={() => go("access")}><IconAi /> {t("panel.access")}</button>
+        {offers.share && <button type="button" className="big-row" onClick={() => go("share")}><IconShare /> {t("panel.share")}</button>}
+        {offers.ai && <button type="button" className="big-row" onClick={() => go("access")}><IconAi /> {t("panel.access")}</button>}
         <a className="big-row" href={downloadUrl(session.workbookId)} download onClick={(e) => { if (fake) { e.preventDefault(); toast(t("fake.noDownload")); } }}>
           <IconDownload /> {t("top.download")}
         </a>
@@ -221,9 +200,13 @@ function MenuSheet({ session, setPanel }: { session: Session; setPanel: (p: Pane
             </button>
           ))}
         </div>
-        <button type="button" className="big-row" onClick={() => setNaming(true)}>{t("menu.changeName")}</button>
+        {account.items.map((it, i) =>
+          it === "sep" ? null : (
+            <button key={i} type="button" className={`big-row${it.danger ? " danger" : ""}`} onClick={it.onSelect}>{it.label}</button>
+          ),
+        )}
       </div>
-      {naming && <NameDialog onClose={() => setNaming(false)} />}
+      {account.dialogs}
     </FullSheet>
   );
 }

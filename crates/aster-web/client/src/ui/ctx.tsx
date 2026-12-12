@@ -1,19 +1,34 @@
-// What every component can reach: the connection, the person's name, the
-// language, toasts and navigation. Provided once by App.
+// What every component can reach: the connection, who the person is, the
+// language, toasts and navigation. Provided once by App, once someone is
+// signed in.
 
 import { createContext, useContext } from "react";
-import type { WorkbookSummary } from "../protocol";
+import type { Account, Guest, WorkbookSummary } from "../protocol";
 import type { Client } from "../net/client";
 import type { FakeServer, FakeTransport } from "../net/fake";
+import type { RpcCall } from "../net/rpc";
 import type { Lang, TFunction } from "../i18n";
+import type { FakeWorld } from "../dev/fakeApp";
 import type { AppError } from "../store/session";
 
-export type FakeControls = { server: FakeServer; transport: FakeTransport };
+export type FakeControls = { server: FakeServer; transport: FakeTransport; world: FakeWorld };
 
 export type AppContextValue = {
   client: Client;
+  /** Calls over HTTP (`/rpc`): accounts, and the sign-in methods. */
+  rpc: RpcCall;
+  /** Who is signed in: an account or a guest, never both, never neither here. */
+  account: Account | null;
+  guest: Guest | null;
+  /** The name others see: an account's display name or a guest's name. */
   name: string;
-  setName(name: string): void;
+  isAdmin: boolean;
+  /** Change the display name (an account) or the guest name, and tell the open workbook. */
+  changeName(name: string): Promise<void>;
+  /** Ask the server for the account again (after a password change). */
+  reloadMe(): Promise<void>;
+  /** End the session on the server and go back to the sign-in page. */
+  signOut(): Promise<void>;
   lang: Lang;
   setLang(lang: Lang): void;
   t: TFunction;
@@ -23,7 +38,7 @@ export type AppContextValue = {
   upload(file: File): Promise<WorkbookSummary>;
   /** The URL that downloads a workbook (or one of its versions) as .xlsx. */
   downloadUrl(workbook: string, version?: string): string;
-  /** The address of this server, for the command that connects an AI client. */
+  /** The address of this server, for the command that connects an AI client and for share links. */
   origin: string;
   fake: FakeControls | null;
 };

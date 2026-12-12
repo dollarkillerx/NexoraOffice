@@ -141,7 +141,8 @@ export function FullSheet({ title, onClose, children, actions }: { title: string
   );
 }
 
-export function Modal({ title, children, onClose, actions }: { title: string; children: ReactNode; onClose: () => void; actions: ReactNode }) {
+/** `full`: on a phone the dialog fills the screen (account forms); other dialogs stay a small box. */
+export function Modal({ title, children, onClose, actions, full }: { title: string; children: ReactNode; onClose: () => void; actions: ReactNode; full?: boolean }) {
   useEscape(onClose);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -149,7 +150,7 @@ export function Modal({ title, children, onClose, actions }: { title: string; ch
   }, []);
   return createPortal(
     <div className="modal-backdrop" onPointerDown={onClose}>
-      <div ref={ref} className="modal" role="dialog" aria-modal="true" aria-label={title} onPointerDown={(e) => e.stopPropagation()}>
+      <div ref={ref} className={`modal${full ? " full" : ""}`} role="dialog" aria-modal="true" aria-label={title} onPointerDown={(e) => e.stopPropagation()}>
         <h2>{title}</h2>
         <div className="modal-body">{children}</div>
         <div className="modal-actions">{actions}</div>

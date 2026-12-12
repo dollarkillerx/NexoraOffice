@@ -4,7 +4,7 @@
 // No React and no DOM in here; Session fills it from the network and the
 // components read it through `useSelector`.
 
-import type { CellView, Op, Presence, Range, SheetMeta, Style, User, WorkbookInfo } from "../protocol";
+import type { CellView, Op, Presence, Range, Role, SheetMeta, Style, User, WorkbookInfo } from "../protocol";
 import { MAX_COLS, MAX_ROWS } from "../protocol";
 import { normalizeRange, rangeContains } from "./a1";
 import { MergeIndex } from "../grid/geometry";
@@ -39,7 +39,8 @@ export type EditState = {
 export type Flash = { sheet: number; r: number; c: number; color: string; name: string | null; at: number };
 
 export type Connection = "connecting" | "online" | "offline";
-export type LoadState = "loading" | "ready" | "not_found" | "failed";
+/** `removed`: the owner took this person's access away while the workbook was open. */
+export type LoadState = "loading" | "ready" | "not_found" | "failed" | "removed";
 
 /** What the painter and the toolbar get for one cell: the confirmed cell with pending edits laid over it. */
 export type Resolved = { view: CellView | undefined; style: Style; pending: boolean };
@@ -58,6 +59,8 @@ export class DocStore {
   connection: Connection = "connecting";
   loadState: LoadState = "loading";
   me: User | null = null;
+  /** What this person may do here, as the server last said (`session.join`, `access.changed`). */
+  role: Role | null = null;
   users: Presence[] = [];
   /** When each other person last moved their selection or started to edit; their name tag shows for a few seconds after. */
   activity = new Map<string, number>();
@@ -112,8 +115,19 @@ export class DocStore {
     return this.preview ?? this.live;
   }
 
+  /** The role `view`: nothing that changes the workbook is offered, and the session sends no change. */
+  get viewOnly(): boolean {
+    return this.role === "view";
+  }
+
+  /** The person may change the workbook (role `edit` or `owner`), whether or not a saved version is on show. */
+  get canEdit(): boolean {
+    return this.loadState === "ready" && (this.role === "edit" || this.role === "owner");
+  }
+
+  /** Nothing can be changed right now: a saved version is on show, the workbook is not loaded, or the role is `view`. */
   get readOnly(): boolean {
-    return this.preview !== null || this.loadState !== "ready";
+    return this.preview !== null || !this.canEdit;
   }
 
   sheetList(): SheetMeta[] {

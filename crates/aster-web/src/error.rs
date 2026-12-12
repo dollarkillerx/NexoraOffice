@@ -3,10 +3,10 @@
 use serde_json::{Value, json};
 
 /// The reasons an `invalid_op` can give. The first ones are the contract's;
-/// `structure_blocked` and `sheet_held` are this server's additions for
-/// sheets that hold things (an Excel table, a chart over cells) that cannot
-/// follow inserted or deleted lines, or would be left broken by deleting
-/// the sheet.
+/// `structure_blocked`, `sheet_held` and `bad_formula` are this server's
+/// additions: a sheet that holds something (an Excel table, a chart over
+/// cells) that cannot follow inserted or deleted lines, or that deleting
+/// the sheet would leave broken, and a formula the engine cannot read.
 pub mod reason {
     pub const BAD_SHEET_NAME: &str = "bad_sheet_name";
     pub const NAME_TAKEN: &str = "name_taken";
@@ -20,6 +20,7 @@ pub mod reason {
     pub const BAD_NAME: &str = "bad_name";
     pub const STRUCTURE_BLOCKED: &str = "structure_blocked";
     pub const SHEET_HELD: &str = "sheet_held";
+    pub const BAD_FORMULA: &str = "bad_formula";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

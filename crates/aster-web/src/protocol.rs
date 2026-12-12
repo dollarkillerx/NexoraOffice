@@ -212,27 +212,71 @@ pub enum Axis {
 /// default; one that is absent stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StylePatch {
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub bold: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub italic: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub underline: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub strike: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub color: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub fill: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub align: Option<Option<Align>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub valign: Option<Option<VAlign>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub wrap: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub font_size: Option<Option<f64>>,
-    #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "double",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub number_format: Option<Option<String>>,
 }
 
@@ -308,10 +352,12 @@ impl Serialize for AppliedOp {
         match self {
             AppliedOp::Op(op) => op.serialize(serializer),
             AppliedOp::Undo { target_seq } => {
-                serde_json::json!({ "type": "undo", "target_seq": target_seq }).serialize(serializer)
+                serde_json::json!({ "type": "undo", "target_seq": target_seq })
+                    .serialize(serializer)
             }
             AppliedOp::Redo { target_seq } => {
-                serde_json::json!({ "type": "redo", "target_seq": target_seq }).serialize(serializer)
+                serde_json::json!({ "type": "redo", "target_seq": target_seq })
+                    .serialize(serializer)
             }
         }
     }
@@ -675,7 +721,9 @@ mod tests {
                 _ => Value::Number(n),
             },
             Value::Array(items) => Value::Array(items.into_iter().map(canonical).collect()),
-            Value::Object(map) => Value::Object(map.into_iter().map(|(k, v)| (k, canonical(v))).collect()),
+            Value::Object(map) => {
+                Value::Object(map.into_iter().map(|(k, v)| (k, canonical(v))).collect())
+            }
             other => other,
         }
     }
@@ -685,7 +733,11 @@ mod tests {
         let typed: T = serde_json::from_value(value.clone())
             .unwrap_or_else(|error| panic!("{what} does not parse: {error}\n{value}"));
         let back = serde_json::to_value(&typed).expect("serializes");
-        assert_eq!(canonical(back), canonical(value.clone()), "{what} does not write back the same");
+        assert_eq!(
+            canonical(back),
+            canonical(value.clone()),
+            "{what} does not write back the same"
+        );
     }
 
     fn pair<P: DeserializeOwned + Serialize, R: DeserializeOwned + Serialize>(
@@ -743,7 +795,12 @@ mod tests {
     fn every_notification_example_parses_and_writes_back() {
         let all = examples();
         let n = &all["notifications"];
-        let each = |name: &str| n[name].as_array().unwrap_or_else(|| panic!("no {name}")).clone();
+        let each = |name: &str| {
+            n[name]
+                .as_array()
+                .unwrap_or_else(|| panic!("no {name}"))
+                .clone()
+        };
         for value in each("op.applied") {
             round_trip::<OpApplied>("op.applied", &value);
         }

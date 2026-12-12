@@ -11,6 +11,7 @@ const dict = {
   "common.loading": "Loading…",
   "common.retry": "Try again",
   "common.save": "Save",
+  "time.now": "just now",
 
   // Welcome and name
   "welcome.title": "Welcome to Aster Office",
@@ -191,6 +192,9 @@ const dict = {
   "err.reason.nothing_to_undo": "There is nothing to undo.",
   "err.reason.nothing_to_redo": "There is nothing to redo.",
   "err.reason.bad_style": "That format is not allowed.",
+  "err.reason.bad_formula": "That formula cannot be read, or it refers to its own cell.",
+  "err.reason.structure_blocked": "Rows or columns cannot be moved here, for example because of merged cells.",
+  "err.reason.sheet_held": "That sheet cannot be deleted or renamed right now.",
   "err.reason.bad_name": "That name is not allowed. Use 1 to 40 characters.",
 } as const;
 

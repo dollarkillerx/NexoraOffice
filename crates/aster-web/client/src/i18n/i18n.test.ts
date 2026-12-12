@@ -26,7 +26,7 @@ describe("dictionary", () => {
 
   it("has a sentence for every error the protocol can answer", () => {
     const codes = ["not_found", "not_joined", "forbidden", "conflict", "invalid_op", "too_large", "unauthorized", "bad_file", "offline", "unknown"];
-    const reasons = ["bad_sheet_name", "name_taken", "last_sheet", "out_of_range", "too_many_cells", "formula_reaches_outside", "nothing_to_undo", "nothing_to_redo", "bad_style", "bad_name"];
+    const reasons = ["bad_sheet_name", "name_taken", "last_sheet", "out_of_range", "too_many_cells", "formula_reaches_outside", "nothing_to_undo", "nothing_to_redo", "bad_style", "bad_name", "bad_formula", "structure_blocked", "sheet_held"];
     for (const c of codes) expect(en, c).toHaveProperty(`err.${c}`);
     for (const r of reasons) expect(en, r).toHaveProperty(`err.reason.${r}`);
   });
@@ -59,8 +59,18 @@ describe("translate and detectLang", () => {
 
   it("says how long ago in the language's own words", () => {
     const now = 1_800_000_000_000;
-    expect(timeAgo(now - 3 * 60_000, now, "en")).toBe("3 minutes ago");
-    expect(timeAgo(now - 3 * 60_000, now, "zh-Hans")).toBe("3分钟前");
-    expect(timeAgo(now - 5_000, now, "en")).toBe("now");
+    const ago = (sec: number, lang: "en" | "zh-Hans") => timeAgo(now - sec * 1000, now, lang);
+    expect(ago(5, "en")).toBe("just now");
+    expect(ago(5, "zh-Hans")).toBe("刚刚");
+    expect(ago(-30, "zh-Hans")).toBe("刚刚"); // a clock a little ahead
+    expect(ago(60, "en")).toBe("1 minute ago");
+    expect(ago(180, "en")).toBe("3 minutes ago");
+    expect(ago(180, "zh-Hans")).toBe("3分钟前");
+    expect(ago(60, "zh-Hans")).toBe("1分钟前");
+    expect(ago(7200, "en")).toBe("2 hours ago");
+    expect(ago(7200, "zh-Hans")).toBe("2小时前");
+    expect(ago(86400, "en")).toBe("yesterday");
+    expect(ago(86400, "zh-Hans")).toBe("昨天");
+    expect(ago(3 * 86400, "en")).toBe("3 days ago");
   });
 });

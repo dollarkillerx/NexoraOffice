@@ -45,16 +45,21 @@ export function makeT(lang: Lang): TFunction {
   return (key, vars) => translate(dict, key, vars);
 }
 
-/** "3 minutes ago" in the language's own words. */
+/**
+ * "just now", "1 minute ago", "3 hours ago", "yesterday", in the language's own
+ * words. Minutes and hours are always numbers ("1 minute ago", never "in 0
+ * minutes"); days may be words ("yesterday"). Times a little in the future
+ * (clocks differ) count as now.
+ */
 export function timeAgo(ms: number, now: number, lang: Lang): string {
   const diff = Math.round((ms - now) / 1000);
-  const fmt = new Intl.RelativeTimeFormat(LANGUAGES[lang].locale, { numeric: "auto" });
   const abs = Math.abs(diff);
-  if (abs < 45) return fmt.format(0, "second");
-  if (abs < 3600) return fmt.format(Math.round(diff / 60), "minute");
-  if (abs < 86400) return fmt.format(Math.round(diff / 3600), "hour");
-  if (abs < 86400 * 30) return fmt.format(Math.round(diff / 86400), "day");
-  return new Intl.DateTimeFormat(LANGUAGES[lang].locale, { dateStyle: "medium" }).format(ms);
+  if (diff > -45) return LANGUAGES[lang].dict["time.now"];
+  const locale = LANGUAGES[lang].locale;
+  if (abs < 3600) return new Intl.RelativeTimeFormat(locale, { numeric: "always" }).format(Math.round(diff / 60), "minute");
+  if (abs < 86400) return new Intl.RelativeTimeFormat(locale, { numeric: "always" }).format(Math.round(diff / 3600), "hour");
+  if (abs < 86400 * 30) return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(Math.round(diff / 86400), "day");
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(ms);
 }
 
 export function dateTime(ms: number, lang: Lang): string {

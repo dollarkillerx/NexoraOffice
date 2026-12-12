@@ -103,7 +103,7 @@ export class Session {
       store.live = new DocData(res.info);
     }
     store.title = res.info.title;
-    store.users = res.users;
+    store.setUsers(res.users);
     store.loadState = "ready";
     store.connection = "online";
     if (store.activeSheet === 0 && res.info.sheets[0]) store.activeSheet = res.info.sheets[0].id;
@@ -147,7 +147,7 @@ export class Session {
         store.notify();
         break;
       case "users.changed":
-        store.users = n.params.users;
+        store.setUsers(n.params.users);
         store.notify();
         break;
       case "workbook.renamed":
@@ -181,11 +181,13 @@ export class Session {
       void this.join();
       return;
     }
+    store.adoptColor(p.by);
     live.setSeq(p.seq);
     const effect = live.applyPatch(p.patch);
     const own = p.by.id === store.me?.id;
     if (own) this.countUndo(p.op.type);
     if (!own) {
+      store.bump(p.by.id, this.now());
       const t = this.now();
       for (const group of p.patch.cells) {
         store.addFlashes(group.sheet, group.cells.map((c) => ({ r: c.r, c: c.c })), p.by, t);

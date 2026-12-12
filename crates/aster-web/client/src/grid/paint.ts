@@ -177,7 +177,11 @@ function paintZone(p: PaintParams, rzone: Zone, czone: Zone, sel: Range): void {
     paintCellContent(p, m.r0, m.c0, cellRect(layout, m.r0, m.c0), zoneRect, m.c0, [], 0, true);
   }
 
-  // 5. borders
+  // 5. borders (a merged block takes the borders of its top-left cell, around the whole block)
+  for (const m of merges) {
+    const b = store.resolve(sheet, m.r0, m.c0).style.border;
+    if (b) paintBorders(ctx, b, cellRect(layout, m.r0, m.c0));
+  }
   for (let r = rzone.start; r <= rzone.end; r++) {
     for (let c = czone.start; c <= czone.end; c++) {
       const res = store.resolve(sheet, r, c);
@@ -241,38 +245,51 @@ function paintCellContent(
   const align = style.align ?? defaultAlign(view.k);
   const color = textColor(style, theme, view.tc);
   const lineH = Math.round(px * 1.3);
-  const text = view.t;
+  // A line break only shows as a break in a cell that wraps; otherwise the text stays on one line.
+  const text = style.wrap ? view.t : view.t.replace(/\s*[\r\n]+\s*/g, " ");
   const innerW = g.w - PAD * 2;
   ctx.font = font;
   ctx.fillStyle = color;
   ctx.textAlign = align;
 
   let lines: string[];
+  let clipX = g.x;
   let clipW = g.w;
   const textW = measure(ctx, font, text);
   const isText = view.k === undefined || view.k === "text";
 
   if (style.wrap && isText) {
     lines = wrapText(ctx, font, text, innerW);
-  } else if (!isText && textW > innerW) {
-    // A number that does not fit shows as ####, as in Excel.
+  } else if ((view.k === "number" || view.k === "date") && textW > innerW) {
+    // A number that does not fit shows as ####, as in Excel, never as a cut-off digit string.
     const hash = measure(ctx, font, "#");
     lines = ["#".repeat(Math.max(1, Math.floor(innerW / hash)))];
   } else {
     lines = [text];
-    if (isText && textW > innerW && align === "left" && !merged && !/\n/.test(text)) {
-      // Run over empty neighbours on the right, as far as the zone goes.
+    if (isText && textW > innerW && !merged && align !== "center") {
+      // Run over empty neighbours: to the right for left-aligned text, to the left for right-aligned,
+      // as far as the zone goes and until a cell with something in it.
       let avail = g.w;
-      let j = c + 1;
-      while (avail - PAD * 2 < textW && j <= lastCol && j - firstCol < colW.length) {
-        if (hasContent(store, sheet, r, j)) break;
-        avail += colW[j - firstCol]!;
-        j++;
+      if (align === "left") {
+        let j = c + 1;
+        while (avail - PAD * 2 < textW && j <= lastCol && j - firstCol < colW.length) {
+          if (hasContent(store, sheet, r, j)) break;
+          avail += colW[j - firstCol]!;
+          j++;
+        }
+        clipW = Math.min(avail, zone.x + zone.w - g.x);
+      } else {
+        let j = c - 1;
+        while (avail - PAD * 2 < textW && j >= firstCol && j - firstCol >= 0) {
+          if (hasContent(store, sheet, r, j)) break;
+          avail += colW[j - firstCol]!;
+          j--;
+        }
+        clipX = Math.max(zone.x, g.x + g.w - avail);
+        clipW = g.x + g.w - clipX;
       }
-      clipW = Math.min(avail, zone.x + zone.w - g.x);
     }
   }
-  if (lines.length === 1 && lines[0]!.includes("\n")) lines = lines[0]!.split("\n");
 
   const total = lines.length * lineH;
   const valign = style.valign ?? "bottom";
@@ -282,7 +299,7 @@ function paintCellContent(
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(g.x, g.y, clipW - 1, g.h - 1);
+  ctx.rect(clipX, g.y, clipW - 1, g.h - 1);
   ctx.clip();
   lines.forEach((line, i) => {
     const y = y0 + i * lineH + lineH / 2;
@@ -352,8 +369,8 @@ function paintOverlays(p: PaintParams, sel: Range): boolean {
   let animating = false;
   const now = p.now;
   store.pruneFlashes(now);
-  const tags: { rect: CellRect; color: string; name: string }[] = [];
-  for (const f of store.flashes) {
+  const tags: { rect: CellRect; color: string; name: string; alpha: number }[] = [];
+  for (const f of store.preview ? [] : store.flashes) {
     if (f.sheet !== p.sheet) continue;
     const age = now - f.at;
     const life = FLASH_MS * (f.name ? 2.5 : 1);
@@ -364,16 +381,16 @@ function paintOverlays(p: PaintParams, sel: Range): boolean {
     ctx.fillStyle = f.color;
     ctx.fillRect(g.x, g.y, g.w, g.h);
     ctx.globalAlpha = 1;
-    if (f.name) tags.push({ rect: g, color: f.color, name: f.name });
+    if (f.name) tags.push({ rect: g, color: f.color, name: f.name, alpha: 1 });
     if (!p.reducedMotion) animating = true;
   }
   if (store.flashes.some((f) => f.sheet === p.sheet) && p.reducedMotion) animating = true; // repaint once more at the end
-  for (const t of tags) drawTag(ctx, theme, t.rect, t.color, t.name, width);
+  for (const t of tags) drawTag(ctx, theme, t.rect, t.color, t.name, width, t.alpha);
 
   // Other people's selections.
   const people = store.othersOnSheet();
-  const drawnTags: { rect: CellRect; color: string; name: string }[] = [];
-  for (const u of people) paintPerson(p, u, drawnTags);
+  const drawnTags: { rect: CellRect; color: string; name: string; alpha: number }[] = [];
+  for (const u of people) if (paintPerson(p, u, drawnTags)) animating = true;
 
   // This person's own selection.
   if (!store.edit || store.edit.origin === "bar") paintOwnSelection(p, sel);
@@ -383,15 +400,26 @@ function paintOverlays(p: PaintParams, sel: Range): boolean {
     ctx.beginPath();
     ctx.rect(layout.geo.headerW, layout.geo.headerH, width - layout.geo.headerW, height - layout.geo.headerH);
     ctx.clip();
-    drawTag(ctx, theme, t.rect, t.color, t.name, width);
+    drawTag(ctx, theme, t.rect, t.color, t.name, width, t.alpha);
     ctx.restore();
   }
   return animating;
 }
 
-function paintPerson(p: PaintParams, u: Presence, tags: { rect: CellRect; color: string; name: string }[]): void {
+/** How long a name tag stays after someone moves or edits, and how long it takes to fade. */
+export const TAG_MS = 3000;
+export const TAG_FADE_MS = 400;
+
+/** How visible a name tag is: full for a few seconds, then it fades (at once with reduced motion); full again while hovered. */
+export function tagAlpha(ageMs: number, hovered: boolean, reducedMotion: boolean): number {
+  if (hovered || ageMs < TAG_MS) return 1;
+  return reducedMotion ? 0 : Math.max(0, 1 - (ageMs - TAG_MS) / TAG_FADE_MS);
+}
+
+/** Draws one other person's selection; returns true while their tag is still fading, so the painter keeps going. */
+function paintPerson(p: PaintParams, u: Presence, tags: { rect: CellRect; color: string; name: string; alpha: number }[]): boolean {
   const { ctx, layout, store } = p;
-  if (!u.selection || !u.active) return;
+  if (!u.selection || !u.active) return false;
   const range = layout.geo.merges.expand(u.selection);
   const rect = rangeRect(layout, range);
   ctx.save();
@@ -412,13 +440,35 @@ function paintPerson(p: PaintParams, u: Presence, tags: { rect: CellRect; color:
     ctx.globalAlpha = 0.16;
     ctx.fillRect(a.x, a.y, a.w, a.h);
   }
+  // After the tag fades only the border and a small corner mark remain, so the cell above stays readable.
+  const age = p.now - (store.activity.get(u.user.id) ?? -Infinity);
+  const hover = store.hoverCell;
+  const hovered = hover !== null && sameCellOrMerge(layout, hover, u.active);
+  const alpha = tagAlpha(age, hovered, p.reducedMotion);
+  if (alpha > 0) tags.push({ rect: a, color: u.user.color, name: u.editing ? `${u.user.name} ✎` : u.user.name, alpha });
+  if (alpha < 1) {
+    ctx.fillStyle = u.user.color;
+    ctx.globalAlpha = 1 - alpha;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(a.x + 7, a.y);
+    ctx.lineTo(a.x, a.y + 7);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
-  void store;
-  tags.push({ rect: a, color: u.user.color, name: u.editing ? `${u.user.name} ✎` : u.user.name });
+  return !hovered && age < TAG_MS + TAG_FADE_MS;
 }
 
-function drawTag(ctx: CanvasRenderingContext2D, theme: Theme, g: CellRect, color: string, name: string, viewW: number): void {
+function sameCellOrMerge(layout: SheetLayout, hover: { r: number; c: number }, active: { r: number; c: number }): boolean {
+  const m = layout.geo.merges.find(active.r, active.c);
+  if (m) return rangeContains(m, hover.r, hover.c);
+  return hover.r === active.r && hover.c === active.c;
+}
+
+function drawTag(ctx: CanvasRenderingContext2D, theme: Theme, g: CellRect, color: string, name: string, viewW: number, alpha = 1): void {
   ctx.save();
+  ctx.globalAlpha = alpha;
   ctx.font = `600 11px ${theme.font}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";

@@ -368,7 +368,7 @@ export class FakeServer {
         return {
           result: { seq },
           after: () => {
-            this.broadcast(wb.id, { method: "workbook.reset", params: { workbook: wb.id, seq, by: user, info: this.info(wb) } });
+            this.broadcast(wb.id, { method: "workbook.reset", params: { workbook: wb.id, seq, by: this.roomUser(wb.id, user), info: this.info(wb) } });
             this.broadcast(wb.id, { method: "versions.changed", params: { workbook: wb.id } });
           },
         };
@@ -406,7 +406,32 @@ export class FakeServer {
   }
 
   private presences(wbId: string): Presence[] {
-    return [...this.connections.values()].filter((c) => c.workbook === wbId && c.presence).map((c) => ({ ...c.presence! }));
+    return [...this.connections.values()]
+      .filter((c) => c.workbook === wbId && c.presence)
+      .map((c) => ({ ...c.presence!, user: this.roomUser(wbId, c.presence!.user) }));
+  }
+
+  /**
+   * Inside one workbook everyone present has a different colour, and it can
+   * differ from the one `session.hello` answered. The first to join keeps
+   * theirs; a later one that clashes gets the first palette colour still free.
+   */
+  private roomUser(wbId: string, user: User): User {
+    const taken = new Set<string>();
+    const present = [...this.connections.values()].filter((c) => c.workbook === wbId && c.presence).sort((a, b) => a.id - b.id);
+    for (const c of present) {
+      const u = c.presence!.user;
+      let color = u.color;
+      if (taken.has(color)) color = PALETTE.find((x) => !taken.has(x)) ?? color;
+      taken.add(color);
+      if (u.id === user.id) return color === user.color ? user : { ...user, color };
+    }
+    return user;
+  }
+
+  /** For tests: give a person's hello colour, so two people can clash. */
+  setBaseColor(name: string, color: string): void {
+    for (const u of this.userIds.values()) if (u.name === name) u.color = color;
   }
 
   private leave(conn: Connection): void {
@@ -465,7 +490,7 @@ export class FakeServer {
     }
     if (op.type !== "set_cells" && op.type !== "clear" && op.type !== "format" && op.type !== "resize") this.killUndo(wb, "sheet" in op ? op.sheet : -1);
     wb.log.push({ seq, at: wb.updatedAt, by: user, type: op.type, ...log });
-    const note: Notification = { method: "op.applied", params: { workbook: wb.id, seq, op_id: opId, by: user, op: applied, patch } };
+    const note: Notification = { method: "op.applied", params: { workbook: wb.id, seq, op_id: opId, by: this.roomUser(wb.id, user), op: applied, patch } };
     // The caller gets the notification too, before or after its own answer
     // (see `notifyBeforeReply`): the client has to cope with both.
     return { result: { seq }, after: () => this.broadcast(wb.id, note) };
@@ -531,7 +556,7 @@ export class FakeServer {
     wb.log.push({ seq, at: wb.updatedAt, by: user, type: undo ? "undo" : "redo", sheet_name: sheet.name, range: range ? rangeText(range) : null, cells: cellCount, detail: null });
     const patch: Patch = { cells: changed.length ? [{ sheet: sheet.id, cells: changed }] : [], styles: this.stylesFor(wb, changed), ...(patchSheets ? { sheets: patchSheets } : {}) };
     const applied: AppliedOp = { type: undo ? "undo" : "redo", target_seq: entry.seq };
-    const note: Notification = { method: "op.applied", params: { workbook: wb.id, seq, op_id: opId, by: user, op: applied, patch } };
+    const note: Notification = { method: "op.applied", params: { workbook: wb.id, seq, op_id: opId, by: this.roomUser(wb.id, user), op: applied, patch } };
     return { result: { seq }, after: () => this.broadcast(wb.id, note) };
   }
 

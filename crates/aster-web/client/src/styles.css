@@ -360,5 +360,13 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 
 /* On a phone the bottom corner holds the toolbar; keep the developer button clear of it. */
 @media (max-width: 699px) {
-  .dev-bar { bottom: auto; top: 60px; right: 8px; left: auto; align-items: flex-end; }
+  .dev-bar { bottom: auto; top: 96px; right: 8px; left: auto; align-items: flex-end; }
 }
+
+/* Phone: the read-only strip under the top bar. Its height is fixed, so a long formula or a new selection never moves the grid. */
+.cell-strip {
+  display: flex; align-items: center; gap: 10px; flex: none; height: 32px; width: 100%; padding: 0 12px;
+  border: 0; border-bottom: 1px solid var(--line); background: var(--surface-2); text-align: left; color: var(--text);
+}
+.cell-strip-addr { flex: none; min-width: 34px; color: var(--accent-text); font-weight: 600; font-variant-numeric: tabular-nums; font-size: 12px; }
+.cell-strip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }

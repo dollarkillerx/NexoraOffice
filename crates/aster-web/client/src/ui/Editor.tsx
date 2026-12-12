@@ -14,7 +14,7 @@ import { Session } from "../store/session";
 import { ActionSheet, ContextMenu, type MenuItem } from "./common";
 import { useConfirm } from "./confirm";
 import { useApp, useT } from "./ctx";
-import { FormulaBar } from "./FormulaBar";
+import { FormulaBar, PhoneCellStrip } from "./FormulaBar";
 import { useLayoutMode, useSelector, useVisualViewport } from "./hooks";
 import { type PanelKind, PanelHost } from "./Panels";
 import { NotFoundPage, FailedPage } from "./Pages";
@@ -73,8 +73,11 @@ function EditorBody({ store, session, onRetry }: { store: DocStore; session: Ses
     if (!sheet) return;
     const parsed = parseRangeName(range, MAX_ROWS, MAX_COLS);
     if (!parsed) return;
+    const other = sheet.id !== store.activeSheet;
     store.setActiveSheet(sheet.id);
     apiRef.current?.showRange(parsed);
+    // On another sheet the grid is rebuilt after this call; say it again once it has, so a far range is scrolled into view.
+    if (other) setTimeout(() => apiRef.current?.showRange(parsed), 80);
     if (layout.phone) setPanel(null);
   }, [store, layout.phone]);
 
@@ -89,6 +92,7 @@ function EditorBody({ store, session, onRetry }: { store: DocStore; session: Ses
       <TopBar store={store} session={session} panel={panel} setPanel={setPanel} phone={layout.phone} />
       {!layout.phone && <Toolbar store={store} session={session} api={apiRef} phone={false} />}
       {!layout.phone && <FormulaBar store={store} session={session} api={apiRef} />}
+      {layout.phone && <PhoneCellStrip store={store} api={apiRef} />}
       <PreviewBanner store={store} session={session} />
       <div className="editor-main">
         <div className="grid-area">

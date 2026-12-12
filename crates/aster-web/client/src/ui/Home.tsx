@@ -8,7 +8,7 @@ import { UploadError } from "../net/upload";
 import { IconPlus, IconSheet, IconUpload } from "./icons";
 import { Avatar } from "./common";
 import { useApp, useT } from "./ctx";
-import { useTick } from "./hooks";
+import { useLayoutMode, useMedia, useTick } from "./hooks";
 import { NameDialog } from "./TopBar";
 import { ConnectionBanner } from "./ConnectionBanner";
 
@@ -16,6 +16,9 @@ export function Home() {
   const app = useApp();
   const { client, navigate, upload, showError, lang, setLang, name } = app;
   const t = useT();
+  // Nobody drags a file onto a phone or a touch screen, so the hint would only be noise.
+  const coarse = useMedia("(pointer: coarse)");
+  const touch = coarse || useLayoutMode().phone;
   const now = (useTick(30_000), Date.now());
   const [list, setList] = useState<WorkbookSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -178,7 +181,7 @@ export function Home() {
             ))}
           </ul>
         ) : null}
-        <p className="home-hint">{t("home.dropHint")}</p>
+        {!touch && <p className="home-hint">{t("home.dropHint")}</p>}
       </section>
 
       {dragging && <div className="drop-overlay" aria-hidden="true"><div><IconUpload /> {t("home.drop")}</div></div>}

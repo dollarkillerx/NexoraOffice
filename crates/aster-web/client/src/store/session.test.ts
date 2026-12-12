@@ -392,3 +392,41 @@ describe("version preview", () => {
     expect(textAt(env, 0, 0)).toBe("new");
   });
 });
+
+describe("colours", () => {
+  it("come from the room: a clashing second person gets another colour, ours included", async () => {
+    const env = await makeEnv();
+    const { Client } = await import("../net/client");
+    // Both say hello with the same colour; the room has to tell them apart.
+    env.server.setBaseColor("Tester", "#2563eb");
+    const second = env.server.connect();
+    const c2 = new Client(second, { clientId: "c_secondsecondsecond02", name: "Ann" });
+    await settle();
+    env.server.setBaseColor("Ann", "#2563eb");
+    expect(env.store.me?.color).toBe("#2563eb");
+    await c2.request("session.join", { workbook: env.wbId });
+    await settle();
+    const colors = env.store.users.map((u) => u.user.color);
+    expect(new Set(colors).size).toBe(2);
+    const ann = env.store.users.find((u) => u.user.name === "Ann")!;
+    expect(ann.user.color).not.toBe("#2563eb");
+    // The one who was there first keeps theirs, and the notice from the room is what we believe.
+    expect(env.store.me?.color).toBe("#2563eb");
+    expect(env.client.user?.color).toBe(env.store.me?.color);
+
+    // The second person is the one whose own idea of their colour is wrong: they learn it from the room.
+    const store2 = new (await import("./doc")).DocStore();
+    const { Session } = await import("./session");
+    const s2 = new Session(c2, store2, env.wbId);
+    s2.start();
+    await settle();
+    expect(store2.me?.color).toBe(ann.user.color);
+    expect(c2.user?.color).toBe("#2563eb");
+
+    // And a change they make is attributed to that room colour.
+    s2.setCells([{ r: 0, c: 0, input: "x" }]);
+    await settle();
+    expect(env.store.flashes[0]?.color).toBe(ann.user.color);
+    second.close();
+  });
+});

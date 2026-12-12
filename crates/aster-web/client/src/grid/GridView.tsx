@@ -421,6 +421,16 @@ export function GridView({ store, session, phone, apiRef, onMenu }: Props) {
       last = p;
       const g = gesture;
       if (!g) {
+        if (e.pointerType === "mouse" && layout) {
+          // The cell under the pointer shows the name tag of anyone who is on it.
+          const h = hitTest(layout, p.x, p.y);
+          const cell = h.kind === "cell" ? { r: h.r, c: h.c } : null;
+          const was = store.hoverCell;
+          if (cell?.r !== was?.r || cell?.c !== was?.c) {
+            store.hoverCell = cell;
+            if (store.users.length > 1) schedule();
+          }
+        }
         if (e.pointerType === "mouse" && layout && !store.readOnly) {
           const edge = edgeHit(layout, p.x, p.y, 4);
           scroll.style.cursor = edge ? (edge.axis === "col" ? "col-resize" : "row-resize") : "";
@@ -588,6 +598,7 @@ export function GridView({ store, session, phone, apiRef, onMenu }: Props) {
         } else if (e.key === "Escape") {
           e.preventDefault();
           store.endEdit();
+          store.tabRun = null;
         } else if (arrow && ed.mode === "enter" && !e.shiftKey && !mod && !e.altKey) {
           e.preventDefault();
           commitEdit(store, session, null);
@@ -651,6 +662,7 @@ export function GridView({ store, session, phone, apiRef, onMenu }: Props) {
           startEdit();
           return;
         case "Escape":
+          store.tabRun = null;
           return;
       }
       if (mod) {
@@ -731,6 +743,13 @@ export function GridView({ store, session, phone, apiRef, onMenu }: Props) {
     scroll.addEventListener("scroll", onScroll, { passive: true });
     scroll.addEventListener("pointerdown", onPointerDown);
     scroll.addEventListener("pointermove", onPointerMove);
+    const onPointerLeave = () => {
+      if (store.hoverCell) {
+        store.hoverCell = null;
+        schedule();
+      }
+    };
+    scroll.addEventListener("pointerleave", onPointerLeave);
     scroll.addEventListener("pointerup", onPointerUp);
     scroll.addEventListener("pointercancel", onPointerUp);
     scroll.addEventListener("dblclick", onDoubleClick);
@@ -778,6 +797,7 @@ export function GridView({ store, session, phone, apiRef, onMenu }: Props) {
       scroll.removeEventListener("scroll", onScroll);
       scroll.removeEventListener("pointerdown", onPointerDown);
       scroll.removeEventListener("pointermove", onPointerMove);
+      scroll.removeEventListener("pointerleave", onPointerLeave);
       scroll.removeEventListener("pointerup", onPointerUp);
       scroll.removeEventListener("pointercancel", onPointerUp);
       scroll.removeEventListener("dblclick", onDoubleClick);

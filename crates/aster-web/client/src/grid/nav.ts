@@ -108,3 +108,22 @@ export function stepInSelection(active: Cell, range: Range, backwards: boolean, 
   }
   return { r, c };
 }
+
+/**
+ * Tab moves right (Shift+Tab left) and remembers the column where the run of
+ * Tabs began; `run` is that column, or null when no run is going.
+ */
+export function tabStep(active: Cell, run: number | null, backwards: boolean, merges: MergeIndex): { cell: Cell; run: number } {
+  return { cell: stepCell(active, 0, backwards ? -1 : 1, merges), run: run ?? active.c };
+}
+
+/**
+ * Enter moves down (Shift+Enter up). After a run of Tabs it goes to the row
+ * below in the column where the run began, as Excel and Google Sheets do.
+ */
+export function enterStep(active: Cell, run: number | null, backwards: boolean, merges: MergeIndex): Cell {
+  const vertical = stepCell(active, backwards ? -1 : 1, 0, merges);
+  if (run === null) return vertical;
+  const m = merges.find(vertical.r, run);
+  return m ? { r: m.r0, c: m.c0 } : { r: vertical.r, c: run };
+}

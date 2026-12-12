@@ -59,6 +59,10 @@ export class DocStore {
   loadState: LoadState = "loading";
   me: User | null = null;
   users: Presence[] = [];
+  /** When each other person last moved their selection or started to edit; their name tag shows for a few seconds after. */
+  activity = new Map<string, number>();
+  /** The cell the pointer is over (mouse only); it shows the name tag of whoever is there. */
+  hoverCell: Cell | null = null;
   pending: PendingOp[] = [];
   /** Counts the changes to `pending`, for caches that depend on it. */
   pendingVersion = 0;
@@ -216,7 +220,14 @@ export class DocStore {
   // Selection -------------------------------------------------------------------
 
   /** Select with `active` as the cell that receives typing and `focus` as the moving corner. */
+  /**
+   * The column where the current run of Tabs began (null when no run is going).
+   * Any other move ends the run; `advance` sets it again after its own move.
+   */
+  tabRun: number | null = null;
+
   select(active: Cell, focus: Cell = active, range?: Range): void {
+    this.tabRun = null;
     this.active = active;
     this.focus = focus;
     this.range = range ?? normalizeRange(active, focus);
@@ -227,6 +238,7 @@ export class DocStore {
   setActiveSheet(id: number): void {
     if (this.activeSheet === id) return;
     this.activeSheet = id;
+    this.tabRun = null;
     this.edit = null;
     this.active = { r: 0, c: 0 };
     this.focus = { r: 0, c: 0 };
@@ -327,10 +339,50 @@ export class DocStore {
 
   /** Everyone else's presence on the sheet being shown. */
   othersOnSheet(): Presence[] {
+    // A saved version shows the past: nobody's cursor belongs on it.
+    if (this.preview) return [];
     return this.users.filter((u) => u.user.id !== this.me?.id && u.sheet === this.activeSheet && u.selection);
   }
 
-  setPresence(p: Presence): void {
+  /**
+   * Colours belong to the room: take ours (and anyone's) from what the room
+   * says, never from `session.hello`, which cannot know who else is here.
+   */
+  adoptColor(u: User): void {
+    if (this.me && u.id === this.me.id && u.color !== this.me.color) this.me = { ...this.me, color: u.color };
+  }
+
+  adoptColors(users: { user: User }[]): void {
+    for (const p of users) this.adoptColor(p.user);
+  }
+
+  /** Replace the whole list (join, `users.changed`), noting who moved or began editing. */
+  setUsers(users: Presence[], now = Date.now()): void {
+    for (const u of users) this.noteActivity(this.users.find((o) => o.user.id === u.user.id), u, now);
+    this.users = users;
+    this.adoptColors(users);
+  }
+
+  /** A change by someone counts as activity: their tag shows where they wrote. */
+  bump(userId: string, now = Date.now()): void {
+    this.activity.set(userId, now);
+  }
+
+  private noteActivity(before: Presence | undefined, after: Presence, now: number): void {
+    const same =
+      before !== undefined &&
+      before.sheet === after.sheet &&
+      before.editing === after.editing &&
+      before.active?.r === after.active?.r &&
+      before.active?.c === after.active?.c &&
+      before.selection?.r1 === after.selection?.r1 &&
+      before.selection?.c1 === after.selection?.c1;
+    if (!same) this.activity.set(after.user.id, now);
+  }
+
+  setPresence(p: Presence, now = Date.now()): void {
+    this.noteActivity(this.users.find((o) => o.user.id === p.user.id), p, now);
+    this.adoptColor(p.user);
     const i = this.users.findIndex((u) => u.user.id === p.user.id);
     if (i >= 0) this.users = this.users.map((u, j) => (j === i ? p : u));
     else this.users = [...this.users, p];

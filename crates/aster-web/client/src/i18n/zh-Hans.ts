@@ -11,6 +11,7 @@ export const zhHans: Dict = {
   "common.loading": "正在加载……",
   "common.retry": "重试",
   "common.save": "保存",
+  "time.now": "刚刚",
 
   // 欢迎与姓名
   "welcome.title": "欢迎使用 Aster Office",
@@ -191,5 +192,8 @@ export const zhHans: Dict = {
   "err.reason.nothing_to_undo": "没有可以撤销的修改。",
   "err.reason.nothing_to_redo": "没有可以重做的修改。",
   "err.reason.bad_style": "这个格式不被允许。",
+  "err.reason.bad_formula": "这个公式无法解析，或者引用了它自己所在的单元格。",
+  "err.reason.structure_blocked": "这里不能移动行或列，例如因为有合并的单元格。",
+  "err.reason.sheet_held": "现在不能删除或重命名这个工作表。",
   "err.reason.bad_name": "这个名字不被允许，请使用 1 到 40 个字符。",
 };

@@ -8,7 +8,7 @@ import { isSingleCell, normalizeRange } from "../store/a1";
 import { fillCells, parseTsv, pasteCells, toTsv } from "../store/clipboard";
 import type { Cell, DocStore } from "../store/doc";
 import type { Session } from "../store/session";
-import { type Dir, jumpToEdge, stepDir, stepInSelection } from "./nav";
+import { type Dir, enterStep, jumpToEdge, stepDir, stepInSelection, tabStep } from "./nav";
 
 export const ALL: Range = { r0: 0, c0: 0, r1: MAX_ROWS - 1, c1: MAX_COLS - 1 };
 
@@ -106,8 +106,14 @@ export function advance(store: DocStore, kind: "tab" | "enter", backwards: boole
     store.select(inside, store.focus, store.range);
     return inside;
   }
-  const dir: Dir = kind === "tab" ? (backwards ? "left" : "right") : backwards ? "up" : "down";
-  const next = stepDir(store.active, dir, store.mergeIndex());
+  const merges = store.mergeIndex();
+  if (kind === "tab") {
+    const t = tabStep(store.active, store.tabRun, backwards, merges);
+    selectCell(store, t.cell);
+    store.tabRun = t.run; // selectCell ended the run; this one goes on
+    return t.cell;
+  }
+  const next = enterStep(store.active, store.tabRun, backwards, merges);
   selectCell(store, next);
   return next;
 }

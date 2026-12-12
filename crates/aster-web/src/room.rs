@@ -39,6 +39,9 @@ pub const MAX_TITLE: usize = 100;
 
 pub type Reply<T> = oneshot::Sender<ApiResult<T>>;
 
+/// A reading of the workbook, made inside the room.
+pub type Inspector = Box<dyn FnOnce(&Book, &str) -> Value + Send>;
+
 /// Who is asking, for the room: the user to show and to keep the undo lists
 /// of, and whether it is an AI token.
 #[derive(Clone, Debug)]
@@ -147,7 +150,7 @@ pub enum Cmd {
     },
     /// Read something from the workbook inside the room, at one moment.
     Inspect {
-        f: Box<dyn FnOnce(&Book, &str) -> Value + Send>,
+        f: Inspector,
         reply: Reply<Value>,
     },
     CalcDone(calc::Done),
@@ -517,7 +520,36 @@ fn wire_version(row: &VersionRow) -> Option<Version> {
 
 impl Room {
     async fn run(mut self, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<Cmd>) {
+        // Nobody is answered before the values the file was saved with (or
+        // the stored changes since) have been calculated: a reader would
+        // otherwise see blank formulas. What arrives meanwhile waits.
+        let mut backlog = std::collections::VecDeque::new();
+        let warming = async {
+            while self.calc_outstanding > 0 {
+                match rx.recv().await {
+                    Some(Cmd::CalcDone(done)) => self.calc_done(done),
+                    Some(other) => backlog.push_back(other),
+                    None => return false,
+                }
+            }
+            true
+        };
+        match tokio::time::timeout(Duration::from_secs(60), warming).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(_) => eprintln!(
+                "aster-web: the first calculation of {} is taking long",
+                self.id
+            ),
+        }
         loop {
+            if let Some(cmd) = backlog.pop_front() {
+                self.handle(cmd).await;
+                if self.broken {
+                    break;
+                }
+                continue;
+            }
             let cmd = if self.members.is_empty() && self.calc_outstanding == 0 {
                 match tokio::time::timeout(self.hub.idle, rx.recv()).await {
                     Ok(Some(cmd)) => cmd,

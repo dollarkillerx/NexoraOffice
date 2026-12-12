@@ -585,3 +585,24 @@ async fn limits_and_missing_things() {
         .unwrap_err();
     assert_eq!(error.kind, Kind::BadFile);
 }
+
+#[tokio::test]
+async fn a_room_loaded_again_answers_with_its_formulas_already_calculated() {
+    let hub = hub();
+    let wb = new_book(&hub).await;
+    let me = caller(1);
+    hub.apply(
+        &wb,
+        &me,
+        &op_id(1),
+        0,
+        put(1, &[(0, 0, "4"), (1, 0, "=A1*A1"), (2, 0, "=SUM(A1:A2)")]),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(hub.open_rooms(), 0);
+    // No waiting for the calculation: the first read already has it.
+    assert_eq!(shown(&hub, &wb, 1, 1, 0).await.as_deref(), Some("16"));
+    assert_eq!(shown(&hub, &wb, 1, 2, 0).await.as_deref(), Some("20"));
+}

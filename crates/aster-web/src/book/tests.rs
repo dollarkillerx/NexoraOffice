@@ -810,11 +810,10 @@ fn a_workbook_read_back_from_what_was_saved_is_the_workbook() {
         let (x, y) = (a.cell(at).unwrap(), b.cell(at).unwrap());
         assert_eq!(x.value, y.value, "{at}");
         assert_eq!(x.formula, y.formula, "{at}");
-        assert_eq!(
+        assert!(
             book.workbook()
                 .style(x.style)
                 .looks_like(&again.workbook().style(y.style)),
-            true,
             "{at}"
         );
     }

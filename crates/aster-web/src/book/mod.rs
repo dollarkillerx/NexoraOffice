@@ -968,7 +968,8 @@ impl Book {
         let base = self.wb.styles.first().cloned().unwrap_or_default();
         let bad = |message: String| ApiError::invalid_op(reason::BAD_STYLE, message);
         let mut edits = Vec::new();
-        let flags: [(&Option<Option<bool>>, bool, fn(bool) -> StyleEdit); 5] = [
+        type Flag<'a> = (&'a Option<Option<bool>>, bool, fn(bool) -> StyleEdit);
+        let flags: [Flag; 5] = [
             (&patch.bold, base.font.bold, StyleEdit::Bold),
             (&patch.italic, base.font.italic, StyleEdit::Italic),
             (&patch.underline, base.font.underline, StyleEdit::Underline),
@@ -1083,7 +1084,7 @@ impl Book {
             cells: 0,
             detail: None,
         };
-        let effect = (!sizes.is_empty()).then(|| Effect::Resize {
+        let effect = (!sizes.is_empty()).then_some(Effect::Resize {
             sheet,
             columns,
             sizes,

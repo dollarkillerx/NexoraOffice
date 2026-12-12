@@ -17,6 +17,7 @@ Usage: aster-web [options]
   --listen <addr>          where to listen (default 127.0.0.1:8787)
   --static-dir <dir>       serve the client from this folder instead of the one inside the binary
   --allow-origin <origin>  let pages of this origin call the server, such as http://localhost:5173 (repeatable)
+  --schema <name>          keep the tables in this PostgreSQL schema instead of the default one
   --memory                 keep everything in memory (lost when the server stops): for trying it out
   --help                   this text
 
@@ -31,12 +32,14 @@ struct Options {
     listen: SocketAddr,
     config: Config,
     memory: bool,
+    schema: Option<String>,
 }
 
 fn options() -> Options {
     let mut listen: SocketAddr = ([127, 0, 0, 1], 8787).into();
     let mut config = Config::default();
     let mut memory = false;
+    let mut schema = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |what: &str| {
@@ -52,6 +55,13 @@ fn options() -> Options {
             "--static-dir" => config.static_dir = Some(PathBuf::from(value("a folder"))),
             "--allow-origin" => config.allow_origins.push(value("an origin")),
             "--memory" => memory = true,
+            "--schema" => {
+                let name = value("a schema name");
+                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    fail("--schema is letters, digits and _");
+                }
+                schema = Some(name);
+            }
             "--help" | "-h" => {
                 println!("{HELP}");
                 std::process::exit(0);
@@ -63,6 +73,7 @@ fn options() -> Options {
         listen,
         config,
         memory,
+        schema,
     }
 }
 
@@ -76,7 +87,7 @@ async fn main() {
         let Ok(url) = std::env::var("DATABASE_URL") else {
             fail("DATABASE_URL is not set (it names the PostgreSQL database)");
         };
-        match PgStore::connect(&url, None).await {
+        match PgStore::connect(&url, options.schema.as_deref()).await {
             Ok(store) => Arc::new(store),
             Err(error) => fail(&error.to_string()),
         }

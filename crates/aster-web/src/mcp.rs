@@ -67,7 +67,7 @@ pub async fn post(State(state): State<AppState>, request: Request) -> Response {
     }
     let token = match token_of(&state.hub, &parts.headers).await {
         Ok(token) => token,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let bytes = match body_bytes(Request::from_parts(parts, body), MAX_MESSAGE).await {
         Ok(bytes) => bytes,
@@ -79,22 +79,22 @@ pub async fn post(State(state): State<AppState>, request: Request) -> Response {
     }
 }
 
-async fn token_of(hub: &Arc<Hub>, headers: &HeaderMap) -> Result<TokenRow, Response> {
+async fn token_of(hub: &Arc<Hub>, headers: &HeaderMap) -> Result<TokenRow, Box<Response>> {
     let secret = match bearer(headers) {
         Ok(Some(secret)) => secret,
         Ok(None) => {
-            return Err(unauthorized(
+            return Err(Box::new(unauthorized(
                 "an Authorization: Bearer <token> header is needed",
-            ));
+            )));
         }
-        Err(error) => return Err(error_response(&error)),
+        Err(error) => return Err(Box::new(error_response(&error))),
     };
     hub.authenticate(&secret).await.map_err(|error| {
-        if error.kind == Kind::Unauthorized {
+        Box::new(if error.kind == Kind::Unauthorized {
             unauthorized("unknown or revoked token")
         } else {
             error_response(&error)
-        }
+        })
     })
 }
 

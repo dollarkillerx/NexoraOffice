@@ -60,7 +60,6 @@ aster-storage = { path = "crates/aster-storage" }
 aster-surface = { path = "crates/aster-surface" }
 aster-text = { path = "crates/aster-text" }
 aster-tools = { path = "crates/aster-tools" }
-aster-web = { path = "crates/aster-web" }
 aster-workspace = { path = "crates/aster-workspace" }
 aster-writer = { path = "crates/aster-writer" }
 slint = { version = "~1.19.0", default-features = false, features = [

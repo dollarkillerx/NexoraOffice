@@ -478,6 +478,20 @@ struct Member {
     presence: Presence,
 }
 
+/// The colour a user has in a room whose present members use `taken`: the
+/// usual one if it is free, else the first free colour of the palette, else
+/// (the palette is used up) the usual one.
+fn free_color(usual: &str, taken: &[&str]) -> String {
+    if !taken.contains(&usual) {
+        return usual.to_owned();
+    }
+    crate::ids::PALETTE
+        .iter()
+        .find(|c| !taken.contains(c))
+        .map_or(usual, |c| c)
+        .to_owned()
+}
+
 struct Room {
     hub: Arc<Hub>,
     id: String,
@@ -590,6 +604,8 @@ impl Room {
                 out,
                 reply,
             } => {
+                let mut user = user;
+                user.color = self.color_for(&user, None);
                 let presence = Presence {
                     user,
                     sheet: None,
@@ -635,8 +651,9 @@ impl Room {
                 );
             }
             Cmd::RenameUser { conn, user } => {
+                let color = self.color_for(&user, Some(conn));
                 if let Some(member) = self.members.get_mut(&conn) {
-                    member.presence.user = user;
+                    member.presence.user = User { color, ..user };
                     self.broadcast_users();
                 }
             }
@@ -658,6 +675,7 @@ impl Room {
                 change,
                 reply,
             } => {
+                let caller = self.shown(caller);
                 let _ = reply.send(self.apply(caller, op_id, base_seq, change).await);
             }
             Cmd::Rename { title, reply } => {
@@ -671,6 +689,7 @@ impl Room {
                 name,
                 reply,
             } => {
+                let caller = self.shown(caller);
                 let _ = reply.send(self.create_version(caller, name).await);
             }
             Cmd::Restore {
@@ -678,6 +697,7 @@ impl Room {
                 version,
                 reply,
             } => {
+                let caller = self.shown(caller);
                 let _ = reply.send(self.restore(caller, version).await);
             }
             Cmd::History {
@@ -695,6 +715,39 @@ impl Room {
             }
             Cmd::CalcDone(done) => self.calc_done(done),
         }
+    }
+
+    /// The colour `user` has in this room. A present member keeps theirs
+    /// until they leave; anyone else (a token, an HTTP caller, a person about
+    /// to join) gets a colour no present member has, while the palette lasts.
+    /// `except` is a connection that is not counted (the one being renamed).
+    fn color_for(&self, user: &User, except: Option<u64>) -> String {
+        let mut taken = Vec::new();
+        for (conn, member) in &self.members {
+            if Some(*conn) == except {
+                continue;
+            }
+            if member.presence.user.id == user.id {
+                return member.presence.user.color.clone();
+            }
+            taken.push(member.presence.user.color.as_str());
+        }
+        if let Some(conn) = except
+            && let Some(member) = self.members.get(&conn)
+            && member.presence.user.id == user.id
+        {
+            // A renamed member keeps the colour, if still free.
+            if !taken.contains(&member.presence.user.color.as_str()) {
+                return member.presence.user.color.clone();
+            }
+        }
+        free_color(crate::ids::color_of(&user.id), &taken)
+    }
+
+    /// A caller as this room shows them.
+    fn shown(&self, mut caller: Caller) -> Caller {
+        caller.user.color = self.color_for(&caller.user, None);
+        caller
     }
 
     // --- Telling people ---

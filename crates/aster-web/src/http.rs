@@ -38,6 +38,13 @@ pub struct Config {
     pub allow_origins: Vec<String>,
     /// Serve the client from here instead of from the binary.
     pub static_dir: Option<PathBuf>,
+    /// The address the server listens on. It decides which `Host` names are
+    /// answered (see [`host_allowed`]); `None` accepts the loopback names on
+    /// any port.
+    pub listen: Option<std::net::SocketAddr>,
+    /// More `Host` names to answer, `host` or `host:port`, for running
+    /// behind a proxy or under a domain.
+    pub allow_hosts: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -132,7 +139,94 @@ fn origin_allowed(config: &Config, origin: &str, host: Option<&str>) -> bool {
     }
 }
 
+/// Split a `Host` header into a lower-case name (with brackets for IPv6) and
+/// a port.
+fn split_host(text: &str) -> Option<(String, Option<u16>)> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > 255 {
+        return None;
+    }
+    let (name, port) = if let Some(rest) = text.strip_prefix('[') {
+        let (inner, after) = rest.split_once(']')?;
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':')?),
+        };
+        (format!("[{inner}]"), port)
+    } else {
+        match text.rsplit_once(':') {
+            Some((name, port)) if !name.contains(':') => (name.to_owned(), Some(port)),
+            Some(_) => return None,
+            None => (text.to_owned(), None),
+        }
+    };
+    let port = match port {
+        None => None,
+        Some(port) => Some(port.parse::<u16>().ok()?),
+    };
+    if name.is_empty() || name.contains(['/', '@', ' ', '\\']) {
+        return None;
+    }
+    Some((name.to_ascii_lowercase(), port))
+}
+
+/// Does the server answer a request with this `Host` header? This is what
+/// stops DNS rebinding: a page of another site whose name points at this
+/// machine sends its own name as `Host`.
+///
+/// - listening on a loopback address: `localhost`, `127.0.0.1` or `[::1]`
+///   with the listening port (no port only when that port is 80);
+/// - listening on another address: that address with its port; on
+///   `0.0.0.0` or `[::]` the machine's addresses are not known, so the
+///   loopback names are accepted, as above;
+/// - plus the names given with `--allow-host` (`host:port` must match the
+///   port; a bare `host` matches a request without port, or with the
+///   listening port).
+///
+/// A missing header is refused.
+pub fn host_allowed(config: &Config, host: Option<&str>) -> bool {
+    let Some((name, port)) = host.and_then(split_host) else {
+        return false;
+    };
+    let loopback = ["localhost", "127.0.0.1", "[::1]"];
+    let listen_port = config.listen.map(|a| a.port());
+    let port_ok = |want: Option<u16>| match (want, port) {
+        (None, _) => true,
+        (Some(want), Some(port)) => want == port,
+        (Some(want), None) => want == 80,
+    };
+    let own = match config.listen {
+        None => loopback.contains(&name.as_str()) && port_ok(None),
+        Some(addr) if addr.ip().is_loopback() || addr.ip().is_unspecified() => {
+            loopback.contains(&name.as_str()) && port_ok(Some(addr.port()))
+        }
+        Some(addr) => {
+            let text = match addr.ip() {
+                std::net::IpAddr::V4(ip) => ip.to_string(),
+                std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+            };
+            name == text && port_ok(Some(addr.port()))
+        }
+    };
+    own || config.allow_hosts.iter().any(|entry| {
+        let Some((allowed, allowed_port)) = split_host(entry) else {
+            return false;
+        };
+        allowed == name
+            && match allowed_port {
+                Some(want) => port == Some(want),
+                None => port.is_none() || port == listen_port,
+            }
+    })
+}
+
 async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let host = request.headers().get(HOST).and_then(|h| h.to_str().ok());
+    if !host_allowed(&state.config, host) {
+        return error_response(&ApiError::forbidden(
+            "this server does not answer to that Host name (see --allow-host)",
+        ));
+    }
     if is_guarded(request.uri().path())
         && let Some(origin) = request.headers().get(ORIGIN)
     {
@@ -569,7 +663,76 @@ mod tests {
         Config {
             allow_origins: allow.iter().map(|s| (*s).to_owned()).collect(),
             static_dir: None,
+            listen: None,
+            allow_hosts: Vec::new(),
         }
+    }
+
+    fn listening(listen: &str, allow: &[&str]) -> Config {
+        Config {
+            listen: Some(listen.parse().unwrap()),
+            allow_hosts: allow.iter().map(|s| (*s).to_owned()).collect(),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn only_the_names_of_the_listening_address_are_answered() {
+        let c = listening("127.0.0.1:8787", &[]);
+        for ok in [
+            "localhost:8787",
+            "127.0.0.1:8787",
+            "[::1]:8787",
+            "LocalHost:8787",
+        ] {
+            assert!(host_allowed(&c, Some(ok)), "{ok}");
+        }
+        for bad in [
+            "evil.example:8787",
+            "localhost:9999",
+            "localhost",
+            "127.0.0.1.evil.example:8787",
+            "localhost:8787@evil.example",
+            "[::1",
+            "",
+            "localhost:x",
+            "::1:8787",
+        ] {
+            assert!(!host_allowed(&c, Some(bad)), "{bad}");
+        }
+        assert!(!host_allowed(&c, None));
+        // Port 80 may be left out.
+        let c = listening("127.0.0.1:80", &[]);
+        assert!(host_allowed(&c, Some("localhost")));
+        assert!(host_allowed(&c, Some("localhost:80")));
+        // Another address: that one, with its port, and not the loopback names.
+        let c = listening("192.168.1.20:8787", &[]);
+        assert!(host_allowed(&c, Some("192.168.1.20:8787")));
+        assert!(!host_allowed(&c, Some("192.168.1.20")));
+        assert!(!host_allowed(&c, Some("localhost:8787")));
+        let c = listening("[fd00::5]:8787", &[]);
+        assert!(host_allowed(&c, Some("[fd00::5]:8787")));
+        // Any address: the loopback names.
+        let c = listening("0.0.0.0:8787", &[]);
+        assert!(host_allowed(&c, Some("localhost:8787")));
+        assert!(!host_allowed(&c, Some("192.168.1.20:8787")));
+        let c = listening("[::]:8787", &[]);
+        assert!(host_allowed(&c, Some("127.0.0.1:8787")));
+    }
+
+    #[test]
+    fn allowed_hosts_add_names() {
+        let c = listening("127.0.0.1:8787", &["office.example", "lan.example:9000"]);
+        assert!(host_allowed(&c, Some("office.example")));
+        assert!(host_allowed(&c, Some("Office.Example:8787")));
+        assert!(!host_allowed(&c, Some("office.example:1234")));
+        assert!(host_allowed(&c, Some("lan.example:9000")));
+        assert!(!host_allowed(&c, Some("lan.example")));
+        assert!(!host_allowed(&c, Some("other.example")));
+        // Without a known listening address: loopback names on any port.
+        let c = config(&[]);
+        assert!(host_allowed(&c, Some("localhost:1234")));
+        assert!(!host_allowed(&c, Some("evil.example:1234")));
     }
 
     #[test]

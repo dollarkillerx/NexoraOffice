@@ -31,6 +31,7 @@ machine).
 | `--static-dir <dir>` | serve the client from this folder instead of the copy inside the binary |
 | `--allow-origin <origin>` | let pages of this origin call the server (repeatable), e.g. `http://localhost:5173` for the Vite dev server |
 | `--schema <name>` | keep the tables in this PostgreSQL schema instead of the default one (several servers or tests can share a database) |
+| `--allow-host <host[:port]>` | also answer requests whose `Host` header is this name (repeatable), for a proxy or a domain. Without it only the listening address answers: on a loopback address the names `localhost`, `127.0.0.1` and `[::1]` with the listening port; on another address that address with its port; on `0.0.0.0` or `[::]` (the machine's addresses are not known) the loopback names. Any other `Host`, or none, gets 403. This stops DNS rebinding |
 | `--memory` | no database: everything lives in memory and is lost at exit. For trying it out |
 
 The tables are created at start from the files in `migrations/`, applied in
@@ -147,8 +148,13 @@ answers `conflict` when someone changed what it would put back.
 ### Presence
 
 In memory only. A user's id is a hash of the `client_id` (the id other people
-see cannot be used to speak as them); the colour is one of 12 fixed colours
-chosen from the id.
+see cannot be used to speak as them); the usual colour is one of 12 fixed
+colours chosen from the id (`session.hello` answers it). Inside a room every
+present member has a colour of their own while the palette lasts: the usual
+one if free, else the first free palette colour, kept until they leave. Tokens
+and HTTP callers that change something follow the same rule, so `by.color` in
+`op.applied`, `workbook.reset`, `users` and the stored history is the room's
+colour.
 
 ## What is deliberately missing
 
@@ -156,7 +162,8 @@ chosen from the id.
   name; anyone who can reach the server can read and change every workbook.
   Run it on a trusted network or behind something that authenticates.
 - **HTTPS.** Put a reverse proxy in front. (`Origin` is checked against the
-  `Host` header, so the proxy must pass `Host` on.)
+  `Host` header, so the proxy must pass `Host` on, and the domain must be
+  given with `--allow-host`.)
 - **More than one server process.** Rooms live in the process; two processes
   on one database would each have their own room for the same workbook.
 - **Approval of AI edits.** A token with `edit` writes at once; undo is a

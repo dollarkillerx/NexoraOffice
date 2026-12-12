@@ -717,6 +717,7 @@ async fn pages_of_other_sites_are_not_answered() {
     let server = server_with(aster_web::http::Config {
         allow_origins: vec!["http://localhost:5173".into()],
         static_dir: None,
+        ..Default::default()
     })
     .await;
     let ok = http(
@@ -769,6 +770,7 @@ async fn the_client_is_served_with_caching_and_unknown_paths_get_the_page() {
     let server = server_with(aster_web::http::Config {
         allow_origins: vec![],
         static_dir: Some(dir.clone()),
+        ..Default::default()
     })
     .await;
     let index = http(&server, "GET", "/", &[], b"").await;
@@ -833,4 +835,84 @@ async fn a_connection_too_slow_to_read_is_cut_off_instead_of_filling_the_server(
         held += 1;
     }
     assert!(held <= aster_web::room::OUTBOX);
+}
+
+#[tokio::test]
+async fn a_foreign_host_name_is_refused_everywhere() {
+    let server = server_with(aster_web::http::Config {
+        allow_hosts: vec!["office.example".into()],
+        ..Default::default()
+    })
+    .await;
+    let port = server.addr.port();
+    let evil = format!("evil.example:{port}");
+    let origin = format!("http://evil.example:{port}");
+    let call = br#"{"jsonrpc":"2.0","id":1,"method":"workbook.list","params":{}}"#;
+    let json = [
+        ("Content-Type", "application/json"),
+        ("Origin", origin.as_str()),
+    ];
+    for answer in [
+        http_as(&server, &evil, "POST", "/rpc", &json, call).await,
+        http_as(&server, &evil, "GET", "/", &[], b"").await,
+        http_as(&server, &evil, "GET", "/index.html", &[], b"").await,
+        http_as(
+            &server,
+            &evil,
+            "GET",
+            "/ws",
+            &[
+                ("Connection", "Upgrade"),
+                ("Upgrade", "websocket"),
+                ("Sec-WebSocket-Version", "13"),
+                ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="),
+                ("Origin", origin.as_str()),
+            ],
+            b"",
+        )
+        .await,
+    ] {
+        assert_eq!(
+            answer.status,
+            403,
+            "{}",
+            String::from_utf8_lossy(&answer.body)
+        );
+        assert_eq!(answer.json()["error"]["code"], -32003);
+    }
+    // No Host header at all.
+    let mut stream = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut stream, b"GET / HTTP/1.0\r\n\r\n")
+        .await
+        .unwrap();
+    let mut raw = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut raw)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&raw).starts_with("HTTP/1.0 403")
+            || String::from_utf8_lossy(&raw).starts_with("HTTP/1.1 403")
+    );
+    // The right names are answered, and so is one given with --allow-host.
+    let own = format!("localhost:{port}");
+    assert_eq!(
+        http_as(
+            &server,
+            &own,
+            "POST",
+            "/rpc",
+            &[("Content-Type", "application/json")],
+            call
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        http_as(&server, "office.example", "GET", "/", &[], b"")
+            .await
+            .status,
+        200
+    );
+    assert_eq!(http(&server, "GET", "/", &[], b"").await.status, 200);
 }

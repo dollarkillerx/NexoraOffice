@@ -1,14 +1,21 @@
 //! The server of Aster Office Web. See the README of this crate.
 
+// Lets the code of the tests, shared between unit and integration tests,
+// name this crate the same way in both.
+extern crate self as aster_web;
+
 pub mod book;
 pub mod calc;
 pub mod error;
 pub mod formula_check;
+pub mod http;
 pub mod ids;
 pub mod marks;
+pub mod mcp;
 pub mod pg;
 pub mod protocol;
 pub mod room;
+pub mod rpc;
 pub mod store;
 pub mod view;
 

@@ -41,7 +41,7 @@ const DRAWING_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="y
 pub const KEPT_PARTS: &[&str] = &["xl/drawings/drawing1.xml", "xl/charts/chart1.xml"];
 
 pub fn workbook() -> Vec<u8> {
-    let mut package = Package::open(crate::book::blank()).expect("the blank workbook opens");
+    let mut package = Package::open(aster_web::book::blank()).expect("the blank workbook opens");
     let text = |package: &mut Package, name: &str| {
         String::from_utf8(package.read(name).expect("part")).expect("utf-8")
     };

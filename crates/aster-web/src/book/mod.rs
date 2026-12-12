@@ -796,8 +796,11 @@ impl Book {
             first = Some(first.map_or(at, |f| CellRef::new(f.row.min(at.row), f.col.min(at.col))));
             last = Some(last.map_or(at, |l| CellRef::new(l.row.max(at.row), l.col.max(at.col))));
         }
-        let texts: Vec<&str> = formulas.iter().map(|(_, f)| f.as_str()).collect();
-        if let Some(bad) = crate::formula_check::first_unreadable(&texts) {
+        let texts: Vec<(CellRef, &str)> =
+            formulas.iter().map(|(at, f)| (*at, f.as_str())).collect();
+        if let Some(bad) =
+            crate::formula_check::first_unreadable(&self.wb.sheets[index].name, &texts)
+        {
             return Err(ApiError::invalid_op(
                 reason::BAD_FORMULA,
                 format!("the formula in {} cannot be read", formulas[bad].0),

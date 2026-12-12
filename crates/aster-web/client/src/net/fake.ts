@@ -674,7 +674,8 @@ export class FakeServer {
       if (link) link.opens += 1;
       return { guest };
     }
-    if (!link) fail("not_found", "a link is needed");
+    // No session and no link: there is nothing to be a guest of (invalid params, JSON-RPC -32602).
+    if (!link) throw new RpcError({ code: -32602, message: "a secret is needed" });
     link.opens += 1;
     this.auth.signInGuest(browser, name, [link.id]);
     return { guest: { name } };

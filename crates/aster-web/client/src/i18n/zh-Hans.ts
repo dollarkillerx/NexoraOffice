@@ -15,6 +15,7 @@ export const zhHans: Dict = {
 
   // 姓名
   "name.label": "你的名字",
+  "name.other": "名字",
 
   // 首页
   "home.title": "你的表格",
@@ -161,7 +162,7 @@ export const zhHans: Dict = {
 
   // 页面
   "notfound.title": "这份表格不存在",
-  "notfound.body": "它可能已被移除，或者链接不完整。",
+  "notfound.body": "它可能已被移除，链接可能不完整，或者你没有访问它的权限。",
   "notfound.back": "返回列表",
   "failed.title": "无法打开这份表格",
   "failed.body": "打开时出了问题。请检查网络后重试。",
@@ -282,8 +283,8 @@ export const zhHans: Dict = {
   "share.noLinks": "还没有链接。",
   "share.copyLink": "复制链接",
   "share.opens": "已打开 {n} 次",
-  "share.revoke": "关闭",
-  "share.revokeTitle": "关闭这个链接？",
+  "share.revoke": "作废",
+  "share.revokeTitle": "作废这个链接？",
   "share.revokeBodyPeople": "通过它进来的 {names} 会失去访问权限，用过它的访客也一样。",
   "share.revokeBodyNone": "没有账号是通过它进来的。用过它的访客会失去访问权限。",
 

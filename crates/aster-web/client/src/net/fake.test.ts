@@ -159,6 +159,7 @@ describe("fake server: sharing", () => {
     // Peek hides the title once guests are shut out.
     expect(await w.rpc("share.peek", { secret: link.secret })).toEqual({ role: "edit", guests: false, title: null });
     expect((await rejection(guestRpc("auth.guest", { name: "Wang", secret: link.secret }))).reason).toBe("sign_in_required");
+    expect((await rejection(w.server.rpc(w.server.auth.newBrowser())("auth.guest", { name: "Wang" }))).code).toBe(-32602);
     await w.owner.request("share.link_revoke", { workbook: w.wb.id, link: link.id });
     expect((await rejection(w.rpc("share.peek", { secret: link.secret }))).kind).toBe("not_found");
   });

@@ -242,7 +242,7 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: (a: Ac
           <small className="field-hint">{t("auth.usernameHint")}</small>
         </label>
         <label className="field">
-          <span>{t("name.label")}</span>
+          <span>{t("name.other")}</span>
           <input value={displayName} autoComplete="off" maxLength={40} onChange={(e) => setDisplayName(e.target.value)} />
         </label>
         <HandoverPassword value={password} onChange={setPassword} />
@@ -327,7 +327,7 @@ function RenameDialog({ account, onClose, onDone }: { account: Account; onClose:
       }
     >
       <label className="field">
-        <span>{t("name.label")}</span>
+        <span>{t("name.other")}</span>
         <input value={text} maxLength={40} autoFocus onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void save(); }} />
       </label>
       <FormError t={t} error={error} />

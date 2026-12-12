@@ -236,8 +236,9 @@ fn same_sheets(a: &[SheetMeta], b: &[SheetMeta], what: &str) {
 }
 
 async fn run(hub: Arc<Hub>, seed: u64, count: u64) {
+    let owner = account(&hub, "replay-owner").await;
     let wb = hub
-        .create_workbook(Some("Replay".into()), None)
+        .create_workbook(Some(&owner), Some("Replay".into()), None)
         .await
         .unwrap()
         .id;

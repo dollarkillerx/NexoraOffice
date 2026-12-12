@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 
 async fn setup() -> (Server, String, String, String) {
     let server = server().await;
-    let created = rpc(
+    let created = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "workbook.create",
         json!({ "title": "For AI" }),
     )
@@ -19,16 +19,16 @@ async fn setup() -> (Server, String, String, String) {
         .as_str()
         .unwrap()
         .to_owned();
-    let edit = rpc(
+    let edit = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "token.create",
         json!({ "workbook": wb, "name": "Claude Code", "scope": "edit" }),
     )
     .await;
-    let read = rpc(
+    let read = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "token.create",
         json!({ "workbook": wb, "name": "Reader", "scope": "read" }),
     )
@@ -210,7 +210,13 @@ async fn without_a_good_token_the_answer_is_401_and_get_is_405() {
     .await;
     assert_eq!(basic.status, 401);
     // Revoked.
-    let listed = rpc(&server, &[], "token.list", json!({ "workbook": wb })).await;
+    let listed = rpc_as(
+        &server,
+        &server.admin,
+        "token.list",
+        json!({ "workbook": wb }),
+    )
+    .await;
     let id = listed["result"]["tokens"]
         .as_array()
         .unwrap()
@@ -230,9 +236,9 @@ async fn without_a_good_token_the_answer_is_401_and_get_is_405() {
         .status,
         200
     );
-    rpc(
+    rpc_as(
         &server,
-        &[],
+        &server.admin,
         "token.revoke",
         json!({ "workbook": wb, "token": id }),
     )
@@ -346,7 +352,13 @@ async fn every_tool_reads_and_changes_the_workbook_as_the_token() {
     assert_eq!(listed["versions"][0]["kind"], "named");
     assert_eq!(listed["versions"][0]["by"], "Claude Code");
     // Everything is in the history as the token, and counted on it.
-    let history = rpc(&server, &[], "history.list", json!({ "workbook": wb })).await;
+    let history = rpc_as(
+        &server,
+        &server.admin,
+        "history.list",
+        json!({ "workbook": wb }),
+    )
+    .await;
     let entries = history["result"]["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 3);
     assert!(
@@ -356,7 +368,13 @@ async fn every_tool_reads_and_changes_the_workbook_as_the_token() {
     );
     assert_eq!(entries[2]["type"], "set_cells");
     assert_eq!(entries[2]["cells"], 10);
-    let tokens = rpc(&server, &[], "token.list", json!({ "workbook": wb })).await;
+    let tokens = rpc_as(
+        &server,
+        &server.admin,
+        "token.list",
+        json!({ "workbook": wb }),
+    )
+    .await;
     let mine = tokens["result"]["tokens"]
         .as_array()
         .unwrap()
@@ -367,9 +385,9 @@ async fn every_tool_reads_and_changes_the_workbook_as_the_token() {
     assert!(mine["calls"].as_u64().unwrap() >= 10, "{mine}");
     assert!(mine["last_used_at"].is_number());
     // People see the result: through the RPC the cell reads as the token wrote it.
-    let cells = rpc(
+    let cells = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "sheet.cells",
         json!({ "workbook": wb, "sheet": 1, "range": {"r0":1,"c0":1,"r1":1,"c1":2} }),
     )
@@ -476,10 +494,18 @@ async fn failures_are_results_the_model_can_read() {
     let list = tool(&server, &read_secret, "list_versions", json!({})).await;
     assert_eq!(list["isError"], false);
     // Nothing was changed by any of it.
-    let wb = rpc(&server, &[], "workbook.list", json!({})).await["result"]["workbooks"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let info = rpc(&server, &[], "workbook.info", json!({ "workbook": wb })).await;
+    let wb =
+        rpc_as(&server, &server.admin, "workbook.list", json!({})).await["result"]["workbooks"][0]
+            ["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let info = rpc_as(
+        &server,
+        &server.admin,
+        "workbook.info",
+        json!({ "workbook": wb }),
+    )
+    .await;
     assert_eq!(info["result"]["info"]["seq"], 0);
 }

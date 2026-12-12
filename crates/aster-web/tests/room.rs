@@ -11,7 +11,8 @@ use aster_web::room::{Caller, Cmd, Hub, Outbox};
 use common::*;
 
 async fn new_book(hub: &std::sync::Arc<aster_web::room::Hub>) -> String {
-    hub.create_workbook(Some("Test".into()), None)
+    let owner = account(hub, "owner").await;
+    hub.create_workbook(Some(&owner), Some("Test".into()), None)
         .await
         .unwrap()
         .id
@@ -106,6 +107,8 @@ async fn the_later_writer_wins_and_everyone_sees_the_same_order() {
     let (out_b, mut rx_b) = Outbox::new();
     for (conn, who, out) in [(1, &a, out_a), (2, &b, out_b)] {
         hub.ask(&wb, |reply| Cmd::Join {
+            subject: aster_web::access::Subject::Granted(aster_web::protocol::Role::Owner),
+            role: Default::default(),
             conn,
             user: who.user.clone(),
             out: out.clone(),
@@ -327,6 +330,8 @@ async fn named_automatic_and_before_restore_versions() {
     // Restore.
     let (out, mut rx) = Outbox::new();
     hub.ask(&wb, |reply| Cmd::Join {
+        subject: aster_web::access::Subject::Granted(aster_web::protocol::Role::Owner),
+        role: Default::default(),
         conn: 1,
         user: me.user.clone(),
         out: out.clone(),
@@ -399,6 +404,8 @@ async fn an_automatic_version_every_200_changes_and_when_the_last_person_leaves(
     let me = caller(1);
     let (out, _rx) = Outbox::new();
     hub.ask(&wb, |reply| Cmd::Join {
+        subject: aster_web::access::Subject::Granted(aster_web::protocol::Role::Owner),
+        role: Default::default(),
         conn: 1,
         user: me.user.clone(),
         out: out.clone(),
@@ -499,8 +506,9 @@ async fn only_the_newest_20_automatic_versions_stay_and_one_a_restore_names_is_k
 async fn tokens_have_a_scope_a_counter_and_can_be_revoked() {
     let hub = hub();
     let wb = new_book(&hub).await;
+    let owner = owner_of(&hub, &wb).await;
     let (info, secret) = hub
-        .create_token(&wb, " Claude ", Scope::Edit)
+        .create_token(&wb, Some(&owner), " Claude ", Scope::Edit)
         .await
         .unwrap();
     assert_eq!(info.name, "Claude");
@@ -510,7 +518,7 @@ async fn tokens_have_a_scope_a_counter_and_can_be_revoked() {
     assert_eq!(row.workbook, wb);
     assert_eq!(row.scope, Scope::Edit);
     hub.authenticate(&secret).await.unwrap();
-    let listed = hub.tokens(&wb).await.unwrap();
+    let listed = hub.tokens(&wb, None).await.unwrap();
     assert_eq!(listed[0].calls, 2);
     assert!(listed[0].last_used_at.is_some());
     // An AI token's changes are by an AI, with the token's name.
@@ -534,8 +542,11 @@ async fn tokens_have_a_scope_a_counter_and_can_be_revoked() {
         .unwrap_err();
     assert_eq!(error.reason, Some(reason::FORMULA_REACHES_OUTSIDE));
     // Revoked, it is not known any more; another token still is.
-    let (_, other) = hub.create_token(&wb, "Other", Scope::Read).await.unwrap();
-    hub.revoke_token(&wb, &info.id).await.unwrap();
+    let (_, other) = hub
+        .create_token(&wb, Some(&owner), "Other", Scope::Read)
+        .await
+        .unwrap();
+    hub.revoke_token(&wb, &info.id, None).await.unwrap();
     assert_eq!(
         hub.authenticate(&secret).await.unwrap_err().kind,
         Kind::Unauthorized
@@ -549,9 +560,9 @@ async fn tokens_have_a_scope_a_counter_and_can_be_revoked() {
         hub.authenticate("nonsense").await.unwrap_err().kind,
         Kind::Unauthorized
     );
-    let error = hub.revoke_token(&wb, "t_missing").await.unwrap_err();
+    let error = hub.revoke_token(&wb, "t_missing", None).await.unwrap_err();
     assert_eq!(error.kind, Kind::NotFound);
-    assert!(hub.tokens(&wb).await.unwrap()[1].revoked);
+    assert!(hub.tokens(&wb, None).await.unwrap()[1].revoked);
 }
 
 #[tokio::test]
@@ -580,7 +591,7 @@ async fn limits_and_missing_things() {
     );
     assert_eq!(hub.history(&wb, None, None).await.unwrap().entries.len(), 0);
     let error = hub
-        .create_workbook(None, Some(b"not a zip".to_vec()))
+        .create_workbook(None, None, Some(b"not a zip".to_vec()))
         .await
         .unwrap_err();
     assert_eq!(error.kind, Kind::BadFile);
@@ -609,7 +620,6 @@ async fn a_room_loaded_again_answers_with_its_formulas_already_calculated() {
 
 /// Two people whose usual colours are the same.
 fn colliding() -> (Caller, Caller) {
-    use aster_web::room::person;
     let first = person("collide-first-0000", "First");
     for n in 0..500 {
         let other = person(&format!("collide-other-{n:04}"), "Second");
@@ -630,6 +640,8 @@ async fn join(
     let (out, rx) = Outbox::new();
     std::mem::forget(rx);
     hub.ask(wb, |reply| Cmd::Join {
+        subject: aster_web::access::Subject::Granted(aster_web::protocol::Role::Owner),
+        role: Default::default(),
         conn,
         user: who.user.clone(),
         out: out.clone(),
@@ -662,6 +674,8 @@ async fn each_member_of_a_room_has_a_colour_of_their_own() {
     // A change made by the second person is shown in the room's colour.
     let (out, mut rx) = Outbox::new();
     hub.ask(&wb, |reply| Cmd::Join {
+        subject: aster_web::access::Subject::Granted(aster_web::protocol::Role::Owner),
+        role: Default::default(),
         conn: 3,
         user: caller(9).user,
         out: out.clone(),
@@ -716,6 +730,8 @@ async fn join_colors(hub: &std::sync::Arc<Hub>, wb: &str) -> Vec<String> {
     let me = caller(77);
     let users = hub
         .ask(wb, |reply| Cmd::Join {
+            subject: aster_web::access::Subject::Granted(aster_web::protocol::Role::Owner),
+            role: Default::default(),
             conn: 99,
             user: me.user.clone(),
             out: out.clone(),

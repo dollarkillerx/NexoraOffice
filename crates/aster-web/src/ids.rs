@@ -39,10 +39,15 @@ pub fn new_id(prefix: &str) -> Result<String, String> {
     Ok(format!("{prefix}_{}", hex_of(&random_bytes(8)?)))
 }
 
-/// A person's id is a hash of the `client_id` the browser keeps, so that the
-/// id other people see can not be used to speak as them.
-pub fn user_id(client_id: &str) -> String {
-    format!("u_{}", &sha256_hex(client_id.as_bytes())[..16])
+/// The id other people see for an account: a hash of the account's own id,
+/// which they therefore cannot use to name that account in a call.
+pub fn account_user_id(account_id: &str) -> String {
+    format!("u_{}", &sha256_hex(account_id.as_bytes())[..16])
+}
+
+/// The same for a guest, from the id of the guest's session.
+pub fn guest_user_id(session_id: &str) -> String {
+    format!("g_{}", &sha256_hex(session_id.as_bytes())[..16])
 }
 
 pub fn color_of(id: &str) -> &'static str {
@@ -66,6 +71,26 @@ pub fn base64url(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// The bytes of a base64url text without padding; `None` for anything else.
+pub fn base64url_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut bits = 0u32;
+    let mut count = 0;
+    for byte in text.bytes() {
+        let value = URL_SAFE.iter().position(|c| *c == byte)? as u32;
+        bits = (bits << 6) | value;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+            bits &= (1 << count) - 1;
+        }
+    }
+    // What is left over must be the zero padding of the last character, and
+    // a single character cannot hold a byte.
+    (bits == 0 && text.len() % 4 != 1).then_some(out)
 }
 
 /// A new token secret: `ast_` and 43 characters from 32 random bytes.
@@ -115,10 +140,27 @@ mod tests {
     }
 
     #[test]
-    fn user_ids_hide_the_client_id_and_colours_are_stable() {
-        let id = user_id("abcdefghijklmnop");
+    fn base64url_reads_back_what_it_wrote_and_nothing_else() {
+        for bytes in [&b""[..], b"f", b"fo", b"foo", b"foob", &[0xfb, 0xff, 0x00]] {
+            assert_eq!(base64url_decode(&base64url(bytes)).as_deref(), Some(bytes));
+        }
+        assert_eq!(base64url_decode("Zg="), None);
+        assert_eq!(base64url_decode("Z"), None);
+        assert_eq!(
+            base64url_decode("Zh"),
+            None,
+            "stray bits in the last character"
+        );
+        assert_eq!(base64url_decode("a+b"), None);
+    }
+
+    #[test]
+    fn user_ids_hide_the_account_id_and_colours_are_stable() {
+        let id = account_user_id("abcdefghijklmnop");
         assert!(id.starts_with("u_") && !id.contains("abcdefghijklmnop"));
-        assert_eq!(id, user_id("abcdefghijklmnop"));
+        assert_eq!(id, account_user_id("abcdefghijklmnop"));
+        assert!(guest_user_id("abcdefghijklmnop").starts_with("g_"));
+        assert_ne!(guest_user_id("x")[2..], account_user_id("y")[2..]);
         assert_eq!(color_of(&id), color_of(&id));
         assert!(PALETTE.contains(&color_of(&id)));
         let mut sorted = PALETTE.to_vec();

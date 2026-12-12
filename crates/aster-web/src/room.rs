@@ -15,18 +15,22 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, OnceCell, mpsc, oneshot};
 
+use crate::access::{Identity, RoleCell, Subject, token_user};
+use crate::auth::Auth;
 use crate::book::{Applied, Book, Calc, Note, Record, Who};
 use crate::calc::{self, CalcThread, Work};
 use crate::error::{ApiError, ApiResult, reason};
-use crate::ids::{color_of, new_id};
+use crate::ids::new_id;
 use crate::now_ms;
 use crate::protocol::{
-    Author, CellsResult, EntryType, HistoryEntry, HistoryResult, Op, OpApplied, Presence,
-    PresenceChanged, PresenceParams, Range, UserKind, UsersChanged, VersionsChanged, WorkbookInfo,
-    WorkbookRenamed, WorkbookReset, WorkbookSummary,
+    AccessChanged, Author, CellsResult, EntryType, HistoryEntry, HistoryResult, Op, OpApplied,
+    Presence, PresenceChanged, PresenceParams, Range, Role, UserKind, UsersChanged,
+    VersionsChanged, WorkbookInfo, WorkbookRenamed, WorkbookReset, WorkbookSummary,
 };
 use crate::protocol::{CellsUpdated, JoinResult, User, Version};
-use crate::store::{Appended, OpRow, Storage, StoreError, StoredKind, VersionRow, WorkbookRow};
+use crate::store::{
+    Appended, Listed, OpRow, Storage, StoreError, StoredKind, VersionRow, WorkbookRow,
+};
 
 /// A version is taken automatically after this many changes.
 pub const AUTO_EVERY: u64 = 200;
@@ -89,11 +93,21 @@ impl Outbox {
 }
 
 pub enum Cmd {
+    /// `subject` is whose role the room looks up (it answers `not_found`
+    /// when there is none); the role is also put in `role`, the
+    /// connection's own copy, and kept up to date by [`Cmd::Recheck`].
     Join {
         conn: u64,
         user: User,
+        subject: Subject,
+        role: RoleCell,
         out: Outbox,
         reply: Reply<JoinResult>,
+    },
+    /// Sharing changed: look up everyone's role again, tell those whose
+    /// role changed, and take out those who have none left.
+    Recheck {
+        reply: Reply<()>,
     },
     Leave {
         conn: u64,
@@ -165,6 +179,8 @@ pub struct RoomHandle {
 
 pub struct Hub {
     pub store: Arc<dyn Storage>,
+    /// Passwords, the sign-in limit, the setup code and the live sockets.
+    pub auth: Auth,
     rooms: Mutex<HashMap<String, Arc<OnceCell<RoomHandle>>>>,
     idle: Duration,
     next_conn: AtomicU64,
@@ -176,8 +192,15 @@ pub fn store_error(error: StoreError) -> ApiError {
 
 impl Hub {
     pub fn new(store: Arc<dyn Storage>, idle: Duration) -> Arc<Self> {
+        Self::with_rounds(store, idle, crate::auth::DEFAULT_ROUNDS)
+    }
+
+    /// Like [`Hub::new`], with the number of PBKDF2 rounds new password
+    /// hashes get (tests use a small one to stay fast).
+    pub fn with_rounds(store: Arc<dyn Storage>, idle: Duration, rounds: u32) -> Arc<Self> {
         Arc::new(Self {
             store,
+            auth: Auth::new(rounds),
             rooms: Mutex::new(HashMap::new()),
             idle,
             next_conn: AtomicU64::new(1),
@@ -196,18 +219,21 @@ impl Hub {
             .unwrap_or(0)
     }
 
-    pub fn summary(row: &WorkbookRow) -> WorkbookSummary {
+    pub fn summary(row: &WorkbookRow, role: Role, owner: &str) -> WorkbookSummary {
         WorkbookSummary {
             id: row.id.clone(),
             title: row.title.clone(),
             seq: row.seq,
             updated_at: row.updated_at,
+            role,
+            owner: owner.to_owned(),
         }
     }
 
-    /// A new workbook, from an .xlsx or empty.
+    /// A new workbook of `owner` (an account id), from an .xlsx or empty.
     pub async fn create_workbook(
         &self,
+        owner: Option<&str>,
         title: Option<String>,
         bytes: Option<Vec<u8>>,
     ) -> ApiResult<WorkbookRow> {
@@ -240,6 +266,7 @@ impl Hub {
             seq: 0,
             created_at: now,
             updated_at: now,
+            owner: owner.map(str::to_owned),
         };
         let (ids, next_id) = book.sheet_ids();
         let origin = VersionRow {
@@ -476,6 +503,11 @@ fn spawn_room(hub: Arc<Hub>, row: WorkbookRow, book: Book) -> RoomHandle {
 struct Member {
     out: Outbox,
     presence: Presence,
+    subject: Subject,
+    /// What the room knows of this connection's role; the connection reads
+    /// it without asking the room.
+    role: Role,
+    cell: RoleCell,
 }
 
 /// The colour a user has in a room whose present members use `taken`: the
@@ -601,9 +633,26 @@ impl Room {
             Cmd::Join {
                 conn,
                 user,
+                subject,
+                role: cell,
                 out,
                 reply,
             } => {
+                // Looked up here, in the room's own order, so that a change
+                // of sharing cannot slip in between the lookup and the
+                // joining: its `Recheck` comes after this.
+                let role = match self.hub.role_for(&subject, &self.id).await {
+                    Ok(Some(role)) => role,
+                    Ok(None) => {
+                        let _ = reply.send(Err(ApiError::not_found("no such workbook")));
+                        return;
+                    }
+                    Err(error) => {
+                        let _ = reply.send(Err(error));
+                        return;
+                    }
+                };
+                cell.set(Some(role));
                 let mut user = user;
                 user.color = self.color_for(&user, None);
                 let presence = Presence {
@@ -613,12 +662,26 @@ impl Room {
                     active: None,
                     editing: false,
                 };
-                self.members.insert(conn, Member { out, presence });
+                self.members.insert(
+                    conn,
+                    Member {
+                        out,
+                        presence,
+                        subject,
+                        role,
+                        cell,
+                    },
+                );
                 self.broadcast_users();
                 let _ = reply.send(Ok(JoinResult {
                     info: self.book.info(&self.id, &self.title),
                     users: self.users(),
+                    role,
                 }));
+            }
+            Cmd::Recheck { reply } => {
+                self.recheck().await;
+                let _ = reply.send(Ok(()));
             }
             Cmd::Leave { conn } => {
                 if self.members.remove(&conn).is_some() {
@@ -714,6 +777,44 @@ impl Room {
                 let _ = reply.send(Ok(f(&self.book, &self.title)));
             }
             Cmd::CalcDone(done) => self.calc_done(done),
+        }
+    }
+
+    /// Look up the role of every member again (sharing changed). A member
+    /// whose role is different is told; one with none left is first taken
+    /// out of the room, and the others hear of it.
+    async fn recheck(&mut self) {
+        let mut changes = Vec::new();
+        for (conn, member) in &self.members {
+            let now = self
+                .hub
+                .role_for(&member.subject, &self.id)
+                .await
+                .unwrap_or(None);
+            if now != Some(member.role) {
+                changes.push((*conn, now));
+            }
+        }
+        for (conn, now) in changes {
+            let Some(member) = self.members.get_mut(&conn) else {
+                continue;
+            };
+            member.cell.set(now);
+            let out = member.out.clone();
+            match now {
+                Some(role) => member.role = role,
+                None => {
+                    self.members.remove(&conn);
+                    self.broadcast_users();
+                }
+            }
+            out.push(message(
+                "access.changed",
+                &AccessChanged {
+                    workbook: self.id.clone(),
+                    role: now,
+                },
+            ));
         }
     }
 
@@ -1211,17 +1312,6 @@ impl Room {
     }
 }
 
-/// A user for a person.
-pub fn person(client_id: &str, name: &str) -> User {
-    let id = crate::ids::user_id(client_id);
-    User {
-        color: color_of(&id).to_owned(),
-        id,
-        name: name.to_owned(),
-        kind: UserKind::Person,
-    }
-}
-
 // --- What the carriers ask of the hub ---
 
 impl Hub {
@@ -1397,16 +1487,79 @@ impl Hub {
         .await
     }
 
-    pub async fn workbooks(&self) -> ApiResult<Vec<WorkbookSummary>> {
-        let rows = self.store.list_workbooks().await.map_err(store_error)?;
-        Ok(rows.iter().map(Hub::summary).collect())
+    /// Every workbook the caller has a role on, newest change first.
+    pub async fn workbooks_for(&self, who: &Identity) -> ApiResult<Vec<WorkbookSummary>> {
+        let listed: Vec<Listed> = match who {
+            Identity::Account { account, .. } => self
+                .store
+                .list_workbooks_of(&account.id)
+                .await
+                .map_err(store_error)?,
+            Identity::Guest { session, .. } => self
+                .store
+                .list_workbooks_of_guest(session)
+                .await
+                .map_err(store_error)?,
+            Identity::Token(token) => {
+                let role = self.role_on(who, &token.workbook).await?;
+                let row = self
+                    .store
+                    .get_workbook(&token.workbook)
+                    .await
+                    .map_err(store_error)?;
+                match (row, role) {
+                    (Some(row), Some(role)) => vec![Listed {
+                        owner_name: self.owner_name(&row).await?,
+                        row,
+                        role,
+                    }],
+                    _ => Vec::new(),
+                }
+            }
+        };
+        Ok(listed
+            .iter()
+            .map(|l| Hub::summary(&l.row, l.role, &l.owner_name))
+            .collect())
+    }
+
+    /// The display name of a workbook's owner, empty when it has none.
+    pub async fn owner_name(&self, row: &WorkbookRow) -> ApiResult<String> {
+        let Some(owner) = &row.owner else {
+            return Ok(String::new());
+        };
+        Ok(self
+            .store
+            .get_account(owner)
+            .await
+            .map_err(store_error)?
+            .map_or_else(String::new, |a| a.display_name))
+    }
+
+    /// Sharing of a workbook changed: its open room looks everyone's role up
+    /// again and tells them. Returns when the room has done it, so that the
+    /// next call of anyone in it is held to the new roles.
+    pub async fn recheck(&self, workbook: &str) {
+        let handle = self
+            .rooms
+            .lock()
+            .ok()
+            .and_then(|rooms| rooms.get(workbook).and_then(|c| c.get().cloned()));
+        if let Some(handle) = handle {
+            let (reply, done) = oneshot::channel();
+            if handle.tx.send(Cmd::Recheck { reply }).await.is_ok() {
+                let _ = done.await;
+            }
+        }
     }
 
     // --- Tokens ---
 
+    /// A token for a workbook, made by `maker` (an account id).
     pub async fn create_token(
         &self,
         workbook: &str,
+        maker: Option<&str>,
         name: &str,
         scope: crate::protocol::Scope,
     ) -> ApiResult<(crate::protocol::TokenInfo, String)> {
@@ -1424,6 +1577,7 @@ impl Hub {
             workbook: workbook.to_owned(),
             name,
             scope,
+            maker: maker.map(str::to_owned),
             hash: crate::ids::secret_hash(&secret),
             created_at: now_ms(),
             last_used_at: None,
@@ -1431,24 +1585,78 @@ impl Hub {
             revoked: false,
         };
         self.store.create_token(&row).await.map_err(store_error)?;
-        Ok((token_info(&row), secret))
+        let by = self.maker_name(&row).await?;
+        Ok((token_info(&row, by), secret))
     }
 
-    pub async fn tokens(&self, workbook: &str) -> ApiResult<Vec<crate::protocol::TokenInfo>> {
+    /// The display name of the account that made a token (the owner's for
+    /// one from before there were accounts), empty if there is none.
+    async fn maker_name(&self, row: &crate::store::TokenRow) -> ApiResult<String> {
+        let id = match &row.maker {
+            Some(maker) => Some(maker.clone()),
+            None => self
+                .store
+                .get_workbook(&row.workbook)
+                .await
+                .map_err(store_error)?
+                .and_then(|w| w.owner),
+        };
+        let Some(id) = id else {
+            return Ok(String::new());
+        };
+        Ok(self
+            .store
+            .get_account(&id)
+            .await
+            .map_err(store_error)?
+            .map_or_else(String::new, |a| a.display_name))
+    }
+
+    /// The tokens of a workbook. With `only_by` (an account id) just the
+    /// ones that account made; an old token without a maker is the owner's.
+    pub async fn tokens(
+        &self,
+        workbook: &str,
+        only_by: Option<&str>,
+    ) -> ApiResult<Vec<crate::protocol::TokenInfo>> {
         let rows = self
             .store
             .list_tokens(workbook)
             .await
             .map_err(store_error)?;
-        Ok(rows.iter().map(token_info).collect())
-    }
-
-    pub async fn revoke_token(&self, workbook: &str, token: &str) -> ApiResult<()> {
-        if self
+        let owner = self
             .store
-            .revoke_token(workbook, token)
+            .get_workbook(workbook)
             .await
             .map_err(store_error)?
+            .and_then(|w| w.owner);
+        let mut out = Vec::new();
+        for row in &rows {
+            let maker = row.maker.as_ref().or(owner.as_ref());
+            if only_by.is_some_and(|me| maker.map(String::as_str) != Some(me)) {
+                continue;
+            }
+            let by = self.maker_name(row).await?;
+            out.push(token_info(row, by));
+        }
+        Ok(out)
+    }
+
+    /// Revoke a token. With `only_by` only one that account made counts;
+    /// any other is `not_found`.
+    pub async fn revoke_token(
+        &self,
+        workbook: &str,
+        token: &str,
+        only_by: Option<&str>,
+    ) -> ApiResult<()> {
+        let visible = self.tokens(workbook, only_by).await?;
+        if visible.iter().any(|t| t.id == token)
+            && self
+                .store
+                .revoke_token(workbook, token)
+                .await
+                .map_err(store_error)?
         {
             Ok(())
         } else {
@@ -1456,30 +1664,17 @@ impl Hub {
         }
     }
 
-    /// The token a secret belongs to, if it is known and not revoked. Every
-    /// successful call is counted on the token.
-    pub async fn authenticate(&self, secret: &str) -> ApiResult<crate::store::TokenRow> {
-        let unauthorized =
-            || ApiError::new(crate::error::Kind::Unauthorized, "unknown or revoked token");
-        if !secret.starts_with("ast_") || secret.len() > 128 {
-            return Err(unauthorized());
+    /// Make a setup code for a server that has no account, to be printed
+    /// for whoever starts it. `None` when there is an account already.
+    pub async fn start_setup(&self) -> ApiResult<Option<String>> {
+        if self.store.count_accounts().await.map_err(store_error)? > 0 {
+            return Ok(None);
         }
-        let row = self
-            .store
-            .token_by_hash(&crate::ids::secret_hash(secret))
-            .await
-            .map_err(store_error)?
-            .filter(|t| !t.revoked)
-            .ok_or_else(unauthorized)?;
-        self.store
-            .touch_token(&row.id, now_ms())
-            .await
-            .map_err(store_error)?;
-        Ok(row)
+        self.auth.setup_code.renew().map(Some)
     }
 }
 
-pub fn token_info(row: &crate::store::TokenRow) -> crate::protocol::TokenInfo {
+pub fn token_info(row: &crate::store::TokenRow, by: String) -> crate::protocol::TokenInfo {
     crate::protocol::TokenInfo {
         id: row.id.clone(),
         name: row.name.clone(),
@@ -1488,18 +1683,14 @@ pub fn token_info(row: &crate::store::TokenRow) -> crate::protocol::TokenInfo {
         last_used_at: row.last_used_at,
         calls: row.calls,
         revoked: row.revoked,
+        by,
     }
 }
 
 /// The caller a token stands for.
 pub fn token_caller(row: &crate::store::TokenRow) -> Caller {
     Caller {
-        user: User {
-            id: row.id.clone(),
-            name: row.name.clone(),
-            color: color_of(&row.id).to_owned(),
-            kind: UserKind::Ai,
-        },
+        user: token_user(row),
         ai: true,
     }
 }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aster_web::http::{Config, router};
+use aster_web::http::{Config, PublicUrl, router};
 use aster_web::pg::PgStore;
 use aster_web::room::Hub;
 use aster_web::store::{MemoryStore, Storage};
@@ -21,6 +21,9 @@ Usage: aster-web [options]
                            Without it, only the listening address answers: on 127.0.0.1 or [::1] the names localhost, 127.0.0.1
                            and [::1] with the port; on another address that address with the port; on 0.0.0.0 or [::]
                            (the machine's addresses are not known) the loopback names. Other Host names get 403.
+  --public-url <url>       the address people reach the server at, such as https://sheets.example.com or
+                           http://192.168.1.20:8787: its host is answered, its origin is allowed, an https one makes the
+                           session cookie Secure, and the first account then needs the setup code
   --schema <name>          keep the tables in this PostgreSQL schema instead of the default one
   --memory                 keep everything in memory (lost when the server stops): for trying it out
   --help                   this text
@@ -59,6 +62,10 @@ fn options() -> Options {
             "--static-dir" => config.static_dir = Some(PathBuf::from(value("a folder"))),
             "--allow-origin" => config.allow_origins.push(value("an origin")),
             "--allow-host" => config.allow_hosts.push(value("a host name")),
+            "--public-url" => {
+                let url = value("an address such as https://sheets.example.com");
+                config.public_url = Some(PublicUrl::parse(&url).unwrap_or_else(|e| fail(&e)));
+            }
             "--memory" => memory = true,
             "--schema" => {
                 let name = value("a schema name");
@@ -100,6 +107,39 @@ async fn main() {
     let hub = Hub::new(store, Duration::from_secs(120));
     let mut config = options.config;
     config.listen = Some(options.listen);
+    // Sessions that ran out are removed now and then every hour.
+    match hub.sweep_sessions().await {
+        Ok(_) => {}
+        Err(error) => fail(&error.message),
+    }
+    let sweeper = hub.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            if let Err(error) = sweeper.sweep_sessions().await {
+                eprintln!("aster-web: removing old sessions failed: {}", error.message);
+            }
+        }
+    });
+    // With no account yet, the code that lets the first one be made.
+    match hub.start_setup().await {
+        Ok(Some(code)) => {
+            let address = config.public_url.as_ref().map_or_else(
+                || format!("http://{}", options.listen),
+                |u| u.origin.clone(),
+            );
+            let asked = if config.setup_code_needed() {
+                ""
+            } else {
+                " (the code is only asked for when the server can be reached from other machines)"
+            };
+            eprintln!(
+                "aster-web: there is no account yet. Open {address} and make the first one with the setup code {code}{asked}"
+            );
+        }
+        Ok(None) => {}
+        Err(error) => fail(&error.message),
+    }
     let app = router(hub, config);
     let listener = match tokio::net::TcpListener::bind(options.listen).await {
         Ok(listener) => listener,

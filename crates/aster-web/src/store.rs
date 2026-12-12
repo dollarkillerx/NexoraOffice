@@ -1,4 +1,5 @@
-//! Where workbooks, changes, versions and tokens are kept.
+//! Where workbooks, changes, versions, tokens, accounts, sessions and
+//! sharing are kept.
 //!
 //! One interface, two implementations: [`MemoryStore`] (tests, and a server
 //! started without a database for trying things) and [`crate::pg::PgStore`].
@@ -11,7 +12,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::book::{Note, Record};
-use crate::protocol::{Author, Scope, User, VersionKind};
+use crate::protocol::{Author, Grant, Role, Scope, User, VersionKind};
 
 /// Something went wrong keeping or reading data. The text is for the log.
 #[derive(Debug)]
@@ -35,6 +36,77 @@ pub struct WorkbookRow {
     pub seq: u64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The id of the owning account. Workbooks from before there were
+    /// accounts have none until the first account is made.
+    pub owner: Option<String>,
+}
+
+/// A workbook as one caller sees it in a list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub row: WorkbookRow,
+    pub role: Role,
+    /// The owner's display name, empty when there is no owner.
+    pub owner_name: String,
+}
+
+/// An account without its password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountRow {
+    pub id: String,
+    /// Lower case.
+    pub username: String,
+    pub display_name: String,
+    pub admin: bool,
+    pub disabled: bool,
+    pub must_change_password: bool,
+    pub created_at: i64,
+}
+
+/// What an update of an account changes; `None` leaves a field alone. It
+/// has no `Debug` on purpose: it can carry a password hash.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct AccountPatch {
+    pub display_name: Option<String>,
+    pub admin: Option<bool>,
+    pub disabled: Option<bool>,
+    pub must_change_password: Option<bool>,
+    pub password_hash: Option<String>,
+}
+
+/// A sign-in: an account's, or a guest's with a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionRow {
+    pub id: String,
+    /// Hex of the SHA-256 of the cookie's value. The value itself is never
+    /// kept.
+    pub hash: String,
+    pub account: Option<String>,
+    pub guest_name: Option<String>,
+    pub created_at: i64,
+    pub last_seen: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberRow {
+    pub workbook: String,
+    pub account: String,
+    pub role: Grant,
+    /// The share link they came through; `None` when added by name.
+    pub via_link: Option<String>,
+    pub added_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkRow {
+    pub id: String,
+    pub workbook: String,
+    /// Kept readable, so that the owner can copy the link again.
+    pub secret: String,
+    pub role: Grant,
+    pub guests: bool,
+    pub created_at: i64,
+    pub opens: u64,
 }
 
 /// A change as stored: the record that replays it and who made it.
@@ -129,6 +201,9 @@ pub struct TokenRow {
     pub workbook: String,
     pub name: String,
     pub scope: Scope,
+    /// The account that made it. Tokens from before there were accounts
+    /// have none and count as the owner's.
+    pub maker: Option<String>,
     /// Hex of the SHA-256 of the secret. The secret itself is never kept.
     pub hash: String,
     pub created_at: i64,
@@ -153,7 +228,19 @@ pub trait Storage: Send + Sync {
         bytes: &'a [u8],
     ) -> Fut<'a, ()>;
     fn list_workbooks(&self) -> Fut<'_, Vec<WorkbookRow>>;
+    /// Every workbook the account owns or is a member of, newest change
+    /// first.
+    fn list_workbooks_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>>;
+    /// Every workbook a guest session has a role on through a link that
+    /// still takes guests.
+    fn list_workbooks_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>>;
     fn get_workbook<'a>(&'a self, id: &'a str) -> Fut<'a, Option<WorkbookRow>>;
+    /// The role an enabled account has on a workbook: `Owner` for the
+    /// owner, else a member's role. `None` for a disabled account.
+    fn account_role<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, Option<Role>>;
+    /// The highest role a guest session has on a workbook through the links
+    /// it came through that still take guests.
+    fn guest_role<'a>(&'a self, workbook: &'a str, session: &'a str) -> Fut<'a, Option<Grant>>;
     fn rename_workbook<'a>(&'a self, id: &'a str, title: &'a str, at: i64) -> Fut<'a, ()>;
 
     /// Store a change. It is durable when this returns. The workbook's
@@ -189,6 +276,75 @@ pub trait Storage: Send + Sync {
     fn revoke_token<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool>;
     /// One more call on the token, at `at`.
     fn touch_token<'a>(&'a self, id: &'a str, at: i64) -> Fut<'a, ()>;
+
+    // --- Accounts ---
+
+    fn count_accounts(&self) -> Fut<'_, u64>;
+    /// Make the first account, but only if there is none: decided in one
+    /// step, so two requests at once make one account. The account takes
+    /// every workbook that has no owner. `false`: there was an account.
+    fn create_first_account<'a>(&'a self, row: &'a AccountRow, hash: &'a str) -> Fut<'a, bool>;
+    /// `false`: the username is taken.
+    fn create_account<'a>(&'a self, row: &'a AccountRow, hash: &'a str) -> Fut<'a, bool>;
+    fn get_account<'a>(&'a self, id: &'a str) -> Fut<'a, Option<AccountRow>>;
+    /// The account with this (lower-case) username and its password hash.
+    fn login_record<'a>(&'a self, username: &'a str) -> Fut<'a, Option<(AccountRow, String)>>;
+    fn account_by_username<'a>(&'a self, username: &'a str) -> Fut<'a, Option<AccountRow>>;
+    fn password_hash<'a>(&'a self, id: &'a str) -> Fut<'a, Option<String>>;
+    /// By username.
+    fn list_accounts(&self) -> Fut<'_, Vec<AccountRow>>;
+    fn update_account<'a>(
+        &'a self,
+        id: &'a str,
+        patch: &'a AccountPatch,
+    ) -> Fut<'a, Option<AccountRow>>;
+
+    // --- Sessions ---
+
+    fn create_session<'a>(&'a self, row: &'a SessionRow) -> Fut<'a, ()>;
+    fn session_by_hash<'a>(&'a self, hash: &'a str) -> Fut<'a, Option<SessionRow>>;
+    fn get_session<'a>(&'a self, id: &'a str) -> Fut<'a, Option<SessionRow>>;
+    fn touch_session<'a>(&'a self, id: &'a str, at: i64) -> Fut<'a, ()>;
+    fn set_guest_name<'a>(&'a self, id: &'a str, name: &'a str) -> Fut<'a, ()>;
+    /// The links a guest came through go with the session.
+    fn delete_session<'a>(&'a self, id: &'a str) -> Fut<'a, bool>;
+    /// All sessions of an account but `keep`; the ids that went.
+    fn delete_sessions_of<'a>(
+        &'a self,
+        account: &'a str,
+        keep: Option<&'a str>,
+    ) -> Fut<'a, Vec<String>>;
+    /// Sessions last used before `before`; the ids that went.
+    fn delete_sessions_before(&self, before: i64) -> Fut<'_, Vec<String>>;
+    /// The guest session may open the workbook of the link. Doing it twice
+    /// is the same as once; `true` when the link is new to the session.
+    fn add_guest_link<'a>(&'a self, session: &'a str, link: &'a str) -> Fut<'a, bool>;
+
+    // --- Members and links ---
+
+    /// Make or change a member: role and the link they came through are
+    /// set, the time they were first added is kept.
+    fn upsert_member<'a>(&'a self, row: &'a MemberRow) -> Fut<'a, ()>;
+    fn remove_member<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, bool>;
+    /// With their accounts, by display name.
+    fn list_members<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>>;
+    fn create_link<'a>(&'a self, row: &'a LinkRow) -> Fut<'a, ()>;
+    /// Oldest first.
+    fn list_links<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<LinkRow>>;
+    fn link_by_secret<'a>(&'a self, secret: &'a str) -> Fut<'a, Option<LinkRow>>;
+    /// A new role also becomes the role of the members who came through the
+    /// link; `guests: false` sends its guests away for good.
+    fn update_link<'a>(
+        &'a self,
+        workbook: &'a str,
+        id: &'a str,
+        role: Option<Grant>,
+        guests: Option<bool>,
+    ) -> Fut<'a, Option<LinkRow>>;
+    /// Takes the members who came through it and its guests with it.
+    fn delete_link<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool>;
+    /// One more use of the link.
+    fn bump_link<'a>(&'a self, id: &'a str) -> Fut<'a, ()>;
 }
 
 // --- In memory ---
@@ -199,6 +355,50 @@ struct Memory {
     ops: Vec<OpRow>,
     versions: Vec<(VersionRow, Vec<u8>)>,
     tokens: Vec<TokenRow>,
+    accounts: Vec<(AccountRow, String)>,
+    sessions: Vec<SessionRow>,
+    /// (session id, link id)
+    guest_links: Vec<(String, String)>,
+    members: Vec<MemberRow>,
+    links: Vec<LinkRow>,
+}
+
+impl Memory {
+    fn account(&self, id: &str) -> Option<&AccountRow> {
+        self.accounts.iter().map(|(a, _)| a).find(|a| a.id == id)
+    }
+
+    fn owner_name(&self, row: &WorkbookRow) -> String {
+        row.owner
+            .as_deref()
+            .and_then(|id| self.account(id))
+            .map_or_else(String::new, |a| a.display_name.clone())
+    }
+
+    fn guest_role(&self, workbook: &str, session: &str) -> Option<Grant> {
+        self.guest_links
+            .iter()
+            .filter(|(s, _)| s == session)
+            .filter_map(|(_, l)| self.links.iter().find(|x| x.id == *l))
+            .filter(|l| l.workbook == workbook && l.guests)
+            .map(|l| l.role)
+            .max()
+    }
+
+    /// Drop a session and what hangs on it.
+    fn drop_sessions(&mut self, gone: &[String]) {
+        self.sessions.retain(|s| !gone.contains(&s.id));
+        self.guest_links.retain(|(s, _)| !gone.contains(s));
+    }
+}
+
+fn newest_first(list: &mut [Listed]) {
+    list.sort_by(|a, b| {
+        b.row
+            .updated_at
+            .cmp(&a.row.updated_at)
+            .then(a.row.id.cmp(&b.row.id))
+    });
 }
 
 /// Everything in memory, lost when the process ends.
@@ -450,6 +650,366 @@ impl Storage for MemoryStore {
             if let Some(t) = m.tokens.iter_mut().find(|t| t.id == id) {
                 t.calls += 1;
                 t.last_used_at = Some(at);
+            }
+        });
+        ready(())
+    }
+
+    fn list_workbooks_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>> {
+        let mut list: Vec<Listed> = self.with(|m| {
+            m.workbooks
+                .iter()
+                .filter_map(|w| {
+                    let role = if w.owner.as_deref() == Some(account) {
+                        Role::Owner
+                    } else {
+                        m.members
+                            .iter()
+                            .find(|x| x.workbook == w.id && x.account == account)?
+                            .role
+                            .role()
+                    };
+                    Some(Listed {
+                        row: w.clone(),
+                        role,
+                        owner_name: m.owner_name(w),
+                    })
+                })
+                .collect()
+        });
+        newest_first(&mut list);
+        ready(list)
+    }
+
+    fn list_workbooks_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>> {
+        let mut list: Vec<Listed> = self.with(|m| {
+            m.workbooks
+                .iter()
+                .filter_map(|w| {
+                    Some(Listed {
+                        row: w.clone(),
+                        role: m.guest_role(&w.id, session)?.role(),
+                        owner_name: m.owner_name(w),
+                    })
+                })
+                .collect()
+        });
+        newest_first(&mut list);
+        ready(list)
+    }
+
+    fn account_role<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, Option<Role>> {
+        ready(self.with(|m| {
+            if m.account(account)?.disabled {
+                return None;
+            }
+            let w = m.workbooks.iter().find(|w| w.id == workbook)?;
+            if w.owner.as_deref() == Some(account) {
+                return Some(Role::Owner);
+            }
+            m.members
+                .iter()
+                .find(|x| x.workbook == workbook && x.account == account)
+                .map(|x| x.role.role())
+        }))
+    }
+
+    fn guest_role<'a>(&'a self, workbook: &'a str, session: &'a str) -> Fut<'a, Option<Grant>> {
+        ready(self.with(|m| m.guest_role(workbook, session)))
+    }
+
+    fn count_accounts(&self) -> Fut<'_, u64> {
+        ready(self.with(|m| m.accounts.len() as u64))
+    }
+
+    fn create_first_account<'a>(&'a self, row: &'a AccountRow, hash: &'a str) -> Fut<'a, bool> {
+        ready(self.with(|m| {
+            if !m.accounts.is_empty() {
+                return false;
+            }
+            m.accounts.push((row.clone(), hash.to_owned()));
+            for w in m.workbooks.iter_mut().filter(|w| w.owner.is_none()) {
+                w.owner = Some(row.id.clone());
+            }
+            true
+        }))
+    }
+
+    fn create_account<'a>(&'a self, row: &'a AccountRow, hash: &'a str) -> Fut<'a, bool> {
+        ready(self.with(|m| {
+            if m.accounts.iter().any(|(a, _)| a.username == row.username) {
+                return false;
+            }
+            m.accounts.push((row.clone(), hash.to_owned()));
+            true
+        }))
+    }
+
+    fn get_account<'a>(&'a self, id: &'a str) -> Fut<'a, Option<AccountRow>> {
+        ready(self.with(|m| m.account(id).cloned()))
+    }
+
+    fn login_record<'a>(&'a self, username: &'a str) -> Fut<'a, Option<(AccountRow, String)>> {
+        ready(self.with(|m| {
+            m.accounts
+                .iter()
+                .find(|(a, _)| a.username == username)
+                .cloned()
+        }))
+    }
+
+    fn account_by_username<'a>(&'a self, username: &'a str) -> Fut<'a, Option<AccountRow>> {
+        ready(self.with(|m| {
+            m.accounts
+                .iter()
+                .map(|(a, _)| a)
+                .find(|a| a.username == username)
+                .cloned()
+        }))
+    }
+
+    fn password_hash<'a>(&'a self, id: &'a str) -> Fut<'a, Option<String>> {
+        ready(self.with(|m| {
+            m.accounts
+                .iter()
+                .find(|(a, _)| a.id == id)
+                .map(|(_, h)| h.clone())
+        }))
+    }
+
+    fn list_accounts(&self) -> Fut<'_, Vec<AccountRow>> {
+        let mut rows: Vec<AccountRow> =
+            self.with(|m| m.accounts.iter().map(|(a, _)| a.clone()).collect());
+        rows.sort_by(|a, b| a.username.cmp(&b.username));
+        ready(rows)
+    }
+
+    fn update_account<'a>(
+        &'a self,
+        id: &'a str,
+        patch: &'a AccountPatch,
+    ) -> Fut<'a, Option<AccountRow>> {
+        ready(self.with(|m| {
+            let (row, hash) = m.accounts.iter_mut().find(|(a, _)| a.id == id)?;
+            if let Some(name) = &patch.display_name {
+                row.display_name = name.clone();
+            }
+            if let Some(admin) = patch.admin {
+                row.admin = admin;
+            }
+            if let Some(disabled) = patch.disabled {
+                row.disabled = disabled;
+            }
+            if let Some(must) = patch.must_change_password {
+                row.must_change_password = must;
+            }
+            if let Some(new) = &patch.password_hash {
+                hash.clone_from(new);
+            }
+            Some(row.clone())
+        }))
+    }
+
+    fn create_session<'a>(&'a self, row: &'a SessionRow) -> Fut<'a, ()> {
+        self.with(|m| m.sessions.push(row.clone()));
+        ready(())
+    }
+
+    fn session_by_hash<'a>(&'a self, hash: &'a str) -> Fut<'a, Option<SessionRow>> {
+        ready(self.with(|m| m.sessions.iter().find(|s| s.hash == hash).cloned()))
+    }
+
+    fn get_session<'a>(&'a self, id: &'a str) -> Fut<'a, Option<SessionRow>> {
+        ready(self.with(|m| m.sessions.iter().find(|s| s.id == id).cloned()))
+    }
+
+    fn touch_session<'a>(&'a self, id: &'a str, at: i64) -> Fut<'a, ()> {
+        self.with(|m| {
+            if let Some(s) = m.sessions.iter_mut().find(|s| s.id == id) {
+                s.last_seen = at;
+            }
+        });
+        ready(())
+    }
+
+    fn set_guest_name<'a>(&'a self, id: &'a str, name: &'a str) -> Fut<'a, ()> {
+        self.with(|m| {
+            if let Some(s) = m
+                .sessions
+                .iter_mut()
+                .find(|s| s.id == id && s.guest_name.is_some())
+            {
+                s.guest_name = Some(name.to_owned());
+            }
+        });
+        ready(())
+    }
+
+    fn delete_session<'a>(&'a self, id: &'a str) -> Fut<'a, bool> {
+        ready(self.with(|m| {
+            let found = m.sessions.iter().any(|s| s.id == id);
+            m.drop_sessions(&[id.to_owned()]);
+            found
+        }))
+    }
+
+    fn delete_sessions_of<'a>(
+        &'a self,
+        account: &'a str,
+        keep: Option<&'a str>,
+    ) -> Fut<'a, Vec<String>> {
+        ready(self.with(|m| {
+            let gone: Vec<String> = m
+                .sessions
+                .iter()
+                .filter(|s| s.account.as_deref() == Some(account) && Some(s.id.as_str()) != keep)
+                .map(|s| s.id.clone())
+                .collect();
+            m.drop_sessions(&gone);
+            gone
+        }))
+    }
+
+    fn delete_sessions_before(&self, before: i64) -> Fut<'_, Vec<String>> {
+        ready(self.with(|m| {
+            let gone: Vec<String> = m
+                .sessions
+                .iter()
+                .filter(|s| s.last_seen < before)
+                .map(|s| s.id.clone())
+                .collect();
+            m.drop_sessions(&gone);
+            gone
+        }))
+    }
+
+    fn add_guest_link<'a>(&'a self, session: &'a str, link: &'a str) -> Fut<'a, bool> {
+        ready(self.with(|m| {
+            let pair = (session.to_owned(), link.to_owned());
+            if m.guest_links.contains(&pair) {
+                false
+            } else {
+                m.guest_links.push(pair);
+                true
+            }
+        }))
+    }
+
+    fn upsert_member<'a>(&'a self, row: &'a MemberRow) -> Fut<'a, ()> {
+        self.with(|m| {
+            match m
+                .members
+                .iter_mut()
+                .find(|x| x.workbook == row.workbook && x.account == row.account)
+            {
+                Some(old) => {
+                    old.role = row.role;
+                    old.via_link.clone_from(&row.via_link);
+                }
+                None => m.members.push(row.clone()),
+            }
+        });
+        ready(())
+    }
+
+    fn remove_member<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, bool> {
+        ready(self.with(|m| {
+            let before = m.members.len();
+            m.members
+                .retain(|x| !(x.workbook == workbook && x.account == account));
+            m.members.len() != before
+        }))
+    }
+
+    fn list_members<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>> {
+        let mut rows: Vec<(MemberRow, AccountRow)> = self.with(|m| {
+            m.members
+                .iter()
+                .filter(|x| x.workbook == workbook)
+                .filter_map(|x| Some((x.clone(), m.account(&x.account)?.clone())))
+                .collect()
+        });
+        rows.sort_by(|a, b| {
+            a.1.display_name
+                .cmp(&b.1.display_name)
+                .then(a.1.username.cmp(&b.1.username))
+        });
+        ready(rows)
+    }
+
+    fn create_link<'a>(&'a self, row: &'a LinkRow) -> Fut<'a, ()> {
+        self.with(|m| m.links.push(row.clone()));
+        ready(())
+    }
+
+    fn list_links<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<LinkRow>> {
+        let mut rows: Vec<LinkRow> = self.with(|m| {
+            m.links
+                .iter()
+                .filter(|l| l.workbook == workbook)
+                .cloned()
+                .collect()
+        });
+        rows.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+        ready(rows)
+    }
+
+    fn link_by_secret<'a>(&'a self, secret: &'a str) -> Fut<'a, Option<LinkRow>> {
+        ready(self.with(|m| m.links.iter().find(|l| l.secret == secret).cloned()))
+    }
+
+    fn update_link<'a>(
+        &'a self,
+        workbook: &'a str,
+        id: &'a str,
+        role: Option<Grant>,
+        guests: Option<bool>,
+    ) -> Fut<'a, Option<LinkRow>> {
+        ready(self.with(|m| {
+            let link = m
+                .links
+                .iter_mut()
+                .find(|l| l.workbook == workbook && l.id == id)?;
+            if let Some(role) = role {
+                link.role = role;
+            }
+            if let Some(guests) = guests {
+                link.guests = guests;
+            }
+            let link = link.clone();
+            if role.is_some() {
+                for member in m
+                    .members
+                    .iter_mut()
+                    .filter(|x| x.via_link.as_deref() == Some(id))
+                {
+                    member.role = link.role;
+                }
+            }
+            if guests == Some(false) {
+                m.guest_links.retain(|(_, l)| l != id);
+            }
+            Some(link)
+        }))
+    }
+
+    fn delete_link<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool> {
+        ready(self.with(|m| {
+            let before = m.links.len();
+            m.links.retain(|l| !(l.workbook == workbook && l.id == id));
+            let found = m.links.len() != before;
+            if found {
+                m.members.retain(|x| x.via_link.as_deref() != Some(id));
+                m.guest_links.retain(|(_, l)| l != id);
+            }
+            found
+        }))
+    }
+
+    fn bump_link<'a>(&'a self, id: &'a str) -> Fut<'a, ()> {
+        self.with(|m| {
+            if let Some(l) = m.links.iter_mut().find(|l| l.id == id) {
+                l.opens += 1;
             }
         });
         ready(())

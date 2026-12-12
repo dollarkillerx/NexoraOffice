@@ -16,8 +16,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
+use crate::access::bearer;
 use crate::error::{ApiError, Kind};
-use crate::http::{AppState, bearer, body_bytes, error_response, is_json};
+use crate::http::{AppState, body_bytes, error_response, is_json};
 use crate::ids::new_id;
 use crate::protocol::{Op, Range, Scope, StylePatch};
 use crate::room::{Hub, token_caller};

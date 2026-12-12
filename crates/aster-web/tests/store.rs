@@ -17,6 +17,7 @@ fn user() -> User {
         name: "Ann".into(),
         color: "#e6194b".into(),
         kind: UserKind::Person,
+        guest: false,
     }
 }
 
@@ -76,6 +77,7 @@ async fn exercise(store: Arc<dyn Storage>) {
         seq: 0,
         created_at: 10,
         updated_at: 10,
+        owner: None,
     };
     store
         .create_workbook(
@@ -93,6 +95,7 @@ async fn exercise(store: Arc<dyn Storage>) {
         seq: 0,
         created_at: 20,
         updated_at: 20,
+        owner: None,
     };
     store
         .create_workbook(
@@ -234,6 +237,7 @@ async fn exercise(store: Arc<dyn Storage>) {
         workbook: wb.into(),
         name: "Claude".into(),
         scope: Scope::Edit,
+        maker: None,
         hash: "ab".repeat(32),
         created_at: 7,
         last_used_at: None,

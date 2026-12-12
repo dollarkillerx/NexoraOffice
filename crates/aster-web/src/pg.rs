@@ -12,10 +12,10 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Row};
 
 use crate::book::{Note, Record};
-use crate::protocol::{Author, Scope, User, UserKind};
+use crate::protocol::{Author, Grant, Role, Scope, User, UserKind};
 use crate::store::{
-    Appended, Fut, OpRow, Storage, StoreError, StoreResult, StoredKind, TokenRow, VersionRow,
-    WorkbookRow,
+    AccountPatch, AccountRow, Appended, Fut, LinkRow, Listed, MemberRow, OpRow, SessionRow,
+    Storage, StoreError, StoreResult, StoredKind, TokenRow, VersionRow, WorkbookRow,
 };
 
 /// SQL built from constants and a checked schema name, never from input.
@@ -25,7 +25,10 @@ macro_rules! sql {
     };
 }
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_initial.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_initial.sql")),
+    (2, include_str!("../migrations/0002_accounts.sql")),
+];
 
 /// A number that names the migration lock.
 const LOCK_KEY: i64 = 0x4153_5445_5257_4542;
@@ -141,6 +144,86 @@ fn workbook_row(row: &sqlx::postgres::PgRow) -> Result<WorkbookRow, sqlx::Error>
         seq: row.try_get::<i64, _>("seq")? as u64,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
+        owner: row.try_get("owner_id")?,
+    })
+}
+
+const WORKBOOK_COLUMNS: &str = "id, title, seq, created_at, updated_at, owner_id";
+
+fn role_of(text: &str) -> StoreResult<Role> {
+    match text {
+        "owner" => Ok(Role::Owner),
+        "edit" => Ok(Role::Edit),
+        "view" => Ok(Role::View),
+        _ => Err(bad("a role")),
+    }
+}
+
+fn grant_of(text: &str) -> StoreResult<Grant> {
+    Grant::parse(text).ok_or_else(|| bad("a role"))
+}
+
+/// A listed workbook: the workbook's columns, then `role` and `owner_name`.
+fn listed(row: &sqlx::postgres::PgRow) -> StoreResult<Listed> {
+    let role: String = row.try_get("role").map_err(fail)?;
+    Ok(Listed {
+        row: workbook_row(row).map_err(fail)?,
+        role: role_of(&role)?,
+        owner_name: row.try_get("owner_name").map_err(fail)?,
+    })
+}
+
+const ACCOUNT_COLUMNS: &str =
+    "id, username, display_name, admin, disabled, must_change_password, created_at";
+
+fn account_row(row: &sqlx::postgres::PgRow) -> Result<AccountRow, sqlx::Error> {
+    Ok(AccountRow {
+        id: row.try_get("id")?,
+        username: row.try_get("username")?,
+        display_name: row.try_get("display_name")?,
+        admin: row.try_get("admin")?,
+        disabled: row.try_get("disabled")?,
+        must_change_password: row.try_get("must_change_password")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+const SESSION_COLUMNS: &str = "id, hash, account_id, guest_name, created_at, last_seen";
+
+fn session_row(row: &sqlx::postgres::PgRow) -> Result<SessionRow, sqlx::Error> {
+    Ok(SessionRow {
+        id: row.try_get("id")?,
+        hash: row.try_get("hash")?,
+        account: row.try_get("account_id")?,
+        guest_name: row.try_get("guest_name")?,
+        created_at: row.try_get("created_at")?,
+        last_seen: row.try_get("last_seen")?,
+    })
+}
+
+const LINK_COLUMNS: &str = "id, workbook_id, secret, role, guests, created_at, opens";
+
+fn link_row(row: &sqlx::postgres::PgRow) -> StoreResult<LinkRow> {
+    let role: String = row.try_get("role").map_err(fail)?;
+    Ok(LinkRow {
+        id: row.try_get("id").map_err(fail)?,
+        workbook: row.try_get("workbook_id").map_err(fail)?,
+        secret: row.try_get("secret").map_err(fail)?,
+        role: grant_of(&role)?,
+        guests: row.try_get("guests").map_err(fail)?,
+        created_at: row.try_get("created_at").map_err(fail)?,
+        opens: row.try_get::<i64, _>("opens").map_err(fail)? as u64,
+    })
+}
+
+fn member_row(row: &sqlx::postgres::PgRow) -> StoreResult<MemberRow> {
+    let role: String = row.try_get("m_role").map_err(fail)?;
+    Ok(MemberRow {
+        workbook: row.try_get("m_workbook").map_err(fail)?,
+        account: row.try_get("m_account").map_err(fail)?,
+        role: grant_of(&role)?,
+        via_link: row.try_get("m_via_link").map_err(fail)?,
+        added_at: row.try_get("m_added_at").map_err(fail)?,
     })
 }
 
@@ -167,11 +250,15 @@ fn op_row(row: &sqlx::postgres::PgRow) -> StoreResult<OpRow> {
         workbook: get("workbook_id")?,
         seq: row.try_get::<i64, _>("seq").map_err(fail)? as u64,
         op_id: get("op_id")?,
-        user: User {
-            id: get("user_id")?,
-            name: get("user_name")?,
-            color: get("user_color")?,
-            kind: kind_of(&get("user_kind")?),
+        user: {
+            let id = get("user_id")?;
+            User {
+                guest: id.starts_with("g_"),
+                id,
+                name: get("user_name")?,
+                color: get("user_color")?,
+                kind: kind_of(&get("user_kind")?),
+            }
         },
         at: row.try_get("at").map_err(fail)?,
         record,
@@ -216,6 +303,7 @@ fn token_row(row: &sqlx::postgres::PgRow) -> StoreResult<TokenRow> {
         } else {
             Scope::Read
         },
+        maker: row.try_get("maker").map_err(fail)?,
         hash: row.try_get("hash").map_err(fail)?,
         created_at: row.try_get("created_at").map_err(fail)?,
         last_used_at: row.try_get("last_used_at").map_err(fail)?,
@@ -225,7 +313,7 @@ fn token_row(row: &sqlx::postgres::PgRow) -> StoreResult<TokenRow> {
 }
 
 const TOKEN_COLUMNS: &str =
-    "id, workbook_id, name, scope, hash, created_at, last_used_at, calls, revoked";
+    "id, workbook_id, name, scope, maker, hash, created_at, last_used_at, calls, revoked";
 
 fn json_text<T: serde::Serialize>(value: &T) -> StoreResult<String> {
     serde_json::to_string(value).map_err(|e| StoreError(e.to_string()))
@@ -254,6 +342,31 @@ async fn insert_version(pool: &PgPool, row: &VersionRow, bytes: &[u8]) -> StoreR
     Ok(())
 }
 
+/// Insert an account; the number of rows made (0 when the username is
+/// taken).
+async fn insert_account(
+    conn: &mut sqlx::PgConnection,
+    row: &AccountRow,
+    hash: &str,
+) -> StoreResult<u64> {
+    let done = sqlx::query(
+        "insert into accounts (id, username, display_name, password_hash, admin, disabled, must_change_password, created_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (username) do nothing",
+    )
+    .bind(&row.id)
+    .bind(&row.username)
+    .bind(&row.display_name)
+    .bind(hash)
+    .bind(row.admin)
+    .bind(row.disabled)
+    .bind(row.must_change_password)
+    .bind(row.created_at)
+    .execute(conn)
+    .await
+    .map_err(fail)?;
+    Ok(done.rows_affected())
+}
+
 impl Storage for PgStore {
     fn create_workbook<'a>(
         &'a self,
@@ -263,13 +376,14 @@ impl Storage for PgStore {
     ) -> Fut<'a, ()> {
         Box::pin(async move {
             sqlx::query(
-                "insert into workbooks (id, title, seq, created_at, updated_at) values ($1, $2, $3, $4, $5)",
+                "insert into workbooks (id, title, seq, created_at, updated_at, owner_id) values ($1, $2, $3, $4, $5, $6)",
             )
             .bind(&row.id)
             .bind(&row.title)
             .bind(row.seq as i64)
             .bind(row.created_at)
             .bind(row.updated_at)
+            .bind(&row.owner)
             .execute(&self.pool)
             .await
             .map_err(fail)?;
@@ -279,9 +393,9 @@ impl Storage for PgStore {
 
     fn list_workbooks(&self) -> Fut<'_, Vec<WorkbookRow>> {
         Box::pin(async move {
-            let rows = sqlx::query(
-                "select id, title, seq, created_at, updated_at from workbooks order by updated_at desc, id",
-            )
+            let rows = sqlx::query(sql!(
+                "select {WORKBOOK_COLUMNS} from workbooks order by updated_at desc, id"
+            ))
             .fetch_all(&self.pool)
             .await
             .map_err(fail)?;
@@ -291,9 +405,9 @@ impl Storage for PgStore {
 
     fn get_workbook<'a>(&'a self, id: &'a str) -> Fut<'a, Option<WorkbookRow>> {
         Box::pin(async move {
-            let row = sqlx::query(
-                "select id, title, seq, created_at, updated_at from workbooks where id = $1",
-            )
+            let row = sqlx::query(sql!(
+                "select {WORKBOOK_COLUMNS} from workbooks where id = $1"
+            ))
             .bind(id)
             .fetch_optional(&self.pool)
             .await
@@ -492,8 +606,8 @@ impl Storage for PgStore {
     fn create_token<'a>(&'a self, row: &'a TokenRow) -> Fut<'a, ()> {
         Box::pin(async move {
             sqlx::query(
-                "insert into tokens (id, workbook_id, name, scope, hash, created_at, last_used_at, calls, revoked) \
-                 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                "insert into tokens (id, workbook_id, name, scope, maker, hash, created_at, last_used_at, calls, revoked) \
+                 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
             .bind(&row.id)
             .bind(&row.workbook)
@@ -502,6 +616,7 @@ impl Storage for PgStore {
                 Scope::Read => "read",
                 Scope::Edit => "edit",
             })
+            .bind(&row.maker)
             .bind(&row.hash)
             .bind(row.created_at)
             .bind(row.last_used_at)
@@ -556,6 +671,520 @@ impl Storage for PgStore {
             sqlx::query("update tokens set calls = calls + 1, last_used_at = $2 where id = $1")
                 .bind(id)
                 .bind(at)
+                .execute(&self.pool)
+                .await
+                .map_err(fail)?;
+            Ok(())
+        })
+    }
+
+    fn list_workbooks_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>> {
+        Box::pin(async move {
+            let rows = sqlx::query(
+                "select w.id, w.title, w.seq, w.created_at, w.updated_at, w.owner_id, \
+                        case when w.owner_id = $1 then 'owner' else m.role end as role, \
+                        coalesce(o.display_name, '') as owner_name \
+                 from workbooks w \
+                 left join members m on m.workbook_id = w.id and m.account_id = $1 \
+                 left join accounts o on o.id = w.owner_id \
+                 where w.owner_id = $1 or m.account_id is not null \
+                 order by w.updated_at desc, w.id",
+            )
+            .bind(account)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(fail)?;
+            rows.iter().map(listed).collect()
+        })
+    }
+
+    fn list_workbooks_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>> {
+        Box::pin(async move {
+            let rows = sqlx::query(
+                "select w.id, w.title, w.seq, w.created_at, w.updated_at, w.owner_id, \
+                        case when bool_or(l.role = 'edit') then 'edit' else 'view' end as role, \
+                        coalesce((select display_name from accounts where id = w.owner_id), '') as owner_name \
+                 from workbooks w \
+                 join share_links l on l.workbook_id = w.id and l.guests \
+                 join guest_links g on g.link_id = l.id and g.session_id = $1 \
+                 group by w.id \
+                 order by w.updated_at desc, w.id",
+            )
+            .bind(session)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(fail)?;
+            rows.iter().map(listed).collect()
+        })
+    }
+
+    fn account_role<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, Option<Role>> {
+        Box::pin(async move {
+            let row = sqlx::query(
+                "select case when w.owner_id = a.id then 'owner' \
+                        else (select m.role from members m where m.workbook_id = w.id and m.account_id = a.id) end as role \
+                 from workbooks w join accounts a on a.id = $2 and not a.disabled \
+                 where w.id = $1",
+            )
+            .bind(workbook)
+            .bind(account)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(fail)?;
+            let Some(row) = row else { return Ok(None) };
+            let role: Option<String> = row.try_get("role").map_err(fail)?;
+            role.as_deref().map(role_of).transpose()
+        })
+    }
+
+    fn guest_role<'a>(&'a self, workbook: &'a str, session: &'a str) -> Fut<'a, Option<Grant>> {
+        Box::pin(async move {
+            let row = sqlx::query(
+                "select l.role from guest_links g join share_links l on l.id = g.link_id \
+                 where g.session_id = $2 and l.workbook_id = $1 and l.guests \
+                 order by (l.role = 'edit') desc limit 1",
+            )
+            .bind(workbook)
+            .bind(session)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(fail)?;
+            let Some(row) = row else { return Ok(None) };
+            let role: String = row.try_get("role").map_err(fail)?;
+            grant_of(&role).map(Some)
+        })
+    }
+
+    fn count_accounts(&self) -> Fut<'_, u64> {
+        Box::pin(async move {
+            let row = sqlx::query("select count(*) as n from accounts")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(fail)?;
+            Ok(row.try_get::<i64, _>("n").map_err(fail)? as u64)
+        })
+    }
+
+    fn create_first_account<'a>(&'a self, row: &'a AccountRow, hash: &'a str) -> Fut<'a, bool> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(fail)?;
+            // The lock makes a second request wait until the first one has
+            // committed, so it then finds the account and says no.
+            sqlx::query("lock table accounts in share row exclusive mode")
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+            let count: i64 = sqlx::query("select count(*) as n from accounts")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(fail)?
+                .try_get("n")
+                .map_err(fail)?;
+            if count > 0 {
+                return Ok(false);
+            }
+            insert_account(&mut tx, row, hash).await?;
+            sqlx::query("update workbooks set owner_id = $1 where owner_id is null")
+                .bind(&row.id)
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+            tx.commit().await.map_err(fail)?;
+            Ok(true)
+        })
+    }
+
+    fn create_account<'a>(&'a self, row: &'a AccountRow, hash: &'a str) -> Fut<'a, bool> {
+        Box::pin(async move {
+            let mut conn = self.pool.acquire().await.map_err(fail)?;
+            Ok(insert_account(&mut conn, row, hash).await? == 1)
+        })
+    }
+
+    fn get_account<'a>(&'a self, id: &'a str) -> Fut<'a, Option<AccountRow>> {
+        Box::pin(async move {
+            let row = sqlx::query(sql!("select {ACCOUNT_COLUMNS} from accounts where id = $1"))
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(fail)?;
+            row.as_ref()
+                .map(|r| account_row(r).map_err(fail))
+                .transpose()
+        })
+    }
+
+    fn login_record<'a>(&'a self, username: &'a str) -> Fut<'a, Option<(AccountRow, String)>> {
+        Box::pin(async move {
+            let row = sqlx::query(sql!(
+                "select {ACCOUNT_COLUMNS}, password_hash from accounts where username = $1"
+            ))
+            .bind(username)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(fail)?;
+            row.as_ref()
+                .map(|r| {
+                    Ok((
+                        account_row(r).map_err(fail)?,
+                        r.try_get("password_hash").map_err(fail)?,
+                    ))
+                })
+                .transpose()
+        })
+    }
+
+    fn account_by_username<'a>(&'a self, username: &'a str) -> Fut<'a, Option<AccountRow>> {
+        Box::pin(async move {
+            let row = sqlx::query(sql!(
+                "select {ACCOUNT_COLUMNS} from accounts where username = $1"
+            ))
+            .bind(username)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(fail)?;
+            row.as_ref()
+                .map(|r| account_row(r).map_err(fail))
+                .transpose()
+        })
+    }
+
+    fn password_hash<'a>(&'a self, id: &'a str) -> Fut<'a, Option<String>> {
+        Box::pin(async move {
+            let row = sqlx::query("select password_hash from accounts where id = $1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(fail)?;
+            row.map(|r| r.try_get("password_hash").map_err(fail))
+                .transpose()
+        })
+    }
+
+    fn list_accounts(&self) -> Fut<'_, Vec<AccountRow>> {
+        Box::pin(async move {
+            let rows = sqlx::query(sql!(
+                "select {ACCOUNT_COLUMNS} from accounts order by username"
+            ))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(fail)?;
+            rows.iter().map(|r| account_row(r).map_err(fail)).collect()
+        })
+    }
+
+    fn update_account<'a>(
+        &'a self,
+        id: &'a str,
+        patch: &'a AccountPatch,
+    ) -> Fut<'a, Option<AccountRow>> {
+        Box::pin(async move {
+            let row = sqlx::query(sql!(
+                "update accounts set display_name = coalesce($2, display_name), \
+                     admin = coalesce($3, admin), disabled = coalesce($4, disabled), \
+                     must_change_password = coalesce($5, must_change_password), \
+                     password_hash = coalesce($6, password_hash) \
+                 where id = $1 returning {ACCOUNT_COLUMNS}"
+            ))
+            .bind(id)
+            .bind(&patch.display_name)
+            .bind(patch.admin)
+            .bind(patch.disabled)
+            .bind(patch.must_change_password)
+            .bind(&patch.password_hash)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(fail)?;
+            row.as_ref()
+                .map(|r| account_row(r).map_err(fail))
+                .transpose()
+        })
+    }
+
+    fn create_session<'a>(&'a self, row: &'a SessionRow) -> Fut<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(
+                "insert into sessions (id, hash, account_id, guest_name, created_at, last_seen) \
+                 values ($1, $2, $3, $4, $5, $6)",
+            )
+            .bind(&row.id)
+            .bind(&row.hash)
+            .bind(&row.account)
+            .bind(&row.guest_name)
+            .bind(row.created_at)
+            .bind(row.last_seen)
+            .execute(&self.pool)
+            .await
+            .map_err(fail)?;
+            Ok(())
+        })
+    }
+
+    fn session_by_hash<'a>(&'a self, hash: &'a str) -> Fut<'a, Option<SessionRow>> {
+        Box::pin(async move {
+            let row = sqlx::query(sql!(
+                "select {SESSION_COLUMNS} from sessions where hash = $1"
+            ))
+            .bind(hash)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(fail)?;
+            row.as_ref()
+                .map(|r| session_row(r).map_err(fail))
+                .transpose()
+        })
+    }
+
+    fn get_session<'a>(&'a self, id: &'a str) -> Fut<'a, Option<SessionRow>> {
+        Box::pin(async move {
+            let row = sqlx::query(sql!("select {SESSION_COLUMNS} from sessions where id = $1"))
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(fail)?;
+            row.as_ref()
+                .map(|r| session_row(r).map_err(fail))
+                .transpose()
+        })
+    }
+
+    fn touch_session<'a>(&'a self, id: &'a str, at: i64) -> Fut<'a, ()> {
+        Box::pin(async move {
+            sqlx::query("update sessions set last_seen = $2 where id = $1")
+                .bind(id)
+                .bind(at)
+                .execute(&self.pool)
+                .await
+                .map_err(fail)?;
+            Ok(())
+        })
+    }
+
+    fn set_guest_name<'a>(&'a self, id: &'a str, name: &'a str) -> Fut<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(
+                "update sessions set guest_name = $2 where id = $1 and guest_name is not null",
+            )
+            .bind(id)
+            .bind(name)
+            .execute(&self.pool)
+            .await
+            .map_err(fail)?;
+            Ok(())
+        })
+    }
+
+    fn delete_session<'a>(&'a self, id: &'a str) -> Fut<'a, bool> {
+        Box::pin(async move {
+            let done = sqlx::query("delete from sessions where id = $1")
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(fail)?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn delete_sessions_of<'a>(
+        &'a self,
+        account: &'a str,
+        keep: Option<&'a str>,
+    ) -> Fut<'a, Vec<String>> {
+        Box::pin(async move {
+            let rows = sqlx::query(
+                "delete from sessions where account_id = $1 and ($2::text is null or id <> $2) returning id",
+            )
+            .bind(account)
+            .bind(keep)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(fail)?;
+            rows.iter().map(|r| r.try_get("id").map_err(fail)).collect()
+        })
+    }
+
+    fn delete_sessions_before(&self, before: i64) -> Fut<'_, Vec<String>> {
+        Box::pin(async move {
+            let rows = sqlx::query("delete from sessions where last_seen < $1 returning id")
+                .bind(before)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(fail)?;
+            rows.iter().map(|r| r.try_get("id").map_err(fail)).collect()
+        })
+    }
+
+    fn add_guest_link<'a>(&'a self, session: &'a str, link: &'a str) -> Fut<'a, bool> {
+        Box::pin(async move {
+            let done = sqlx::query(
+                "insert into guest_links (session_id, link_id) values ($1, $2) on conflict do nothing",
+            )
+            .bind(session)
+            .bind(link)
+            .execute(&self.pool)
+            .await
+            .map_err(fail)?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn upsert_member<'a>(&'a self, row: &'a MemberRow) -> Fut<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(
+                "insert into members (workbook_id, account_id, role, via_link, added_at) \
+                 values ($1, $2, $3, $4, $5) \
+                 on conflict (workbook_id, account_id) do update set role = excluded.role, via_link = excluded.via_link",
+            )
+            .bind(&row.workbook)
+            .bind(&row.account)
+            .bind(row.role.as_str())
+            .bind(&row.via_link)
+            .bind(row.added_at)
+            .execute(&self.pool)
+            .await
+            .map_err(fail)?;
+            Ok(())
+        })
+    }
+
+    fn remove_member<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, bool> {
+        Box::pin(async move {
+            let done =
+                sqlx::query("delete from members where workbook_id = $1 and account_id = $2")
+                    .bind(workbook)
+                    .bind(account)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(fail)?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn list_members<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>> {
+        Box::pin(async move {
+            let rows = sqlx::query(
+                "select m.workbook_id as m_workbook, m.account_id as m_account, m.role as m_role, \
+                        m.via_link as m_via_link, m.added_at as m_added_at, \
+                        a.id, a.username, a.display_name, a.admin, a.disabled, a.must_change_password, a.created_at \
+                 from members m join accounts a on a.id = m.account_id \
+                 where m.workbook_id = $1 order by a.display_name, a.username",
+            )
+            .bind(workbook)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(fail)?;
+            rows.iter()
+                .map(|r| Ok((member_row(r)?, account_row(r).map_err(fail)?)))
+                .collect()
+        })
+    }
+
+    fn create_link<'a>(&'a self, row: &'a LinkRow) -> Fut<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(
+                "insert into share_links (id, workbook_id, secret, role, guests, created_at, opens) \
+                 values ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(&row.id)
+            .bind(&row.workbook)
+            .bind(&row.secret)
+            .bind(row.role.as_str())
+            .bind(row.guests)
+            .bind(row.created_at)
+            .bind(row.opens as i64)
+            .execute(&self.pool)
+            .await
+            .map_err(fail)?;
+            Ok(())
+        })
+    }
+
+    fn list_links<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<LinkRow>> {
+        Box::pin(async move {
+            let rows = sqlx::query(sql!(
+                "select {LINK_COLUMNS} from share_links where workbook_id = $1 order by created_at, id"
+            ))
+            .bind(workbook)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(fail)?;
+            rows.iter().map(link_row).collect()
+        })
+    }
+
+    fn link_by_secret<'a>(&'a self, secret: &'a str) -> Fut<'a, Option<LinkRow>> {
+        Box::pin(async move {
+            let row = sqlx::query(sql!(
+                "select {LINK_COLUMNS} from share_links where secret = $1"
+            ))
+            .bind(secret)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(fail)?;
+            row.as_ref().map(link_row).transpose()
+        })
+    }
+
+    fn update_link<'a>(
+        &'a self,
+        workbook: &'a str,
+        id: &'a str,
+        role: Option<Grant>,
+        guests: Option<bool>,
+    ) -> Fut<'a, Option<LinkRow>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(fail)?;
+            let row = sqlx::query(sql!(
+                "update share_links set role = coalesce($3, role), guests = coalesce($4, guests) \
+                 where workbook_id = $1 and id = $2 returning {LINK_COLUMNS}"
+            ))
+            .bind(workbook)
+            .bind(id)
+            .bind(role.map(Grant::as_str))
+            .bind(guests)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(fail)?;
+            let Some(row) = row else { return Ok(None) };
+            let link = link_row(&row)?;
+            if role.is_some() {
+                sqlx::query("update members set role = $2 where via_link = $1")
+                    .bind(id)
+                    .bind(link.role.as_str())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(fail)?;
+            }
+            if guests == Some(false) {
+                sqlx::query("delete from guest_links where link_id = $1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(fail)?;
+            }
+            tx.commit().await.map_err(fail)?;
+            Ok(Some(link))
+        })
+    }
+
+    fn delete_link<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool> {
+        Box::pin(async move {
+            // The members who came through the link and its guests go with
+            // it (foreign keys that cascade).
+            let done = sqlx::query("delete from share_links where workbook_id = $1 and id = $2")
+                .bind(workbook)
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(fail)?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn bump_link<'a>(&'a self, id: &'a str) -> Fut<'a, ()> {
+        Box::pin(async move {
+            sqlx::query("update share_links set opens = opens + 1 where id = $1")
+                .bind(id)
                 .execute(&self.pool)
                 .await
                 .map_err(fail)?;

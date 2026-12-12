@@ -21,7 +21,34 @@ pub mod reason {
     pub const STRUCTURE_BLOCKED: &str = "structure_blocked";
     pub const SHEET_HELD: &str = "sheet_held";
     pub const BAD_FORMULA: &str = "bad_formula";
+    pub const BAD_USERNAME: &str = "bad_username";
+    pub const USERNAME_TAKEN: &str = "username_taken";
+    pub const BAD_PASSWORD: &str = "bad_password";
+    pub const OWN_ACCOUNT: &str = "own_account";
+    pub const IS_OWNER: &str = "is_owner";
 }
+
+/// The reasons a `forbidden` gives.
+pub mod forbidden {
+    pub const READ_ONLY: &str = "read_only";
+    pub const OWNER_ONLY: &str = "owner_only";
+    pub const ADMIN_ONLY: &str = "admin_only";
+    pub const ACCOUNT_ONLY: &str = "account_only";
+    pub const SIGN_IN_REQUIRED: &str = "sign_in_required";
+    pub const PASSWORD_CHANGE_REQUIRED: &str = "password_change_required";
+}
+
+/// The reasons an `auth_failed` gives.
+pub mod auth {
+    pub const BAD_CREDENTIALS: &str = "bad_credentials";
+    pub const DISABLED: &str = "disabled";
+    pub const TOO_MANY_ATTEMPTS: &str = "too_many_attempts";
+    pub const BAD_SETUP_CODE: &str = "bad_setup_code";
+    pub const SETUP_DONE: &str = "setup_done";
+}
+
+/// The reason of a `not_found` that names a missing account.
+pub const NO_SUCH_ACCOUNT: &str = "no_such_account";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -38,6 +65,7 @@ pub enum Kind {
     TooLarge,
     Unauthorized,
     BadFile,
+    AuthFailed,
 }
 
 impl Kind {
@@ -56,6 +84,7 @@ impl Kind {
             Kind::TooLarge => -32006,
             Kind::Unauthorized => -32007,
             Kind::BadFile => -32008,
+            Kind::AuthFailed => -32009,
         }
     }
 
@@ -71,6 +100,7 @@ impl Kind {
             Kind::TooLarge => "too_large",
             Kind::Unauthorized => "unauthorized",
             Kind::BadFile => "bad_file",
+            Kind::AuthFailed => "auth_failed",
             _ => return None,
         })
     }
@@ -83,6 +113,8 @@ pub struct ApiError {
     pub kind: Kind,
     pub message: String,
     pub reason: Option<&'static str>,
+    /// For `too_many_attempts`: in how many seconds to try again.
+    pub retry_after: Option<u64>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -93,15 +125,32 @@ impl ApiError {
             kind,
             message: message.into(),
             reason: None,
+            retry_after: None,
+        }
+    }
+
+    /// An error of `kind` with the reason the client chooses its text by.
+    pub fn because(kind: Kind, reason: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::new(kind, message)
         }
     }
 
     pub fn invalid_op(reason: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            kind: Kind::InvalidOp,
-            message: message.into(),
-            reason: Some(reason),
-        }
+        Self::because(Kind::InvalidOp, reason, message)
+    }
+
+    pub fn forbidden_because(reason: &'static str, message: impl Into<String>) -> Self {
+        Self::because(Kind::Forbidden, reason, message)
+    }
+
+    pub fn auth_failed(reason: &'static str, message: impl Into<String>) -> Self {
+        Self::because(Kind::AuthFailed, reason, message)
+    }
+
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(Kind::Unauthorized, message)
     }
 
     pub fn params(message: impl Into<String>) -> Self {
@@ -135,6 +184,9 @@ impl ApiError {
             if let Some(reason) = self.reason {
                 data["reason"] = json!(reason);
             }
+            if let Some(seconds) = self.retry_after {
+                data["retry_after"] = json!(seconds);
+            }
             error["data"] = data;
         }
         error
@@ -159,21 +211,26 @@ mod tests {
         let all: Value = serde_json::from_str(text).unwrap();
         let errors = all["errors"].as_array().unwrap();
         let ours = [
-            (Kind::NotFound, None),
-            (Kind::NotJoined, None),
-            (Kind::Forbidden, None),
-            (Kind::Conflict, None),
-            (Kind::InvalidOp, Some(reason::NAME_TAKEN)),
-            (Kind::TooLarge, None),
-            (Kind::Unauthorized, None),
-            (Kind::BadFile, None),
+            (Kind::NotFound, None, None),
+            (Kind::NotJoined, None, None),
+            (Kind::NotFound, Some(NO_SUCH_ACCOUNT), None),
+            (Kind::Forbidden, Some(forbidden::READ_ONLY), None),
+            (Kind::Forbidden, Some(forbidden::OWNER_ONLY), None),
+            (Kind::Conflict, None, None),
+            (Kind::InvalidOp, Some(reason::NAME_TAKEN), None),
+            (Kind::TooLarge, None, None),
+            (Kind::Unauthorized, None, None),
+            (Kind::BadFile, None, None),
+            (Kind::AuthFailed, Some(auth::BAD_CREDENTIALS), None),
+            (Kind::AuthFailed, Some(auth::TOO_MANY_ATTEMPTS), Some(412)),
         ];
         assert_eq!(errors.len(), ours.len());
-        for (example, (kind, why)) in errors.iter().zip(ours) {
+        for (example, (kind, why, retry_after)) in errors.iter().zip(ours) {
             let error = ApiError {
                 kind,
                 message: example["message"].as_str().unwrap().to_owned(),
                 reason: why,
+                retry_after,
             };
             assert_eq!(&error.to_json(), example);
         }

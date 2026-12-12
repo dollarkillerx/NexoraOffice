@@ -2,7 +2,7 @@
   "about": "One example of every request, result and notification in protocol.md. Server and client tests read this file: every example must parse into the typed shape and write back as the same JSON.",
   "methods": {
     "session.hello": {
-      "params": { "client_id": "c_4f9Qz81LmN0pXyTa", "name": "小林" },
+      "params": {},
       "result": {
         "user": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
         "server": { "version": "0.0.1" }
@@ -53,13 +53,14 @@
             "editing": false
           },
           {
-            "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+            "user": { "id": "g_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person", "guest": true },
             "sheet": 1,
             "selection": { "r0": 2, "c0": 1, "r1": 4, "c1": 1 },
             "active": { "r": 2, "c": 1 },
             "editing": true
           }
-        ]
+        ],
+        "role": "owner"
       }
     },
     "session.leave": { "params": {}, "result": {} },
@@ -72,18 +73,255 @@
       },
       "result": {}
     },
+    "auth.me": {
+      "params": {},
+      "result": {
+        "account": {
+          "id": "a_3kP9",
+          "username": "lin",
+          "display_name": "小林",
+          "admin": true,
+          "disabled": false,
+          "must_change_password": false,
+          "created_at": 1797000000000
+        },
+        "guest": null,
+        "setup": null,
+        "server": { "version": "0.0.1" }
+      }
+    },
+    "auth.setup": {
+      "params": { "username": "lin", "display_name": "小林", "password": "example-password-1", "code": "K7QM-2XHD" },
+      "result": {
+        "account": {
+          "id": "a_3kP9",
+          "username": "lin",
+          "display_name": "小林",
+          "admin": true,
+          "disabled": false,
+          "must_change_password": false,
+          "created_at": 1797000000000
+        }
+      }
+    },
+    "auth.login": {
+      "params": { "username": "mika", "password": "example-password-2" },
+      "result": {
+        "account": {
+          "id": "a_8dW2",
+          "username": "mika",
+          "display_name": "Mika",
+          "admin": false,
+          "disabled": false,
+          "must_change_password": true,
+          "created_at": 1797010000000
+        }
+      }
+    },
+    "auth.logout": { "params": {}, "result": {} },
+    "auth.guest": {
+      "params": { "name": "访客小王", "secret": "Zx81LmN0pXyTa4f9Qc_7bQ" },
+      "result": { "guest": { "name": "访客小王" } }
+    },
+    "auth.change_password": {
+      "params": { "old_password": "example-password-2", "new_password": "example-password-3" },
+      "result": {}
+    },
+    "auth.update_profile": {
+      "params": { "display_name": "林" },
+      "result": {
+        "account": {
+          "id": "a_3kP9",
+          "username": "lin",
+          "display_name": "林",
+          "admin": true,
+          "disabled": false,
+          "must_change_password": false,
+          "created_at": 1797000000000
+        }
+      }
+    },
+    "account.list": {
+      "params": {},
+      "result": {
+        "accounts": [
+          {
+            "id": "a_3kP9",
+            "username": "lin",
+            "display_name": "小林",
+            "admin": true,
+            "disabled": false,
+            "must_change_password": false,
+            "created_at": 1797000000000
+          },
+          {
+            "id": "a_8dW2",
+            "username": "mika",
+            "display_name": "Mika",
+            "admin": false,
+            "disabled": true,
+            "must_change_password": true,
+            "created_at": 1797010000000
+          }
+        ]
+      }
+    },
+    "account.create": {
+      "params": { "username": "mika", "display_name": "Mika", "password": "example-password-2", "admin": false },
+      "result": {
+        "account": {
+          "id": "a_8dW2",
+          "username": "mika",
+          "display_name": "Mika",
+          "admin": false,
+          "disabled": false,
+          "must_change_password": true,
+          "created_at": 1797010000000
+        }
+      }
+    },
+    "account.update": {
+      "params": { "account": "a_8dW2", "display_name": "Mika K.", "admin": true, "disabled": false },
+      "result": {
+        "account": {
+          "id": "a_8dW2",
+          "username": "mika",
+          "display_name": "Mika K.",
+          "admin": true,
+          "disabled": false,
+          "must_change_password": false,
+          "created_at": 1797010000000
+        }
+      }
+    },
+    "account.set_password": { "params": { "account": "a_8dW2", "password": "example-password-4" }, "result": {} },
+    "share.list": {
+      "params": { "workbook": "wb_Zk3v9Qp1" },
+      "result": {
+        "owner": { "username": "lin", "display_name": "小林" },
+        "members": [
+          {
+            "account": "a_8dW2",
+            "username": "mika",
+            "display_name": "Mika",
+            "role": "edit",
+            "via_link": null,
+            "added_at": 1797020000000
+          },
+          {
+            "account": "a_5tR1",
+            "username": "yang.lei",
+            "display_name": "杨磊",
+            "role": "view",
+            "via_link": "l_2",
+            "added_at": 1797030000000
+          }
+        ],
+        "links": [
+          {
+            "id": "l_2",
+            "secret": "Zx81LmN0pXyTa4f9Qc_7bQ",
+            "role": "view",
+            "guests": true,
+            "created_at": 1797025000000,
+            "opens": 3
+          }
+        ]
+      }
+    },
+    "share.add": {
+      "params": { "workbook": "wb_Zk3v9Qp1", "username": "mika", "role": "edit" },
+      "result": {
+        "member": {
+          "account": "a_8dW2",
+          "username": "mika",
+          "display_name": "Mika",
+          "role": "edit",
+          "via_link": null,
+          "added_at": 1797020000000
+        }
+      }
+    },
+    "share.remove": { "params": { "workbook": "wb_Zk3v9Qp1", "account": "a_8dW2" }, "result": {} },
+    "share.link_create": {
+      "params": { "workbook": "wb_Zk3v9Qp1", "role": "view", "guests": true },
+      "result": {
+        "link": {
+          "id": "l_2",
+          "secret": "Zx81LmN0pXyTa4f9Qc_7bQ",
+          "role": "view",
+          "guests": true,
+          "created_at": 1797025000000,
+          "opens": 0
+        }
+      }
+    },
+    "share.link_update": {
+      "params": { "workbook": "wb_Zk3v9Qp1", "link": "l_2", "role": "edit", "guests": false },
+      "result": {
+        "link": {
+          "id": "l_2",
+          "secret": "Zx81LmN0pXyTa4f9Qc_7bQ",
+          "role": "edit",
+          "guests": false,
+          "created_at": 1797025000000,
+          "opens": 3
+        }
+      }
+    },
+    "share.link_revoke": { "params": { "workbook": "wb_Zk3v9Qp1", "link": "l_2" }, "result": {} },
+    "share.peek": {
+      "params": { "secret": "Zx81LmN0pXyTa4f9Qc_7bQ" },
+      "result": { "role": "view", "guests": true, "title": "销售统计" }
+    },
+    "share.open": {
+      "params": { "secret": "Zx81LmN0pXyTa4f9Qc_7bQ" },
+      "result": {
+        "workbook": {
+          "id": "wb_Zk3v9Qp1",
+          "title": "销售统计",
+          "seq": 41,
+          "updated_at": 1797064800000,
+          "role": "view",
+          "owner": "小林"
+        }
+      }
+    },
     "workbook.list": {
       "params": {},
       "result": {
         "workbooks": [
-          { "id": "wb_Zk3v9Qp1", "title": "销售统计", "seq": 41, "updated_at": 1797064800000 },
-          { "id": "wb_0aB7", "title": "Untitled", "seq": 0, "updated_at": 1797000000000 }
+          {
+            "id": "wb_Zk3v9Qp1",
+            "title": "销售统计",
+            "seq": 41,
+            "updated_at": 1797064800000,
+            "role": "owner",
+            "owner": "小林"
+          },
+          {
+            "id": "wb_0aB7",
+            "title": "Untitled",
+            "seq": 0,
+            "updated_at": 1797000000000,
+            "role": "view",
+            "owner": "Mika"
+          }
         ]
       }
     },
     "workbook.create": {
       "params": { "title": "预算" },
-      "result": { "workbook": { "id": "wb_9xQ2", "title": "预算", "seq": 0, "updated_at": 1797064900000 } }
+      "result": {
+        "workbook": {
+          "id": "wb_9xQ2",
+          "title": "预算",
+          "seq": 0,
+          "updated_at": 1797064900000,
+          "role": "owner",
+          "owner": "小林"
+        }
+      }
     },
     "workbook.rename": { "params": { "workbook": "wb_9xQ2", "title": "2027 预算" }, "result": {} },
     "workbook.info": {
@@ -266,7 +504,8 @@
             "created_at": 1797060000000,
             "last_used_at": 1797065000000,
             "calls": 14,
-            "revoked": false
+            "revoked": false,
+            "by": "小林"
           },
           {
             "id": "t_2",
@@ -275,7 +514,8 @@
             "created_at": 1797000000000,
             "last_used_at": null,
             "calls": 0,
-            "revoked": true
+            "revoked": true,
+            "by": "Mika"
           }
         ]
       }
@@ -290,7 +530,8 @@
           "created_at": 1797060000000,
           "last_used_at": null,
           "calls": 0,
-          "revoked": false
+          "revoked": false,
+          "by": "小林"
         },
         "secret": "ast_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample0"
       }
@@ -447,16 +688,36 @@
         "info": { "id": "wb_Zk3v9Qp1", "title": "销售统计", "seq": 45, "sheets": [] }
       }
     ],
-    "versions.changed": [{ "workbook": "wb_Zk3v9Qp1" }]
+    "versions.changed": [{ "workbook": "wb_Zk3v9Qp1" }],
+    "access.changed": [
+      { "workbook": "wb_Zk3v9Qp1", "role": "view" },
+      { "workbook": "wb_Zk3v9Qp1", "role": null }
+    ]
   },
   "errors": [
     { "code": -32001, "message": "no such workbook", "data": { "code": "not_found" } },
     { "code": -32002, "message": "join a workbook first", "data": { "code": "not_joined" } },
-    { "code": -32003, "message": "this token may only read", "data": { "code": "forbidden" } },
+    {
+      "code": -32001,
+      "message": "no account has that username",
+      "data": { "code": "not_found", "reason": "no_such_account" }
+    },
+    { "code": -32003, "message": "this token may only read", "data": { "code": "forbidden", "reason": "read_only" } },
+    { "code": -32003, "message": "only the owner may share", "data": { "code": "forbidden", "reason": "owner_only" } },
     { "code": -32004, "message": "the row was deleted", "data": { "code": "conflict" } },
     { "code": -32005, "message": "a sheet has that name", "data": { "code": "invalid_op", "reason": "name_taken" } },
     { "code": -32006, "message": "the message is too large", "data": { "code": "too_large" } },
-    { "code": -32007, "message": "say hello first", "data": { "code": "unauthorized" } },
-    { "code": -32008, "message": "not an .xlsx file", "data": { "code": "bad_file" } }
+    { "code": -32007, "message": "sign in first", "data": { "code": "unauthorized" } },
+    { "code": -32008, "message": "not an .xlsx file", "data": { "code": "bad_file" } },
+    {
+      "code": -32009,
+      "message": "wrong username or password",
+      "data": { "code": "auth_failed", "reason": "bad_credentials" }
+    },
+    {
+      "code": -32009,
+      "message": "too many attempts",
+      "data": { "code": "auth_failed", "reason": "too_many_attempts", "retry_after": 412 }
+    }
   ]
 }

@@ -10,112 +10,15 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-struct Client {
-    socket: Socket,
-    next: u64,
-    notes: Vec<Value>,
-}
-
-impl Client {
-    async fn connect(server: &Server) -> Self {
-        let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws", server.addr))
-            .await
-            .unwrap();
-        Self {
-            socket,
-            next: 0,
-            notes: Vec::new(),
-        }
-    }
-
-    async fn send(&mut self, method: &str, params: Value) -> u64 {
-        self.next += 1;
-        let id = self.next;
-        let text = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        self.socket
-            .send(Message::Text(text.to_string().into()))
-            .await
-            .unwrap();
-        id
-    }
-
-    async fn read(&mut self) -> Value {
-        loop {
-            let frame = tokio::time::timeout(Duration::from_secs(5), self.socket.next())
-                .await
-                .expect("a message in time")
-                .expect("the socket is open")
-                .expect("no error");
-            if let Message::Text(text) = frame {
-                return serde_json::from_str(text.as_str()).unwrap();
-            }
-        }
-    }
-
-    /// The answer to a call; notifications that come first are kept.
-    async fn call(&mut self, method: &str, params: Value) -> Value {
-        let id = self.send(method, params).await;
-        loop {
-            let message = self.read().await;
-            if message.get("id") == Some(&json!(id)) {
-                return message;
-            }
-            self.notes.push(message);
-        }
-    }
-
-    async fn ok(&mut self, method: &str, params: Value) -> Value {
-        let answer = self.call(method, params).await;
-        assert!(answer.get("error").is_none(), "{method}: {answer}");
-        answer["result"].clone()
-    }
-
-    /// The next notification of this kind.
-    async fn note(&mut self, method: &str) -> Value {
-        self.note_where(method, |_| true).await
-    }
-
-    /// The next notification of this kind that `wanted` accepts.
-    async fn note_where(&mut self, method: &str, wanted: impl Fn(&Value) -> bool) -> Value {
-        if let Some(i) = self
-            .notes
-            .iter()
-            .position(|n| n["method"] == method && wanted(n))
-        {
-            return self.notes.remove(i);
-        }
-        loop {
-            let message = self.read().await;
-            if message["method"] == method && wanted(&message) {
-                return message;
-            }
-            self.notes.push(message);
-        }
-    }
-
-    async fn users(&mut self, count: usize) -> Value {
-        self.note_where("users.changed", |n| {
-            n["params"]["users"]
-                .as_array()
-                .is_some_and(|u| u.len() == count)
-        })
-        .await
-    }
-
-    async fn hello(&mut self, n: u32, name: &str) -> Value {
-        self.ok(
-            "session.hello",
-            json!({ "client_id": format!("client-number-{n:08}"), "name": name }),
-        )
-        .await
-    }
-}
-
+/// A workbook of the administrator's.
 async fn create(server: &Server) -> String {
-    let created = rpc(server, &[], "workbook.create", json!({ "title": "Shared" })).await;
+    let created = rpc_as(
+        server,
+        &server.admin,
+        "workbook.create",
+        json!({ "title": "Shared" }),
+    )
+    .await;
     created["result"]["workbook"]["id"]
         .as_str()
         .unwrap()
@@ -130,22 +33,36 @@ fn set(sheet: u32, r: u32, c: u32, input: &str) -> Value {
 async fn two_clients_see_each_others_changes_in_order_and_each_others_presence() {
     let server = server().await;
     let wb = create(&server).await;
+    let (ann, bo) = (
+        make_user(&server, "ann").await,
+        make_user(&server, "bob").await,
+    );
+    for who in ["ann", "bob"] {
+        let shared = rpc_as(
+            &server,
+            &server.admin,
+            "share.add",
+            json!({ "workbook": wb, "username": who, "role": "edit" }),
+        )
+        .await;
+        assert!(shared.get("error").is_none(), "{shared}");
+    }
     let (mut a, mut b) = (
-        Client::connect(&server).await,
-        Client::connect(&server).await,
+        Client::connect(&server, &ann).await,
+        Client::connect(&server, &bo).await,
     );
-    let hello_a = a.hello(1, "Ann").await;
-    b.hello(2, "Bo").await;
-    assert!(hello_a["user"]["id"].as_str().unwrap().starts_with("u_"));
-    assert!(
-        !hello_a["user"]["id"]
-            .as_str()
-            .unwrap()
-            .contains("client-number")
-    );
+    let hello_a = a.hello().await;
+    b.hello().await;
+    // Who a person is comes from their session, as a hash of the account
+    // id that cannot be used to name the account.
+    let id = hello_a["user"]["id"].as_str().unwrap();
+    assert!(id.starts_with("u_") && !id.contains(&ann.account));
     assert_eq!(hello_a["user"]["kind"], "person");
+    assert_eq!(hello_a["user"]["name"], "ann");
+    assert!(hello_a["user"].get("guest").is_none());
     let joined = a.ok("session.join", json!({ "workbook": wb })).await;
     assert_eq!(joined["info"]["title"], "Shared");
+    assert_eq!(joined["role"], "edit");
     assert_eq!(joined["info"]["sheets"][0]["name"], "Sheet1");
     assert_eq!(joined["users"].as_array().unwrap().len(), 1);
     let joined = b.ok("session.join", json!({ "workbook": wb })).await;
@@ -154,7 +71,7 @@ async fn two_clients_see_each_others_changes_in_order_and_each_others_presence()
     // Presence goes to the other, not back.
     a.ok("session.presence", json!({ "sheet": 1, "selection": {"r0":1,"c0":1,"r1":2,"c1":2}, "active": {"r":1,"c":1}, "editing": false })).await;
     let presence = b.note("presence.changed").await;
-    assert_eq!(presence["params"]["presence"]["user"]["name"], "Ann");
+    assert_eq!(presence["params"]["presence"]["user"]["name"], "ann");
     assert_eq!(presence["params"]["presence"]["selection"]["r1"], 2);
     // Changes in order, to both.
     for (i, (who, text)) in [("a", "one"), ("b", "two"), ("a", "three")]
@@ -172,7 +89,7 @@ async fn two_clients_see_each_others_changes_in_order_and_each_others_presence()
         assert_eq!(seq["seq"], i as u64 + 1);
     }
     for client in [&mut a, &mut b] {
-        for (i, (name, text)) in [("Ann", "one"), ("Bo", "two"), ("Ann", "three")]
+        for (i, (name, text)) in [("ann", "one"), ("bob", "two"), ("ann", "three")]
             .iter()
             .enumerate()
         {
@@ -198,15 +115,26 @@ async fn two_clients_see_each_others_changes_in_order_and_each_others_presence()
     // Leaving tells the other.
     a.ok("session.leave", json!({})).await;
     b.users(1).await;
-    // Hello again renames.
-    b.ok(
-        "session.hello",
-        json!({ "client_id": "client-number-00000002", "name": "Bob" }),
+    // A new display name shows after hello again; what the params say
+    // about who the caller is is not listened to.
+    let changed = rpc_as(
+        &server,
+        &bo,
+        "auth.update_profile",
+        json!({ "display_name": "Bobby" }),
     )
     .await;
+    assert_eq!(changed["result"]["account"]["display_name"], "Bobby");
+    let hello = b
+        .ok(
+            "session.hello",
+            json!({ "client_id": "client-number-00000002", "name": "Mallory" }),
+        )
+        .await;
+    assert_eq!(hello["user"]["name"], "Bobby");
     let users = b
         .note_where("users.changed", |n| {
-            n["params"]["users"][0]["user"]["name"] == "Bob"
+            n["params"]["users"][0]["user"]["name"] == "Bobby"
         })
         .await;
     assert_eq!(users["params"]["users"].as_array().unwrap().len(), 1);
@@ -216,8 +144,8 @@ async fn two_clients_see_each_others_changes_in_order_and_each_others_presence()
 async fn a_client_that_reconnects_sends_its_unanswered_change_again_and_it_counts_once() {
     let server = server().await;
     let wb = create(&server).await;
-    let mut a = Client::connect(&server).await;
-    a.hello(1, "Ann").await;
+    let mut a = Client::connect(&server, &server.admin).await;
+    a.hello().await;
     a.ok("session.join", json!({ "workbook": wb })).await;
     let id = "op-resend-0000000001";
     let first = a
@@ -228,8 +156,8 @@ async fn a_client_that_reconnects_sends_its_unanswered_change_again_and_it_count
         .await;
     drop(a);
     // The connection was lost before the answer was read: do it again.
-    let mut a = Client::connect(&server).await;
-    a.hello(1, "Ann").await;
+    let mut a = Client::connect(&server, &server.admin).await;
+    a.hello().await;
     a.ok("session.join", json!({ "workbook": wb })).await;
     let again = a
         .ok(
@@ -238,14 +166,20 @@ async fn a_client_that_reconnects_sends_its_unanswered_change_again_and_it_count
         )
         .await;
     assert_eq!(first, again);
-    let history = rpc(&server, &[], "history.list", json!({ "workbook": wb })).await;
+    let history = rpc_as(
+        &server,
+        &server.admin,
+        "history.list",
+        json!({ "workbook": wb }),
+    )
+    .await;
     assert_eq!(history["result"]["entries"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn garbage_gets_an_error_and_the_socket_stays_open() {
     let server = server().await;
-    let mut a = Client::connect(&server).await;
+    let mut a = Client::connect(&server, &server.admin).await;
     for (text, code) in [
         ("not json at all", -32700),
         ("[1,2]", -32600),
@@ -265,7 +199,7 @@ async fn garbage_gets_an_error_and_the_socket_stays_open() {
     let answer = a.call("workbook.list", json!({})).await;
     assert_eq!(answer["error"]["code"], -32007);
     assert_eq!(answer["error"]["data"]["code"], "unauthorized");
-    a.hello(1, "Ann").await;
+    a.hello().await;
     let answer = a.call("no.such.method", json!({})).await;
     assert_eq!(answer["error"]["code"], -32601);
     assert!(answer["error"].get("data").is_none());
@@ -280,13 +214,17 @@ async fn garbage_gets_an_error_and_the_socket_stays_open() {
         .call("session.join", json!({ "workbook": "wb_nothing" }))
         .await;
     assert_eq!(answer["error"]["data"]["code"], "not_found");
+    // Signing in is not done over the socket.
     let answer = a
         .call(
-            "session.hello",
-            json!({ "client_id": "short", "name": "Ann" }),
+            "auth.login",
+            json!({ "username": "lin", "password": PASSWORD }),
         )
         .await;
-    assert_eq!(answer["error"]["code"], -32602);
+    assert_eq!(answer["error"]["code"], -32601);
+    assert!(answer["error"].get("data").is_none());
+    let answer = a.call("account.list", json!({})).await;
+    assert_eq!(answer["error"]["code"], -32601);
     // A message over 4 MiB is answered, not accepted.
     let big = format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\",\"params\":{{\"pad\":\"{}\"}}}}",
@@ -301,7 +239,7 @@ async fn garbage_gets_an_error_and_the_socket_stays_open() {
 #[tokio::test]
 async fn a_flood_of_messages_is_cut_off() {
     let server = server().await;
-    let mut a = Client::connect(&server).await;
+    let mut a = Client::anonymous(&server).await;
     let started = std::time::Instant::now();
     let mut closed = false;
     'outer: while started.elapsed() < Duration::from_secs(12) {
@@ -335,9 +273,9 @@ async fn a_flood_of_messages_is_cut_off() {
 #[tokio::test]
 async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
     let server = server().await;
-    let created = rpc(
+    let created = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "workbook.create",
         json!({ "title": "Via HTTP" }),
     )
@@ -346,35 +284,58 @@ async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
         .as_str()
         .unwrap()
         .to_owned();
-    let listed = rpc(&server, &[], "workbook.list", json!({})).await;
+    let listed = rpc_as(&server, &server.admin, "workbook.list", json!({})).await;
     assert_eq!(listed["result"]["workbooks"][0]["title"], "Via HTTP");
-    let answer = rpc(&server, &[], "session.join", json!({ "workbook": wb })).await;
+    assert_eq!(listed["result"]["workbooks"][0]["role"], "owner");
+    let answer = rpc_as(
+        &server,
+        &server.admin,
+        "session.join",
+        json!({ "workbook": wb }),
+    )
+    .await;
     assert_eq!(answer["error"]["data"]["code"], "not_joined");
-    // The default caller is the person HTTP; headers name another.
-    rpc(&server, &[], "op.apply", json!({ "workbook": wb, "op_id": "op-http-00000000001", "base_seq": 0, "op": set(1, 0, 0, "a") })).await;
+    // The caller is whoever the cookie says; there is no way to name
+    // another person in the call.
+    let ann = make_user(&server, "ann").await;
+    rpc_as(
+        &server,
+        &server.admin,
+        "share.add",
+        json!({ "workbook": wb, "username": "ann", "role": "edit" }),
+    )
+    .await;
+    rpc_as(&server, &server.admin, "op.apply", json!({ "workbook": wb, "op_id": "op-http-00000000001", "base_seq": 0, "op": set(1, 0, 0, "a") })).await;
     let who = [
+        ("Cookie", ann.cookie.as_str()),
         ("X-Aster-Client", "client-number-00000009"),
         ("X-Aster-Name", "J%C3%BCrgen"),
     ];
     let applied = rpc(&server, &who, "op.apply", json!({ "workbook": wb, "op_id": "op-http-00000000002", "base_seq": 1, "op": set(1, 1, 0, "b") })).await;
     assert_eq!(applied["result"]["seq"], 2);
-    let history = rpc(&server, &[], "history.list", json!({ "workbook": wb })).await;
+    let history = rpc_as(
+        &server,
+        &server.admin,
+        "history.list",
+        json!({ "workbook": wb }),
+    )
+    .await;
     let entries = history["result"]["entries"].as_array().unwrap();
-    assert_eq!(entries[0]["by"]["name"], "Jürgen");
-    assert_eq!(entries[1]["by"]["name"], "HTTP");
+    assert_eq!(entries[0]["by"]["name"], "ann");
+    assert_eq!(entries[1]["by"]["name"], "Lin");
     // Errors keep their shapes over HTTP too.
-    let answer = rpc(&server, &[], "op.apply", json!({ "workbook": wb, "op_id": "op-http-00000000003", "base_seq": 2, "op": { "type": "delete_sheet", "sheet": 1 } })).await;
+    let answer = rpc_as(&server, &server.admin, "op.apply", json!({ "workbook": wb, "op_id": "op-http-00000000003", "base_seq": 2, "op": { "type": "delete_sheet", "sheet": 1 } })).await;
     assert_eq!(answer["error"]["code"], -32005);
     assert_eq!(answer["error"]["data"]["reason"], "last_sheet");
-    let answer = rpc(
+    let answer = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "op.apply",
         json!({ "workbook": wb, "op_id": "bad id", "base_seq": 2, "op": set(1, 0, 0, "a") }),
     )
     .await;
     assert_eq!(answer["error"]["code"], -32602);
-    // Wrong content type, bad token, bad caller headers.
+    // Wrong content type, bad token, no session.
     let answer = http(
         &server,
         "POST",
@@ -392,19 +353,16 @@ async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
     )
     .await;
     assert_eq!(answer["error"]["data"]["code"], "unauthorized");
-    let answer = rpc(
-        &server,
-        &[("X-Aster-Client", "x")],
-        "workbook.list",
-        json!({}),
-    )
-    .await;
-    assert_eq!(answer["error"]["code"], -32602);
+    let answer = rpc(&server, &[], "workbook.list", json!({})).await;
+    assert_eq!(answer["error"]["data"]["code"], "unauthorized");
     let answer = http(
         &server,
         "POST",
         "/rpc",
-        &[("Content-Type", "application/json; charset=utf-8")],
+        &[
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Cookie", &server.admin.cookie),
+        ],
         b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"workbook.list\"}",
     )
     .await;
@@ -416,9 +374,9 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
     let server = server().await;
     let wb = create(&server).await;
     let other = create(&server).await;
-    let edit = rpc(
+    let edit = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "token.create",
         json!({ "workbook": wb, "name": "Claude", "scope": "edit" }),
     )
@@ -426,9 +384,9 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
     let secret = edit["result"]["secret"].as_str().unwrap().to_owned();
     assert_eq!(secret.len(), 47);
     assert!(!edit["result"]["token"].to_string().contains(&secret));
-    let read = rpc(
+    let read = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "token.create",
         json!({ "workbook": wb, "name": "Reader", "scope": "read" }),
     )
@@ -438,16 +396,31 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
     let headers = [("Authorization", auth.as_str())];
     let applied = rpc(&server, &headers, "op.apply", json!({ "workbook": wb, "op_id": "op-token-0000000001", "base_seq": 0, "op": set(1, 0, 0, "ai") })).await;
     assert_eq!(applied["result"]["seq"], 1);
-    let history = rpc(&server, &[], "history.list", json!({ "workbook": wb })).await;
+    let history = rpc_as(
+        &server,
+        &server.admin,
+        "history.list",
+        json!({ "workbook": wb }),
+    )
+    .await;
     assert_eq!(history["result"]["entries"][0]["by"]["kind"], "ai");
     assert_eq!(history["result"]["entries"][0]["by"]["name"], "Claude");
-    // Not another workbook, not the people's methods.
+    // Another workbook is as good as not there.
     for (method, params) in [
         ("workbook.info", json!({ "workbook": other })),
         (
             "op.apply",
             json!({ "workbook": other, "op_id": "op-token-0000000002", "base_seq": 0, "op": set(1, 0, 0, "x") }),
         ),
+    ] {
+        let answer = rpc(&server, &headers, method, params).await;
+        assert_eq!(
+            answer["error"]["data"]["code"], "not_found",
+            "{method}: {answer}"
+        );
+    }
+    // And the people's methods are not for it.
+    for (method, params) in [
         ("workbook.list", json!({})),
         ("workbook.create", json!({})),
         ("token.list", json!({ "workbook": wb })),
@@ -487,7 +460,13 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
             .contains("read-only")
     );
     // Revoked: no more.
-    let listed = rpc(&server, &[], "token.list", json!({ "workbook": wb })).await;
+    let listed = rpc_as(
+        &server,
+        &server.admin,
+        "token.list",
+        json!({ "workbook": wb }),
+    )
+    .await;
     let id = listed["result"]["tokens"]
         .as_array()
         .unwrap()
@@ -508,9 +487,9 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
             .unwrap()
             >= 1
     );
-    rpc(
+    rpc_as(
         &server,
-        &[],
+        &server.admin,
         "token.revoke",
         json!({ "workbook": wb, "token": id }),
     )
@@ -528,12 +507,17 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
 #[tokio::test]
 async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed() {
     let server = server().await;
+    let cookie = server.admin.cookie.clone();
+    let me = [("Cookie", cookie.as_str())];
     let file = fixture::workbook();
     let answer = http(
         &server,
         "POST",
         "/api/workbooks",
-        &[("X-Aster-Title", "Quarter%20%E4%BA%88%E7%AE%97")],
+        &[
+            ("X-Aster-Title", "Quarter%20%E4%BA%88%E7%AE%97"),
+            ("Cookie", &cookie),
+        ],
         &file,
     )
     .await;
@@ -547,22 +531,28 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
     assert_eq!(summary["title"], "Quarter 予算");
     assert_eq!(summary["seq"], 0);
     let wb = summary["id"].as_str().unwrap().to_owned();
-    let info = rpc(&server, &[], "workbook.info", json!({ "workbook": wb })).await;
-    assert_eq!(info["result"]["info"]["sheets"][0]["name"], "Sheet1");
-    let cells = rpc(
+    let info = rpc_as(
         &server,
-        &[],
+        &server.admin,
+        "workbook.info",
+        json!({ "workbook": wb }),
+    )
+    .await;
+    assert_eq!(info["result"]["info"]["sheets"][0]["name"], "Sheet1");
+    let cells = rpc_as(
+        &server,
+        &server.admin,
         "sheet.cells",
         json!({ "workbook": wb, "sheet": 1, "range": {"r0":0,"c0":0,"r1":3,"c1":1} }),
     )
     .await;
     assert_eq!(cells["result"]["cells"].as_array().unwrap().len(), 8);
-    rpc(&server, &[], "op.apply", json!({ "workbook": wb, "op_id": "op-upload-000000001", "base_seq": 0, "op": set(1, 1, 1, "99") })).await;
+    rpc_as(&server, &server.admin, "op.apply", json!({ "workbook": wb, "op_id": "op-upload-000000001", "base_seq": 0, "op": set(1, 1, 1, "99") })).await;
     let down = http(
         &server,
         "GET",
         &format!("/api/workbooks/{wb}/download"),
-        &[],
+        &me,
         b"",
     )
     .await;
@@ -595,9 +585,9 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
             .contains("dataValidation")
     );
     // A version downloads too.
-    let version = rpc(
+    let version = rpc_as(
         &server,
-        &[],
+        &server.admin,
         "version.create",
         json!({ "workbook": wb, "name": "Kept" }),
     )
@@ -607,7 +597,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         &server,
         "GET",
         &format!("/api/workbooks/{wb}/versions/{vid}/download"),
-        &[],
+        &me,
         b"",
     )
     .await;
@@ -625,7 +615,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
             &server,
             "GET",
             "/api/workbooks/wb_missing/download",
-            &[],
+            &me,
             b""
         )
         .await
@@ -637,7 +627,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
             &server,
             "GET",
             &format!("/api/workbooks/{wb}/versions/v_missing/download"),
-            &[],
+            &me,
             b""
         )
         .await
@@ -648,21 +638,21 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         &server,
         "POST",
         "/api/workbooks",
-        &[],
+        &me,
         b"this is not a zip file",
     )
     .await;
     assert_eq!(bad.status, 400);
     assert_eq!(bad.json()["error"]["data"]["code"], "bad_file");
     assert_eq!(
-        http(&server, "POST", "/api/workbooks", &[], b"")
+        http(&server, "POST", "/api/workbooks", &me, b"")
             .await
             .status,
         400
     );
     // Over 32 MiB is refused before it is read.
     let big = vec![0u8; 33 * 1024 * 1024];
-    let too_big = http(&server, "POST", "/api/workbooks", &[], &big).await;
+    let too_big = http(&server, "POST", "/api/workbooks", &me, &big).await;
     assert_eq!(too_big.status, 413);
     assert_eq!(too_big.json()["error"]["data"]["code"], "too_large");
 }
@@ -812,6 +802,8 @@ async fn a_connection_too_slow_to_read_is_cut_off_instead_of_filling_the_server(
     server
         .hub
         .ask(&wb, |reply| aster_web::room::Cmd::Join {
+            subject: aster_web::access::Subject::Granted(aster_web::protocol::Role::Owner),
+            role: Default::default(),
             conn: 1,
             user: me.user.clone(),
             out: out.clone(),

@@ -1,4 +1,4 @@
-// Random ids: the client id kept in localStorage and the op ids of changes.
+// Random ids for the op ids of changes.
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
 
@@ -14,8 +14,4 @@ export function randomId(length: number, prefix = ""): string {
 /** An op id: 16 to 64 characters of [A-Za-z0-9_-]. */
 export function newOpId(): string {
   return randomId(20, "op_");
-}
-
-export function newClientId(): string {
-  return randomId(24, "c_");
 }

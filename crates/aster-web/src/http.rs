@@ -9,8 +9,8 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::header::{
-    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, HOST,
-    ORIGIN,
+    ALLOW, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, HOST, ORIGIN,
+    SET_COOKIE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -19,10 +19,11 @@ use axum::routing::{any, get, post};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 
-use crate::error::{ApiError, Kind};
-use crate::protocol::{User, UserKind};
-use crate::room::{Cmd, Hub, Outbox, person};
-use crate::rpc::{self, MAX_MESSAGE, Session};
+use crate::access::{Identity, clear_cookie, set_cookie};
+use crate::error::{ApiError, Kind, forbidden};
+use crate::protocol::Role;
+use crate::room::{Cmd, Hub, Outbox};
+use crate::rpc::{self, CookieOut, MAX_MESSAGE, Session};
 
 /// An upload is at most this many bytes.
 pub const MAX_UPLOAD: usize = 32 * 1024 * 1024;
@@ -45,6 +46,89 @@ pub struct Config {
     /// More `Host` names to answer, `host` or `host:port`, for running
     /// behind a proxy or under a domain.
     pub allow_hosts: Vec<String>,
+    /// The address people reach the server by, when it is not the one it
+    /// listens on (`--public-url`).
+    pub public_url: Option<PublicUrl>,
+}
+
+/// The address the server is reached at from outside (`--public-url`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicUrl {
+    /// `scheme://host` or `scheme://host:port`, lower case, no slash at the
+    /// end: what an `Origin` header looks like.
+    pub origin: String,
+    /// The name of the host, lower case, brackets round an IPv6 address.
+    pub name: String,
+    /// The port, the scheme's own when the address gives none.
+    pub port: u16,
+    /// `https`.
+    pub secure: bool,
+}
+
+impl PublicUrl {
+    /// Read `http://host[:port]` or `https://host[:port]` (a slash at the
+    /// end is fine). The error is one line for whoever started the server.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let wrong = || {
+            format!(
+                "{text:?} is not an address like https://sheets.example.com or http://192.168.1.20:8787"
+            )
+        };
+        let text = text.trim();
+        let lower = text.to_ascii_lowercase();
+        let (secure, rest) = if lower.starts_with("https://") {
+            (true, &text["https://".len()..])
+        } else if lower.starts_with("http://") {
+            (false, &text["http://".len()..])
+        } else {
+            return Err(wrong());
+        };
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        if rest.contains(['/', '?', '#']) {
+            return Err(wrong());
+        }
+        let (name, port) = split_host(rest).ok_or_else(wrong)?;
+        let default = if secure { 443 } else { 80 };
+        let scheme = if secure { "https" } else { "http" };
+        let origin = match port {
+            Some(port) => format!("{scheme}://{name}:{port}"),
+            None => format!("{scheme}://{name}"),
+        };
+        Ok(Self {
+            origin,
+            name,
+            port: port.unwrap_or(default),
+            secure,
+        })
+    }
+}
+
+impl Config {
+    /// The port in the name of the session cookie: the one the server is
+    /// reached at, so that two servers on one machine do not overwrite each
+    /// other's cookie.
+    pub fn cookie_port(&self) -> u16 {
+        self.public_url
+            .as_ref()
+            .map(|u| u.port)
+            .or_else(|| self.listen.map(|a| a.port()))
+            .unwrap_or(0)
+    }
+
+    pub fn cookie_name(&self) -> String {
+        format!("aster_session_{}", self.cookie_port())
+    }
+
+    /// Does the cookie carry `Secure`? When the public address is `https`.
+    pub fn cookie_secure(&self) -> bool {
+        self.public_url.as_ref().is_some_and(|u| u.secure)
+    }
+
+    /// Can the server be reached from other machines? Then the first
+    /// account needs the setup code.
+    pub fn setup_code_needed(&self) -> bool {
+        self.public_url.is_some() || self.listen.is_some_and(|a| !a.ip().is_loopback())
+    }
 }
 
 #[derive(Clone)]
@@ -84,7 +168,7 @@ fn status_of(kind: Kind) -> StatusCode {
             StatusCode::BAD_REQUEST
         }
         Kind::MethodNotFound | Kind::NotFound => StatusCode::NOT_FOUND,
-        Kind::Unauthorized => StatusCode::UNAUTHORIZED,
+        Kind::Unauthorized | Kind::AuthFailed => StatusCode::UNAUTHORIZED,
         Kind::Forbidden => StatusCode::FORBIDDEN,
         Kind::Conflict => StatusCode::CONFLICT,
         Kind::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -127,6 +211,10 @@ fn origin_allowed(config: &Config, origin: &str, host: Option<&str>) -> bool {
         .allow_origins
         .iter()
         .any(|allowed| allowed.trim_end_matches('/').eq_ignore_ascii_case(origin))
+        || config
+            .public_url
+            .as_ref()
+            .is_some_and(|url| url.origin.eq_ignore_ascii_case(origin))
     {
         return true;
     }
@@ -179,6 +267,7 @@ fn split_host(text: &str) -> Option<(String, Option<u16>)> {
 /// - listening on another address: that address with its port; on
 ///   `0.0.0.0` or `[::]` the machine's addresses are not known, so the
 ///   loopback names are accepted, as above;
+/// - plus the host of `--public-url`;
 /// - plus the names given with `--allow-host` (`host:port` must match the
 ///   port; a bare `host` matches a request without port, or with the
 ///   listening port).
@@ -208,16 +297,26 @@ pub fn host_allowed(config: &Config, host: Option<&str>) -> bool {
             name == text && port_ok(Some(addr.port()))
         }
     };
-    own || config.allow_hosts.iter().any(|entry| {
-        let Some((allowed, allowed_port)) = split_host(entry) else {
-            return false;
-        };
-        allowed == name
-            && match allowed_port {
-                Some(want) => port == Some(want),
-                None => port.is_none() || port == listen_port,
+    // The host of the public address, with its port (the scheme's own port
+    // may be left out, as browsers do).
+    let public = config.public_url.as_ref().is_some_and(|url| {
+        url.name == name
+            && match port {
+                Some(port) => port == url.port,
+                None => url.port == if url.secure { 443 } else { 80 },
             }
-    })
+    });
+    own || public
+        || config.allow_hosts.iter().any(|entry| {
+            let Some((allowed, allowed_port)) = split_host(entry) else {
+                return false;
+            };
+            allowed == name
+                && match allowed_port {
+                    Some(want) => port == Some(want),
+                    None => port.is_none() || port == listen_port,
+                }
+        })
 }
 
 async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
@@ -258,22 +357,6 @@ pub fn is_json(headers: &HeaderMap) -> bool {
         })
 }
 
-/// The bearer token of a request: `Ok(None)` without the header.
-pub fn bearer(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
-    let Some(value) = headers.get(AUTHORIZATION) else {
-        return Ok(None);
-    };
-    let value = value
-        .to_str()
-        .map_err(|_| ApiError::new(Kind::Unauthorized, "unreadable Authorization header"))?;
-    match value.split_once(' ') {
-        Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => {
-            Ok(Some(token.trim().to_owned()))
-        }
-        _ => Err(ApiError::new(Kind::Unauthorized, "expected a Bearer token")),
-    }
-}
-
 /// The body of a request, at most `limit` bytes. A body that says it is
 /// larger is refused before any of it is read.
 pub async fn body_bytes(request: Request, limit: usize) -> Result<Bytes, ApiError> {
@@ -302,19 +385,39 @@ async fn rpc_call(State(state): State<AppState>, request: Request) -> Response {
             "Content-Type must be application/json",
         ));
     }
-    let mut session = match http_session(&state.hub, &parts.headers).await {
-        Ok(session) => session,
+    let name = state.config.cookie_name();
+    let found = match state.hub.identify(&parts.headers, &name).await {
+        Ok(found) => found,
         Err(error) => return error_response(&error),
     };
+    let renew = found
+        .as_ref()
+        .and_then(|f| f.renew.then(|| f.cookie.clone()).flatten());
+    let mut session = Session::http(found.map(|f| f.identity), state.config.clone());
     let request = Request::from_parts(parts, body);
     let bytes = match body_bytes(request, MAX_MESSAGE).await {
         Ok(bytes) => bytes,
         Err(error) => return error_response(&error),
     };
-    match rpc::handle_message(&state.hub, &mut session, &bytes).await {
+    let mut response = match rpc::handle_message(&state.hub, &mut session, &bytes).await {
         Some(answer) => json_response(StatusCode::OK, &answer),
         None => StatusCode::NO_CONTENT.into_response(),
+    };
+    let secure = state.config.cookie_secure();
+    let header = match (session.cookie, renew) {
+        (CookieOut::Set(value), _) => Some(set_cookie(&name, &value, secure)),
+        (CookieOut::Clear, _) => Some(clear_cookie(&name, secure)),
+        // Used again after a while: the browser's copy is made as long
+        // lived as the server's.
+        (CookieOut::Nothing, Some(value)) => Some(set_cookie(&name, &value, secure)),
+        (CookieOut::Nothing, None) => None,
+    };
+    if let Some(header) = header
+        && let Ok(value) = HeaderValue::from_str(&header)
+    {
+        response.headers_mut().append(SET_COOKIE, value);
     }
+    response
 }
 
 fn header_text(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -324,47 +427,28 @@ fn header_text(headers: &HeaderMap, name: &str) -> Option<String> {
         .and_then(rpc::percent_decode)
 }
 
-async fn http_session(hub: &Arc<Hub>, headers: &HeaderMap) -> Result<Session, ApiError> {
-    if let Some(secret) = bearer(headers)? {
-        let token = hub.authenticate(&secret).await?;
-        return Ok(Session::http(rpc::token_user(&token), Some(token)));
-    }
-    let client = header_text(headers, "x-aster-client");
-    let name = header_text(headers, "x-aster-name");
-    let user = match (client, name) {
-        (None, None) => User {
-            id: crate::ids::user_id("http"),
-            name: "HTTP".to_owned(),
-            color: crate::ids::color_of(&crate::ids::user_id("http")).to_owned(),
-            kind: UserKind::Person,
-        },
-        (client, name) => {
-            let client = client.unwrap_or_else(|| "http".to_owned());
-            if client != "http" && !crate::ids::is_plain_id(&client) {
-                return Err(ApiError::params(
-                    "X-Aster-Client is 16 to 64 characters of letters, digits, _ and -",
-                ));
-            }
-            let name = match name {
-                Some(name) => rpc::clean_name(&name)
-                    .ok_or_else(|| ApiError::params("X-Aster-Name is 1 to 40 characters"))?,
-                None => "HTTP".to_owned(),
-            };
-            person(&client, &name)
-        }
-    };
-    Ok(Session::http(user, None))
-}
-
 // --- /ws ---
 
-async fn ws_upgrade(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
+async fn ws_upgrade(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    // Who is on the other end is decided here, from the cookie of the
+    // upgrade request. A socket without a valid session is still opened:
+    // it answers `unauthorized` to everything, which is how the client
+    // learns that it must sign in.
+    let name = state.config.cookie_name();
+    let identity = match state.hub.identify_cookie(&headers, &name).await {
+        Ok(found) => found.map(|f| f.identity),
+        Err(error) => return error_response(&error),
+    };
     // A message over 4 MiB is answered with an error; the transport's own
     // limit is above it, and closes the connection.
     upgrade
         .max_message_size(MAX_MESSAGE * 2)
         .max_frame_size(MAX_MESSAGE * 2)
-        .on_upgrade(move |socket| connection(state.hub, socket))
+        .on_upgrade(move |socket| connection(state.hub, state.config, socket, identity))
 }
 
 /// More than this many messages in a second, for this many seconds in a
@@ -372,11 +456,30 @@ async fn ws_upgrade(State(state): State<AppState>, upgrade: WebSocketUpgrade) ->
 const FLOOD_PER_SECOND: u32 = 200;
 const FLOOD_SECONDS: u32 = 3;
 
-async fn connection(hub: Arc<Hub>, socket: WebSocket) {
+async fn connection(
+    hub: Arc<Hub>,
+    config: Arc<Config>,
+    socket: WebSocket,
+    identity: Option<Identity>,
+) {
     let (mut sink, mut stream) = socket.split();
     let (out, mut queue) = Outbox::new();
     let kick = out.kick.clone();
-    let mut session = Session::websocket(hub.next_conn(), out.clone());
+    let mut session = Session::websocket(hub.next_conn(), out.clone(), identity, config);
+    // Known by its session, so that ending the session closes the socket.
+    // The session is looked at again once registered: one that ended in
+    // between would otherwise be missed.
+    let registered = session
+        .identity
+        .as_ref()
+        .and_then(Identity::session_id)
+        .map(str::to_owned);
+    if let Some(id) = &registered {
+        hub.auth.sockets.add(id, session.conn, out.clone());
+        if !matches!(hub.store.get_session(id).await, Ok(Some(_))) {
+            hub.auth.sockets.close(std::slice::from_ref(id));
+        }
+    }
     let writer = tokio::spawn(async move {
         while let Some(text) = queue.recv().await {
             if sink
@@ -430,9 +533,12 @@ async fn connection(hub: Arc<Hub>, socket: WebSocket) {
             break;
         }
     }
-    if let Some(workbook) = session.joined.take() {
-        hub.tell_open(&workbook, Cmd::Leave { conn: session.conn })
+    if let Some(joined) = session.joined.take() {
+        hub.tell_open(&joined.workbook, Cmd::Leave { conn: session.conn })
             .await;
+    }
+    if let Some(id) = &registered {
+        hub.auth.sockets.remove(id, session.conn);
     }
     drop(out);
     drop(session);
@@ -479,30 +585,49 @@ fn xlsx_response(title: &str, bytes: Vec<u8>) -> Response {
     response
 }
 
-/// A call to a file route may bring a token; it then reaches only its own
-/// workbook.
-async fn file_caller(
-    hub: &Arc<Hub>,
-    headers: &HeaderMap,
-    workbook: Option<&str>,
-) -> Result<(), ApiError> {
-    let Some(secret) = bearer(headers)? else {
-        return Ok(());
-    };
-    let token = hub.authenticate(&secret).await?;
-    if workbook != Some(token.workbook.as_str()) {
-        return Err(ApiError::forbidden(
-            "this token belongs to another workbook",
+/// The caller of a file route: a session or a token, and not one that has
+/// to change its password first.
+async fn file_caller(state: &AppState, headers: &HeaderMap) -> Result<Identity, ApiError> {
+    let found = state
+        .hub
+        .identify(headers, &state.config.cookie_name())
+        .await?
+        .ok_or_else(|| ApiError::unauthorized("sign in first"))?;
+    if found
+        .identity
+        .account()
+        .is_some_and(|a| a.must_change_password)
+    {
+        return Err(ApiError::forbidden_because(
+            forbidden::PASSWORD_CHANGE_REQUIRED,
+            "the password must be changed first",
         ));
     }
-    Ok(())
+    Ok(found.identity)
+}
+
+/// The caller of a download: it needs a role on the workbook, any role. No
+/// role is a workbook that is not there.
+async fn reader_of(state: &AppState, headers: &HeaderMap, workbook: &str) -> Result<(), ApiError> {
+    let who = file_caller(state, headers).await?;
+    match state.hub.role_on(&who, workbook).await? {
+        Some(_) => Ok(()),
+        None => Err(ApiError::not_found("no such workbook")),
+    }
 }
 
 async fn upload(State(state): State<AppState>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
-    if let Err(error) = file_caller(&state.hub, &parts.headers, None).await {
-        return error_response(&error);
-    }
+    let who = match file_caller(&state, &parts.headers).await {
+        Ok(who) => who,
+        Err(error) => return error_response(&error),
+    };
+    let Some(account) = who.account() else {
+        return error_response(&ApiError::forbidden_because(
+            forbidden::ACCOUNT_ONLY,
+            "only accounts may upload",
+        ));
+    };
     let title = header_text(&parts.headers, "x-aster-title");
     let bytes = match body_bytes(Request::from_parts(parts, body), MAX_UPLOAD).await {
         Ok(bytes) => bytes,
@@ -511,10 +636,14 @@ async fn upload(State(state): State<AppState>, request: Request) -> Response {
     if bytes.is_empty() {
         return error_response(&ApiError::new(Kind::BadFile, "the body is empty"));
     }
-    match state.hub.create_workbook(title, Some(bytes.to_vec())).await {
+    match state
+        .hub
+        .create_workbook(Some(&account.id), title, Some(bytes.to_vec()))
+        .await
+    {
         Ok(row) => json_response(
             StatusCode::OK,
-            &json!({ "workbook": crate::room::Hub::summary(&row) }),
+            &json!({ "workbook": Hub::summary(&row, Role::Owner, &account.display_name) }),
         ),
         Err(error) => error_response(&error),
     }
@@ -525,7 +654,7 @@ async fn download(
     UrlPath(id): UrlPath<String>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(error) = file_caller(&state.hub, &headers, Some(&id)).await {
+    if let Err(error) = reader_of(&state, &headers, &id).await {
         return error_response(&error);
     }
     match state.hub.download(&id).await {
@@ -539,7 +668,7 @@ async fn download_version(
     UrlPath((id, version)): UrlPath<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(error) = file_caller(&state.hub, &headers, Some(&id)).await {
+    if let Err(error) = reader_of(&state, &headers, &id).await {
         return error_response(&error);
     }
     match state.hub.download_version(&id, &version).await {
@@ -665,6 +794,7 @@ mod tests {
             static_dir: None,
             listen: None,
             allow_hosts: Vec::new(),
+            public_url: None,
         }
     }
 

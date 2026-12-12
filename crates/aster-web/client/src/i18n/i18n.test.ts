@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { LANGUAGES, detectLang, timeAgo, translate } from "./index";
 import { en } from "./en";
 import type { Key } from "./index";
+import {
+  AUTH_FAILED_REASONS, FORBIDDEN_REASONS, INVALID_OP_REASONS, NOT_FOUND_REASONS, type ErrorCode,
+} from "../protocol";
 
 // Every source file of the client as text, to find the keys it asks for.
 const sources = import.meta.glob("../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
@@ -24,11 +27,20 @@ describe("dictionary", () => {
     }
   });
 
-  it("has a sentence for every error the protocol can answer", () => {
-    const codes = ["not_found", "not_joined", "forbidden", "conflict", "invalid_op", "too_large", "unauthorized", "bad_file", "offline", "unknown"];
-    const reasons = ["bad_sheet_name", "name_taken", "last_sheet", "out_of_range", "too_many_cells", "formula_reaches_outside", "nothing_to_undo", "nothing_to_redo", "bad_style", "bad_name", "bad_formula", "structure_blocked", "sheet_held"];
+  it("has a sentence for every error code and every reason the protocol can answer", () => {
+    const codes: (ErrorCode | "offline" | "unknown")[] = [
+      "not_found", "not_joined", "forbidden", "conflict", "invalid_op", "too_large", "unauthorized", "bad_file", "auth_failed",
+      "offline", "unknown",
+    ];
     for (const c of codes) expect(en, c).toHaveProperty(`err.${c}`);
-    for (const r of reasons) expect(en, r).toHaveProperty(`err.reason.${r}`);
+    for (const r of [...INVALID_OP_REASONS, ...FORBIDDEN_REASONS, ...AUTH_FAILED_REASONS, ...NOT_FOUND_REASONS]) {
+      expect(en, r).toHaveProperty(`err.reason.${r}`);
+    }
+  });
+
+  it("says the wait after too many sign-in attempts in minutes", () => {
+    expect(translate(en, "err.reason.too_many_attempts", { minutes: 7 })).toContain("7 minutes");
+    expect(translate(LANGUAGES["zh-Hans"].dict, "err.reason.too_many_attempts", { minutes: 7 })).toContain("7 分钟");
   });
 
   it("uses only keys that exist: every t(\"...\") in the sources", () => {

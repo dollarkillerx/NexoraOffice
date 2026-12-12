@@ -10,13 +10,55 @@ export type User = {
   name: string;
   color: string;
   kind: "person" | "ai";
+  /** Present for a guest: someone without an account who came in through a share link. */
+  guest?: true;
 };
+
+export type Role = "owner" | "edit" | "view";
 
 export type WorkbookSummary = {
   id: string;
   title: string;
   seq: number;
   updated_at: number;
+  /** What the caller may do with it. */
+  role: Role;
+  /** The owner's display name. */
+  owner: string;
+};
+
+export type Account = {
+  id: string;
+  username: string;
+  display_name: string;
+  admin: boolean;
+  disabled: boolean;
+  must_change_password: boolean;
+  created_at: number;
+};
+
+export type Guest = { name: string };
+
+/** Someone a workbook is shared with by name or through a link. */
+export type Member = {
+  account: string;
+  username: string;
+  display_name: string;
+  role: "edit" | "view";
+  /** The link they came through, null when they were added by name. */
+  via_link: string | null;
+  added_at: number;
+};
+
+export type ShareLink = {
+  id: string;
+  /** The link is `<origin>/s/<secret>`. */
+  secret: string;
+  role: "edit" | "view";
+  /** False: only signed-in accounts may use it. */
+  guests: boolean;
+  created_at: number;
+  opens: number;
 };
 
 export type SheetMeta = {
@@ -93,24 +135,32 @@ export type ErrorCode =
   | "invalid_op"
   | "too_large"
   | "unauthorized"
-  | "bad_file";
+  | "bad_file"
+  | "auth_failed";
 
-export type InvalidOpReason =
-  | "bad_sheet_name"
-  | "name_taken"
-  | "last_sheet"
-  | "out_of_range"
-  | "too_many_cells"
-  | "formula_reaches_outside"
-  | "nothing_to_undo"
-  | "nothing_to_redo"
-  | "bad_style"
-  | "bad_name";
+// The `data.reason` values of section 3, as lists so a test and the
+// dictionary check can walk them.
+export const INVALID_OP_REASONS = [
+  "bad_sheet_name", "name_taken", "last_sheet", "out_of_range", "too_many_cells", "formula_reaches_outside",
+  "bad_formula", "structure_blocked", "sheet_held", "nothing_to_undo", "nothing_to_redo", "bad_style",
+  "bad_name", "bad_username", "username_taken", "bad_password", "own_account", "is_owner",
+] as const;
+export const FORBIDDEN_REASONS = [
+  "read_only", "owner_only", "admin_only", "account_only", "sign_in_required", "password_change_required",
+] as const;
+export const AUTH_FAILED_REASONS = ["bad_credentials", "disabled", "too_many_attempts", "bad_setup_code", "setup_done"] as const;
+/** `not_found` carries this one when `share.add` names nobody. */
+export const NOT_FOUND_REASONS = ["no_such_account"] as const;
+
+export type InvalidOpReason = (typeof INVALID_OP_REASONS)[number];
+export type ForbiddenReason = (typeof FORBIDDEN_REASONS)[number];
+export type AuthFailedReason = (typeof AUTH_FAILED_REASONS)[number];
+export type ErrorReason = InvalidOpReason | ForbiddenReason | AuthFailedReason | (typeof NOT_FOUND_REASONS)[number];
 
 export type RpcErrorBody = {
   code: number;
   message: string;
-  data?: { code: ErrorCode; reason?: InvalidOpReason };
+  data?: { code: ErrorCode; reason?: ErrorReason; retry_after?: number };
 };
 
 // Changes ---------------------------------------------------------------
@@ -183,18 +233,57 @@ export type TokenInfo = {
   last_used_at: number | null;
   calls: number;
   revoked: boolean;
+  /** The display name of the account that made it. */
+  by: string;
 };
 
 // Methods ---------------------------------------------------------------
 
 export type Methods = {
-  "session.hello": { params: { client_id: string; name: string }; result: { user: User; server: { version: string } } };
-  "session.join": { params: { workbook: string }; result: { info: WorkbookInfo; users: Presence[] } };
+  "session.hello": { params: Record<string, never>; result: { user: User; server: { version: string } } };
+  "session.join": { params: { workbook: string }; result: { info: WorkbookInfo; users: Presence[]; role: Role } };
   "session.leave": { params: Record<string, never>; result: Record<string, never> };
   "session.presence": {
     params: { sheet: number | null; selection: Range | null; active: { r: number; c: number } | null; editing: boolean };
     result: Record<string, never>;
   };
+  "auth.me": {
+    params: Record<string, never>;
+    result: { account: Account | null; guest: Guest | null; setup: { code_needed: boolean } | null; server: { version: string } };
+  };
+  "auth.setup": {
+    params: { username: string; display_name: string; password: string; code?: string };
+    result: { account: Account };
+  };
+  "auth.login": { params: { username: string; password: string }; result: { account: Account } };
+  "auth.logout": { params: Record<string, never>; result: Record<string, never> };
+  "auth.guest": { params: { name: string; secret?: string }; result: { guest: Guest } };
+  "auth.change_password": { params: { old_password: string; new_password: string }; result: Record<string, never> };
+  "auth.update_profile": { params: { display_name: string }; result: { account: Account } };
+  "account.list": { params: Record<string, never>; result: { accounts: Account[] } };
+  "account.create": {
+    params: { username: string; display_name: string; password: string; admin?: boolean };
+    result: { account: Account };
+  };
+  "account.update": {
+    params: { account: string; display_name?: string; admin?: boolean; disabled?: boolean };
+    result: { account: Account };
+  };
+  "account.set_password": { params: { account: string; password: string }; result: Record<string, never> };
+  "share.list": {
+    params: { workbook: string };
+    result: { owner: { username: string; display_name: string }; members: Member[]; links: ShareLink[] };
+  };
+  "share.add": { params: { workbook: string; username: string; role: "edit" | "view" }; result: { member: Member } };
+  "share.remove": { params: { workbook: string; account: string }; result: Record<string, never> };
+  "share.link_create": { params: { workbook: string; role: "edit" | "view"; guests: boolean }; result: { link: ShareLink } };
+  "share.link_update": {
+    params: { workbook: string; link: string; role?: "edit" | "view"; guests?: boolean };
+    result: { link: ShareLink };
+  };
+  "share.link_revoke": { params: { workbook: string; link: string }; result: Record<string, never> };
+  "share.peek": { params: { secret: string }; result: { role: "edit" | "view"; guests: boolean; title: string | null } };
+  "share.open": { params: { secret: string }; result: { workbook: WorkbookSummary } };
   "workbook.list": { params: Record<string, never>; result: { workbooks: WorkbookSummary[] } };
   "workbook.create": { params: { title?: string }; result: { workbook: WorkbookSummary } };
   "workbook.rename": { params: { workbook: string; title: string }; result: Record<string, never> };
@@ -223,6 +312,17 @@ export type Methods = {
 
 export type MethodName = keyof Methods;
 
+/**
+ * The methods the client sends as `POST /rpc` calls: they set or need the
+ * cookie, or run before there is a WebSocket. Everything else goes over the
+ * WebSocket.
+ */
+export const HTTP_METHODS = [
+  "auth.me", "auth.setup", "auth.login", "auth.logout", "auth.guest", "auth.change_password", "auth.update_profile",
+  "account.list", "account.create", "account.update", "account.set_password", "share.peek", "share.open",
+] as const satisfies readonly MethodName[];
+export type HttpMethodName = (typeof HTTP_METHODS)[number];
+
 export type Notifications = {
   "op.applied": { workbook: string; seq: number; op_id: string; by: User; op: AppliedOp; patch: Patch };
   "cells.updated": { workbook: string; seq: number; patch: Patch };
@@ -231,6 +331,7 @@ export type Notifications = {
   "workbook.renamed": { workbook: string; title: string };
   "workbook.reset": { workbook: string; seq: number; by: User; info: WorkbookInfo };
   "versions.changed": { workbook: string };
+  "access.changed": { workbook: string; role: Role | null };
 };
 
 export type NotificationName = keyof Notifications;

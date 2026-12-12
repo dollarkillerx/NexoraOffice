@@ -5,7 +5,7 @@
 // and knows nothing of React or the DOM.
 
 import type {
-  CellView, ErrorCode, InvalidOpReason, Notification, Notifications, Op, Range, StylePatch, Version,
+  CellView, ErrorCode, ErrorReason, Notification, Notifications, Op, Range, Role, StylePatch, Version,
 } from "../protocol";
 import { MAX_COLS, MAX_ROWS } from "../protocol";
 import { Emitter, OfflineError, RpcError } from "../net/transport";
@@ -16,7 +16,15 @@ import { DocStore, type PendingOp } from "./doc";
 import { rangeCells } from "./a1";
 
 /** What went wrong, for the interface to turn into a sentence in the person's language. */
-export type AppError = { kind: ErrorCode | "offline" | "unknown"; reason?: InvalidOpReason };
+export type AppError = { kind: ErrorCode | "offline" | "unknown"; reason?: ErrorReason; retryAfter?: number };
+
+/** Things that happen to the person's access while the workbook is open. */
+export type SessionEvent = { type: "role"; role: Role } | { type: "removed" };
+
+/** What the server answers to a change that needs more than the person's role; also what the gate itself answers. */
+function readOnlyError(): RpcError {
+  return new RpcError({ code: -32003, message: "this needs the edit role", data: { code: "forbidden", reason: "read_only" } });
+}
 
 type BlockJob = { data: DocData; sheet: number; br: number; bc: number };
 
@@ -26,6 +34,7 @@ const MAX_STALE_RETRIES = 2;
 
 export class Session {
   readonly errors = new Emitter<AppError>();
+  readonly events = new Emitter<SessionEvent>();
   private state: "idle" | "joining" | "joined" = "idle";
   private joinEpoch = 0;
   private buffer: Notification[] = [];
@@ -96,6 +105,7 @@ export class Session {
     if (epoch !== this.joinEpoch || this.disposed) return;
 
     store.me = this.client.user;
+    store.role = res.role;
     if (store.live) {
       store.live.setInfo(res.info);
       store.live.invalidate();
@@ -162,7 +172,39 @@ export class Session {
         store.versionsTick += 1;
         store.notify();
         break;
+      case "access.changed":
+        this.onAccess(n.params.role);
+        break;
     }
+  }
+
+  /**
+   * The person's role changed. A new role takes effect at once. With `view`,
+   * whatever they had not yet got confirmed is dropped, the way an error
+   * answer drops it. With `null` they are out of the workbook.
+   */
+  private onAccess(role: Role | null): void {
+    const store = this.store;
+    if (role === null) {
+      store.role = null;
+      store.loadState = "removed";
+      store.edit = null;
+      this.state = "idle";
+      this.joinEpoch += 1;
+      store.notify();
+      this.events.emit({ type: "removed" });
+      return;
+    }
+    if (role === store.role) return;
+    store.role = role;
+    if (role === "view") {
+      for (const p of [...store.pending]) store.removePending(p.opId);
+      store.edit = null;
+      store.undoCount = 0;
+      store.redoCount = 0;
+    }
+    store.notify();
+    this.events.emit({ type: "role", role });
   }
 
   private onApplied(p: Notifications["op.applied"]): void {
@@ -321,8 +363,46 @@ export class Session {
 
   private report(e: unknown): void {
     if (e instanceof OfflineError) this.errors.emit({ kind: "offline" });
-    else if (e instanceof RpcError) this.errors.emit({ kind: e.kind ?? "unknown", ...(e.reason ? { reason: e.reason } : {}) });
+    else if (e instanceof RpcError) {
+      this.errors.emit({
+        kind: e.kind ?? "unknown",
+        ...(e.reason ? { reason: e.reason } : {}),
+        ...(e.retryAfter !== undefined ? { retryAfter: e.retryAfter } : {}),
+      });
+    }
     else this.errors.emit({ kind: "unknown" });
+  }
+
+  // Changes that are not edits of cells ------------------------------------------------------------
+
+  /** Rename the workbook; refused here, with the server's own answer, when the role is `view`. */
+  renameWorkbook(title: string): void {
+    const store = this.store;
+    if (!store.canEdit) {
+      this.report(readOnlyError());
+      return;
+    }
+    const previous = store.title;
+    store.title = title;
+    store.notify();
+    this.client.request("workbook.rename", { workbook: this.workbookId, title }).catch((e: unknown) => {
+      store.title = previous;
+      store.notify();
+      this.report(e);
+    });
+  }
+
+  /** Save a named version. Rejects with a `read_only` answer when the role is `view`; no call is made. */
+  async saveVersion(name: string): Promise<Version> {
+    if (!this.store.canEdit) throw readOnlyError();
+    return (await this.client.request("version.create", { workbook: this.workbookId, name })).version;
+  }
+
+  /** Put a saved version back. Rejects with a `read_only` answer when the role is `view`; no call is made. */
+  async restoreVersion(version: string): Promise<void> {
+    if (!this.store.canEdit) throw readOnlyError();
+    this.closePreview();
+    await this.client.request("version.restore", { workbook: this.workbookId, version });
   }
 
   // Convenient changes ---------------------------------------------------------------------

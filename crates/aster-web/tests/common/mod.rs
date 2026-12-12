@@ -4,9 +4,30 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use aster_web::protocol::{CellInput, Op, Range};
-use aster_web::room::{Caller, Hub, person};
-use aster_web::store::MemoryStore;
+use aster_web::ids::{account_user_id, color_of};
+use aster_web::protocol::{CellInput, Op, Range, User, UserKind};
+use aster_web::room::{Caller, Hub};
+use aster_web::store::{AccountRow, MemoryStore};
+
+/// PBKDF2 rounds for the hashes the tests make: few, to stay fast.
+pub const TEST_ROUNDS: u32 = 4;
+
+/// A made-up password for the accounts the tests make.
+pub const PASSWORD: &str = "test-password-123";
+/// The password an administrator hands over; the person replaces it.
+pub const TEMPORARY: &str = "temporary-pass-1";
+
+/// A person as a room shows them, for tests that go to the hub directly.
+pub fn person(seed: &str, name: &str) -> User {
+    let id = account_user_id(seed);
+    User {
+        color: color_of(&id).to_owned(),
+        id,
+        name: name.to_owned(),
+        kind: UserKind::Person,
+        guest: false,
+    }
+}
 
 pub fn caller(n: u32) -> Caller {
     Caller {
@@ -16,7 +37,42 @@ pub fn caller(n: u32) -> Caller {
 }
 
 pub fn hub() -> Arc<Hub> {
-    Hub::new(Arc::new(MemoryStore::new()), Duration::from_millis(40))
+    Hub::with_rounds(
+        Arc::new(MemoryStore::new()),
+        Duration::from_millis(40),
+        TEST_ROUNDS,
+    )
+}
+
+/// An account made straight in the store (it cannot sign in: it has no
+/// real password hash). Asking again for the same username gives the same
+/// account.
+pub async fn account(hub: &Arc<Hub>, username: &str) -> String {
+    if let Some(found) = hub.store.account_by_username(username).await.unwrap() {
+        return found.id;
+    }
+    let row = AccountRow {
+        id: aster_web::ids::new_id("a").unwrap(),
+        username: username.to_owned(),
+        display_name: username.to_owned(),
+        admin: false,
+        disabled: false,
+        must_change_password: false,
+        created_at: 1,
+    };
+    hub.store.create_account(&row, "not-a-hash").await.unwrap();
+    row.id
+}
+
+/// The owner of a workbook.
+pub async fn owner_of(hub: &Arc<Hub>, workbook: &str) -> String {
+    hub.store
+        .get_workbook(workbook)
+        .await
+        .unwrap()
+        .unwrap()
+        .owner
+        .unwrap()
 }
 
 pub fn op_id(n: u64) -> String {
@@ -100,7 +156,7 @@ pub async fn pg(test: &str) -> Option<PgTest> {
 
 impl PgTest {
     pub fn hub(&self) -> Arc<Hub> {
-        Hub::new(self.store.clone(), Duration::from_millis(40))
+        Hub::with_rounds(self.store.clone(), Duration::from_millis(40), TEST_ROUNDS)
     }
 
     pub fn schema(&self) -> &str {
@@ -116,30 +172,137 @@ impl PgTest {
 #[path = "../../src/book/fixture.rs"]
 pub mod fixture;
 
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
 
 /// A server on a free port with an in-memory store.
 pub struct Server {
     pub addr: std::net::SocketAddr,
     pub hub: Arc<Hub>,
+    /// The name of the session cookie the server uses.
+    pub cookie_name: String,
+    /// The administrator that `server` made (not there on a bare server).
+    pub admin: Login,
 }
 
-pub async fn server() -> Server {
-    server_with(aster_web::http::Config::default()).await
+/// A signed-in caller: the cookie it sends and the id of its account.
+#[derive(Clone, Debug)]
+pub struct Login {
+    pub cookie: String,
+    pub account: String,
+    pub username: String,
 }
 
-pub async fn server_with(mut config: aster_web::http::Config) -> Server {
-    let hub = Hub::new(Arc::new(MemoryStore::new()), Duration::from_secs(30));
+/// A server that has no account yet.
+pub async fn bare_server() -> Server {
+    bare_server_with(aster_web::http::Config::default()).await
+}
+
+pub async fn bare_server_with(mut config: aster_web::http::Config) -> Server {
+    let hub = Hub::with_rounds(
+        Arc::new(MemoryStore::new()),
+        Duration::from_secs(30),
+        TEST_ROUNDS,
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     config.listen = Some(addr);
+    let cookie_name = config.cookie_name();
     let app = aster_web::http::router(hub.clone(), config);
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    Server { addr, hub }
+    Server {
+        addr,
+        hub,
+        cookie_name,
+        admin: Login {
+            cookie: String::new(),
+            account: String::new(),
+            username: String::new(),
+        },
+    }
+}
+
+/// A server with its first account, an administrator called `lin`.
+pub async fn server() -> Server {
+    server_with(aster_web::http::Config::default()).await
+}
+
+pub async fn server_with(config: aster_web::http::Config) -> Server {
+    let mut server = bare_server_with(config).await;
+    let code = server.hub.start_setup().await.unwrap();
+    server.admin = setup(&server, "lin", "Lin", code.as_deref()).await;
+    server
+}
+
+/// The first account.
+pub async fn setup(
+    server: &Server,
+    username: &str,
+    display_name: &str,
+    code: Option<&str>,
+) -> Login {
+    let mut params =
+        json!({ "username": username, "display_name": display_name, "password": PASSWORD });
+    if let Some(code) = code {
+        params["code"] = json!(code);
+    }
+    let answer = post_rpc(server, &[], "auth.setup", params).await;
+    login_from(server, &answer)
+}
+
+/// The login a sign-in answer gave, from its body and its cookie.
+pub fn login_from(server: &Server, answer: &Answer) -> Login {
+    let body = answer.json();
+    let account = &body["result"]["account"];
+    assert!(account.is_object(), "no sign-in: {body}");
+    let value = answer
+        .cookie_value(&server.cookie_name)
+        .expect("a session cookie");
+    Login {
+        cookie: format!("{}={value}", server.cookie_name),
+        account: account["id"].as_str().unwrap().to_owned(),
+        username: account["username"].as_str().unwrap().to_owned(),
+    }
+}
+
+/// Sign in with a username and password.
+pub async fn sign_in(server: &Server, username: &str, password: &str) -> Login {
+    let answer = post_rpc(
+        server,
+        &[],
+        "auth.login",
+        json!({ "username": username, "password": password }),
+    )
+    .await;
+    login_from(server, &answer)
+}
+
+/// A new account made by the administrator, that has signed in and
+/// replaced the password it was handed. `PASSWORD` is its password.
+pub async fn make_user(server: &Server, username: &str) -> Login {
+    let created = rpc_as(
+        server,
+        &server.admin,
+        "account.create",
+        json!({ "username": username, "display_name": username, "password": TEMPORARY }),
+    )
+    .await;
+    assert!(created.get("error").is_none(), "{created}");
+    let login = sign_in(server, username, TEMPORARY).await;
+    let changed = rpc_as(
+        server,
+        &login,
+        "auth.change_password",
+        json!({ "old_password": TEMPORARY, "new_password": PASSWORD }),
+    )
+    .await;
+    assert!(changed.get("error").is_none(), "{changed}");
+    login
 }
 
 pub struct Answer {
@@ -154,6 +317,28 @@ impl Answer {
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The value of a cookie the answer sets; an empty one (a cookie being
+    /// cleared) is `Some("")`.
+    pub fn cookie_value(&self, name: &str) -> Option<String> {
+        self.headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("set-cookie"))
+            .find_map(|(_, v)| {
+                let (pair, _) = v.split_once(';').unwrap_or((v, ""));
+                let (key, value) = pair.split_once('=')?;
+                (key == name).then(|| value.to_owned())
+            })
+    }
+
+    /// The whole `Set-Cookie` line for a cookie.
+    pub fn set_cookie(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("set-cookie"))
+            .map(|(_, v)| v.as_str())
+            .find(|v| v.starts_with(&format!("{name}=")))
     }
 
     pub fn json(&self) -> Value {
@@ -226,11 +411,350 @@ pub async fn http_as(
     }
 }
 
-pub async fn rpc(server: &Server, headers: &[(&str, &str)], method: &str, params: Value) -> Value {
+/// One call to `/rpc` with the headers given; the whole answer.
+pub async fn post_rpc(
+    server: &Server,
+    headers: &[(&str, &str)],
+    method: &str,
+    params: Value,
+) -> Answer {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let mut all = vec![("Content-Type", "application/json")];
     all.extend_from_slice(headers);
-    http(server, "POST", "/rpc", &all, body.to_string().as_bytes())
+    http(server, "POST", "/rpc", &all, body.to_string().as_bytes()).await
+}
+
+/// One call to `/rpc` with the headers given; the JSON-RPC answer.
+pub async fn rpc(server: &Server, headers: &[(&str, &str)], method: &str, params: Value) -> Value {
+    post_rpc(server, headers, method, params).await.json()
+}
+
+/// One call to `/rpc` as somebody who is signed in.
+pub async fn rpc_as(server: &Server, who: &Login, method: &str, params: Value) -> Value {
+    rpc(server, &[("Cookie", &who.cookie)], method, params).await
+}
+
+/// One call with a bearer token.
+pub async fn rpc_token(server: &Server, secret: &str, method: &str, params: Value) -> Value {
+    let auth = format!("Bearer {secret}");
+    rpc(server, &[("Authorization", &auth)], method, params).await
+}
+
+/// The `error.data.code` of an answer, with its reason when it has one:
+/// `forbidden/read_only`, `not_found`.
+pub fn error_class(answer: &Value) -> String {
+    let error = if answer
+        .get("error")
+        .is_some_and(|e| e.get("data").is_some() || e.get("code").is_some())
+    {
+        &answer["error"]
+    } else {
+        return "ok".to_owned();
+    };
+    match (
+        error["data"]["code"].as_str(),
+        error["data"]["reason"].as_str(),
+    ) {
+        (Some(code), Some(reason)) => format!("{code}/{reason}"),
+        (Some(code), None) => code.to_owned(),
+        _ => format!("rpc{}", error["code"]),
+    }
+}
+
+// --- A WebSocket client ---
+
+pub type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+pub struct Client {
+    pub socket: Socket,
+    next: u64,
+    pub notes: Vec<Value>,
+}
+
+impl Client {
+    /// A socket opened with the cookie of somebody signed in.
+    pub async fn connect(server: &Server, who: &Login) -> Self {
+        Self::open(server, Some(&who.cookie)).await
+    }
+
+    /// A socket opened without any session.
+    pub async fn anonymous(server: &Server) -> Self {
+        Self::open(server, None).await
+    }
+
+    pub async fn open(server: &Server, cookie: Option<&str>) -> Self {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://{}/ws", server.addr)
+            .into_client_request()
+            .unwrap();
+        if let Some(cookie) = cookie {
+            request
+                .headers_mut()
+                .insert("Cookie", cookie.parse().unwrap());
+        }
+        let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        Self {
+            socket,
+            next: 0,
+            notes: Vec::new(),
+        }
+    }
+
+    pub async fn send(&mut self, method: &str, params: Value) -> u64 {
+        self.next += 1;
+        let id = self.next;
+        let text = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        self.socket
+            .send(Message::Text(text.to_string().into()))
+            .await
+            .unwrap();
+        id
+    }
+
+    pub async fn read(&mut self) -> Value {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), self.socket.next())
+                .await
+                .expect("a message in time")
+                .expect("the socket is open")
+                .expect("no error");
+            if let Message::Text(text) = frame {
+                return serde_json::from_str(text.as_str()).unwrap();
+            }
+        }
+    }
+
+    /// The answer to a call; notifications that come first are kept.
+    pub async fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send(method, params).await;
+        loop {
+            let message = self.read().await;
+            if message.get("id") == Some(&json!(id)) {
+                return message;
+            }
+            self.notes.push(message);
+        }
+    }
+
+    pub async fn ok(&mut self, method: &str, params: Value) -> Value {
+        let answer = self.call(method, params).await;
+        assert!(answer.get("error").is_none(), "{method}: {answer}");
+        answer["result"].clone()
+    }
+
+    /// The next notification of this kind.
+    pub async fn note(&mut self, method: &str) -> Value {
+        self.note_where(method, |_| true).await
+    }
+
+    /// The next notification of this kind that `wanted` accepts.
+    pub async fn note_where(&mut self, method: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        if let Some(i) = self
+            .notes
+            .iter()
+            .position(|n| n["method"] == method && wanted(n))
+        {
+            return self.notes.remove(i);
+        }
+        loop {
+            let message = self.read().await;
+            if message["method"] == method && wanted(&message) {
+                return message;
+            }
+            self.notes.push(message);
+        }
+    }
+
+    pub async fn users(&mut self, count: usize) -> Value {
+        self.note_where("users.changed", |n| {
+            n["params"]["users"]
+                .as_array()
+                .is_some_and(|u| u.len() == count)
+        })
         .await
-        .json()
+    }
+
+    pub async fn hello(&mut self) -> Value {
+        self.ok("session.hello", json!({})).await
+    }
+}
+
+// --- A workbook with everyone around it ---
+
+/// A workbook of `olive` shared in every way there is, and the people who
+/// have it that way.
+pub struct World {
+    pub server: Server,
+    pub wb: String,
+    pub owner: Login,
+    pub editor: Login,
+    pub viewer: Login,
+    /// A member who came through the `edit` link.
+    pub linker: Login,
+    /// Signed in, with no part in the workbook.
+    pub stranger: Login,
+    /// An account the owner can add and remove.
+    pub spare: Login,
+    pub guest_edit: Login,
+    pub guest_view: Login,
+    /// A guest whose link was closed to guests after they came in.
+    pub guest_closed: Login,
+    pub link_edit: (String, String),
+    pub link_view: (String, String),
+    /// A link to change and revoke.
+    pub link_spare: (String, String),
+    pub read_token: String,
+    pub edit_token: String,
+    /// A token of the owner that tests may revoke.
+    pub spare_token: String,
+    pub version: String,
+}
+
+/// One answer's result, which must not be an error.
+pub fn ok(answer: &Value) -> &Value {
+    assert!(answer.get("error").is_none(), "{answer}");
+    &answer["result"]
+}
+
+/// A guest's session from a link.
+pub async fn become_guest(server: &Server, name: &str, secret: &str) -> Login {
+    let answer = post_rpc(
+        server,
+        &[],
+        "auth.guest",
+        json!({ "name": name, "secret": secret }),
+    )
+    .await;
+    let body = answer.json();
+    ok(&body);
+    let value = answer.cookie_value(&server.cookie_name).expect("a cookie");
+    Login {
+        cookie: format!("{}={value}", server.cookie_name),
+        account: String::new(),
+        username: String::new(),
+    }
+}
+
+pub async fn world() -> World {
+    let server = server().await;
+    let owner = make_user(&server, "olive").await;
+    let editor = make_user(&server, "eddie").await;
+    let viewer = make_user(&server, "vera").await;
+    let linker = make_user(&server, "lena").await;
+    let stranger = make_user(&server, "stan").await;
+    let spare = make_user(&server, "sam").await;
+    let created = rpc_as(
+        &server,
+        &owner,
+        "workbook.create",
+        json!({ "title": "World" }),
+    )
+    .await;
+    let wb = ok(&created)["workbook"]["id"].as_str().unwrap().to_owned();
+    ok(&rpc_as(
+        &server,
+        &owner,
+        "op.apply",
+        json!({ "workbook": wb, "op_id": "op-world-0000000001", "base_seq": 0,
+        "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "1" }] } }),
+    )
+    .await);
+    let version = rpc_as(
+        &server,
+        &owner,
+        "version.create",
+        json!({ "workbook": wb, "name": "Kept" }),
+    )
+    .await;
+    let version = ok(&version)["version"]["id"].as_str().unwrap().to_owned();
+    for (who, role) in [("eddie", "edit"), ("vera", "view")] {
+        ok(&rpc_as(
+            &server,
+            &owner,
+            "share.add",
+            json!({ "workbook": wb, "username": who, "role": role }),
+        )
+        .await);
+    }
+    let mut links = Vec::new();
+    for (role, guests) in [
+        ("edit", true),
+        ("view", true),
+        ("edit", true),
+        ("view", false),
+    ] {
+        let made = rpc_as(
+            &server,
+            &owner,
+            "share.link_create",
+            json!({ "workbook": wb, "role": role, "guests": guests }),
+        )
+        .await;
+        let link = &ok(&made)["link"];
+        links.push((
+            link["id"].as_str().unwrap().to_owned(),
+            link["secret"].as_str().unwrap().to_owned(),
+        ));
+    }
+    let link_spare = links.pop().unwrap();
+    let link_closing = links.pop().unwrap();
+    let link_view = links.pop().unwrap();
+    let link_edit = links.pop().unwrap();
+    ok(&rpc_as(
+        &server,
+        &linker,
+        "share.open",
+        json!({ "secret": link_edit.1 }),
+    )
+    .await);
+    let guest_edit = become_guest(&server, "Guest E", &link_edit.1).await;
+    let guest_view = become_guest(&server, "Guest V", &link_view.1).await;
+    let guest_closed = become_guest(&server, "Guest C", &link_closing.1).await;
+    ok(&rpc_as(
+        &server,
+        &owner,
+        "share.link_update",
+        json!({ "workbook": wb, "link": link_closing.0, "guests": false }),
+    )
+    .await);
+    let spare_made = rpc_as(
+        &server,
+        &owner,
+        "token.create",
+        json!({ "workbook": wb, "name": "spare", "scope": "read" }),
+    )
+    .await;
+    let spare_token = ok(&spare_made)["token"]["id"].as_str().unwrap().to_owned();
+    let mut secrets = Vec::new();
+    for scope in ["read", "edit"] {
+        let made = rpc_as(
+            &server,
+            &owner,
+            "token.create",
+            json!({ "workbook": wb, "name": scope, "scope": scope }),
+        )
+        .await;
+        secrets.push(ok(&made)["secret"].as_str().unwrap().to_owned());
+    }
+    World {
+        server,
+        wb,
+        owner,
+        editor,
+        viewer,
+        linker,
+        stranger,
+        spare,
+        guest_edit,
+        guest_view,
+        guest_closed,
+        link_edit,
+        link_view,
+        link_spare,
+        read_token: secrets[0].clone(),
+        edit_token: secrets[1].clone(),
+        spare_token,
+        version,
+    }
 }

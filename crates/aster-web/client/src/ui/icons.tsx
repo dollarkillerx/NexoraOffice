@@ -38,3 +38,4 @@ export const IconChevron = () => <Icon size={16}><path d="m5 8 5 5 5-5" /></Icon
 export const IconCopy = () => <Icon><rect x="7" y="7" width="9" height="9" rx="1.8" /><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7" /></Icon>;
 export const IconSparkle = () => <Icon size={14}><path d="m10 3 1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6z" fill="currentColor" stroke="none" /></Icon>;
 export const IconGlobe = () => <Icon><circle cx="10" cy="10" r="6.5" /><path d="M3.5 10h13M10 3.5c2 2 2.8 4 2.8 6.5S12 14.500 10 16.500c-2-2-2.800-4-2.800-6.500S8 5.500 10 3.500z" /></Icon>;
+export const IconShare = () => <Icon><circle cx="14.5" cy="5" r="2.3" /><circle cx="5.5" cy="10" r="2.3" /><circle cx="14.5" cy="15" r="2.3" /><path d="m7.6 8.9 4.8-2.8M7.6 11.1l4.8 2.8" /></Icon>;

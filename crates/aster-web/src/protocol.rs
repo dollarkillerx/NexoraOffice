@@ -37,6 +37,66 @@ pub struct User {
     pub name: String,
     pub color: String,
     pub kind: UserKind,
+    /// Present (and true) for a guest.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub guest: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// What someone may do with a workbook. The order is the strength: a role
+/// "at least `Edit`" is `Edit` or `Owner`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    View,
+    Edit,
+    Owner,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::View => "view",
+            Role::Edit => "edit",
+            Role::Owner => "owner",
+        }
+    }
+}
+
+/// A role that can be given to someone else: members and share links have
+/// `edit` or `view`, never `owner`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Grant {
+    View,
+    Edit,
+}
+
+impl Grant {
+    pub fn role(self) -> Role {
+        match self {
+            Grant::View => Role::View,
+            Grant::Edit => Role::Edit,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Grant::View => "view",
+            Grant::Edit => "edit",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "view" => Some(Grant::View),
+            "edit" => Some(Grant::Edit),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +105,25 @@ pub struct WorkbookSummary {
     pub title: String,
     pub seq: u64,
     pub updated_at: i64,
+    pub role: Role,
+    /// The owner's display name.
+    pub owner: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub admin: bool,
+    pub disabled: bool,
+    pub must_change_password: bool,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Guest {
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -477,15 +556,15 @@ pub struct TokenInfo {
     pub last_used_at: Option<i64>,
     pub calls: u64,
     pub revoked: bool,
+    /// The display name of the account that made it.
+    pub by: String,
 }
 
 // --- Methods: parameters and results ---
 
+/// `session.hello` takes nothing: who the socket is comes from its session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct HelloParams {
-    pub client_id: String,
-    pub name: String,
-}
+pub struct HelloParams {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerInfo {
@@ -507,6 +586,7 @@ pub struct WorkbookParam {
 pub struct JoinResult {
     pub info: WorkbookInfo,
     pub users: Vec<Presence>,
+    pub role: Role,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -651,6 +731,193 @@ pub struct TokenRevokeParams {
     pub token: String,
 }
 
+// --- Signing in and accounts ---
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupInfo {
+    pub code_needed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MeResult {
+    pub account: Option<Account>,
+    pub guest: Option<Guest>,
+    pub setup: Option<SetupInfo>,
+    pub server: ServerInfo,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupParams {
+    pub username: String,
+    pub display_name: String,
+    pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginParams {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountResult {
+    pub account: Account,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestParams {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestResult {
+    pub guest: Guest,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangePasswordParams {
+    pub old_password: String,
+    pub new_password: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateProfileParams {
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountListResult {
+    pub accounts: Vec<Account>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountCreateParams {
+    pub username: String,
+    pub display_name: String,
+    pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountUpdateParams {
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetPasswordParams {
+    pub account: String,
+    pub password: String,
+}
+
+// --- Sharing ---
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    pub account: String,
+    pub username: String,
+    pub display_name: String,
+    pub role: Grant,
+    pub via_link: Option<String>,
+    pub added_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareLink {
+    pub id: String,
+    pub secret: String,
+    pub role: Grant,
+    pub guests: bool,
+    pub created_at: i64,
+    pub opens: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerInfo {
+    pub username: String,
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareListResult {
+    pub owner: OwnerInfo,
+    pub members: Vec<Member>,
+    pub links: Vec<ShareLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareAddParams {
+    pub workbook: String,
+    pub username: String,
+    pub role: Grant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberResult {
+    pub member: Member,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareRemoveParams {
+    pub workbook: String,
+    pub account: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkCreateParams {
+    pub workbook: String,
+    pub role: Grant,
+    pub guests: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkUpdateParams {
+    pub workbook: String,
+    pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Grant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guests: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkResult {
+    pub link: ShareLink,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRevokeParams {
+    pub workbook: String,
+    pub link: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretParams {
+    pub secret: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenResult {
+    pub workbook: WorkbookSummary,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeekResult {
+    pub role: Grant,
+    pub guests: bool,
+    pub title: Option<String>,
+}
+
 // --- Notifications ---
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -699,6 +966,12 @@ pub struct WorkbookReset {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionsChanged {
     pub workbook: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessChanged {
+    pub workbook: String,
+    pub role: Option<Role>,
 }
 
 #[cfg(test)]
@@ -771,12 +1044,31 @@ mod tests {
         pair::<VersionCreateParams, VersionCreateResult>(m, "version.create");
         pair::<VersionRestoreParams, SeqResult>(m, "version.restore");
         pair::<HistoryParams, HistoryResult>(m, "history.list");
+        pair::<Empty, MeResult>(m, "auth.me");
+        pair::<SetupParams, AccountResult>(m, "auth.setup");
+        pair::<LoginParams, AccountResult>(m, "auth.login");
+        pair::<Empty, Empty>(m, "auth.logout");
+        pair::<GuestParams, GuestResult>(m, "auth.guest");
+        pair::<ChangePasswordParams, Empty>(m, "auth.change_password");
+        pair::<UpdateProfileParams, AccountResult>(m, "auth.update_profile");
+        pair::<Empty, AccountListResult>(m, "account.list");
+        pair::<AccountCreateParams, AccountResult>(m, "account.create");
+        pair::<AccountUpdateParams, AccountResult>(m, "account.update");
+        pair::<SetPasswordParams, Empty>(m, "account.set_password");
+        pair::<WorkbookParam, ShareListResult>(m, "share.list");
+        pair::<ShareAddParams, MemberResult>(m, "share.add");
+        pair::<ShareRemoveParams, Empty>(m, "share.remove");
+        pair::<LinkCreateParams, LinkResult>(m, "share.link_create");
+        pair::<LinkUpdateParams, LinkResult>(m, "share.link_update");
+        pair::<LinkRevokeParams, Empty>(m, "share.link_revoke");
+        pair::<SecretParams, PeekResult>(m, "share.peek");
+        pair::<SecretParams, OpenResult>(m, "share.open");
         pair::<WorkbookParam, TokenListResult>(m, "token.list");
         pair::<TokenCreateParams, TokenCreateResult>(m, "token.create");
         pair::<TokenRevokeParams, Empty>(m, "token.revoke");
         // Nothing in the file is left without a type: a new method in the
         // examples must get a line above.
-        assert_eq!(m.as_object().map(|o| o.len()), Some(19));
+        assert_eq!(m.as_object().map(|o| o.len()), Some(38));
     }
 
     #[test]
@@ -822,7 +1114,10 @@ mod tests {
         for value in each("versions.changed") {
             round_trip::<VersionsChanged>("versions.changed", &value);
         }
-        assert_eq!(n.as_object().map(|o| o.len()), Some(7));
+        for value in each("access.changed") {
+            round_trip::<AccessChanged>("access.changed", &value);
+        }
+        assert_eq!(n.as_object().map(|o| o.len()), Some(8));
     }
 
     #[test]

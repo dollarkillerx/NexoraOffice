@@ -4,7 +4,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { HistoryEntry, TokenInfo, User, Version } from "../protocol";
-import { OfflineError, RpcError } from "../net/transport";
 import { dateTime, formatBytes, timeAgo } from "../i18n";
 import { cellName } from "../store/a1";
 import type { DocStore } from "../store/doc";
@@ -12,10 +11,13 @@ import type { Session } from "../store/session";
 import { Avatar, FullSheet, IconButton } from "./common";
 import { useConfirm } from "./confirm";
 import { useApp, useT } from "./ctx";
+import { toAppError } from "./errors";
+import { Empty, LoadError, copyToClipboard, useLoaded } from "./panelKit";
+import { SharePanel } from "./SharePanel";
 import { useSelector, useTick } from "./hooks";
 import { IconClose, IconCopy, IconDownload, IconSparkle } from "./icons";
 
-export type PanelKind = "versions" | "history" | "access" | "people" | "menu";
+export type PanelKind = "versions" | "history" | "access" | "share" | "people" | "menu";
 
 type PanelProps = { store: DocStore; session: Session; onShowRange: (sheetName: string | null, range: string | null) => void };
 
@@ -36,49 +38,19 @@ export function PanelFrame({ title, onClose, children, overlay }: { title: strin
 export function PanelHost({ kind, phone, overlay, onClose, ...props }: PanelProps & { kind: PanelKind; phone: boolean; overlay: boolean; onClose: () => void }) {
   const t = useT();
   const titles: Record<PanelKind, string> = {
-    versions: t("panel.versions"), history: t("panel.history"), access: t("panel.access"), people: t("panel.people"), menu: t("menu.title"),
+    versions: t("panel.versions"), history: t("panel.history"), access: t("panel.access"), share: t("panel.share"),
+    people: t("panel.people"), menu: t("menu.title"),
   };
   const body =
     kind === "versions" ? <VersionsPanel {...props} />
     : kind === "history" ? <HistoryPanel {...props} />
     : kind === "access" ? <AccessPanel {...props} />
+    : kind === "share" ? <SharePanel {...props} />
     : kind === "people" ? <PeoplePanel {...props} />
     : null;
   if (!body) return null;
   if (phone) return <FullSheet title={titles[kind]} onClose={onClose}>{body}</FullSheet>;
   return <PanelFrame title={titles[kind]} onClose={onClose} overlay={overlay}>{body}</PanelFrame>;
-}
-
-/** Load something, show a state for loading and for failing, and reload on demand. */
-function useLoaded<T>(load: () => Promise<T>, deps: unknown[]): { data: T | null; error: boolean; loading: boolean; reload: () => void } {
-  const [state, setState] = useState<{ data: T | null; error: boolean; loading: boolean }>({ data: null, error: false, loading: true });
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    load().then(
-      (data) => alive && setState({ data, error: false, loading: false }),
-      () => alive && setState((s) => ({ ...s, error: true, loading: false })),
-    );
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, n]);
-  return { ...state, reload: () => setN((x) => x + 1) };
-}
-
-function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="panel-empty">{children}</p>;
-}
-
-function LoadError({ onRetry }: { onRetry: () => void }) {
-  const t = useT();
-  return (
-    <div className="panel-empty">
-      <p>{t("panel.loadFailed")}</p>
-      <button type="button" className="btn" onClick={onRetry}>{t("common.retry")}</button>
-    </div>
-  );
 }
 
 // Versions -----------------------------------------------------------------------------------
@@ -89,7 +61,7 @@ export function VersionsPanel({ store, session }: PanelProps) {
   const confirm = useConfirm();
   const tick = useSelector(store, (s) => s.versionsTick);
   const previewing = useSelector(store, (s) => s.previewVersion?.id ?? null);
-  const readOnlyLive = useSelector(store, (s) => s.loadState !== "ready");
+  const canEdit = useSelector(store, (s) => s.canEdit);
   const now = (useTick(30_000), Date.now());
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -103,12 +75,12 @@ export function VersionsPanel({ store, session }: PanelProps) {
     if (!n || saving) return;
     setSaving(true);
     try {
-      await session.client.request("version.create", { workbook: session.workbookId, name: n });
+      await session.saveVersion(n);
       setName("");
       toast(t("versions.saved"));
       reload();
     } catch (e) {
-      showError(asAppError(e));
+      showError(toAppError(e));
     } finally {
       setSaving(false);
     }
@@ -118,23 +90,26 @@ export function VersionsPanel({ store, session }: PanelProps) {
     const label = v.name || t(`versions.kind.${v.kind}` as const);
     if (!(await confirm({ title: t("versions.restoreTitle", { name: label }), message: t("versions.restoreBody"), confirm: t("versions.restore") }))) return;
     try {
-      session.closePreview();
-      await session.client.request("version.restore", { workbook: session.workbookId, version: v.id });
+      await session.restoreVersion(v.id);
       toast(t("versions.restored"));
     } catch (e) {
-      showError(asAppError(e));
+      showError(toAppError(e));
     }
   };
 
   return (
     <div className="panel-stack">
-      <form className="version-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <label className="field">
-          <span>{t("versions.name")}</span>
-          <input value={name} maxLength={80} placeholder={t("versions.namePlaceholder")} onChange={(e) => setName(e.target.value)} disabled={readOnlyLive} />
-        </label>
-        <button type="submit" className="btn primary" disabled={!name.trim() || saving}>{t("versions.save")}</button>
-      </form>
+      {canEdit ? (
+        <form className="version-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <label className="field">
+            <span>{t("versions.name")}</span>
+            <input value={name} maxLength={80} placeholder={t("versions.namePlaceholder")} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <button type="submit" className="btn primary" disabled={!name.trim() || saving}>{t("versions.save")}</button>
+        </form>
+      ) : (
+        <p className="explain">{t("versions.readOnlyNote")}</p>
+      )}
       {loading && !data ? <Empty>{t("common.loading")}</Empty> : null}
       {error && !data ? <LoadError onRetry={reload} /> : null}
       {data && data.length === 0 ? <Empty>{t("versions.empty")}</Empty> : null}
@@ -156,7 +131,7 @@ export function VersionsPanel({ store, session }: PanelProps) {
               ) : (
                 <button type="button" className="btn" onClick={() => void session.openPreview(v)}>{t("versions.preview")}</button>
               )}
-              <button type="button" className="btn" onClick={() => void restore(v)}>{t("versions.restore")}</button>
+              {canEdit && <button type="button" className="btn" onClick={() => void restore(v)}>{t("versions.restore")}</button>}
               <a className="btn icon" href={downloadUrl(session.workbookId, v.id)} download aria-label={t("versions.download")} title={t("versions.download")}><IconDownload /></a>
             </div>
           </li>
@@ -164,12 +139,6 @@ export function VersionsPanel({ store, session }: PanelProps) {
       </ul>
     </div>
   );
-}
-
-function asAppError(e: unknown) {
-  if (e instanceof RpcError) return { kind: e.kind ?? ("unknown" as const), ...(e.reason ? { reason: e.reason } : {}) };
-  if (e instanceof OfflineError) return { kind: "offline" as const };
-  return { kind: "unknown" as const };
 }
 
 // History ---------------------------------------------------------------------------------------
@@ -224,6 +193,7 @@ export function HistoryPanel({ store, session, onShowRange }: PanelProps) {
                 <Avatar name={e.by.name} color={e.by.color} ai={e.by.kind === "ai"} size={20} />
                 <strong>{e.by.name}</strong>
                 {e.by.kind === "ai" ? <span className="badge ai"><IconSparkle /> AI</span> : null}
+                {e.by.guest ? <span className="badge guest-tag">{t("people.guest")}</span> : null}
                 <span className="meta">{timeAgo(e.at, now, lang)}</span>
               </span>
               <span className="hist-what">{describeEntry(e, t)}</span>
@@ -258,26 +228,6 @@ function describeEntry(e: HistoryEntry, t: ReturnType<typeof useT>): string {
 }
 
 // AI access ----------------------------------------------------------------------------------------
-
-function copyToClipboard(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText && window.isSecureContext) {
-    return navigator.clipboard.writeText(text).then(() => true, () => false);
-  }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  let ok = false;
-  try {
-    ok = document.execCommand("copy");
-  } catch {
-    ok = false;
-  }
-  ta.remove();
-  return Promise.resolve(ok);
-}
 
 /** The short name a workbook goes by in `claude mcp add`: its id without the prefix, at most 8 characters. */
 export function shortId(workbookId: string): string {
@@ -318,7 +268,7 @@ export function AccessPanel({ session }: PanelProps) {
       setCreated(res);
       reload();
     } catch (e) {
-      showError(asAppError(e));
+      showError(toAppError(e));
     } finally {
       setBusy(false);
     }
@@ -330,7 +280,7 @@ export function AccessPanel({ session }: PanelProps) {
       await session.client.request("token.revoke", { workbook: session.workbookId, token: tk.id });
       reload();
     } catch (e) {
-      showError(asAppError(e));
+      showError(toAppError(e));
     }
   };
 
@@ -378,6 +328,7 @@ export function AccessPanel({ session }: PanelProps) {
               <strong>{tk.name}</strong>
               <span className="badge">{t(tk.scope === "read" ? "access.scope.read" : "access.scope.edit")}</span>
               {tk.revoked ? <span className="badge danger">{t("access.revoked")}</span> : null}
+              <span className="meta">{t("access.by", { name: tk.by })}</span>
               <span className="meta">
                 {t("access.lastUse", { when: tk.last_used_at ? timeAgo(tk.last_used_at, now, lang) : t("access.never") })} · {t("access.calls", { n: tk.calls })}
               </span>
@@ -406,7 +357,10 @@ export function PeoplePanel({ store }: PanelProps) {
         <li key={`${p.user.id}${i}`} className="person-row">
           <Avatar name={p.user.name} color={p.user.color} ai={p.user.kind === "ai"} size={32} />
           <div className="row-main">
-            <strong>{p.user.name}{p.user.id === me?.id ? ` (${t("people.you")})` : ""}</strong>
+            <strong>
+              {p.user.name}{p.user.id === me?.id ? ` (${t("people.you")})` : ""}
+              {p.user.guest ? <span className="badge guest-tag">{t("people.guest")}</span> : null}
+            </strong>
             <span className="meta">
               {p.active ? t("people.at", { cell: cellName(p.active.r, p.active.c) }) : t("people.idle")}
               {p.editing ? ` · ${t("people.editing")}` : ""}

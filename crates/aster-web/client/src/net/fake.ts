@@ -6,22 +6,18 @@
 // It is not a model of the real server's limits or speed.
 
 import type {
-  AppliedOp, CellView, ErrorCode, HistoryEntry, InvalidOpReason, MethodName, Methods, Notification,
-  Op, Patch, Presence, Range, SheetMeta, Style, StylePatch, StyleTable, TokenInfo, User,
+  Account, AppliedOp, CellView, HistoryEntry, HttpMethodName, MethodName, Member, Methods, Notification,
+  Op, Patch, Presence, Range, Role, ShareLink, SheetMeta, Style, StylePatch, StyleTable, TokenInfo, User,
   Version, WorkbookInfo, WorkbookSummary,
 } from "../protocol";
 import { MAX_CELLS_PER_OP, MAX_CELLS_PER_READ, MAX_COLS, MAX_ROWS } from "../protocol";
+import { FakeAuth, checkDisplayName, type Caller, type FakeBrowser } from "./fakeAuth";
+import { fail } from "./fakeErrors";
 import { viewCell } from "./fakeFormat";
+import type { RpcCall } from "./rpc";
 import { Emitter, OfflineError, RpcError, type ConnectionState, type Transport } from "./transport";
 
-const CODES: Record<ErrorCode, number> = {
-  not_found: -32001, not_joined: -32002, forbidden: -32003, conflict: -32004,
-  invalid_op: -32005, too_large: -32006, unauthorized: -32007, bad_file: -32008,
-};
-
-function fail(code: ErrorCode, message: string, reason?: InvalidOpReason): never {
-  throw new RpcError({ code: CODES[code], message, data: reason ? { code, reason } : { code } });
-}
+export type { FakeBrowser } from "./fakeAuth";
 
 const key = (r: number, c: number) => r * MAX_COLS + c;
 const keyRow = (k: number) => Math.floor(k / MAX_COLS);
@@ -68,6 +64,14 @@ type FakeWorkbook = {
   versions: { info: Version; snapshot: Snapshot }[];
   nextVersion: number;
   tokens: TokenInfo[];
+  /** Who made each token (token id to account id): the owner sees all of them, anyone else only their own. */
+  tokenMakers: Map<string, string>;
+  /** The account that owns the workbook; null for one that existed before the first account. */
+  ownerId: string | null;
+  /** Everyone it is shared with by name or through a link, by account id. */
+  members: Map<string, Member>;
+  links: ShareLink[];
+  nextLink: number;
 };
 
 export type FakeOptions = {
@@ -76,7 +80,11 @@ export type FakeOptions = {
   /** Send `op.applied` before the answer of `op.apply` (true) or after it (false); the client must cope with both. */
   notifyBeforeReply?: boolean;
   now?: () => number;
+  /** The code `auth.setup` asks for (a server open to other machines); null (the default) asks for none. */
+  setupCode?: string | null;
 };
+
+const RANK: Record<Role, number> = { view: 1, edit: 2, owner: 3 };
 
 const PALETTE = ["#7c5ce0", "#1f9d8b", "#d9730d", "#c2410c", "#2563eb", "#be185d", "#4d7c0f", "#0e7490"];
 const AI_COLOR = "#d9730d";
@@ -84,6 +92,8 @@ const AI_COLOR = "#d9730d";
 type Connection = {
   id: number;
   transport: FakeTransport;
+  /** The session cookie the browser sent when the socket opened. */
+  token: string | null;
   user: User | null;
   workbook: string | null;
   presence: Presence | null;
@@ -112,24 +122,62 @@ export class FakeServer {
   private connections = new Map<number, Connection>();
   private nextConn = 1;
   private nextWorkbook = 1;
-  private userIds = new Map<string, User>();
   /** Every call that arrived, for tests: method names in order. */
   readonly calls: { method: string; params: unknown }[] = [];
+  readonly auth: FakeAuth;
+  /** The browser a plain `connect()` and `rpc()` use. */
+  readonly browser: FakeBrowser;
+  private colors = new Map<string, string>();
 
   constructor(options: FakeOptions = {}) {
-    this.options = { latencyMs: 0, notifyBeforeReply: true, now: () => Date.now(), ...options };
+    this.options = { latencyMs: 0, notifyBeforeReply: true, now: () => Date.now(), setupCode: null, ...options };
+    this.auth = new FakeAuth(
+      this.options.now,
+      this.options.setupCode,
+      (tokens) => this.endSessions(tokens),
+      (account) => {
+        for (const wb of this.workbooks.values()) if (wb.ownerId === null) wb.ownerId = account.id;
+      },
+    );
+    this.browser = this.auth.newBrowser();
   }
 
   // Connections ---------------------------------------------------------
 
-  /** A new client connection; it opens on the next turn like a real socket. */
-  connect(): FakeTransport {
-    return new FakeTransport(this);
+  /** A new client connection in a browser (the server's own by default); it opens on the next turn like a real socket. */
+  connect(browser: FakeBrowser = this.browser): FakeTransport {
+    return new FakeTransport(this, browser);
+  }
+
+  /** The HTTP carrier (`POST /rpc`) of a browser, as the client's own `RpcCall`. */
+  rpc(browser: FakeBrowser = this.browser, onUnauthorized?: () => void): RpcCall {
+    const noSession = new Set(["auth.me", "auth.setup", "auth.login", "auth.guest", "share.peek"]);
+    return (method, params) =>
+      new Promise((resolve, reject) => {
+        const run = () => {
+          try {
+            resolve(this.http(browser, method, params) as never);
+          } catch (e) {
+            if (e instanceof RpcError && e.kind === "unauthorized" && !noSession.has(method)) onUnauthorized?.();
+            reject(e);
+          }
+        };
+        const ms = this.options.latencyMs;
+        if (ms > 0) setTimeout(run, ms);
+        else queueMicrotask(run);
+      });
+  }
+
+  /** Make an account and a browser that is signed in as it (tests and the developer page). */
+  signedInBrowser(account: Account): FakeBrowser {
+    const browser = this.auth.newBrowser();
+    this.auth.signIn(browser, account.id);
+    return browser;
   }
 
   /** @internal */
-  register(transport: FakeTransport): Connection {
-    const conn: Connection = { id: this.nextConn++, transport, user: null, workbook: null, presence: null };
+  register(transport: FakeTransport, browser: FakeBrowser): Connection {
+    const conn: Connection = { id: this.nextConn++, transport, token: browser.session, user: null, workbook: null, presence: null };
     this.connections.set(conn.id, conn);
     return conn;
   }
@@ -147,12 +195,12 @@ export class FakeServer {
 
   // Workbooks -----------------------------------------------------------
 
-  createWorkbook(title = "Untitled"): FakeWorkbook {
+  createWorkbook(title = "Untitled", ownerId: string | null = null): FakeWorkbook {
     const id = `wb_${this.nextWorkbook++}${Math.random().toString(36).slice(2, 6)}`;
     const wb: FakeWorkbook = {
       id, title, seq: 0, updatedAt: this.options.now(), sheets: [blankSheet(1, "Sheet1")], nextSheetId: 2,
       styles: [{}], styleIds: new Map(), opResults: new Map(), stacks: new Map(), log: [], versions: [],
-      nextVersion: 1, tokens: [],
+      nextVersion: 1, tokens: [], tokenMakers: new Map(), ownerId, members: new Map(), links: [], nextLink: 1,
     };
     this.workbooks.set(id, wb);
     return wb;
@@ -162,8 +210,52 @@ export class FakeServer {
     return this.workbooks.get(id) ?? fail("not_found", "no such workbook");
   }
 
-  summary(wb: FakeWorkbook): WorkbookSummary {
-    return { id: wb.id, title: wb.title, seq: wb.seq, updated_at: wb.updatedAt };
+  summary(wb: FakeWorkbook, role: Role): WorkbookSummary {
+    return { id: wb.id, title: wb.title, seq: wb.seq, updated_at: wb.updatedAt, role, owner: this.ownerName(wb) };
+  }
+
+  private ownerName(wb: FakeWorkbook): string {
+    return (wb.ownerId && this.auth.byId(wb.ownerId)?.display_name) || "";
+  }
+
+  // Who may do what ---------------------------------------------------------
+
+  /** What a caller may do with a workbook: its owner, a member, or a guest through a link that still takes guests. */
+  roleOf(wb: FakeWorkbook, caller: Caller): Role | null {
+    if (caller.kind === "account") return wb.ownerId === caller.account.id ? "owner" : (wb.members.get(caller.account.id)?.role ?? null);
+    let best: Role | null = null;
+    for (const l of wb.links) {
+      if (caller.links.has(l.id) && l.guests && (best === null || RANK[l.role] > RANK[best])) best = l.role;
+    }
+    return best;
+  }
+
+  /** The workbook, if the caller has at least the role `need`: no role at all is `not_found`, too low a one is `forbidden`. */
+  private open(caller: Caller, id: string, need: "view" | "edit" | "owner"): { wb: FakeWorkbook; role: Role } {
+    const wb = this.workbooks.get(id);
+    const role = wb ? this.roleOf(wb, caller) : null;
+    if (!wb || !role) fail("not_found", "no such workbook");
+    if (RANK[role] < RANK[need]) fail("forbidden", need === "owner" ? "only the owner may do that" : "this needs the edit role", need === "owner" ? "owner_only" : "read_only");
+    return { wb, role };
+  }
+
+  /** The signed-in account; a guest gets `account_only`. */
+  private accountOnly(caller: Caller): Account {
+    if (caller.kind !== "account") fail("forbidden", "an account is needed", "account_only");
+    return caller.account;
+  }
+
+  userOf(caller: Caller): User {
+    const id = caller.kind === "account" ? caller.account.id : caller.id;
+    let color = this.colors.get(id);
+    if (!color) this.colors.set(id, (color = PALETTE[this.colors.size % PALETTE.length]!));
+    return caller.kind === "account"
+      ? { id, name: caller.account.display_name, color, kind: "person" }
+      : { id, name: caller.name, color, kind: "person", guest: true };
+  }
+
+  private endSessions(tokens: string[]): void {
+    for (const c of [...this.connections.values()]) if (c.token && tokens.includes(c.token)) c.transport.drop();
   }
 
   private styleId(wb: FakeWorkbook, style: Style): number {
@@ -261,33 +353,27 @@ export class FakeServer {
   handle(conn: Connection, method: string, params: unknown): { result: unknown; after?: () => void } {
     this.calls.push({ method, params });
     const p = params as Record<string, unknown>;
-    const user = conn.user;
+    // `auth.*` and `account.*` set the cookie and carry passwords: they exist only over HTTP.
+    if (/^(auth|account)\./.test(method)) throw new RpcError({ code: -32601, message: "method not found" });
+    const caller = this.auth.callerOf(conn.token) ?? fail("unauthorized", "sign in first");
+    if (caller.kind === "account" && caller.account.must_change_password) fail("forbidden", "change your password first", "password_change_required");
     if (method === "session.hello") {
-      const { client_id, name } = p as Methods["session.hello"]["params"];
-      const trimmed = String(name).trim();
-      if (!/^[A-Za-z0-9_-]{16,64}$/.test(client_id) || trimmed.length < 1 || trimmed.length > 40) {
-        fail("invalid_op", "bad name", "bad_name");
-      }
-      let u = this.userIds.get(client_id);
-      if (!u) {
-        u = { id: `u_${this.userIds.size.toString(16).padStart(4, "0")}`, name: trimmed, color: PALETTE[this.userIds.size % PALETTE.length]!, kind: "person" };
-        this.userIds.set(client_id, u);
-      }
-      u.name = trimmed;
+      const u = this.userOf(caller);
       conn.user = u;
       if (conn.presence) conn.presence.user = u;
       if (conn.workbook) this.broadcastUsers(conn.workbook);
       return { result: { user: u, server: { version: "fake" } } };
     }
+    const user = conn.user;
     if (!user) fail("unauthorized", "say hello first");
 
     switch (method as MethodName) {
       case "session.join": {
-        const wb = this.workbook((p as Methods["session.join"]["params"]).workbook);
+        const { wb, role } = this.open(caller, (p as Methods["session.join"]["params"]).workbook, "view");
         this.leave(conn);
         conn.workbook = wb.id;
         conn.presence = { user, sheet: null, selection: null, active: null, editing: false };
-        return { result: { info: this.info(wb), users: this.presences(wb.id) }, after: () => this.broadcastUsers(wb.id, conn) };
+        return { result: { info: this.info(wb), users: this.presences(wb.id), role }, after: () => this.broadcastUsers(wb.id, conn) };
       }
       case "session.leave":
         this.leave(conn);
@@ -300,24 +386,29 @@ export class FakeServer {
         const wbId = conn.workbook;
         return { result: {}, after: () => this.broadcast(wbId, { method: "presence.changed", params: { workbook: wbId, presence } }, conn) };
       }
-      case "workbook.list":
-        return {
-          result: { workbooks: [...this.workbooks.values()].sort((a, b) => b.updatedAt - a.updatedAt).map((w) => this.summary(w)) },
-        };
+      case "workbook.list": {
+        const mine: WorkbookSummary[] = [];
+        for (const w of [...this.workbooks.values()].sort((a, b) => b.updatedAt - a.updatedAt)) {
+          const role = this.roleOf(w, caller);
+          if (role) mine.push(this.summary(w, role));
+        }
+        return { result: { workbooks: mine } };
+      }
       case "workbook.create": {
-        const wb = this.createWorkbook(((p as Methods["workbook.create"]["params"]).title ?? "Untitled").slice(0, 200));
-        return { result: { workbook: this.summary(wb) } };
+        const account = this.accountOnly(caller);
+        const wb = this.createWorkbook(((p as Methods["workbook.create"]["params"]).title ?? "Untitled").slice(0, 200), account.id);
+        return { result: { workbook: this.summary(wb, "owner") } };
       }
       case "workbook.rename": {
         const q = p as Methods["workbook.rename"]["params"];
-        const wb = this.workbook(q.workbook);
+        const { wb } = this.open(caller, q.workbook, "edit");
         wb.title = q.title;
         wb.updatedAt = this.options.now();
         return { result: {}, after: () => this.broadcast(wb.id, { method: "workbook.renamed", params: { workbook: wb.id, title: q.title } }) };
       }
       case "workbook.info": {
         const q = p as Methods["workbook.info"]["params"];
-        const wb = this.workbook(q.workbook);
+        const { wb } = this.open(caller, q.workbook, "view");
         if (q.version) {
           const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
           return { result: { info: { ...this.info(wb, v.snapshot.sheets), seq: v.info.seq } } };
@@ -326,7 +417,7 @@ export class FakeServer {
       }
       case "sheet.cells": {
         const q = p as Methods["sheet.cells"]["params"];
-        const wb = this.workbook(q.workbook);
+        const { wb } = this.open(caller, q.workbook, "view");
         const snap = q.version ? (wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version")) : null;
         const s = (snap ? snap.snapshot.sheets : wb.sheets).find((x) => x.id === q.sheet) ?? fail("not_found", "no such sheet");
         const r = q.range;
@@ -335,26 +426,28 @@ export class FakeServer {
       }
       case "op.apply": {
         const q = p as Methods["op.apply"]["params"];
+        this.open(caller, q.workbook, "edit");
         return this.applyOp(conn, user, q.workbook, q.op_id, q.op);
       }
       case "op.undo":
       case "op.redo": {
         const q = p as Methods["op.undo"]["params"];
+        this.open(caller, q.workbook, "edit");
         return this.applyUndo(conn, user, q.workbook, q.op_id, method === "op.undo");
       }
       case "version.list": {
-        const wb = this.workbook((p as Methods["version.list"]["params"]).workbook);
+        const { wb } = this.open(caller, (p as Methods["version.list"]["params"]).workbook, "view");
         return { result: { versions: wb.versions.map((v) => v.info).reverse() } };
       }
       case "version.create": {
         const q = p as Methods["version.create"]["params"];
-        const wb = this.workbook(q.workbook);
+        const { wb } = this.open(caller, q.workbook, "edit");
         const v = this.saveVersion(wb, q.name, "named", user);
         return { result: { version: v }, after: () => this.broadcast(wb.id, { method: "versions.changed", params: { workbook: wb.id } }) };
       }
       case "version.restore": {
         const q = p as Methods["version.restore"]["params"];
-        const wb = this.workbook(q.workbook);
+        const { wb } = this.open(caller, q.workbook, "edit");
         const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
         this.saveVersion(wb, "", "before_restore", user);
         const copy = { sheets: v.snapshot.sheets.map(cloneSheet), nextSheetId: v.snapshot.nextSheetId };
@@ -375,20 +468,29 @@ export class FakeServer {
       }
       case "history.list": {
         const q = p as Methods["history.list"]["params"];
-        const wb = this.workbook(q.workbook);
+        const { wb } = this.open(caller, q.workbook, "view");
         const limit = Math.min(200, q.limit ?? 50);
         const all = wb.log.filter((e) => q.before_seq === undefined || e.seq < q.before_seq).reverse();
         return { result: { entries: all.slice(0, limit), more: all.length > limit } };
       }
-      case "token.list":
-        return { result: { tokens: [...this.workbook((p as Methods["token.list"]["params"]).workbook).tokens].reverse() } };
+      case "token.list": {
+        const account = this.accountOnly(caller);
+        const { wb, role } = this.open(caller, (p as Methods["token.list"]["params"]).workbook, "edit");
+        const visible = wb.tokens.filter((t) => role === "owner" || wb.tokenMakers.get(t.id) === account.id);
+        return { result: { tokens: [...visible].reverse() } };
+      }
       case "token.create": {
         const q = p as Methods["token.create"]["params"];
-        const wb = this.workbook(q.workbook);
+        const account = this.accountOnly(caller);
+        const { wb } = this.open(caller, q.workbook, "edit");
         const name = q.name.trim();
         if (name.length < 1 || name.length > 40) fail("invalid_op", "bad name", "bad_name");
-        const token: TokenInfo = { id: `t_${wb.tokens.length + 1}`, name, scope: q.scope, created_at: this.options.now(), last_used_at: null, calls: 0, revoked: false };
+        const token: TokenInfo = {
+          id: `t_${wb.tokens.length + 1}`, name, scope: q.scope, created_at: this.options.now(), last_used_at: null, calls: 0,
+          revoked: false, by: account.display_name,
+        };
         wb.tokens.push(token);
+        wb.tokenMakers.set(token.id, account.id);
         const bytes = new Uint8Array(32);
         crypto.getRandomValues(bytes);
         const secret = `ast_${btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
@@ -396,13 +498,187 @@ export class FakeServer {
       }
       case "token.revoke": {
         const q = p as Methods["token.revoke"]["params"];
-        const t = this.workbook(q.workbook).tokens.find((x) => x.id === q.token) ?? fail("not_found", "no such token");
+        const account = this.accountOnly(caller);
+        const { wb, role } = this.open(caller, q.workbook, "edit");
+        const t = wb.tokens.find((x) => x.id === q.token && (role === "owner" || wb.tokenMakers.get(x.id) === account.id)) ?? fail("not_found", "no such token");
         t.revoked = true;
         return { result: {} };
       }
+      case "share.list": {
+        const { wb } = this.open(caller, (p as Methods["share.list"]["params"]).workbook, "owner");
+        const owner = wb.ownerId ? this.auth.byId(wb.ownerId) : undefined;
+        const members = [...wb.members.values()].sort((a, b) => a.display_name.localeCompare(b.display_name));
+        return { result: { owner: { username: owner?.username ?? "", display_name: owner?.display_name ?? "" }, members, links: wb.links.map((l) => ({ ...l })) } };
+      }
+      case "share.add": {
+        const q = p as Methods["share.add"]["params"];
+        const { wb } = this.open(caller, q.workbook, "owner");
+        const target = this.auth.byUsername(String(q.username).trim());
+        if (!target || target.disabled) fail("not_found", "no account has that username", "no_such_account");
+        if (target.id === wb.ownerId) fail("invalid_op", "the owner needs no share", "is_owner");
+        const before = this.roomRoles(wb.id);
+        const member: Member = {
+          account: target.id, username: target.username, display_name: target.display_name, role: q.role, via_link: null,
+          added_at: wb.members.get(target.id)?.added_at ?? this.options.now(),
+        };
+        wb.members.set(target.id, member);
+        return { result: { member }, after: () => this.notifyAccess(wb.id, before) };
+      }
+      case "share.remove": {
+        const q = p as Methods["share.remove"]["params"];
+        const { wb } = this.open(caller, q.workbook, "owner");
+        if (!wb.members.has(q.account)) fail("not_found", "not a member");
+        const before = this.roomRoles(wb.id);
+        wb.members.delete(q.account);
+        return { result: {}, after: () => this.notifyAccess(wb.id, before) };
+      }
+      case "share.link_create": {
+        const q = p as Methods["share.link_create"]["params"];
+        const { wb } = this.open(caller, q.workbook, "owner");
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        const secret = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        const link: ShareLink = { id: `l_${wb.nextLink++}`, secret, role: q.role, guests: q.guests, created_at: this.options.now(), opens: 0 };
+        wb.links.push(link);
+        return { result: { link: { ...link } } };
+      }
+      case "share.link_update": {
+        const q = p as Methods["share.link_update"]["params"];
+        const { wb } = this.open(caller, q.workbook, "owner");
+        const link = wb.links.find((l) => l.id === q.link) ?? fail("not_found", "no such link");
+        const before = this.roomRoles(wb.id);
+        if (q.role !== undefined) {
+          link.role = q.role;
+          for (const m of wb.members.values()) if (m.via_link === link.id) m.role = q.role;
+        }
+        if (q.guests !== undefined) link.guests = q.guests;
+        return { result: { link: { ...link } }, after: () => this.notifyAccess(wb.id, before) };
+      }
+      case "share.link_revoke": {
+        const q = p as Methods["share.link_revoke"]["params"];
+        const { wb } = this.open(caller, q.workbook, "owner");
+        if (!wb.links.some((l) => l.id === q.link)) fail("not_found", "no such link");
+        const before = this.roomRoles(wb.id);
+        wb.links = wb.links.filter((l) => l.id !== q.link);
+        for (const [id, m] of [...wb.members]) if (m.via_link === q.link) wb.members.delete(id);
+        return { result: {}, after: () => this.notifyAccess(wb.id, before) };
+      }
+      case "share.peek":
+        return { result: this.peek((p as Methods["share.peek"]["params"]).secret) };
+      case "share.open":
+        return { result: this.openLink(conn.token, (p as Methods["share.open"]["params"]).secret) };
       default:
         throw new RpcError({ code: -32601, message: "method not found" });
     }
+  }
+
+  // Sharing links ---------------------------------------------------------------
+
+  private findLink(secret: string): { wb: FakeWorkbook; link: ShareLink } | undefined {
+    for (const wb of this.workbooks.values()) {
+      const link = wb.links.find((l) => l.secret === secret);
+      if (link) return { wb, link };
+    }
+    return undefined;
+  }
+
+  private peek(secret: string): Methods["share.peek"]["result"] {
+    const found = this.findLink(String(secret)) ?? fail("not_found", "no such link");
+    return { role: found.link.role, guests: found.link.guests, title: found.link.guests ? found.wb.title : null };
+  }
+
+  private openLink(token: string | null, secret: string): Methods["share.open"]["result"] {
+    const caller = this.auth.callerOf(token) ?? fail("unauthorized", "sign in first");
+    if (caller.kind === "account" && caller.account.must_change_password) fail("forbidden", "change your password first", "password_change_required");
+    const found = this.findLink(String(secret)) ?? fail("not_found", "no such link");
+    const { wb, link } = found;
+    if (caller.kind === "guest") {
+      if (!link.guests) fail("forbidden", "this link needs an account", "sign_in_required");
+      this.auth.updateGuest(token!, null, [link.id]);
+    } else {
+      const have = this.roleOf(wb, caller);
+      if (!have || RANK[have] < RANK[link.role]) {
+        wb.members.set(caller.account.id, {
+          account: caller.account.id, username: caller.account.username, display_name: caller.account.display_name,
+          role: link.role, via_link: link.id, added_at: this.options.now(),
+        });
+      }
+    }
+    link.opens += 1;
+    return { workbook: this.summary(wb, this.roleOf(wb, caller)!) };
+  }
+
+  /** Each joined connection's role now, to compare after a change of who may do what. */
+  private roomRoles(wbId: string): Map<number, Role | null> {
+    const out = new Map<number, Role | null>();
+    const wb = this.workbooks.get(wbId);
+    for (const c of this.connections.values()) {
+      if (c.workbook !== wbId || !wb) continue;
+      const caller = this.auth.callerOf(c.token);
+      out.set(c.id, caller ? this.roleOf(wb, caller) : null);
+    }
+    return out;
+  }
+
+  /** Tell each connection whose role changed (`access.changed`); one that lost its role leaves the room, as the real server does. */
+  private notifyAccess(wbId: string, before: Map<number, Role | null>): void {
+    const now = this.roomRoles(wbId);
+    for (const [id, role] of now) {
+      if (role === before.get(id)) continue;
+      const conn = this.connections.get(id);
+      if (!conn) continue;
+      if (role === null) this.leave(conn);
+      conn.transport.deliverNotification({ method: "access.changed", params: { workbook: wbId, role } });
+    }
+  }
+
+  // The HTTP carrier ---------------------------------------------------------------
+
+  /** @internal Runs one call of `POST /rpc` for a browser; returns the result or throws an RpcError. */
+  http(browser: FakeBrowser, method: HttpMethodName | string, params: unknown): unknown {
+    this.calls.push({ method, params });
+    const a = this.auth;
+    switch (method) {
+      case "auth.me": return a.me(browser);
+      case "auth.setup": return a.setup(browser, params as Methods["auth.setup"]["params"]);
+      case "auth.login": return a.login(browser, params as Methods["auth.login"]["params"]);
+      case "auth.logout": return a.logout(browser);
+      case "auth.guest": return this.guest(browser, params as Methods["auth.guest"]["params"]);
+      case "auth.change_password": return a.changePassword(browser, params as Methods["auth.change_password"]["params"]);
+      case "auth.update_profile": return a.updateProfile(browser, params as Methods["auth.update_profile"]["params"]);
+      case "account.list": return a.accountList(browser);
+      case "account.create": return a.accountCreate(browser, params as Methods["account.create"]["params"]);
+      case "account.update": return a.accountUpdate(browser, params as Methods["account.update"]["params"]);
+      case "account.set_password": return a.accountSetPassword(browser, params as Methods["account.set_password"]["params"]);
+      case "share.peek": return this.peek((params as Methods["share.peek"]["params"]).secret);
+      case "share.open": return this.openLink(browser.session, (params as Methods["share.open"]["params"]).secret);
+      default:
+        // The session methods need a WebSocket; the rest of the methods the real server also answers here are not needed by the client.
+        if (method.startsWith("session.")) fail("not_joined", "join over the WebSocket");
+        throw new RpcError({ code: -32601, message: "method not found" });
+    }
+  }
+
+  private guest(browser: FakeBrowser, p: Methods["auth.guest"]["params"]): Methods["auth.guest"]["result"] {
+    const caller = this.auth.callerOf(browser.session);
+    // An account opens links with `share.open`.
+    if (caller?.kind === "account") fail("forbidden", "accounts use share.open");
+    const name = checkDisplayName(p.name);
+    let link: ShareLink | undefined;
+    if (p.secret !== undefined) {
+      link = (this.findLink(p.secret) ?? fail("not_found", "no such link")).link;
+      if (!link.guests) fail("forbidden", "this link needs an account", "sign_in_required");
+    }
+    if (caller?.kind === "guest") {
+      const guest = this.auth.updateGuest(browser.session!, name, link ? [link.id] : []);
+      if (link) link.opens += 1;
+      return { guest };
+    }
+    // No session and no link: there is nothing to be a guest of (invalid params, JSON-RPC -32602).
+    if (!link) throw new RpcError({ code: -32602, message: "a secret is needed" });
+    link.opens += 1;
+    this.auth.signInGuest(browser, name, [link.id]);
+    return { guest: { name } };
   }
 
   private presences(wbId: string): Presence[] {
@@ -429,9 +705,11 @@ export class FakeServer {
     return user;
   }
 
-  /** For tests: give a person's hello colour, so two people can clash. */
+  /** For tests: give a person's usual colour, so two people can clash. */
   setBaseColor(name: string, color: string): void {
-    for (const u of this.userIds.values()) if (u.name === name) u.color = color;
+    for (const a of this.auth.list()) if (a.display_name === name) this.colors.set(a.id, color);
+    // Someone who has said hello already keeps the object they were given, as the old identity kept it.
+    for (const c of this.connections.values()) if (c.user?.name === name) c.user.color = color;
   }
 
   private leave(conn: Connection): void {
@@ -779,13 +1057,17 @@ export class FakeTransport implements Transport {
   autoReconnectMs: number | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private readonly server: FakeServer) {
+  constructor(
+    private readonly server: FakeServer,
+    /** The browser's cookie jar: the session is read from it each time the socket opens. */
+    private readonly browser: FakeBrowser,
+  ) {
     this.open();
   }
 
   private open(): void {
     this.setState("connecting");
-    this.conn = this.server.register(this);
+    this.conn = this.server.register(this, this.browser);
     const life = this.chain;
     const later = this.server.options.latencyMs;
     const go = () => {

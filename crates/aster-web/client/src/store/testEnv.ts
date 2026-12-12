@@ -1,9 +1,9 @@
 // Shared setup for the tests: a fake server, a workbook on it, and a client
 // session joined to it. Not used by the app itself.
 
-import type { Op, User } from "../protocol";
+import type { Account, Op, User } from "../protocol";
 import { Client } from "../net/client";
-import { FakeServer, type FakeOptions, type FakeTransport } from "../net/fake";
+import { FakeServer, type FakeBrowser, type FakeOptions, type FakeTransport } from "../net/fake";
 import { DocStore } from "./doc";
 import { Session, type AppError } from "./session";
 
@@ -14,6 +14,9 @@ export async function settle(times = 3): Promise<void> {
 
 export type Env = {
   server: FakeServer;
+  /** The account that owns the workbook and is signed in in the first browser. */
+  account: Account;
+  browser: FakeBrowser;
   wbId: string;
   sheetId: number;
   transport: FakeTransport;
@@ -28,10 +31,12 @@ export type Env = {
 
 export async function makeEnv(options: FakeOptions = {}, name = "Tester"): Promise<Env> {
   const server = new FakeServer(options);
-  const wb = server.createWorkbook("Test");
+  const account = server.auth.add({ username: "tester", displayName: name, password: "test-password-1" });
+  const wb = server.createWorkbook("Test", account.id);
   const sheetId = wb.sheets[0]!.id;
-  const transport = server.connect();
-  const client = new Client(transport, { clientId: "c_testtesttesttesttest01", name });
+  const browser = server.signedInBrowser(account);
+  const transport = server.connect(browser);
+  const client = new Client(transport);
   const store = new DocStore();
   const session = new Session(client, store, wb.id);
   const errors: AppError[] = [];
@@ -42,11 +47,27 @@ export async function makeEnv(options: FakeOptions = {}, name = "Tester"): Promi
   await settle();
   const other: User = { id: "u_other", name: "Mika", color: "#1f9d8b", kind: "person" };
   return {
-    server, wbId: wb.id, sheetId, transport, client, store, session, errors, other,
+    server, account, browser, wbId: wb.id, sheetId, transport, client, store, session, errors, other,
     otherApply: (op) => server.applyAs(wb.id, other, op),
   };
 }
 
 export function textAt(env: Env, r: number, c: number): string | undefined {
   return env.store.resolve(env.sheetId, r, c).view?.t;
+}
+
+/** Another person: an account, a browser signed in as it, and a client on a connection of that browser. */
+export function addPerson(env: Env, displayName: string, username = displayName.toLowerCase()) {
+  const account = env.server.auth.add({ username, displayName, password: "test-password-2" });
+  const browser = env.server.signedInBrowser(account);
+  const transport = env.server.connect(browser);
+  const client = new Client(transport);
+  return { account, browser, transport, client };
+}
+
+/** Share the test workbook with a person by name, as the owner would. */
+export function shareWith(env: Env, accountId: string, role: "edit" | "view"): void {
+  const wb = env.server.workbooks.get(env.wbId)!;
+  const a = env.server.auth.byId(accountId)!;
+  wb.members.set(accountId, { account: accountId, username: a.username, display_name: a.display_name, role, via_link: null, added_at: 1 });
 }

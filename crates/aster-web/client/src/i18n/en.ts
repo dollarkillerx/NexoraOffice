@@ -15,6 +15,7 @@ const dict = {
 
   // Name
   "name.label": "Your name",
+  "name.other": "Name",
 
   // Home
   "home.title": "Your spreadsheets",
@@ -161,7 +162,7 @@ const dict = {
 
   // Pages
   "notfound.title": "This spreadsheet does not exist",
-  "notfound.body": "It may have been removed, or the link is not complete.",
+  "notfound.body": "It may have been removed, the link may be incomplete, or you may not have access to it.",
   "notfound.back": "Back to the list",
   "failed.title": "The spreadsheet could not be opened",
   "failed.body": "Something went wrong while opening it. Check your connection and try again.",
@@ -282,8 +283,8 @@ const dict = {
   "share.noLinks": "No links yet.",
   "share.copyLink": "Copy the link",
   "share.opens": "opened {n} times",
-  "share.revoke": "Turn off",
-  "share.revokeTitle": "Turn off this link?",
+  "share.revoke": "Revoke",
+  "share.revokeTitle": "Revoke this link?",
   "share.revokeBodyPeople": "{names} came in through it and lose access. Guests who used it lose access too.",
   "share.revokeBodyNone": "No account came in through it. Guests who used it lose access.",
 

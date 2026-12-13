@@ -5,6 +5,9 @@
 /** Rows and columns are zero-based; both ends are inclusive. */
 export type Range = { r0: number; c0: number; r1: number; c1: number };
 
+/** What the server says about itself. `public_url` is there only when it was started with `--public-url`: an origin like `http://192.168.1.20:8787`. */
+export type ServerInfo = { version: string; public_url?: string };
+
 export type User = {
   id: string;
   name: string;
@@ -240,7 +243,7 @@ export type TokenInfo = {
 // Methods ---------------------------------------------------------------
 
 export type Methods = {
-  "session.hello": { params: Record<string, never>; result: { user: User; server: { version: string } } };
+  "session.hello": { params: Record<string, never>; result: { user: User; server: ServerInfo } };
   "session.join": { params: { workbook: string }; result: { info: WorkbookInfo; users: Presence[]; role: Role } };
   "session.leave": { params: Record<string, never>; result: Record<string, never> };
   "session.presence": {
@@ -249,7 +252,7 @@ export type Methods = {
   };
   "auth.me": {
     params: Record<string, never>;
-    result: { account: Account | null; guest: Guest | null; setup: { code_needed: boolean } | null; server: { version: string } };
+    result: { account: Account | null; guest: Guest | null; setup: { code_needed: boolean } | null; server: ServerInfo };
   };
   "auth.setup": {
     params: { username: string; display_name: string; password: string; code?: string };

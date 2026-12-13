@@ -25,7 +25,7 @@ import { errorText, toAppError } from "./errors";
 import { Editor } from "./Editor";
 import { Home } from "./Home";
 import { UnknownPage } from "./Pages";
-import { navigate, useRoute } from "./router";
+import { linkOrigin, navigate, useRoute } from "./router";
 import { decideScreen, type LinkInfo, type Me } from "./screen";
 import { type Toast, ToastHost } from "./Toasts";
 
@@ -112,7 +112,7 @@ export function App({ fake }: { fake: boolean }) {
   const loadMe = useCallback(async () => {
     try {
       const r = await rpc("auth.me", {});
-      setMe({ account: r.account, guest: r.guest, setup: r.setup });
+      setMe({ account: r.account, guest: r.guest, setup: r.setup, ...(r.server.public_url ? { publicUrl: r.server.public_url } : {}) });
       setMeFailed(false);
     } catch {
       setMeFailed(true);
@@ -246,6 +246,7 @@ export function App({ fake }: { fake: boolean }) {
       downloadUrl: (workbook, version) =>
         conn.fake ? "#" : version ? `/api/workbooks/${workbook}/versions/${version}/download` : `/api/workbooks/${workbook}/download`,
       origin: window.location.origin,
+      shareOrigin: linkOrigin(me?.publicUrl, window.location.origin),
       fake: conn.fake,
     };
   }, [conn, me, rpc, loadMe, signOut, lang, setLang, t, toast, showError]);

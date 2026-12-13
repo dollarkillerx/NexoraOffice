@@ -250,11 +250,17 @@ result says what was answered).
 
 | Method | Params | Result |
 |---|---|---|
-| `session.hello` | `{}` | `{user: User, server: {version: string}}` |
+| `session.hello` | `{}` | `{user: User, server: ServerInfo}` |
 | `session.join` | `{workbook}` | `{info: WorkbookInfo, users: Presence[], role: Role}` |
 | `session.leave` | `{}` | `{}` |
 | `session.presence` | `{sheet, selection, active, editing}` | `{}` |
 
+- `ServerInfo` is `{version: string, public_url?: string}`. `public_url` is
+  present only when the server was started with `--public-url`: that
+  address's origin, `scheme://host[:port]`, with no trailing slash and the
+  port left out when it is the scheme's default. It is absent otherwise (never
+  `null`). It comes with `auth.me` too. Clients build links for other people
+  (share links) from it, and from the page's own origin when it is absent.
 - `session.hello` answers who the socket's session is. It may be called
   again: after the name changed (`auth.guest`, `auth.update_profile`) the
   client calls it again, and everyone in the same workbook gets
@@ -268,7 +274,7 @@ result says what was answered).
 
 | Method | Params | Result |
 |---|---|---|
-| `auth.me` | `{}` | `{account: Account \| null, guest: Guest \| null, setup: {code_needed: boolean} \| null, server: {version: string}}` |
+| `auth.me` | `{}` | `{account: Account \| null, guest: Guest \| null, setup: {code_needed: boolean} \| null, server: ServerInfo}` |
 | `auth.setup` | `{username, display_name, password, code?}` | `{account: Account}` and the cookie |
 | `auth.login` | `{username, password}` | `{account: Account}` and the cookie |
 | `auth.logout` | `{}` | `{}`; the cookie is cleared |

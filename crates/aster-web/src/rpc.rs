@@ -17,9 +17,9 @@ use crate::ids::is_plain_id;
 use crate::protocol::{
     ApplyParams, CellsParams, CreateParams, CreateResult, Empty, HelloParams, HelloResult,
     HistoryParams, InfoParams, InfoResult, ListResult, PresenceParams, RenameParams, Role,
-    SeqResult, ServerInfo, TokenCreateParams, TokenCreateResult, TokenListResult,
-    TokenRevokeParams, UndoParams, VersionCreateParams, VersionCreateResult, VersionListResult,
-    VersionRestoreParams, WorkbookParam,
+    SeqResult, TokenCreateParams, TokenCreateResult, TokenListResult, TokenRevokeParams,
+    UndoParams, VersionCreateParams, VersionCreateResult, VersionListResult, VersionRestoreParams,
+    WorkbookParam,
 };
 use crate::room::{Cmd, Hub, Outbox, clean_title};
 
@@ -542,9 +542,7 @@ async fn session_method(
         }
         return result(HelloResult {
             user,
-            server: ServerInfo {
-                version: env!("CARGO_PKG_VERSION").to_owned(),
-            },
+            server: session.config.server_info(),
         });
     }
     let who = session.who()?.clone();

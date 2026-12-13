@@ -8,7 +8,10 @@ import type { Account, Guest } from "../protocol";
 import type { Route } from "./router";
 
 /** The answer of `auth.me`, minus the server version. */
-export type Me = { account: Account | null; guest: Guest | null; setup: { code_needed: boolean } | null };
+export type Me = { account: Account | null; guest: Guest | null; setup: { code_needed: boolean } | null;
+  /** The server's `public_url`, when it has one (see `linkOrigin`). */
+  publicUrl?: string;
+};
 
 /** What is known about the share link in the address, if there is one. */
 export type LinkInfo =

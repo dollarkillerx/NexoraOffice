@@ -105,17 +105,20 @@ export function AccountMenu() {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const { items, dialogs } = useAccountMenu();
+  const tag = guest ? t("people.guest") : account?.admin ? t("accounts.admin") : null;
   return (
     <>
       <button
         type="button" ref={button} className="chip" aria-haspopup="menu" aria-expanded={anchor !== null}
         aria-label={t("menu.account")} onClick={() => setAnchor(anchor ? null : button.current!.getBoundingClientRect())}
       >
-        <Avatar name={name} color="#7c5ce0" size={24} /> {name}
-        {guest ? <span className="badge">{t("people.guest")}</span> : account?.admin ? <span className="badge">{t("accounts.admin")}</span> : null}
+        <Avatar name={name} color="#7c5ce0" size={24} /> <span className="chip-name">{name}</span>
+        {tag ? <span className="badge">{tag}</span> : null}
       </button>
       {anchor && (
         <Popover anchor={anchor} align="end" onClose={() => setAnchor(null)}>
+          {/* The name and the tag, in full: the button above hides the tag on a narrow screen and may cut a long name. */}
+          <div className="menu-who"><span className="chip-name">{name}</span>{tag ? <span className="badge">{tag}</span> : null}</div>
           <MenuList items={items} onClose={() => setAnchor(null)} />
         </Popover>
       )}

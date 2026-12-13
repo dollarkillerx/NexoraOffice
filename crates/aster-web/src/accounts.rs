@@ -17,7 +17,7 @@ use crate::now_ms;
 use crate::protocol::{
     Account, AccountCreateParams, AccountListResult, AccountResult, AccountUpdateParams,
     ChangePasswordParams, Empty, Guest, GuestParams, GuestResult, LoginParams, MeResult,
-    ServerInfo, SetPasswordParams, SetupInfo, SetupParams, UpdateProfileParams,
+    SetPasswordParams, SetupInfo, SetupParams, UpdateProfileParams,
 };
 use crate::room::{Hub, store_error};
 use crate::rpc::{CookieOut, Session, clean_name, parse_params, result};
@@ -118,9 +118,7 @@ pub async fn auth_method(
                 account,
                 guest,
                 setup,
-                server: ServerInfo {
-                    version: env!("CARGO_PKG_VERSION").to_owned(),
-                },
+                server: session.config.server_info(),
             })
         }
         "auth.setup" => setup(hub, session, parse_params(value)?).await,

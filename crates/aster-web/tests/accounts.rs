@@ -616,6 +616,63 @@ async fn the_cookie_has_the_attributes_of_the_protocol() {
 }
 
 #[tokio::test]
+async fn the_server_tells_clients_its_public_address_only_when_it_has_one() {
+    let plain = bare_server().await;
+    let me = rpc(&plain, &[], "auth.me", json!({})).await;
+    assert!(
+        me["result"]["server"]
+            .as_object()
+            .unwrap()
+            .get("public_url")
+            .is_none(),
+        "absent, not null: {me}"
+    );
+    let plain = server().await;
+    let mut socket = Client::connect(&plain, &plain.admin).await;
+    let hello = socket.hello().await;
+    assert!(
+        hello["server"]
+            .as_object()
+            .unwrap()
+            .get("public_url")
+            .is_none()
+    );
+
+    // The origin is what a browser writes: no trailing slash, and no port
+    // when it is the scheme's own.
+    for (given, shown) in [
+        ("http://192.168.1.20:8787/", "http://192.168.1.20:8787"),
+        (
+            "https://sheets.example.test:443",
+            "https://sheets.example.test",
+        ),
+        (
+            "http://Sheets.Example.test:80/",
+            "http://sheets.example.test",
+        ),
+        (
+            "https://sheets.example.test:8443",
+            "https://sheets.example.test:8443",
+        ),
+    ] {
+        let server = bare_server_with(public(given)).await;
+        let me = rpc(&server, &[], "auth.me", json!({})).await;
+        assert_eq!(
+            me["result"]["server"]["public_url"],
+            json!(shown),
+            "{given}"
+        );
+    }
+    let server = server_with(public("http://192.168.1.20:8787")).await;
+    let mut socket = Client::connect(&server, &server.admin).await;
+    let hello = socket.hello().await;
+    assert_eq!(
+        hello["server"]["public_url"],
+        json!("http://192.168.1.20:8787")
+    );
+}
+
+#[tokio::test]
 async fn the_public_url_adds_its_host_and_origin_and_nothing_else() {
     let server = bare_server_with(public("https://sheets.example.test")).await;
     let call = br#"{"jsonrpc":"2.0","id":1,"method":"auth.me","params":{}}"#;

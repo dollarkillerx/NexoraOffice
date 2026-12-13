@@ -120,6 +120,14 @@ input[type="text"], input:not([type]), select, .field input {
   min-height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--surface); color: var(--text);
 }
+/* iOS draws a select in its own style and ignores min-height: draw it ourselves, with a chevron that reads on a light and a dark surface. */
+select {
+  -webkit-appearance: none; appearance: none;
+  padding-right: 28px; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5' fill='none' stroke='%23858581' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 12px 8px;
+}
+select:disabled { background-color: var(--surface-2); }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 
 .badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); }
@@ -152,8 +160,20 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 
 .home { height: 100%; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
 .home-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; max-width: 880px; margin: 0 auto; }
-.brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
-.home-tools { display: flex; align-items: center; gap: 8px; }
+.brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }
+.home-head { gap: 12px; }
+.home-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.home-tools .lang-select { flex: none; }
+.chip { min-width: 0; }
+.chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .badge, .chip .avatar { flex: none; }
+.menu-who { display: flex; align-items: center; gap: 8px; padding: 8px 12px 6px; font-size: 13px; color: var(--text-2); min-width: 0; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.menu-who .chip-name { color: var(--text); font-weight: 600; max-width: 220px; }
+@media (max-width: 520px) {
+  .home-head { padding-left: 12px; padding-right: 12px; gap: 8px; }
+  .home-tools { gap: 6px; }
+  .chip .badge { display: none; }
+}
 .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px 0 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
 .lang-select { min-height: 36px; }
 .home-main { max-width: 880px; margin: 0 auto; padding: 8px 20px 48px; display: flex; flex-direction: column; gap: 16px; }
@@ -204,7 +224,7 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 
 .toolbar { display: flex; align-items: center; gap: 2px; padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); flex-wrap: wrap; }
 .tb-sep { width: 1px; height: 18px; background: var(--line); margin: 0 5px; flex: none; }
-.tb-select { min-height: 30px; padding: 0 8px; max-width: 130px; }
+.tb-select { min-height: 30px; padding: 0 26px 0 8px; max-width: 130px; background-position: right 8px center; }
 .color-icon { position: relative; display: inline-flex; }
 .color-bar { position: absolute; left: 3px; right: 3px; bottom: -1px; height: 3px; border-radius: 1px; }
 .toolbar.phone { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; border-bottom: 0; border-top: 1px solid var(--line); padding: 2px 6px calc(2px + var(--safe-bottom)); gap: 0; scrollbar-width: none; -webkit-overflow-scrolling: touch; touch-action: pan-x; }

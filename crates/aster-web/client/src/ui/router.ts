@@ -25,6 +25,11 @@ export function shareLinkUrl(origin: string, secret: string): string {
   return `${origin}/s/${secret}`;
 }
 
+/** What links for other people start with: the address the server says it is reached at, else the page's own origin. */
+export function linkOrigin(publicUrl: string | undefined, pageOrigin: string): string {
+  return publicUrl ? publicUrl.replace(/\/+$/, "") : pageOrigin;
+}
+
 export function navigate(path: string, replace = false): void {
   // Keep the query (?fake=1 must survive moving between pages).
   const url = path + window.location.search;

@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::access::{Identity, clear_cookie, set_cookie};
 use crate::error::{ApiError, Kind, forbidden};
-use crate::protocol::Role;
+use crate::protocol::{Role, ServerInfo};
 use crate::room::{Cmd, Hub, Outbox};
 use crate::rpc::{self, CookieOut, MAX_MESSAGE, Session};
 
@@ -103,6 +103,20 @@ impl PublicUrl {
     }
 }
 
+impl PublicUrl {
+    /// The origin as a browser writes it: the port is left out when it is
+    /// the scheme's own.
+    pub fn display_origin(&self) -> String {
+        let scheme = if self.secure { "https" } else { "http" };
+        let default = if self.secure { 443 } else { 80 };
+        if self.port == default {
+            format!("{scheme}://{}", self.name)
+        } else {
+            format!("{scheme}://{}:{}", self.name, self.port)
+        }
+    }
+}
+
 impl Config {
     /// The port in the name of the session cookie: the one the server is
     /// reached at, so that two servers on one machine do not overwrite each
@@ -117,6 +131,16 @@ impl Config {
 
     pub fn cookie_name(&self) -> String {
         format!("aster_session_{}", self.cookie_port())
+    }
+
+    /// What the server tells clients about itself (`auth.me`,
+    /// `session.hello`): its version and, when started with `--public-url`,
+    /// that address's origin without the scheme's default port.
+    pub fn server_info(&self) -> ServerInfo {
+        ServerInfo {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            public_url: self.public_url.as_ref().map(PublicUrl::display_origin),
+        }
     }
 
     /// Does the cookie carry `Secure`? When the public address is `https`.

@@ -87,7 +87,7 @@
         },
         "guest": null,
         "setup": null,
-        "server": { "version": "0.0.1" }
+        "server": { "version": "0.0.1", "public_url": "http://192.168.1.20:8787" }
       }
     },
     "auth.setup": {

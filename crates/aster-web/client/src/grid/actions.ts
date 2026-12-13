@@ -131,6 +131,19 @@ export function commitEdit(store: DocStore, session: Session, move: "enter" | "s
   return advance(store, move === "tab" || move === "shift-tab" ? "tab" : "enter", move.startsWith("shift"));
 }
 
+/**
+ * The phone's Return: commit, move one row down and go on editing that cell
+ * in the same bar. The edit is a new one in the store, but the phone's bar
+ * stays mounted (the store tells it twice in one event, React draws once), so
+ * the keyboard stays up. When nothing can be edited (read-only) the edit just
+ * ends, as with a plain commit.
+ */
+export function commitAndEditNext(store: DocStore, session: Session): Cell | null {
+  const next = commitEdit(store, session, "enter");
+  if (next && !store.readOnly) store.beginEdit(store.editTextAt(next.r, next.c), "bar");
+  return next;
+}
+
 export function clearContents(store: DocStore, session: Session): void {
   if (store.readOnly) return;
   session.clear(store.range, "contents");

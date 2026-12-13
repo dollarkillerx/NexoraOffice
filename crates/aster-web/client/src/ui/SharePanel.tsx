@@ -28,7 +28,7 @@ function RoleSelect({ value, onChange, label, disabled }: { value: ShareRole; on
 
 export function SharePanel({ session }: { session: Session }) {
   const t = useT();
-  const { toast, showError, origin } = useApp();
+  const { toast, showError, shareOrigin } = useApp();
   const confirm = useConfirm();
   const workbook = session.workbookId;
   const { data, error, loading, reload } = useLoaded(() => session.client.request("share.list", { workbook }), [session]);
@@ -69,7 +69,7 @@ export function SharePanel({ session }: { session: Session }) {
     change(async () => void (await session.client.request("share.link_create", { workbook, role: linkRole, guests: linkGuests })));
   const updateLink = (l: ShareLink, patch: { role?: ShareRole; guests?: boolean }) =>
     change(async () => void (await session.client.request("share.link_update", { workbook, link: l.id, ...patch })));
-  const copyLink = async (l: ShareLink) => toast((await copyToClipboard(shareLinkUrl(origin, l.secret))) ? t("access.copied") : t("access.copyFailed"));
+  const copyLink = async (l: ShareLink) => toast((await copyToClipboard(shareLinkUrl(shareOrigin, l.secret))) ? t("access.copied") : t("access.copyFailed"));
   const revokeLink = async (l: ShareLink) => {
     const names = (data?.members ?? []).filter((m) => m.via_link === l.id).map((m) => m.display_name);
     const message = names.length > 0 ? t("share.revokeBodyPeople", { names: names.join(", ") }) : t("share.revokeBodyNone");
@@ -135,7 +135,7 @@ export function SharePanel({ session }: { session: Session }) {
           {data?.links.map((l) => (
             <li key={l.id} className="row-card link-card">
               <div className="copy-row">
-                <code>{shareLinkUrl(origin, l.secret)}</code>
+                <code>{shareLinkUrl(shareOrigin, l.secret)}</code>
                 <button type="button" className="icon-btn big-touch" aria-label={t("share.copyLink")} title={t("share.copyLink")} onClick={() => void copyLink(l)}><IconCopy /></button>
               </div>
               <div className="link-controls">

@@ -1,9 +1,13 @@
 // The phone's edit bar: a text field with a check and a cross, sitting
 // directly above the on-screen keyboard (the editor's layout follows the
-// visual viewport, so the bar ends up there). Enter moves down.
+// visual viewport, so the bar ends up there). Return commits, moves one row
+// down and goes on editing that cell in the same input: iOS keeps the keyboard
+// up only while the same focused input stays mounted, and it ignores focus()
+// calls that are not from a tap, so the input is never remounted and focus()
+// is only called when an edit starts (from a tap).
 
-import { useEffect, useRef } from "react";
-import { commitEdit } from "../grid/actions";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { commitAndEditNext, commitEdit } from "../grid/actions";
 import type { GridApi } from "../grid/GridView";
 import { cellName } from "../store/a1";
 import type { DocStore } from "../store/doc";
@@ -26,9 +30,17 @@ export function PhoneEditBar({ store, session, api }: { store: DocStore; session
       el?.setSelectionRange(n, n);
     }
   }, [started]);
+  // Return leads to another cell with the same input: put the caret at the end of its text (no focus() call).
+  const cellKey = edit ? `${edit.sheet}:${edit.r}:${edit.c}` : "";
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!cellKey || !el) return;
+    const n = el.value.length;
+    el.setSelectionRange(n, n);
+  }, [cellKey]);
   if (!edit) return null;
   const finish = (move: "enter" | null) => {
-    const next = commitEdit(store, session, move);
+    const next = move ? commitAndEditNext(store, session) : commitEdit(store, session, null);
     if (next) api.current?.reveal(next);
   };
   return (

@@ -40,6 +40,8 @@ export type AppContextValue = {
   downloadUrl(workbook: string, version?: string): string;
   /** The address of this server, for the command that connects an AI client and for share links. */
   origin: string;
+  /** The address share links start with: the server's public address when it has one, else `origin`. */
+  shareOrigin: string;
   fake: FakeControls | null;
 };
 

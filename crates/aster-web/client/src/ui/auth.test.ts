@@ -85,3 +85,24 @@ describe("sign-in screens", () => {
     expect(field(true)).toContain(t("auth.hide"));
   });
 });
+
+describe("password fields", () => {
+  it("name the input by its visible label (aria-labelledby points at the label, which the input also has for=)", () => {
+    for (const page of [createElement(SignInPage, { env, notice: null }), createElement(ChangePasswordPage, { env, account, onSignOut: () => {} })]) {
+      const html = renderToStaticMarkup(page);
+      const pw = inputs(html).filter((i) => /id="pw-/.test(i));
+      expect(pw.length).toBeGreaterThan(0);
+      for (const input of pw) {
+        const id = /\bid="([^"]+)"/.exec(input)![1]!;
+        const by = /aria-labelledby="([^"]+)"/.exec(input)?.[1];
+        expect(by, input).toBeTruthy();
+        // The label with that id is the visible one and is for this input, with text in it.
+        const label = new RegExp(`<label[^>]*id="${by}"[^>]*>(.*?)</label>`).exec(html);
+        expect(label, input).not.toBeNull();
+        expect(label![0]).toContain(`for="${id}"`);
+        expect(label![1]!.replace(/<[^>]+>/g, "").trim().length).toBeGreaterThan(0);
+        expect(id).toMatch(/^[A-Za-z0-9_-]+$/);
+      }
+    }
+  });
+});

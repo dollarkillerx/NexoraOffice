@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute, shareLinkUrl } from "./router";
+import { linkOrigin, parseRoute, shareLinkUrl } from "./router";
 
 describe("parseRoute", () => {
   it("knows the five pages", () => {
@@ -24,5 +24,13 @@ describe("shareLinkUrl", () => {
   it("is read back by the router as the same secret", () => {
     const url = new URL(shareLinkUrl("http://127.0.0.1:8787", "Zx81LmN0pXyTa4f9Qc_7bQ"));
     expect(parseRoute(url.pathname)).toEqual({ page: "share", secret: "Zx81LmN0pXyTa4f9Qc_7bQ" });
+  });
+});
+
+describe("linkOrigin", () => {
+  it("prefers the server's public address and falls back to the page's origin", () => {
+    expect(linkOrigin("http://192.168.1.20:8787", "http://localhost:8787")).toBe("http://192.168.1.20:8787");
+    expect(linkOrigin(undefined, "http://localhost:8787")).toBe("http://localhost:8787");
+    expect(shareLinkUrl(linkOrigin("http://192.168.1.20:8787", "http://localhost:8787"), "abc")).toBe("http://192.168.1.20:8787/s/abc");
   });
 });

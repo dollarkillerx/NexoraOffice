@@ -40,13 +40,17 @@ export function PasswordField({ t, label, value, onChange, autoComplete, visible
   const [own, setOwn] = useState(false);
   const shown = visible ?? own;
   const setShown = onVisibleChange ?? setOwn;
-  const id = useId();
+  // Ids made by useId can hold characters that are awkward in references: keep letters, digits and dashes.
+  const base = `pw-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
+  const id = base;
+  const labelId = `${base}-label`;
   return (
     <div className="field">
-      <label htmlFor={id}><span>{label}</span></label>
+      <label htmlFor={id} id={labelId}><span>{label}</span></label>
       <div className="pw-row">
         <input
           id={id}
+          aria-labelledby={labelId}
           type={shown ? "text" : "password"}
           value={value}
           autoComplete={autoComplete}

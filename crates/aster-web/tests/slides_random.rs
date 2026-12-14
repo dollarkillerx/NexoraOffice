@@ -694,9 +694,7 @@ async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
     );
     if deep {
         // Saved and read back with its ids.
-        hub.create_version(&doc, &people[0], "kept")
-            .await
-            .unwrap();
+        hub.create_version(&doc, &people[0], "kept").await.unwrap();
         let rows = hub.store.all_versions(&doc).await.unwrap();
         let row = rows.iter().find(|r| r.name == "kept").unwrap();
         let bytes = hub

@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import type { Member, ShareLink } from "../protocol";
-import type { Session } from "../store/session";
+import type { DocSession } from "../store/shell";
 import { Avatar } from "./common";
 import { useConfirm } from "./confirm";
 import { useApp, useT } from "./ctx";
@@ -26,12 +26,12 @@ function RoleSelect({ value, onChange, label, disabled }: { value: ShareRole; on
   );
 }
 
-export function SharePanel({ session }: { session: Session }) {
+export function SharePanel({ session }: { session: DocSession }) {
   const t = useT();
   const { toast, showError, shareOrigin } = useApp();
   const confirm = useConfirm();
-  const workbook = session.workbookId;
-  const { data, error, loading, reload } = useLoaded(() => session.client.request("share.list", { workbook }), [session]);
+  const doc = session.docId;
+  const { data, error, loading, reload } = useLoaded(() => session.client.request("share.list", { doc }), [session]);
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<ShareRole>("edit");
   const [linkRole, setLinkRole] = useState<ShareRole>("view");
@@ -57,24 +57,24 @@ export function SharePanel({ session }: { session: Session }) {
     const name = username.trim();
     if (!name || busy) return;
     const ok = await change(async () => {
-      const { member } = await session.client.request("share.add", { workbook, username: name, role });
+      const { member } = await session.client.request("share.add", { doc, username: name, role });
       toast(t("share.added", { name: member.display_name }));
     });
     if (ok) setUsername("");
   };
   const setMemberRole = (m: Member, next: ShareRole) =>
-    change(async () => void (await session.client.request("share.add", { workbook, username: m.username, role: next })));
-  const removeMember = (m: Member) => change(async () => void (await session.client.request("share.remove", { workbook, account: m.account })));
+    change(async () => void (await session.client.request("share.add", { doc, username: m.username, role: next })));
+  const removeMember = (m: Member) => change(async () => void (await session.client.request("share.remove", { doc, account: m.account })));
   const createLink = () =>
-    change(async () => void (await session.client.request("share.link_create", { workbook, role: linkRole, guests: linkGuests })));
+    change(async () => void (await session.client.request("share.link_create", { doc, role: linkRole, guests: linkGuests })));
   const updateLink = (l: ShareLink, patch: { role?: ShareRole; guests?: boolean }) =>
-    change(async () => void (await session.client.request("share.link_update", { workbook, link: l.id, ...patch })));
+    change(async () => void (await session.client.request("share.link_update", { doc, link: l.id, ...patch })));
   const copyLink = async (l: ShareLink) => toast((await copyToClipboard(shareLinkUrl(shareOrigin, l.secret))) ? t("access.copied") : t("access.copyFailed"));
   const revokeLink = async (l: ShareLink) => {
     const names = (data?.members ?? []).filter((m) => m.via_link === l.id).map((m) => m.display_name);
     const message = names.length > 0 ? t("share.revokeBodyPeople", { names: names.join(", ") }) : t("share.revokeBodyNone");
     if (!(await confirm({ title: t("share.revokeTitle"), message, confirm: t("share.revoke"), danger: true }))) return;
-    await change(async () => void (await session.client.request("share.link_revoke", { workbook, link: l.id })));
+    await change(async () => void (await session.client.request("share.link_revoke", { doc, link: l.id })));
   };
 
   return (

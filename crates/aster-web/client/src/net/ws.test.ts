@@ -65,12 +65,12 @@ describe("WebSocketTransport", () => {
     const t = make();
     sockets[0]!.open();
     expect(t.state).toBe("open");
-    const ok = t.request("workbook.list", {});
-    const bad = t.request("workbook.info", { workbook: "x" });
+    const ok = t.request("doc.list", {});
+    const bad = t.request("workbook.info", { doc: "x" });
     const [a, b] = sockets[0]!.sent;
     sockets[0]!.reply({ jsonrpc: "2.0", id: b!.id, error: { code: -32001, message: "no", data: { code: "not_found" } } });
-    sockets[0]!.reply({ jsonrpc: "2.0", id: a!.id, result: { workbooks: [] } });
-    await expect(ok).resolves.toEqual({ workbooks: [] });
+    sockets[0]!.reply({ jsonrpc: "2.0", id: a!.id, result: { docs: [] } });
+    await expect(ok).resolves.toEqual({ docs: [] });
     await expect(bad).rejects.toBeInstanceOf(RpcError);
     await expect(bad).rejects.toMatchObject({ kind: "not_found" });
   });
@@ -80,7 +80,7 @@ describe("WebSocketTransport", () => {
     sockets[0]!.open();
     const seen: string[] = [];
     t.onNotification((n) => seen.push(n.method));
-    sockets[0]!.reply({ jsonrpc: "2.0", method: "versions.changed", params: { workbook: "w" } });
+    sockets[0]!.reply({ jsonrpc: "2.0", method: "versions.changed", params: { doc: "w" } });
     expect(seen).toEqual(["versions.changed"]);
   });
 
@@ -89,11 +89,11 @@ describe("WebSocketTransport", () => {
     const states: string[] = [];
     t.onState((s) => states.push(s));
     sockets[0]!.open();
-    const waiting = t.request("workbook.list", {});
+    const waiting = t.request("doc.list", {});
     sockets[0]!.close();
     await expect(waiting).rejects.toBeInstanceOf(OfflineError);
     expect(t.state).toBe("closed");
-    await expect(t.request("workbook.list", {})).rejects.toBeInstanceOf(OfflineError);
+    await expect(t.request("doc.list", {})).rejects.toBeInstanceOf(OfflineError);
     vi.advanceTimersByTime(499);
     expect(sockets.length).toBe(1);
     vi.advanceTimersByTime(2);
@@ -111,7 +111,7 @@ describe("WebSocketTransport", () => {
   it("gives up on a call that is never answered and reconnects", async () => {
     const t = make();
     sockets[0]!.open();
-    const p = t.request("workbook.list", {});
+    const p = t.request("doc.list", {});
     const caught = p.catch((e) => e);
     vi.advanceTimersByTime(20_001);
     expect(await caught).toBeInstanceOf(OfflineError);
@@ -147,7 +147,7 @@ describe("Client", () => {
     expect(client.status).toBe("ready");
     sockets[0]!.close();
     expect(client.status).toBe("offline");
-    await expect(client.request("workbook.list", {})).rejects.toBeInstanceOf(OfflineError);
+    await expect(client.request("doc.list", {})).rejects.toBeInstanceOf(OfflineError);
     await vi.advanceTimersByTimeAsync(300);
     sockets[1]!.open();
     expect(sockets[1]!.sent[0]).toMatchObject({ method: "session.hello" });

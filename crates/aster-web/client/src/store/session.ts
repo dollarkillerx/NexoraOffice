@@ -1,30 +1,18 @@
-// The rules of section 6 of protocol.md, in one place: join a workbook, show
+// The rules of section 6 of protocol.md, in one place: join a doc, show
 // local edits at once and confirm or roll them back, apply what other people
 // do in `seq` order, notice a gap and join again, and after a lost connection
 // send what was not answered again with the same `op_id`. It fills a DocStore
 // and knows nothing of React or the DOM.
 
-import type {
-  CellView, ErrorCode, ErrorReason, Notification, Notifications, Op, Range, Role, StylePatch, Version,
-} from "../protocol";
-import { MAX_COLS, MAX_ROWS } from "../protocol";
-import { Emitter, OfflineError, RpcError } from "../net/transport";
+import type { CellView, Notification, Notifications, Op, Presence, Range, Role, StylePatch, Version } from "../protocol";
+import { MAX_COLS, MAX_ROWS, isSheetPresence } from "../protocol";
+import { OfflineError, RpcError } from "../net/transport";
 import type { Client, ClientStatus } from "../net/client";
 import { newOpId } from "../net/ids";
 import { BLOCK_COLS, BLOCK_ROWS, DocData, blockKey, blockRange, blocksOf, cellKey } from "./data";
 import { DocStore, type PendingOp } from "./doc";
-import { rangeCells } from "./a1";
-
-/** What went wrong, for the interface to turn into a sentence in the person's language. */
-export type AppError = { kind: ErrorCode | "offline" | "unknown"; reason?: ErrorReason; retryAfter?: number };
-
-/** Things that happen to the person's access while the workbook is open. */
-export type SessionEvent = { type: "role"; role: Role } | { type: "removed" };
-
-/** What the server answers to a change that needs more than the person's role; also what the gate itself answers. */
-function readOnlyError(): RpcError {
-  return new RpcError({ code: -32003, message: "this needs the edit role", data: { code: "forbidden", reason: "read_only" } });
-}
+import { cellName, rangeCells } from "./a1";
+import { SessionBase } from "./sessionBase";
 
 type BlockJob = { data: DocData; sheet: number; br: number; bc: number };
 
@@ -32,9 +20,8 @@ const MAX_PARALLEL_READS = 3;
 /** A read that came back older than a patch we already applied is asked again this many times at most. */
 const MAX_STALE_RETRIES = 2;
 
-export class Session {
-  readonly errors = new Emitter<AppError>();
-  readonly events = new Emitter<SessionEvent>();
+export class Session extends SessionBase<DocStore> {
+  readonly kind = "sheet" as const;
   private state: "idle" | "joining" | "joined" = "idle";
   private joinEpoch = 0;
   private buffer: Notification[] = [];
@@ -46,11 +33,13 @@ export class Session {
   private disposed = false;
 
   constructor(
-    readonly client: Client,
-    readonly store: DocStore,
-    readonly workbookId: string,
+    client: Client,
+    store: DocStore,
+    docId: string,
     private readonly now: () => number = () => Date.now(),
-  ) {}
+  ) {
+    super(client, store, docId);
+  }
 
   start(): void {
     this.unsubscribers = [
@@ -91,7 +80,7 @@ export class Session {
     this.buffer = [];
     let res;
     try {
-      res = await this.client.request("session.join", { workbook: this.workbookId });
+      res = await this.client.request("session.join", { doc: this.docId });
     } catch (e) {
       if (epoch !== this.joinEpoch || this.disposed) return;
       this.state = "idle";
@@ -104,19 +93,28 @@ export class Session {
     }
     if (epoch !== this.joinEpoch || this.disposed) return;
 
+    const info = res.info;
+    if (!info) {
+      // A document of another kind: the page that opened this session asked `doc.get` first, so this is a server that changed its mind.
+      this.state = "idle";
+      store.loadState = "failed";
+      this.report(new RpcError({ code: -32005, message: "not a sheet", data: { code: "invalid_op", reason: "wrong_kind" } }));
+      store.notify();
+      return;
+    }
     store.me = this.client.user;
     store.role = res.role;
     if (store.live) {
-      store.live.setInfo(res.info);
+      store.live.setInfo(info);
       store.live.invalidate();
     } else {
-      store.live = new DocData(res.info);
+      store.live = new DocData(info);
     }
-    store.title = res.info.title;
+    store.title = info.title;
     store.setUsers(res.users);
     store.loadState = "ready";
     store.connection = "online";
-    if (store.activeSheet === 0 && res.info.sheets[0]) store.activeSheet = res.info.sheets[0].id;
+    if (store.activeSheet === 0 && info.sheets[0]) store.activeSheet = info.sheets[0].id;
     store.ensureSheet();
     this.state = "joined";
     this.prune();
@@ -136,7 +134,7 @@ export class Session {
   // Notifications ---------------------------------------------------------------------
 
   private onNotification(n: Notification): void {
-    if (this.disposed || n.params.workbook !== this.workbookId) return;
+    if (this.disposed || n.params.doc !== this.docId) return;
     if (this.state === "joining") this.buffer.push(n);
     else if (this.state === "joined") this.handle(n);
   }
@@ -160,12 +158,12 @@ export class Session {
         store.setUsers(n.params.users);
         store.notify();
         break;
-      case "workbook.renamed":
+      case "doc.renamed":
         store.title = n.params.title;
         store.live?.setTitle(n.params.title);
         store.notify();
         break;
-      case "workbook.reset":
+      case "doc.reset":
         this.onReset(n.params);
         break;
       case "versions.changed":
@@ -181,7 +179,7 @@ export class Session {
   /**
    * The person's role changed. A new role takes effect at once. With `view`,
    * whatever they had not yet got confirmed is dropped, the way an error
-   * answer drops it. With `null` they are out of the workbook.
+   * answer drops it. With `null` they are out of the doc.
    */
   private onAccess(role: Role | null): void {
     const store = this.store;
@@ -223,20 +221,26 @@ export class Session {
       void this.join();
       return;
     }
+    if (!p.patch) {
+      // A sheet's change always comes with its patch: this one is not for us.
+      if (mine) store.notify();
+      return;
+    }
     store.adoptColor(p.by);
     live.setSeq(p.seq);
-    const effect = live.applyPatch(p.patch);
+    const patch = p.patch;
+    const effect = live.applyPatch(patch);
     const own = p.by.id === store.me?.id;
     if (own) this.countUndo(p.op.type);
     if (!own) {
       store.bump(p.by.id, this.now());
       const t = this.now();
-      for (const group of p.patch.cells) {
+      for (const group of patch.cells) {
         store.addFlashes(group.sheet, group.cells.map((c) => ({ r: c.r, c: c.c })), p.by, t);
       }
     }
-    if (mine && p.op.type === "add_sheet" && p.patch.sheets) {
-      const last = p.patch.sheets[p.patch.sheets.length - 1];
+    if (mine && p.op.type === "add_sheet" && patch.sheets) {
+      const last = patch.sheets[patch.sheets.length - 1];
       if (last) store.setActiveSheet(last.id);
     }
     store.ensureSheet();
@@ -245,8 +249,9 @@ export class Session {
     if (effect.reload.length > 0) this.reensure();
   }
 
-  private onReset(p: Notifications["workbook.reset"]): void {
+  private onReset(p: Notifications["doc.reset"]): void {
     const store = this.store;
+    if (!p.info) return;
     store.live?.reset(p.info);
     store.live?.setSeq(p.seq);
     store.title = p.info.title;
@@ -323,8 +328,8 @@ export class Session {
     try {
       const res =
         p.kind === "op"
-          ? await this.client.request("op.apply", { workbook: this.workbookId, op_id: p.opId, base_seq: p.baseSeq, op: p.op! })
-          : await this.client.request(p.kind === "undo" ? "op.undo" : "op.redo", { workbook: this.workbookId, op_id: p.opId });
+          ? await this.client.request("op.apply", { doc: this.docId, op_id: p.opId, base_seq: p.baseSeq, op: p.op! })
+          : await this.client.request(p.kind === "undo" ? "op.undo" : "op.redo", { doc: this.docId, op_id: p.opId });
       this.onAck(p, res.seq);
     } catch (e) {
       this.onFail(p, e);
@@ -359,50 +364,6 @@ export class Session {
     }
     this.report(e);
     store.notify();
-  }
-
-  private report(e: unknown): void {
-    if (e instanceof OfflineError) this.errors.emit({ kind: "offline" });
-    else if (e instanceof RpcError) {
-      this.errors.emit({
-        kind: e.kind ?? "unknown",
-        ...(e.reason ? { reason: e.reason } : {}),
-        ...(e.retryAfter !== undefined ? { retryAfter: e.retryAfter } : {}),
-      });
-    }
-    else this.errors.emit({ kind: "unknown" });
-  }
-
-  // Changes that are not edits of cells ------------------------------------------------------------
-
-  /** Rename the workbook; refused here, with the server's own answer, when the role is `view`. */
-  renameWorkbook(title: string): void {
-    const store = this.store;
-    if (!store.canEdit) {
-      this.report(readOnlyError());
-      return;
-    }
-    const previous = store.title;
-    store.title = title;
-    store.notify();
-    this.client.request("workbook.rename", { workbook: this.workbookId, title }).catch((e: unknown) => {
-      store.title = previous;
-      store.notify();
-      this.report(e);
-    });
-  }
-
-  /** Save a named version. Rejects with a `read_only` answer when the role is `view`; no call is made. */
-  async saveVersion(name: string): Promise<Version> {
-    if (!this.store.canEdit) throw readOnlyError();
-    return (await this.client.request("version.create", { workbook: this.workbookId, name })).version;
-  }
-
-  /** Put a saved version back. Rejects with a `read_only` answer when the role is `view`; no call is made. */
-  async restoreVersion(version: string): Promise<void> {
-    if (!this.store.canEdit) throw readOnlyError();
-    this.closePreview();
-    await this.client.request("version.restore", { workbook: this.workbookId, version });
   }
 
   // Convenient changes ---------------------------------------------------------------------
@@ -491,7 +452,7 @@ export class Session {
       let res;
       try {
         res = await this.client.request("sheet.cells", {
-          workbook: this.workbookId,
+          doc: this.docId,
           sheet,
           range,
           ...(data.version ? { version: data.version } : {}),
@@ -547,7 +508,7 @@ export class Session {
   async openPreview(version: Version): Promise<void> {
     const store = this.store;
     try {
-      const res = await this.client.request("workbook.info", { workbook: this.workbookId, version: version.id });
+      const res = await this.client.request("workbook.info", { doc: this.docId, version: version.id });
       store.preview = new DocData(res.info, version.id);
       store.previewVersion = { id: version.id, name: version.name, at: version.created_at, by: version.by?.name ?? null };
       store.edit = null;
@@ -567,6 +528,10 @@ export class Session {
     store.ensureSheet();
     store.notify();
     this.reensure();
+  }
+
+  placeOf(p: Presence): { cell: string } | null {
+    return isSheetPresence(p) && p.active ? { cell: cellName(p.active.r, p.active.c) } : null;
   }
 
   /** The visible cells of the active sheet, for anything that needs what is cached right now. */

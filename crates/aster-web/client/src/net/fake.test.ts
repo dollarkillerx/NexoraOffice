@@ -18,11 +18,11 @@ async function rejection(p: Promise<unknown>): Promise<RpcError> {
   return e as RpcError;
 }
 
-/** A server with an administrator (Lin) who owns a workbook, and a signed-in client for her. */
+/** A server with an administrator (Lin) who owns a doc, and a signed-in client for her. */
 async function world() {
   const server = new FakeServer();
   const lin = server.auth.add({ username: "lin", displayName: "Lin", password: "lin-password-1", admin: true });
-  const wb = server.createWorkbook("Sales", lin.id);
+  const wb = server.createDoc("Sales", lin.id);
   const browser = server.signedInBrowser(lin);
   const rpc = server.rpc(browser);
   async function person(username: string, name: string) {
@@ -42,63 +42,63 @@ describe("fake server: roles", () => {
     const w = await world();
     const viewer = await w.person("yang", "Yang");
     const stranger = await w.person("zed", "Zed");
-    await w.owner.request("share.add", { workbook: w.wb.id, username: "yang", role: "view" });
+    await w.owner.request("share.add", { doc: w.wb.id, username: "yang", role: "view" });
 
-    const joined = await viewer.client.request("session.join", { workbook: w.wb.id });
+    const joined = await viewer.client.request("session.join", { doc: w.wb.id });
     expect(joined.role).toBe("view");
-    const sheet = joined.info.sheets[0]!.id;
-    const change = { workbook: w.wb.id, op_id: "op_viewer_attempt_0001", base_seq: 0, op: { type: "set_cells" as const, sheet, cells: [{ r: 0, c: 0, input: "x" }] } };
+    const sheet = joined.info!.sheets[0]!.id;
+    const change = { doc: w.wb.id, op_id: "op_viewer_attempt_0001", base_seq: 0, op: { type: "set_cells" as const, sheet, cells: [{ r: 0, c: 0, input: "x" }] } };
     const refused = await rejection(viewer.client.request("op.apply", change));
     expect(refused.kind).toBe("forbidden");
     expect(refused.reason).toBe("read_only");
-    for (const m of ["workbook.rename", "version.create"] as const) {
-      const params = m === "workbook.rename" ? { workbook: w.wb.id, title: "x" } : { workbook: w.wb.id, name: "x" };
+    for (const m of ["doc.rename", "version.create"] as const) {
+      const params = m === "doc.rename" ? { doc: w.wb.id, title: "x" } : { doc: w.wb.id, name: "x" };
       expect((await rejection(viewer.client.request(m, params as never))).reason).toBe("read_only");
     }
-    expect((await rejection(viewer.client.request("share.list", { workbook: w.wb.id }))).reason).toBe("owner_only");
+    expect((await rejection(viewer.client.request("share.list", { doc: w.wb.id }))).reason).toBe("owner_only");
     // Reading is fine.
-    await expect(viewer.client.request("version.list", { workbook: w.wb.id })).resolves.toBeDefined();
-    await expect(viewer.client.request("history.list", { workbook: w.wb.id })).resolves.toBeDefined();
+    await expect(viewer.client.request("version.list", { doc: w.wb.id })).resolves.toBeDefined();
+    await expect(viewer.client.request("history.list", { doc: w.wb.id })).resolves.toBeDefined();
 
-    // Someone with no role cannot tell the workbook exists.
+    // Someone with no role cannot tell the doc exists.
     for (const call of [
-      stranger.client.request("session.join", { workbook: w.wb.id }),
-      stranger.client.request("workbook.info", { workbook: w.wb.id }),
-      stranger.client.request("share.list", { workbook: w.wb.id }),
-      stranger.client.request("token.list", { workbook: w.wb.id }),
+      stranger.client.request("session.join", { doc: w.wb.id }),
+      stranger.client.request("workbook.info", { doc: w.wb.id }),
+      stranger.client.request("share.list", { doc: w.wb.id }),
+      stranger.client.request("token.list", { doc: w.wb.id }),
     ]) {
       expect((await rejection(call)).kind).toBe("not_found");
     }
-    expect((await stranger.client.request("workbook.list", {})).workbooks).toEqual([]);
-    expect((await viewer.client.request("workbook.list", {})).workbooks.map((x) => [x.id, x.role, x.owner])).toEqual([[w.wb.id, "view", "Lin"]]);
+    expect((await stranger.client.request("doc.list", {})).docs).toEqual([]);
+    expect((await viewer.client.request("doc.list", {})).docs.map((x) => [x.id, x.role, x.owner])).toEqual([[w.wb.id, "view", "Lin"]]);
   });
 
   it("lets an editor change cells but not share, and keeps AI tokens to the maker unless the owner asks", async () => {
     const w = await world();
     const mika = await w.person("mika", "Mika");
     const ana = await w.person("ana", "Ana");
-    await w.owner.request("share.add", { workbook: w.wb.id, username: "mika", role: "edit" });
-    await w.owner.request("share.add", { workbook: w.wb.id, username: "ana", role: "edit" });
-    await mika.client.request("session.join", { workbook: w.wb.id });
-    expect((await rejection(mika.client.request("share.add", { workbook: w.wb.id, username: "ana", role: "view" }))).reason).toBe("owner_only");
-    const t = await mika.client.request("token.create", { workbook: w.wb.id, name: "Claude", scope: "edit" });
+    await w.owner.request("share.add", { doc: w.wb.id, username: "mika", role: "edit" });
+    await w.owner.request("share.add", { doc: w.wb.id, username: "ana", role: "edit" });
+    await mika.client.request("session.join", { doc: w.wb.id });
+    expect((await rejection(mika.client.request("share.add", { doc: w.wb.id, username: "ana", role: "view" }))).reason).toBe("owner_only");
+    const t = await mika.client.request("token.create", { doc: w.wb.id, name: "Claude", scope: "edit" });
     expect(t.token.by).toBe("Mika");
-    expect((await ana.client.request("token.list", { workbook: w.wb.id })).tokens).toEqual([]);
-    expect((await w.owner.request("token.list", { workbook: w.wb.id })).tokens.map((x) => x.by)).toEqual(["Mika"]);
-    expect((await rejection(ana.client.request("token.revoke", { workbook: w.wb.id, token: t.token.id }))).kind).toBe("not_found");
+    expect((await ana.client.request("token.list", { doc: w.wb.id })).tokens).toEqual([]);
+    expect((await w.owner.request("token.list", { doc: w.wb.id })).tokens.map((x) => x.by)).toEqual(["Mika"]);
+    expect((await rejection(ana.client.request("token.revoke", { doc: w.wb.id, token: t.token.id }))).kind).toBe("not_found");
   });
 
-  it("answers account_only to a guest for tokens and workbook.create", async () => {
+  it("answers account_only to a guest for tokens and doc.create", async () => {
     const w = await world();
-    const link = (await w.owner.request("share.link_create", { workbook: w.wb.id, role: "edit", guests: true })).link;
+    const link = (await w.owner.request("share.link_create", { doc: w.wb.id, role: "edit", guests: true })).link;
     const browser: FakeBrowser = w.server.auth.newBrowser();
     const guestRpc = w.server.rpc(browser);
     await guestRpc("auth.guest", { name: "Wang", secret: link.secret });
     const guest = new Client(w.server.connect(browser));
     await settle();
-    expect((await guest.request("session.join", { workbook: w.wb.id })).role).toBe("edit");
-    expect((await rejection(guest.request("token.list", { workbook: w.wb.id }))).reason).toBe("account_only");
-    expect((await rejection(guest.request("workbook.create", {}))).reason).toBe("account_only");
+    expect((await guest.request("session.join", { doc: w.wb.id })).role).toBe("edit");
+    expect((await rejection(guest.request("token.list", { doc: w.wb.id }))).reason).toBe("account_only");
+    expect((await rejection(guest.request("doc.create", {}))).reason).toBe("account_only");
     expect(guest.user?.guest).toBe(true);
   });
 });
@@ -107,12 +107,12 @@ describe("fake server: sharing", () => {
   it("adds by exact username, answers no_such_account and is_owner, and changes an existing member's role", async () => {
     const w = await world();
     await w.person("mika", "Mika");
-    const add = (username: string, role: "edit" | "view") => w.owner.request("share.add", { workbook: w.wb.id, username, role });
+    const add = (username: string, role: "edit" | "view") => w.owner.request("share.add", { doc: w.wb.id, username, role });
     expect((await rejection(add("nobody", "edit"))).reason).toBe("no_such_account");
     expect((await rejection(add("lin", "edit"))).reason).toBe("is_owner");
     expect((await add("Mika", "view")).member).toMatchObject({ username: "mika", role: "view", via_link: null });
     expect((await add("mika", "edit")).member.role).toBe("edit");
-    const list = await w.owner.request("share.list", { workbook: w.wb.id });
+    const list = await w.owner.request("share.list", { doc: w.wb.id });
     expect(list.owner).toEqual({ username: "lin", display_name: "Lin" });
     expect(list.members.map((m) => [m.username, m.role])).toEqual([["mika", "edit"]]);
     // A disabled account is as good as unknown.
@@ -126,21 +126,21 @@ describe("fake server: sharing", () => {
     const mika = await w.person("mika", "Mika");
     const seen: unknown[] = [];
     mika.client.onNotification((n) => n.method === "access.changed" && seen.push(n.params));
-    await w.owner.request("share.add", { workbook: w.wb.id, username: "mika", role: "edit" });
-    await mika.client.request("session.join", { workbook: w.wb.id });
-    await w.owner.request("share.add", { workbook: w.wb.id, username: "mika", role: "view" });
+    await w.owner.request("share.add", { doc: w.wb.id, username: "mika", role: "edit" });
+    await mika.client.request("session.join", { doc: w.wb.id });
+    await w.owner.request("share.add", { doc: w.wb.id, username: "mika", role: "view" });
     await sleep();
-    expect(seen).toEqual([{ workbook: w.wb.id, role: "view" }]);
-    await w.owner.request("share.remove", { workbook: w.wb.id, account: mika.account.id });
+    expect(seen).toEqual([{ doc: w.wb.id, role: "view" }]);
+    await w.owner.request("share.remove", { doc: w.wb.id, account: mika.account.id });
     await sleep();
-    expect(seen).toEqual([{ workbook: w.wb.id, role: "view" }, { workbook: w.wb.id, role: null }]);
-    // Out of the room: the server no longer sends it anything about the workbook.
+    expect(seen).toEqual([{ doc: w.wb.id, role: "view" }, { doc: w.wb.id, role: null }]);
+    // Out of the room: the server no longer sends it anything about the doc.
     expect((await rejection(mika.client.request("session.presence", { sheet: null, selection: null, active: null, editing: false }))).kind).toBe("not_joined");
   });
 
   it("links: a guest's role is the link's, changes with it, and ends when the link is revoked or shut to guests", async () => {
     const w = await world();
-    const { link } = await w.owner.request("share.link_create", { workbook: w.wb.id, role: "view", guests: true });
+    const { link } = await w.owner.request("share.link_create", { doc: w.wb.id, role: "view", guests: true });
     expect(link.secret).toHaveLength(22);
     expect(await w.rpc("share.peek", { secret: link.secret })).toEqual({ role: "view", guests: true, title: "Sales" });
 
@@ -151,39 +151,39 @@ describe("fake server: sharing", () => {
     await settle();
     const seen: unknown[] = [];
     guest.onNotification((n) => n.method === "access.changed" && seen.push(n.params.role));
-    expect((await guest.request("session.join", { workbook: w.wb.id })).role).toBe("view");
-    await w.owner.request("share.link_update", { workbook: w.wb.id, link: link.id, role: "edit" });
-    await w.owner.request("share.link_update", { workbook: w.wb.id, link: link.id, guests: false });
+    expect((await guest.request("session.join", { doc: w.wb.id })).role).toBe("view");
+    await w.owner.request("share.link_update", { doc: w.wb.id, link: link.id, role: "edit" });
+    await w.owner.request("share.link_update", { doc: w.wb.id, link: link.id, guests: false });
     await sleep();
     expect(seen).toEqual(["edit", null]);
     // Peek hides the title once guests are shut out.
     expect(await w.rpc("share.peek", { secret: link.secret })).toEqual({ role: "edit", guests: false, title: null });
     expect((await rejection(guestRpc("auth.guest", { name: "Wang", secret: link.secret }))).reason).toBe("sign_in_required");
     expect((await rejection(w.server.rpc(w.server.auth.newBrowser())("auth.guest", { name: "Wang" }))).code).toBe(-32602);
-    await w.owner.request("share.link_revoke", { workbook: w.wb.id, link: link.id });
+    await w.owner.request("share.link_revoke", { doc: w.wb.id, link: link.id });
     expect((await rejection(w.rpc("share.peek", { secret: link.secret }))).kind).toBe("not_found");
   });
 
   it("makes an account that opens a link a member through it, and removes them when the link goes", async () => {
     const w = await world();
     const mika = await w.person("mika", "Mika");
-    const { link } = await w.owner.request("share.link_create", { workbook: w.wb.id, role: "edit", guests: false });
+    const { link } = await w.owner.request("share.link_create", { doc: w.wb.id, role: "edit", guests: false });
     const opened = await mika.rpc("share.open", { secret: link.secret });
-    expect(opened.workbook).toMatchObject({ id: w.wb.id, role: "edit", owner: "Lin" });
-    const members = (await w.owner.request("share.list", { workbook: w.wb.id })).members;
+    expect(opened.doc).toMatchObject({ id: w.wb.id, role: "edit", owner: "Lin" });
+    const members = (await w.owner.request("share.list", { doc: w.wb.id })).members;
     expect(members.map((m) => [m.username, m.via_link])).toEqual([["mika", link.id]]);
     // The owner opening their own link changes nothing.
     await w.rpc("share.open", { secret: link.secret });
-    expect((await w.owner.request("share.list", { workbook: w.wb.id })).members).toHaveLength(1);
-    await w.owner.request("share.link_revoke", { workbook: w.wb.id, link: link.id });
-    expect((await mika.client.request("workbook.list", {})).workbooks).toEqual([]);
+    expect((await w.owner.request("share.list", { doc: w.wb.id })).members).toHaveLength(1);
+    await w.owner.request("share.link_revoke", { doc: w.wb.id, link: link.id });
+    expect((await mika.client.request("doc.list", {})).docs).toEqual([]);
   });
 });
 
 describe("fake server: signing in", () => {
-  it("is in setup until the first account, which is an administrator and takes the workbooks nobody owns", async () => {
+  it("is in setup until the first account, which is an administrator and takes the docs nobody owns", async () => {
     const server = new FakeServer({ setupCode: "CODE-1" });
-    const orphan = server.createWorkbook("Old");
+    const orphan = server.createDoc("Old");
     const rpc = server.rpc();
     expect((await rpc("auth.me", {})).setup).toEqual({ code_needed: true });
     const params = { username: "Lin", display_name: "Lin", password: "long-enough-1" };

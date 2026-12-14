@@ -1,15 +1,16 @@
-// The state the interface reads: the confirmed workbook (DocData), the edits
+// The state the interface reads: the confirmed doc (DocData), the edits
 // that were made here and not yet confirmed (laid over the cells), who else
-// is in the workbook, and the person's own view (sheet, selection, edit box).
+// is in the doc, and the person's own view (sheet, selection, edit box).
 // No React and no DOM in here; Session fills it from the network and the
 // components read it through `useSelector`.
 
-import type { CellView, Op, Presence, Range, Role, SheetMeta, Style, User, WorkbookInfo } from "../protocol";
-import { MAX_COLS, MAX_ROWS } from "../protocol";
+import type { CellView, Op, Presence, Range, SheetMeta, SheetPresence, Style, User, WorkbookInfo } from "../protocol";
+import { MAX_COLS, MAX_ROWS, isSheetPresence } from "../protocol";
 import { normalizeRange, rangeContains } from "./a1";
 import { MergeIndex } from "../grid/geometry";
 import { DocData, cellKey } from "./data";
 import { EMPTY_STYLE, applyStylePatch, guessView } from "./style";
+import { DocShell } from "./shell";
 
 export type Cell = { r: number; c: number };
 
@@ -38,10 +39,6 @@ export type EditState = {
 
 export type Flash = { sheet: number; r: number; c: number; color: string; name: string | null; at: number };
 
-export type Connection = "connecting" | "online" | "offline";
-/** `removed`: the owner took this person's access away while the workbook was open. */
-export type LoadState = "loading" | "ready" | "not_found" | "failed" | "removed";
-
 /** What the painter and the toolbar get for one cell: the confirmed cell with pending edits laid over it. */
 export type Resolved = { view: CellView | undefined; style: Style; pending: boolean };
 
@@ -49,27 +46,14 @@ export const FLASH_MS = 1100;
 const MARGIN_ROWS = 100;
 const MARGIN_COLS = 26;
 
-type Listener = () => void;
-
-export class DocStore {
+export class DocStore extends DocShell {
   live: DocData | null = null;
   preview: DocData | null = null;
-  previewVersion: { id: string; name: string; at: number; by: string | null } | null = null;
-  title = "";
-  connection: Connection = "connecting";
-  loadState: LoadState = "loading";
-  me: User | null = null;
-  /** What this person may do here, as the server last said (`session.join`, `access.changed`). */
-  role: Role | null = null;
-  users: Presence[] = [];
-  /** When each other person last moved their selection or started to edit; their name tag shows for a few seconds after. */
-  activity = new Map<string, number>();
   /** The cell the pointer is over (mouse only); it shows the name tag of whoever is there. */
   hoverCell: Cell | null = null;
   pending: PendingOp[] = [];
   /** Counts the changes to `pending`, for caches that depend on it. */
   pendingVersion = 0;
-  versionsTick = 0;
 
   // The person's own view.
   activeSheet = 0;
@@ -88,44 +72,23 @@ export class DocStore {
 
   private extents = new Map<number, { rows: number; cols: number }>();
   private metaCache = new Map<number, { info: WorkbookInfo; pv: number; meta: SheetMeta }>();
-  private listeners = new Set<Listener>();
-  private version = 0;
   private scratch: Resolved = { view: undefined, style: EMPTY_STYLE, pending: false };
-
-  // Subscription ----------------------------------------------------------
-
-  subscribe = (l: Listener): (() => void) => {
-    this.listeners.add(l);
-    return () => {
-      this.listeners.delete(l);
-    };
-  };
-
-  getVersion = (): number => this.version;
-
-  notify(): void {
-    this.version += 1;
-    for (const l of [...this.listeners]) l();
-  }
 
   // The data the grid shows --------------------------------------------------
 
-  /** The preview of a saved version while one is open, else the live workbook. */
+  /** The preview of a saved version while one is open, else the live doc. */
   get data(): DocData | null {
     return this.preview ?? this.live;
   }
 
-  /** The role `view`: nothing that changes the workbook is offered, and the session sends no change. */
-  get viewOnly(): boolean {
-    return this.role === "view";
+  get seq(): number {
+    return this.live?.seq ?? 0;
   }
 
-  /** The person may change the workbook (role `edit` or `owner`), whether or not a saved version is on show. */
-  get canEdit(): boolean {
-    return this.loadState === "ready" && (this.role === "edit" || this.role === "owner");
+  get unsaved(): number {
+    return this.pending.length;
   }
 
-  /** Nothing can be changed right now: a saved version is on show, the workbook is not loaded, or the role is `view`. */
   get readOnly(): boolean {
     return this.preview !== null || !this.canEdit;
   }
@@ -352,22 +315,10 @@ export class DocStore {
   // People ------------------------------------------------------------------------------------
 
   /** Everyone else's presence on the sheet being shown. */
-  othersOnSheet(): Presence[] {
+  othersOnSheet(): (Presence & SheetPresence)[] {
     // A saved version shows the past: nobody's cursor belongs on it.
     if (this.preview) return [];
-    return this.users.filter((u) => u.user.id !== this.me?.id && u.sheet === this.activeSheet && u.selection);
-  }
-
-  /**
-   * Colours belong to the room: take ours (and anyone's) from what the room
-   * says, never from `session.hello`, which cannot know who else is here.
-   */
-  adoptColor(u: User): void {
-    if (this.me && u.id === this.me.id && u.color !== this.me.color) this.me = { ...this.me, color: u.color };
-  }
-
-  adoptColors(users: { user: User }[]): void {
-    for (const p of users) this.adoptColor(p.user);
+    return this.users.filter((u): u is Presence & SheetPresence => isSheetPresence(u) && u.user.id !== this.me?.id && u.sheet === this.activeSheet && u.selection !== null);
   }
 
   /** Replace the whole list (join, `users.changed`), noting who moved or began editing. */
@@ -377,20 +328,17 @@ export class DocStore {
     this.adoptColors(users);
   }
 
-  /** A change by someone counts as activity: their tag shows where they wrote. */
-  bump(userId: string, now = Date.now()): void {
-    this.activity.set(userId, now);
-  }
-
   private noteActivity(before: Presence | undefined, after: Presence, now: number): void {
+    if (!isSheetPresence(after)) return;
+    const was = before && isSheetPresence(before) ? before : undefined;
     const same =
-      before !== undefined &&
-      before.sheet === after.sheet &&
-      before.editing === after.editing &&
-      before.active?.r === after.active?.r &&
-      before.active?.c === after.active?.c &&
-      before.selection?.r1 === after.selection?.r1 &&
-      before.selection?.c1 === after.selection?.c1;
+      was !== undefined &&
+      was.sheet === after.sheet &&
+      was.editing === after.editing &&
+      was.active?.r === after.active?.r &&
+      was.active?.c === after.active?.c &&
+      was.selection?.r1 === after.selection?.r1 &&
+      was.selection?.c1 === after.selection?.c1;
     if (!same) this.activity.set(after.user.id, now);
   }
 

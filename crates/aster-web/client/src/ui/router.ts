@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 
 export type Route =
   | { page: "home" }
-  | { page: "editor"; id: string }
+  /** `/d/{id}`; `/w/{id}` is its older address. The kind of document is not in the address. */
+  | { page: "doc"; id: string }
   /** `/s/{secret}`: a share link. */
   | { page: "share"; secret: string }
   | { page: "accounts" }
@@ -13,14 +14,20 @@ export type Route =
 export function parseRoute(pathname: string): Route {
   if (pathname === "/" || pathname === "") return { page: "home" };
   if (/^\/accounts\/?$/.test(pathname)) return { page: "accounts" };
-  const m = /^\/w\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
-  if (m) return { page: "editor", id: m[1]! };
+  const m = /^\/[dw]\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
+  if (m) return { page: "doc", id: m[1]! };
+
   const s = /^\/s\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
   if (s) return { page: "share", secret: s[1]! };
   return { page: "unknown" };
 }
 
-/** The link a person copies to share a workbook: the server's own address and the link's secret. */
+/** The address of a document's page. */
+export function docPath(id: string): string {
+  return `/d/${id}`;
+}
+
+/** The link a person copies to share a doc: the server's own address and the link's secret. */
 export function shareLinkUrl(origin: string, secret: string): string {
   return `${origin}/s/${secret}`;
 }

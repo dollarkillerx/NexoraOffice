@@ -19,8 +19,14 @@ export type User = {
 
 export type Role = "owner" | "edit" | "view";
 
-export type WorkbookSummary = {
+/** The kinds of document this client knows. A server may list others; those are shown but not opened. */
+export type DocKind = "sheet" | "markdown";
+export const DOC_KINDS: readonly DocKind[] = ["sheet", "markdown"];
+
+export type DocSummary = {
   id: string;
+  /** A string, not a `DocKind`: a newer server may have kinds this client does not know. */
+  kind: string;
   title: string;
   seq: number;
   updated_at: number;
@@ -42,7 +48,7 @@ export type Account = {
 
 export type Guest = { name: string };
 
-/** Someone a workbook is shared with by name or through a link. */
+/** Someone a doc is shared with by name or through a link. */
 export type Member = {
   account: string;
   username: string;
@@ -118,13 +124,26 @@ export type CellView = {
   tc?: string;
 };
 
-export type Presence = {
-  user: User;
+export type SheetPresence = {
   sheet: number | null;
   selection: Range | null;
   active: { r: number; c: number } | null;
   editing: boolean;
 };
+
+/** Positions are UTF-16 offsets in the text as it was after change `seq`; null before the first report. */
+export type TextCursor = { anchor: number; head: number; seq: number };
+export type TextPresence = { cursor: TextCursor | null };
+
+/** Where someone is in a document; the second half goes by the document's kind. */
+export type Presence = { user: User } & (SheetPresence | TextPresence);
+
+export function isSheetPresence(p: Presence): p is { user: User } & SheetPresence {
+  return "sheet" in p;
+}
+export function isTextPresence(p: Presence): p is { user: User } & TextPresence {
+  return "cursor" in p;
+}
 
 export type StyleTable = { [id: string]: Style };
 
@@ -146,7 +165,8 @@ export type ErrorCode =
 export const INVALID_OP_REASONS = [
   "bad_sheet_name", "name_taken", "last_sheet", "out_of_range", "too_many_cells", "formula_reaches_outside",
   "bad_formula", "structure_blocked", "sheet_held", "nothing_to_undo", "nothing_to_redo", "bad_style",
-  "bad_name", "bad_username", "username_taken", "bad_password", "own_account", "is_owner",
+  "bad_name", "bad_username", "username_taken", "bad_password", "own_account", "is_owner", "wrong_kind",
+  "bad_edits", "bad_text",
 ] as const;
 export const FORBIDDEN_REASONS = [
   "read_only", "owner_only", "admin_only", "account_only", "sign_in_required", "password_change_required",
@@ -183,7 +203,10 @@ export type StylePatch = {
   number_format?: string | null;
 };
 
-export type Op =
+export type TextEdit = { at: number; del: number; ins: string };
+export type TextOp = { type: "edit"; edits: TextEdit[] };
+
+export type SheetOp =
   | { type: "set_cells"; sheet: number; cells: { r: number; c: number; input: string }[] }
   | { type: "clear"; sheet: number; range: Range; what: "contents" | "formats" | "all" }
   | { type: "format"; sheet: number; range: Range; style: StylePatch }
@@ -193,6 +216,8 @@ export type Op =
   | { type: "add_sheet"; name?: string }
   | { type: "rename_sheet"; sheet: number; name: string }
   | { type: "delete_sheet"; sheet: number };
+
+export type Op = SheetOp | TextOp;
 
 export type AppliedOp = Op | { type: "undo"; target_seq: number } | { type: "redo"; target_seq: number };
 
@@ -219,6 +244,8 @@ export type Version = {
 
 export type HistoryEntry = {
   seq: number;
+  /** The oldest change, when the entry stands for more than one. */
+  from_seq?: number;
   at: number;
   by: User;
   type: Op["type"] | "undo" | "redo" | "restore";
@@ -226,7 +253,12 @@ export type HistoryEntry = {
   range: string | null;
   cells: number;
   detail: string | null;
+  /** Text documents: UTF-16 units put in and taken out (summed over a grouped entry). */
+  added?: number;
+  removed?: number;
 };
+
+export type TextChange = { seq: number; op_id: string; by: User; op: TextOp };
 
 export type TokenInfo = {
   id: string;
@@ -244,12 +276,9 @@ export type TokenInfo = {
 
 export type Methods = {
   "session.hello": { params: Record<string, never>; result: { user: User; server: ServerInfo } };
-  "session.join": { params: { workbook: string }; result: { info: WorkbookInfo; users: Presence[]; role: Role } };
+  "session.join": { params: { doc: string }; result: { doc: DocSummary; users: Presence[]; role: Role; info?: WorkbookInfo } };
   "session.leave": { params: Record<string, never>; result: Record<string, never> };
-  "session.presence": {
-    params: { sheet: number | null; selection: Range | null; active: { r: number; c: number } | null; editing: boolean };
-    result: Record<string, never>;
-  };
+  "session.presence": { params: SheetPresence | TextPresence; result: Record<string, never> };
   "auth.me": {
     params: Record<string, never>;
     result: { account: Account | null; guest: Guest | null; setup: { code_needed: boolean } | null; server: ServerInfo };
@@ -274,43 +303,46 @@ export type Methods = {
   };
   "account.set_password": { params: { account: string; password: string }; result: Record<string, never> };
   "share.list": {
-    params: { workbook: string };
+    params: { doc: string };
     result: { owner: { username: string; display_name: string }; members: Member[]; links: ShareLink[] };
   };
-  "share.add": { params: { workbook: string; username: string; role: "edit" | "view" }; result: { member: Member } };
-  "share.remove": { params: { workbook: string; account: string }; result: Record<string, never> };
-  "share.link_create": { params: { workbook: string; role: "edit" | "view"; guests: boolean }; result: { link: ShareLink } };
+  "share.add": { params: { doc: string; username: string; role: "edit" | "view" }; result: { member: Member } };
+  "share.remove": { params: { doc: string; account: string }; result: Record<string, never> };
+  "share.link_create": { params: { doc: string; role: "edit" | "view"; guests: boolean }; result: { link: ShareLink } };
   "share.link_update": {
-    params: { workbook: string; link: string; role?: "edit" | "view"; guests?: boolean };
+    params: { doc: string; link: string; role?: "edit" | "view"; guests?: boolean };
     result: { link: ShareLink };
   };
-  "share.link_revoke": { params: { workbook: string; link: string }; result: Record<string, never> };
+  "share.link_revoke": { params: { doc: string; link: string }; result: Record<string, never> };
   "share.peek": { params: { secret: string }; result: { role: "edit" | "view"; guests: boolean; title: string | null } };
-  "share.open": { params: { secret: string }; result: { workbook: WorkbookSummary } };
-  "workbook.list": { params: Record<string, never>; result: { workbooks: WorkbookSummary[] } };
-  "workbook.create": { params: { title?: string }; result: { workbook: WorkbookSummary } };
-  "workbook.rename": { params: { workbook: string; title: string }; result: Record<string, never> };
-  "workbook.info": { params: { workbook: string; version?: string }; result: { info: WorkbookInfo } };
+  "share.open": { params: { secret: string }; result: { doc: DocSummary } };
+  "doc.list": { params: Record<string, never>; result: { docs: DocSummary[] } };
+  "doc.create": { params: { kind?: DocKind; title?: string }; result: { doc: DocSummary } };
+  "doc.get": { params: { doc: string }; result: { doc: DocSummary } };
+  "doc.rename": { params: { doc: string; title: string }; result: Record<string, never> };
+  "workbook.info": { params: { doc: string; version?: string }; result: { info: WorkbookInfo } };
   "sheet.cells": {
-    params: { workbook: string; sheet: number; range: Range; version?: string };
+    params: { doc: string; sheet: number; range: Range; version?: string };
     result: { seq: number; range: Range; cells: CellView[]; styles: StyleTable };
   };
-  "op.apply": { params: { workbook: string; op_id: string; base_seq: number; op: Op }; result: { seq: number } };
-  "op.undo": { params: { workbook: string; op_id: string }; result: { seq: number } };
-  "op.redo": { params: { workbook: string; op_id: string }; result: { seq: number } };
-  "version.list": { params: { workbook: string }; result: { versions: Version[] } };
-  "version.create": { params: { workbook: string; name: string }; result: { version: Version } };
-  "version.restore": { params: { workbook: string; version: string }; result: { seq: number } };
+  "text.read": { params: { doc: string; version?: string }; result: { seq: number; text: string } };
+  "text.changes": { params: { doc: string; after_seq: number; limit?: number }; result: { changes: TextChange[]; more: boolean } };
+  "op.apply": { params: { doc: string; op_id: string; base_seq: number; op: Op }; result: { seq: number } };
+  "op.undo": { params: { doc: string; op_id: string }; result: { seq: number } };
+  "op.redo": { params: { doc: string; op_id: string }; result: { seq: number } };
+  "version.list": { params: { doc: string }; result: { versions: Version[] } };
+  "version.create": { params: { doc: string; name: string }; result: { version: Version } };
+  "version.restore": { params: { doc: string; version: string }; result: { seq: number } };
   "history.list": {
-    params: { workbook: string; before_seq?: number; limit?: number };
+    params: { doc: string; before_seq?: number; limit?: number };
     result: { entries: HistoryEntry[]; more: boolean };
   };
-  "token.list": { params: { workbook: string }; result: { tokens: TokenInfo[] } };
+  "token.list": { params: { doc: string }; result: { tokens: TokenInfo[] } };
   "token.create": {
-    params: { workbook: string; name: string; scope: "read" | "edit" };
+    params: { doc: string; name: string; scope: "read" | "edit" };
     result: { token: TokenInfo; secret: string };
   };
-  "token.revoke": { params: { workbook: string; token: string }; result: Record<string, never> };
+  "token.revoke": { params: { doc: string; token: string }; result: Record<string, never> };
 };
 
 export type MethodName = keyof Methods;
@@ -327,14 +359,14 @@ export const HTTP_METHODS = [
 export type HttpMethodName = (typeof HTTP_METHODS)[number];
 
 export type Notifications = {
-  "op.applied": { workbook: string; seq: number; op_id: string; by: User; op: AppliedOp; patch: Patch };
-  "cells.updated": { workbook: string; seq: number; patch: Patch };
-  "presence.changed": { workbook: string; presence: Presence };
-  "users.changed": { workbook: string; users: Presence[] };
-  "workbook.renamed": { workbook: string; title: string };
-  "workbook.reset": { workbook: string; seq: number; by: User; info: WorkbookInfo };
-  "versions.changed": { workbook: string };
-  "access.changed": { workbook: string; role: Role | null };
+  "op.applied": { doc: string; seq: number; op_id: string; by: User; op: AppliedOp; patch?: Patch };
+  "cells.updated": { doc: string; seq: number; patch: Patch };
+  "presence.changed": { doc: string; presence: Presence };
+  "users.changed": { doc: string; users: Presence[] };
+  "doc.renamed": { doc: string; title: string };
+  "doc.reset": { doc: string; seq: number; by: User; info?: WorkbookInfo };
+  "versions.changed": { doc: string };
+  "access.changed": { doc: string; role: Role | null };
 };
 
 export type NotificationName = keyof Notifications;

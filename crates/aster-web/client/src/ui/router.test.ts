@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { linkOrigin, parseRoute, shareLinkUrl } from "./router";
+import { docPath, linkOrigin, parseRoute, shareLinkUrl } from "./router";
 
 describe("parseRoute", () => {
   it("knows the five pages", () => {
     expect(parseRoute("/")).toEqual({ page: "home" });
-    expect(parseRoute("/w/wb_Zk3v9Qp1")).toEqual({ page: "editor", id: "wb_Zk3v9Qp1" });
-    expect(parseRoute("/w/wb_Zk3v9Qp1/")).toEqual({ page: "editor", id: "wb_Zk3v9Qp1" });
+    expect(parseRoute("/d/wb_Zk3v9Qp1")).toEqual({ page: "doc", id: "wb_Zk3v9Qp1" });
+    expect(parseRoute("/d/wb_Zk3v9Qp1/")).toEqual({ page: "doc", id: "wb_Zk3v9Qp1" });
     expect(parseRoute("/s/Zx81LmN0pXyTa4f9Qc_7bQ")).toEqual({ page: "share", secret: "Zx81LmN0pXyTa4f9Qc_7bQ" });
     expect(parseRoute("/accounts")).toEqual({ page: "accounts" });
   });
 
+  it("still takes the older address of a document", () => {
+    expect(parseRoute("/w/wb_Zk3v9Qp1")).toEqual({ page: "doc", id: "wb_Zk3v9Qp1" });
+    expect(parseRoute("/w/wb_Zk3v9Qp1/")).toEqual({ page: "doc", id: "wb_Zk3v9Qp1" });
+    expect(parseRoute(docPath("wb_1"))).toEqual({ page: "doc", id: "wb_1" });
+  });
+
   it("calls anything else unknown", () => {
-    for (const p of ["/s/", "/s", "/w/", "/accounts/x", "/s/a b", "/nothing"]) expect(parseRoute(p), p).toEqual({ page: "unknown" });
+    for (const p of ["/s/", "/s", "/w/", "/d/", "/d/a b", "/accounts/x", "/s/a b", "/nothing"]) expect(parseRoute(p), p).toEqual({ page: "unknown" });
   });
 });
 

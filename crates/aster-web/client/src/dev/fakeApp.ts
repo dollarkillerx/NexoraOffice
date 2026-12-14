@@ -39,7 +39,7 @@ export type FakeWorld = {
   /** What to type to sign in as the people the dev menu names, and the code the setup page asks for. */
   passwords: Record<keyof typeof FAKE_PEOPLE, string>;
   setupCode: string;
-  /** The sales workbook's share links, for the dev menu: one takes guests, one is for accounts only. */
+  /** The sales doc's share links, for the dev menu: one takes guests, one is for accounts only. */
   links: { guests: string; accountsOnly: string };
 };
 
@@ -53,7 +53,7 @@ export function createFakeWorld(start: FakeStart): FakeWorld {
   let viewer: Account | undefined;
   let newcomer: Account | undefined;
   if (start !== "setup") {
-    // With no account at all the first-run page is shown, and the first account takes over the workbooks.
+    // With no account at all the first-run page is shown, and the first account takes over the docs.
     const p = FAKE_PEOPLE;
     admin = auth.add({ username: p.admin.username, displayName: p.admin.displayName, password: passwords.admin, admin: true });
     mika = auth.add({ username: p.mika.username, displayName: p.mika.displayName, password: passwords.mika });
@@ -65,13 +65,15 @@ export function createFakeWorld(start: FakeStart): FakeWorld {
   const owner = admin?.id ?? null;
   const sales = seedSales(server, owner);
   seedBig(server, owner);
-  server.createWorkbook("Empty spreadsheet", owner);
+  const project = seedNotes(server, owner);
+  server.createDoc("Empty spreadsheet", owner);
   if (mika && admin && viewer) {
     sales.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
     sales.members.set(viewer.id, { account: viewer.id, username: viewer.username, display_name: viewer.display_name, role: "view", via_link: null, added_at: Date.now() - 3_600_000 });
-    const budget = server.createWorkbook("Mika's budget", mika.id);
+    project.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
+    const budget = server.createDoc("Mika's budget", mika.id);
     budget.members.set(admin.id, { account: admin.id, username: admin.username, display_name: admin.display_name, role: "edit", via_link: null, added_at: Date.now() - 7_200_000 });
-    const notes = server.createWorkbook("Read-only notes", mika.id);
+    const notes = server.createDoc("Read-only notes", mika.id);
     notes.members.set(admin.id, { account: admin.id, username: admin.username, display_name: admin.display_name, role: "view", via_link: null, added_at: Date.now() - 7_200_000 });
   }
   sales.links.push(
@@ -101,7 +103,7 @@ const ROWS: [string, string, number, number, number, number][] = [
 ];
 
 function seedSales(server: FakeServer, ownerId: string | null) {
-  const wb = server.createWorkbook("销售统计 Sales", ownerId);
+  const wb = server.createDoc("销售统计 Sales", ownerId);
   const sheet = wb.sheets[0]!;
   const author = { id: "u_seed", name: "Aster", color: "#7c5ce0", kind: "person" as const };
   const sid = sheet.id;
@@ -140,7 +142,7 @@ function seedSales(server: FakeServer, ownerId: string | null) {
 }
 
 /** A sheet that shows what the painter can draw: every border style, text that runs over, ####, wrapped lines. */
-function seedShowcase(server: FakeServer, wb: ReturnType<FakeServer["createWorkbook"]>, author: User): void {
+function seedShowcase(server: FakeServer, wb: ReturnType<FakeServer["createDoc"]>, author: User): void {
   const wbId = wb.id;
   server.applyAs(wbId, author, { type: "add_sheet", name: "Style 样式" });
   const sid = wb.sheets[wb.sheets.length - 1]!.id;
@@ -174,8 +176,12 @@ function seedShowcase(server: FakeServer, wb: ReturnType<FakeServer["createWorkb
   server.applyAs(wbId, author, { type: "resize", sheet: sid, axis: "row", index: 9, count: 1, size: 70 });
 }
 
+function seedNotes(server: FakeServer, ownerId: string | null) {
+  return server.createDoc(NOTES_TITLE, ownerId, "markdown", NOTES_TEXT);
+}
+
 function seedBig(server: FakeServer, ownerId: string | null): void {
-  const wb = server.createWorkbook("Big sheet · 100,000 × 200", ownerId);
+  const wb = server.createDoc("Big sheet · 100,000 × 200", ownerId);
   const sheet = wb.sheets[0]!;
   sheet.base = {
     rows: 100_000,
@@ -191,12 +197,96 @@ function seedBig(server: FakeServer, ownerId: string | null): void {
   sheet.frozenCols = 1;
 }
 
-export type Simulation = { stop(): void; mikeEdits(): void; claudeWrites(): void };
+/** The Markdown document of the demo: headings, a table, a task list, a code block, CJK text and emoji, and a line where the simulated collaborator types. */
+export const NOTES_TITLE = "项目笔记 Notes";
+export const NOTES_TEXT = `# 项目笔记 Project notes
 
-/** Two co-editors on the sales workbook: Mika (a person with an account) and Claude (an AI token). Nobody, when there is no Mika yet. */
+这是一份 **Markdown** 文档：左边写源码，右边看预览。Write on the left, read on the right. 😀
+
+## 进度 Progress
+
+| 事项 | Owner | 状态 |
+|:-----|:-----:|-----:|
+| 表格 Sheets | Lin | 完成 ✅ |
+| 文档 Docs | Mika | 进行中 |
+| 幻灯片 Slides | — | 未开始 |
+
+## 待办 To do
+
+- [x] 写好第一版 first draft
+- [ ] 请 Claude 帮忙检查 ask Claude to review
+  - [ ] 术语表 glossary
+- [ ] 发布 ship it 🚀
+
+## 代码 Code
+
+\`\`\`ts
+const total = rows.reduce((sum, r) => sum + r.q1, 0);
+\`\`\`
+
+> 好记性不如烂笔头。A short pencil beats a long memory.
+
+链接 Link: [Aster](https://example.org/aster) · 图片 Picture: ![logo](https://example.org/logo.png)
+
+---
+
+## Mika's notes
+
+Mika: `;
+
+/** The same simulated people in the Markdown document: Mika types on her own line, Claude adds a section now and then. */
+function startNotesSimulation(server: FakeServer, mikaAccount: Account) {
+  const doc = [...server.docs.values()].find((d) => d.title === NOTES_TITLE);
+  if (!doc) return { stop() {}, mikaTypes() {}, claudeInserts() {} };
+  const transport = server.connect(server.signedInBrowser(mikaAccount));
+  transport.autoReconnectMs = 1000;
+  const mika = new Client(transport);
+  let joined = false;
+  mika.onStatus((s) => s === "ready" && (joined = false, mika.request("session.join", { doc: doc.id }).then(() => (joined = true), () => {})));
+  const WORDS = ["今天 ", "把 ", "表格 ", "和 ", "文档 ", "连起来 ", "了。 ", "Next: ", "slides ", "😀 "];
+  let step = 0;
+  /** Mika types the next word at the end of her line, and her caret goes with it. */
+  const mikaTypes = () => {
+    if (!joined) return;
+    const marker = doc.text.indexOf("Mika: ");
+    if (marker === -1) return;
+    const nl = doc.text.indexOf("\n", marker);
+    const at = nl === -1 ? doc.text.length : nl;
+    const ins = WORDS[step++ % WORDS.length]!;
+    mika.request("op.apply", {
+      doc: doc.id, op_id: `op_mika_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+      base_seq: doc.seq, op: { type: "edit", edits: [{ at, del: 0, ins }] },
+    }).then((r) => mika.request("session.presence", { cursor: { anchor: at + ins.length, head: at + ins.length, seq: r.seq } })).catch(() => {});
+  };
+  const claude = server.aiUser("Claude");
+  let n = 0;
+  /** Claude puts a short section in before Mika's notes. */
+  const claudeInserts = () => {
+    n++;
+    const at = doc.text.indexOf("## Mika's notes");
+    if (at === -1) return;
+    server.applyAs(doc.id, claude, { type: "edit", edits: [{ at, del: 0, ins: `## 摘要 Summary ${n}\n\n- 表格已经能多人一起编辑 Sheets are multi-user.\n- 文档正在接上 Docs are next. ✨\n\n` }] });
+  };
+  const typing = setInterval(mikaTypes, 4000);
+  const inserts = setInterval(claudeInserts, 40_000);
+  return {
+    stop() {
+      clearInterval(typing);
+      clearInterval(inserts);
+      mika.close();
+    },
+    mikaTypes,
+    claudeInserts,
+  };
+}
+
+export type Simulation = { stop(): void; mikeEdits(): void; claudeWrites(): void; mikaTypes(): void; claudeInserts(): void };
+
+/** Two co-editors on the sales doc: Mika (a person with an account) and Claude (an AI token). Nobody, when there is no Mika yet. */
 export function startSimulation(server: FakeServer, mikaAccount: Account | undefined): Simulation {
-  const wb = [...server.workbooks.values()].find((w) => w.title.startsWith("销售统计"));
-  if (!wb || !mikaAccount) return { stop() {}, mikeEdits() {}, claudeWrites() {} };
+  const wb = [...server.docs.values()].find((w) => w.title.startsWith("销售统计"));
+  if (!wb || !mikaAccount) return { stop() {}, mikeEdits() {}, claudeWrites() {}, mikaTypes() {}, claudeInserts() {} };
+  const notes = startNotesSimulation(server, mikaAccount);
   const sheetId = wb.sheets[0]!.id;
   const transport = server.connect(server.signedInBrowser(mikaAccount));
   transport.autoReconnectMs = 1000;
@@ -204,7 +294,7 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
   let joined = false;
   const join = () => {
     joined = false;
-    mika.request("session.join", { workbook: wb.id }).then(() => (joined = true), () => {});
+    mika.request("session.join", { doc: wb.id }).then(() => (joined = true), () => {});
   };
   mika.onStatus((s) => s === "ready" && join());
   let step = 0;
@@ -228,7 +318,7 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
     const r = 3 + Math.floor(Math.random() * 6);
     const c = 2 + Math.floor(Math.random() * 4);
     mika.request("op.apply", {
-      workbook: wb.id, op_id: `op_mika_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+      doc: wb.id, op_id: `op_mika_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
       base_seq: wb.seq, op: { type: "set_cells", sheet: sheetId, cells: [{ r, c, input: String(Math.round(Math.random() * 20000) / 100) }] },
     }).catch(() => {});
   };
@@ -249,8 +339,11 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
       clearInterval(edits);
       clearInterval(writes);
       mika.close();
+      notes.stop();
     },
     mikeEdits,
     claudeWrites,
+    mikaTypes: notes.mikaTypes,
+    claudeInserts: notes.claudeInserts,
   };
 }

@@ -5,7 +5,7 @@
 // the store and the layout and keeps no state of its own except a cache of
 // measured text widths.
 
-import type { CellKind, Presence, Range } from "../protocol";
+import type { CellKind, Presence, Range, SheetPresence } from "../protocol";
 import { MAX_COLS } from "../protocol";
 import { colName, rangeContains } from "../store/a1";
 import { FLASH_MS, type DocStore } from "../store/doc";
@@ -417,7 +417,7 @@ export function tagAlpha(ageMs: number, hovered: boolean, reducedMotion: boolean
 }
 
 /** Draws one other person's selection; returns true while their tag is still fading, so the painter keeps going. */
-function paintPerson(p: PaintParams, u: Presence, tags: { rect: CellRect; color: string; name: string; alpha: number }[]): boolean {
+function paintPerson(p: PaintParams, u: Presence & SheetPresence, tags: { rect: CellRect; color: string; name: string; alpha: number }[]): boolean {
   const { ctx, layout, store } = p;
   if (!u.selection || !u.active) return false;
   const range = layout.geo.merges.expand(u.selection);

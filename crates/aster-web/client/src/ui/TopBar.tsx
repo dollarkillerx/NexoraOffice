@@ -1,11 +1,12 @@
-// The top bar: desktop (back, title, people, panel buttons, menu) and phone
-// (back, title, people count, menu), and the menu itself.
+// The top bar: desktop (back, title, people, panel buttons, download, menu) and
+// phone (back, title, people count, menu), and the menu itself. It serves every
+// kind of document through DocShell and DocSession; what differs by kind (the
+// files a download offers, what leaving the page must settle first) is handed
+// in by the page.
 
 import { useRef, useState } from "react";
 import { LANGUAGES, type Lang } from "../i18n";
-import { commitEdit } from "../grid/actions";
-import type { DocStore } from "../store/doc";
-import type { Session } from "../store/session";
+import type { DocSession, DocShell } from "../store/shell";
 import { useAccountMenu } from "./account";
 import { Avatar, FullSheet, IconButton, MenuList, Popover, type MenuItem } from "./common";
 import { useApp, useT } from "./ctx";
@@ -14,15 +15,22 @@ import { IconAi, IconBack, IconDownload, IconGlobe, IconHistory, IconMenu, IconP
 import { type PanelKind, userList } from "./Panels";
 import { ConnectionDot } from "./StatusBar";
 
+/** One file a document can be downloaded as. */
+export type Download = { label: string; href: string };
+
 type Props = {
-  store: DocStore;
-  session: Session;
+  store: DocShell;
+  session: DocSession;
   panel: PanelKind | null;
   setPanel: (p: PanelKind | null) => void;
   phone: boolean;
+  /** The files offered by the download button; more than one makes it a menu. */
+  downloads: Download[];
+  /** Called before leaving for the list: a sheet finishes the cell being edited. */
+  beforeLeave?: () => void;
 };
 
-function useTitle(store: DocStore, session: Session) {
+function useTitle(store: DocShell, session: DocSession) {
   const title = useSelector(store, (s) => s.title);
   const readOnly = useSelector(store, (s) => s.readOnly);
   const [draft, setDraft] = useState<string | null>(null);
@@ -30,12 +38,12 @@ function useTitle(store: DocStore, session: Session) {
     const text = (draft ?? "").trim();
     setDraft(null);
     if (!save || !text || text === title) return;
-    session.renameWorkbook(text);
+    session.renameDoc(text);
   };
   return { title, draft, setDraft, finish, readOnly };
 }
 
-function Title({ store, session }: { store: DocStore; session: Session }) {
+function Title({ store, session }: { store: DocShell; session: DocSession }) {
   const t = useT();
   const { title, draft, setDraft, finish, readOnly } = useTitle(store, session);
   if (draft !== null) {
@@ -65,20 +73,20 @@ function Title({ store, session }: { store: DocStore; session: Session }) {
 }
 
 /** The quiet tag that says this person can look but not change. */
-function ReadOnlyTag({ store }: { store: DocStore }) {
+function ReadOnlyTag({ store }: { store: DocShell }) {
   const t = useT();
   const viewOnly = useSelector(store, (s) => s.viewOnly);
   return viewOnly ? <span className="readonly-tag" title={t("top.readOnlyHint")}>{t("top.readOnly")}</span> : null;
 }
 
 /** What the panel buttons offer this person: sharing for the owner, AI access for accounts that can edit. */
-function useOffers(store: DocStore): { share: boolean; ai: boolean } {
+function useOffers(store: DocShell): { share: boolean; ai: boolean } {
   const { guest } = useApp();
   const role = useSelector(store, (s) => s.role);
   return { share: role === "owner", ai: !guest && (role === "owner" || role === "edit") };
 }
 
-function People({ store, onClick }: { store: DocStore; onClick: () => void }) {
+function People({ store, onClick }: { store: DocShell; onClick: () => void }) {
   const t = useT();
   const users = useSelector(store, (s) => userList(s.users), (a, b) => a.length === b.length && a.every((u, i) => shallowEqual(u, b[i]!)));
   const shown = users.slice(0, 4);
@@ -90,16 +98,16 @@ function People({ store, onClick }: { store: DocStore; onClick: () => void }) {
   );
 }
 
-export function TopBar({ store, session, panel, setPanel, phone }: Props) {
+export function TopBar({ store, session, panel, setPanel, phone, downloads, beforeLeave }: Props) {
   const t = useT();
-  const { navigate, downloadUrl, fake, toast } = useApp();
+  const { navigate } = useApp();
   const offers = useOffers(store);
   const account = useAccountMenu();
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const menuBtn = useRef<HTMLButtonElement>(null);
   const users = useSelector(store, (s) => userList(s.users).length);
   const back = () => {
-    commitEdit(store, session, null);
+    beforeLeave?.();
     navigate("/");
   };
   const toggle = (k: PanelKind) => setPanel(panel === k ? null : k);
@@ -115,7 +123,7 @@ export function TopBar({ store, session, panel, setPanel, phone }: Props) {
           <IconPeople /> {users}
         </button>
         <IconButton label={t("menu.title")} onClick={() => setPanel("menu")} className="big"><IconMenu /></IconButton>
-        {panel === "menu" && <MenuSheet session={session} setPanel={setPanel} offers={offers} />}
+        {panel === "menu" && <MenuSheet downloads={downloads} setPanel={setPanel} offers={offers} />}
       </header>
     );
   }
@@ -130,21 +138,7 @@ export function TopBar({ store, session, panel, setPanel, phone }: Props) {
       <IconButton label={t("panel.history")} pressed={panel === "history"} onClick={() => toggle("history")}><IconHistory /></IconButton>
       {offers.ai && <IconButton label={t("panel.access")} pressed={panel === "access"} onClick={() => toggle("access")}><IconAi /></IconButton>}
       {offers.share && <IconButton label={t("panel.share")} pressed={panel === "share"} onClick={() => toggle("share")}><IconShare /></IconButton>}
-      <a
-        className="icon-btn"
-        href={downloadUrl(session.workbookId)}
-        download
-        aria-label={t("top.download")}
-        title={t("top.download")}
-        onClick={(e) => {
-          if (fake) {
-            e.preventDefault();
-            toast(t("fake.noDownload"));
-          }
-        }}
-      >
-        <IconDownload />
-      </a>
+      <DownloadButton downloads={downloads} />
       <IconButton label={t("menu.title")} buttonRef={menuBtn} expanded={menu !== null} onClick={() => setMenu(menu ? null : menuBtn.current!.getBoundingClientRect())}><IconMenu /></IconButton>
       {menu && (
         <Popover anchor={menu} align="end" onClose={() => setMenu(null)}>
@@ -156,7 +150,7 @@ export function TopBar({ store, session, panel, setPanel, phone }: Props) {
   );
 }
 
-function ConnectionPill({ store }: { store: DocStore }) {
+function ConnectionPill({ store }: { store: DocShell }) {
   const online = useSelector(store, (s) => s.connection === "online");
   return online ? null : <ConnectionDot store={store} />;
 }
@@ -177,9 +171,9 @@ export function AppMenuItems({ onClose, accountItems }: { onClose: () => void; a
 }
 
 /** The phone's menu: the panels and the download, then language and the account entries. */
-function MenuSheet({ session, setPanel, offers }: { session: Session; setPanel: (p: PanelKind | null) => void; offers: { share: boolean; ai: boolean } }) {
+function MenuSheet({ downloads, setPanel, offers }: { downloads: Download[]; setPanel: (p: PanelKind | null) => void; offers: { share: boolean; ai: boolean } }) {
   const t = useT();
-  const { downloadUrl, fake, toast, lang, setLang } = useApp();
+  const { fake, toast, lang, setLang } = useApp();
   const account = useAccountMenu();
   const go = (k: PanelKind) => setPanel(k);
   return (
@@ -189,9 +183,11 @@ function MenuSheet({ session, setPanel, offers }: { session: Session; setPanel: 
         <button type="button" className="big-row" onClick={() => go("history")}><IconHistory /> {t("panel.history")}</button>
         {offers.share && <button type="button" className="big-row" onClick={() => go("share")}><IconShare /> {t("panel.share")}</button>}
         {offers.ai && <button type="button" className="big-row" onClick={() => go("access")}><IconAi /> {t("panel.access")}</button>}
-        <a className="big-row" href={downloadUrl(session.workbookId)} download onClick={(e) => { if (fake) { e.preventDefault(); toast(t("fake.noDownload")); } }}>
-          <IconDownload /> {t("top.download")}
-        </a>
+        {downloads.map((d) => (
+          <a key={d.label} className="big-row" href={d.href} download onClick={(e) => { if (fake) { e.preventDefault(); toast(t("fake.noDownload")); } }}>
+            <IconDownload /> {downloads.length > 1 ? d.label : t("top.download")}
+          </a>
+        ))}
         <h3 className="group-title"><IconGlobe /> {t("menu.language")}</h3>
         <div className="seg">
           {(Object.keys(LANGUAGES) as Lang[]).map((code) => (
@@ -208,5 +204,44 @@ function MenuSheet({ session, setPanel, offers }: { session: Session; setPanel: 
       </div>
       {account.dialogs}
     </FullSheet>
+  );
+}
+
+/** One file: a link that downloads it. Several: a button that opens a menu of them. */
+function DownloadButton({ downloads }: { downloads: Download[] }) {
+  const t = useT();
+  const { fake, toast } = useApp();
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const onFake = (e: React.MouseEvent) => {
+    if (fake) {
+      e.preventDefault();
+      toast(t("fake.noDownload"));
+    }
+  };
+  if (downloads.length === 1) {
+    return (
+      <a className="icon-btn" href={downloads[0]!.href} download aria-label={t("top.download")} title={t("top.download")} onClick={onFake}>
+        <IconDownload />
+      </a>
+    );
+  }
+  return (
+    <>
+      <IconButton label={t("top.download")} buttonRef={button} expanded={anchor !== null} onClick={() => setAnchor(anchor ? null : button.current!.getBoundingClientRect())}>
+        <IconDownload />
+      </IconButton>
+      {anchor && (
+        <Popover anchor={anchor} align="end" onClose={() => setAnchor(null)}>
+          <ul className="menu-list">
+            {downloads.map((d) => (
+              <li key={d.label} role="none">
+                <a className="menu-item" role="menuitem" href={d.href} download onClick={(e) => { onFake(e); setAnchor(null); }}><span className="menu-check" />{d.label}</a>
+              </li>
+            ))}
+          </ul>
+        </Popover>
+      )}
+    </>
   );
 }

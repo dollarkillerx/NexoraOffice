@@ -1,14 +1,19 @@
-// The home page: who is signed in, their workbooks and the ones shared with
-// them, a new spreadsheet and an upload (also by dropping a file on the page).
-// A guest sees only what their links open, and cannot make or upload.
+// The home page: who is signed in, their documents of every kind and the ones
+// shared with them, a new spreadsheet or Markdown document, and an upload
+// (.xlsx or .md, also by dropping a file on the page). A document of a kind
+// this client does not know is listed but not offered for opening. A guest
+// sees only what their links open, and cannot make or upload.
 
 import { useEffect, useRef, useState } from "react";
-import type { WorkbookSummary } from "../protocol";
-import { LANGUAGES, type Lang, timeAgo } from "../i18n";
+import type { DocKind, DocSummary } from "../protocol";
+import { ACCEPT, isKnownKind, isOpenable, kindOfFileName } from "../doc/kinds";
+import { LANGUAGES, type Lang, type TFunction, timeAgo } from "../i18n";
 import { UploadError } from "../net/upload";
-import { IconPlus, IconSheet, IconUpload } from "./icons";
+import { IconFile, IconMarkdown, IconPlus, IconSheet, IconUpload } from "./icons";
 import { AccountMenu } from "./account";
+import { MenuList, Popover } from "./common";
 import { useApp, useT } from "./ctx";
+import { docPath } from "./router";
 import { useLayoutMode, useMedia, useTick } from "./hooks";
 import { ConnectionBanner } from "./ConnectionBanner";
 
@@ -20,22 +25,24 @@ export function Home() {
   const coarse = useMedia("(pointer: coarse)");
   const touch = coarse || useLayoutMode().phone;
   const now = (useTick(30_000), Date.now());
-  const [list, setList] = useState<WorkbookSummary[] | null>(null);
+  const [list, setList] = useState<DocSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<"new" | "upload" | null>(null);
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState(client.status);
   const file = useRef<HTMLInputElement>(null);
+  const [newMenu, setNewMenu] = useState<DOMRect | null>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => client.onStatus(setStatus), [client]);
   useEffect(() => {
     if (status !== "ready") return;
     let alive = true;
-    client.request("workbook.list", {}).then(
+    client.request("doc.list", {}).then(
       (r) => {
         if (!alive) return;
-        setList(r.workbooks);
+        setList(r.docs);
         setFailed(false);
       },
       () => alive && setFailed(true),
@@ -48,12 +55,12 @@ export function Home() {
     document.title = "Aster Office";
   }, []);
 
-  const create = async () => {
+  const create = async (kind: DocKind) => {
     if (busy) return;
     setBusy("new");
     try {
-      const r = await client.request("workbook.create", { title: t("home.untitled") });
-      navigate(`/w/${r.workbook.id}`);
+      const r = await client.request("doc.create", { kind, title: t("home.untitled") });
+      navigate(docPath(r.doc.id));
     } catch (e) {
       showError({ kind: "unknown" });
       void e;
@@ -64,10 +71,16 @@ export function Home() {
 
   const doUpload = async (f: File | undefined) => {
     if (!f || busy || guest) return;
+    const kind = kindOfFileName(f.name);
+    if (!kind) {
+      // Anything but .xlsx and .md: say so, and send nothing.
+      showError({ kind: "bad_file" });
+      return;
+    }
     setBusy("upload");
     try {
-      const wb = await upload(f);
-      navigate(`/w/${wb.id}`);
+      const doc = await upload(f, kind);
+      navigate(docPath(doc.id));
     } catch (e) {
       showError(e instanceof UploadError ? e.appError : { kind: "unknown" });
     } finally {
@@ -131,13 +144,27 @@ export function Home() {
           <h1>{t("home.title")}</h1>
           {!guest && (
             <div className="home-actions">
-              <button type="button" className="btn primary big" disabled={busy !== null || offline} onClick={() => void create()}>
+              <button
+                type="button" ref={newButton} className="btn primary big" aria-haspopup="menu" aria-expanded={newMenu !== null}
+                disabled={busy !== null || offline} onClick={() => setNewMenu(newMenu ? null : newButton.current!.getBoundingClientRect())}
+              >
                 <IconPlus /> {t("home.new")}
               </button>
+              {newMenu && (
+                <Popover anchor={newMenu} onClose={() => setNewMenu(null)}>
+                  <MenuList
+                    onClose={() => setNewMenu(null)}
+                    items={[
+                      { label: t("home.newSheet"), icon: <IconSheet />, onSelect: () => void create("sheet") },
+                      { label: t("home.newMarkdown"), icon: <IconMarkdown />, onSelect: () => void create("markdown") },
+                    ]}
+                  />
+                </Popover>
+              )}
               <button type="button" className="btn big" disabled={busy !== null || offline} onClick={() => file.current?.click()}>
                 <IconUpload /> {t("home.upload")}
               </button>
-              <input ref={file} type="file" hidden accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              <input ref={file} type="file" hidden accept={ACCEPT}
                 onChange={(e) => { void doUpload(e.target.files?.[0]); e.target.value = ""; }} />
             </div>
           )}
@@ -170,8 +197,8 @@ export function Home() {
             <p>{guest ? t("home.guestEmptyBody") : t("home.emptyBody")}</p>
           </div>
         ) : null}
-        {own.length > 0 ? <WorkbookGroup title={shared.length > 0 ? t("home.mine") : null} list={own} now={now} /> : null}
-        {shared.length > 0 ? <WorkbookGroup title={t("home.shared")} list={shared} now={now} /> : null}
+        {own.length > 0 ? <DocGroup title={shared.length > 0 ? t("home.mine") : null} list={own} now={now} /> : null}
+        {shared.length > 0 ? <DocGroup title={t("home.shared")} list={shared} now={now} /> : null}
         {!touch && !guest && <p className="home-hint">{t("home.dropHint")}</p>}
       </section>
 
@@ -180,34 +207,64 @@ export function Home() {
   );
 }
 
-/** A heading and the cards of some workbooks; a workbook someone else owns says whose, and what the person may do with it. */
-function WorkbookGroup({ title, list, now }: { title: string | null; list: WorkbookSummary[]; now: number }) {
+/** A heading and the cards of some documents. */
+function DocGroup({ title, list, now }: { title: string | null; list: DocSummary[]; now: number }) {
   const t = useT();
   const { navigate, lang } = useApp();
   return (
     <section className="wb-group">
       {title ? <h2 className="group-heading">{title}</h2> : null}
       <ul className="wb-list">
-        {list.map((w) => (
-          <li key={w.id}>
-            <a className="wb-card" href={`/w/${w.id}${window.location.search}`} onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-              e.preventDefault();
-              navigate(`/w/${w.id}`);
-            }}>
-              <span className="wb-icon" aria-hidden="true"><IconSheet /></span>
-              <span className="wb-text">
-                <strong>{w.title || t("home.untitled")}</strong>
-                <span className="meta">
-                  {w.role !== "owner" ? `${t("home.owner", { name: w.owner })} · ` : ""}
-                  {t("home.changed", { when: timeAgo(w.updated_at, now, lang) })}
-                </span>
-              </span>
-              {w.role !== "owner" ? <span className={`badge role-${w.role}`}>{t(w.role === "edit" ? "role.edit" : "role.view")}</span> : null}
-            </a>
+        {list.map((d) => (
+          <li key={d.id}>
+            <DocCard
+              doc={d} now={now} lang={lang} t={t} search={window.location.search}
+              onOpen={() => navigate(docPath(d.id))}
+            />
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+/**
+ * One document in the list: a mark and the name of its kind, its title, whose
+ * it is and what the person may do with it. One of a kind the client does not
+ * know is shown the same way but is not a link.
+ */
+export function DocCard({ doc, now, lang, t, search, onOpen }: {
+  doc: DocSummary; now: number; lang: Lang; t: TFunction; search: string; onOpen: () => void;
+}) {
+  const openable = isOpenable(doc);
+  const kindLabel = isKnownKind(doc.kind) ? t(`kind.${doc.kind}` as const) : t("kind.unknown");
+  const body = (
+    <>
+      <span className="wb-icon" aria-hidden="true">{doc.kind === "sheet" ? <IconSheet /> : doc.kind === "markdown" ? <IconMarkdown /> : <IconFile />}</span>
+      <span className="wb-text">
+        <strong>{doc.title || t("home.untitled")}</strong>
+        <span className="meta">
+          <span className={`kind-tag kind-${isKnownKind(doc.kind) ? doc.kind : "unknown"}`}>{kindLabel}</span>
+          {" · "}
+          {doc.role !== "owner" ? `${t("home.owner", { name: doc.owner })} · ` : ""}
+          {t("home.changed", { when: timeAgo(doc.updated_at, now, lang) })}
+          {!openable ? ` · ${t("kind.cannotOpen")}` : ""}
+        </span>
+      </span>
+      {doc.role !== "owner" ? <span className={`badge role-${doc.role}`}>{t(doc.role === "edit" ? "role.edit" : "role.view")}</span> : null}
+    </>
+  );
+  if (!openable) return <div className="wb-card disabled" aria-disabled="true">{body}</div>;
+  return (
+    <a
+      className="wb-card" href={`${docPath(doc.id)}${search}`}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        onOpen();
+      }}
+    >
+      {body}
+    </a>
   );
 }

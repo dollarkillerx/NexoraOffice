@@ -19,11 +19,13 @@ export function DevBar({ world, transport }: { world: FakeWorld; transport: Fake
           <button type="button" disabled={!transport} onClick={() => { if (transport) { transport.autoReconnectMs = 4000; transport.drop(); } }}>Cut connection 4 s</button>
           <button type="button" onClick={() => world.sim.mikeEdits()}>Mika edits a cell</button>
           <button type="button" onClick={() => world.sim.claudeWrites()}>Claude (AI) writes</button>
+          <button type="button" onClick={() => world.sim.mikaTypes()}>Mika types in the notes</button>
+          <button type="button" onClick={() => world.sim.claudeInserts()}>Claude adds a section to the notes</button>
           <hr />
           <span>Start as (reloads the page):</span>
           {FAKE_STARTS.map((s) => <button key={s} type="button" onClick={() => go(s)}>{s}{s === world.start ? " (now)" : ""}</button>)}
           <hr />
-          <span>Links to the sales workbook:</span>
+          <span>Links to the sales doc:</span>
           <a href={`/s/${world.links.guests}?fake=1&as=signedout`}>takes guests (as signed out)</a>
           <a href={`/s/${world.links.accountsOnly}?fake=1&as=signedout`}>accounts only (as signed out)</a>
           <a href={`/s/does-not-exist?fake=1&as=signedout`}>no such link</a>

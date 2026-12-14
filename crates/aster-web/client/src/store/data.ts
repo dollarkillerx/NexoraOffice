@@ -1,4 +1,4 @@
-// The confirmed state of one workbook as the server told it: sheet meta,
+// The confirmed state of one doc as the server told it: sheet meta,
 // styles and a sparse cache of cells filled window by window. No pending
 // edits are mixed in here; those are laid over by DocStore. The same class
 // holds a read-only version preview, which is a second copy of the same shape.
@@ -65,7 +65,7 @@ export class DocData {
   info: WorkbookInfo;
   readonly styles = new Map<number, Style>();
   readonly sheets = new Map<number, SheetData>();
-  /** The saved version this copy shows, or undefined for the live workbook. */
+  /** The saved version this copy shows, or undefined for the live doc. */
   readonly version?: string;
   /** Bumped whenever cached cells are thrown away, so late answers can be recognised. */
   generation = 0;
@@ -96,7 +96,7 @@ export class DocData {
     this.info = { ...this.info, title };
   }
 
-  /** Take new workbook info (a join, a reset): sheets that are gone are dropped. */
+  /** Take new doc info (a join, a reset): sheets that are gone are dropped. */
   setInfo(info: WorkbookInfo): void {
     this.info = info;
     this.syncSheets();
@@ -197,7 +197,7 @@ export class DocData {
     return { cells: touched, reload };
   }
 
-  /** `workbook.reset`: drop every cell and style and start again from the new info. */
+  /** `doc.reset`: drop every cell and style and start again from the new info. */
   reset(info: WorkbookInfo): void {
     this.styles.clear();
     this.sheets.clear();

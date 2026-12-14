@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DocStore } from "../store/doc";
-import type { Presence } from "../protocol";
+import type { Presence, SheetPresence } from "../protocol";
 import { TAG_FADE_MS, TAG_MS, tagAlpha } from "./paint";
 
 describe("name tags of other people", () => {
@@ -15,7 +15,7 @@ describe("name tags of other people", () => {
   });
 
   const mika = { id: "u_m", name: "Mika", color: "#1f9d8b", kind: "person" as const };
-  const at = (r: number, editing = false): Presence => ({ user: mika, sheet: 1, selection: { r0: r, c0: 0, r1: r, c1: 0 }, active: { r, c: 0 }, editing });
+  const at = (r: number, editing = false): Presence & SheetPresence => ({ user: mika, sheet: 1, selection: { r0: r, c0: 0, r1: r, c1: 0 }, active: { r, c: 0 }, editing });
 
   it("the store notes when someone moved or began to edit, not when nothing changed", () => {
     const store = new DocStore();

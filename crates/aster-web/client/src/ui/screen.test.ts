@@ -16,7 +16,7 @@ const setup: Me = { account: null, guest: null, setup: { code_needed: true } };
 const setupLoopback: Me = { account: null, guest: null, setup: { code_needed: false } };
 
 const home: Route = { page: "home" };
-const editor: Route = { page: "editor", id: "wb_1" };
+const editor: Route = { page: "doc", id: "wb_1" };
 const link: Route = { page: "share", secret: "Zx81LmN0pXyTa4f9Qc_7bQ" };
 const accounts: Route = { page: "accounts" };
 const nothing: Route = { page: "unknown" };
@@ -41,21 +41,21 @@ const rows: Row[] = [
 
   // Signing in
   ["signed out on the list", { route: home, me: out }, { kind: "sign_in" }],
-  ["signed out on a workbook", { route: editor, me: out }, { kind: "sign_in" }],
+  ["signed out on a doc", { route: editor, me: out }, { kind: "sign_in" }],
   ["signed out on the accounts page", { route: accounts, me: out }, { kind: "sign_in" }],
   ["signed out on an unknown address", { route: nothing, me: out }, { kind: "sign_in" }],
 
   // A forced password change comes before everything else
   ["must change on the list", { route: home, me: mustChange }, { kind: "change_password" }],
-  ["must change on a workbook", { route: editor, me: mustChange }, { kind: "change_password" }],
+  ["must change on a doc", { route: editor, me: mustChange }, { kind: "change_password" }],
   ["must change on a link", { route: link, me: mustChange }, { kind: "change_password" }],
   ["must change on accounts", { route: accounts, me: mustChange }, { kind: "change_password" }],
 
   // Signed in
   ["account on the list", { route: home, me: user }, { kind: "home" }],
   ["guest on the list", { route: home, me: guest }, { kind: "home" }],
-  ["account on a workbook", { route: editor, me: user }, { kind: "workbook", id: "wb_1" }],
-  ["guest on a workbook", { route: editor, me: guest }, { kind: "workbook", id: "wb_1" }],
+  ["account on a doc", { route: editor, me: user }, { kind: "doc", id: "wb_1" }],
+  ["guest on a doc", { route: editor, me: guest }, { kind: "doc", id: "wb_1" }],
   ["administrator on the accounts page", { route: accounts, me: admin }, { kind: "accounts" }],
   ["plain account on the accounts page", { route: accounts, me: user }, { kind: "unknown" }],
   ["guest on the accounts page", { route: accounts, me: guest }, { kind: "unknown" }],
@@ -86,7 +86,7 @@ describe("decideScreen", () => {
   it("covers every kind of screen", () => {
     const kinds = new Set(rows.map((r) => r[2].kind));
     expect([...kinds].sort()).toEqual(
-      ["accounts", "change_password", "guest_card", "home", "link_gone", "loading", "needs_account", "opening_link", "setup", "sign_in", "unknown", "workbook"],
+      ["accounts", "change_password", "doc", "guest_card", "home", "link_gone", "loading", "needs_account", "opening_link", "setup", "sign_in", "unknown"],
     );
   });
 });

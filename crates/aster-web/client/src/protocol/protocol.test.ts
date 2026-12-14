@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import examples from "../../../api/examples.json";
 import {
-  AUTH_FAILED_REASONS, FORBIDDEN_REASONS, HTTP_METHODS, INVALID_OP_REASONS, NOT_FOUND_REASONS,
-  type Methods, type Notifications, type Op, type RpcErrorBody,
+  AUTH_FAILED_REASONS, FORBIDDEN_REASONS, HTTP_METHODS, INVALID_OP_REASONS, NOT_FOUND_REASONS, isSheetPresence, isTextPresence,
+  type Methods, type Notifications, type Op, type Presence, type RpcErrorBody,
 } from "./types";
 
 // Every example is assigned to its type with `satisfies`: a field that is
@@ -29,6 +29,10 @@ type MethodExamples = { [K in keyof Methods]: Loose<{ params: Methods[K]["params
 type NotificationExamples = { [K in keyof Notifications]: Loose<Notifications[K]>[] };
 
 const methods = examples.methods satisfies MethodExamples;
+// `more_methods` holds further examples of methods whose shapes go by the document's kind.
+// A JSON array loses the link between a method's name and its shape, so each example must fit the shape of some method.
+type MoreExample = { method: string } & { [K in keyof Methods]: Loose<{ params: Methods[K]["params"]; result: Methods[K]["result"] }> }[keyof Methods];
+const moreMethods = examples.more_methods satisfies MoreExample[];
 const ops = examples.ops satisfies Loose<Op>[];
 const notifications = examples.notifications satisfies NotificationExamples;
 const errors = examples.errors satisfies Loose<RpcErrorBody>[];
@@ -41,14 +45,14 @@ const methodNames: Record<keyof Methods, true> = {
   "account.list": true, "account.create": true, "account.update": true, "account.set_password": true,
   "share.list": true, "share.add": true, "share.remove": true, "share.link_create": true,
   "share.link_update": true, "share.link_revoke": true, "share.peek": true, "share.open": true,
-  "workbook.list": true, "workbook.create": true, "workbook.rename": true, "workbook.info": true,
-  "sheet.cells": true, "op.apply": true, "op.undo": true, "op.redo": true,
+  "doc.list": true, "doc.create": true, "doc.get": true, "doc.rename": true, "workbook.info": true,
+  "sheet.cells": true, "op.apply": true, "op.undo": true, "op.redo": true, "text.read": true, "text.changes": true,
   "version.list": true, "version.create": true, "version.restore": true, "history.list": true,
   "token.list": true, "token.create": true, "token.revoke": true,
 };
 const notificationNames: Record<keyof Notifications, true> = {
   "op.applied": true, "cells.updated": true, "presence.changed": true, "users.changed": true,
-  "workbook.renamed": true, "workbook.reset": true, "versions.changed": true, "access.changed": true,
+  "doc.renamed": true, "doc.reset": true, "versions.changed": true, "access.changed": true,
 };
 
 describe("protocol examples", () => {
@@ -63,8 +67,27 @@ describe("protocol examples", () => {
   it("covers every kind of change", () => {
     const kinds = new Set(ops.map((o) => o.type));
     expect([...kinds].sort()).toEqual(
-      ["add_sheet", "clear", "delete", "delete_sheet", "format", "insert", "rename_sheet", "resize", "set_cells"],
+      ["add_sheet", "clear", "delete", "delete_sheet", "edit", "format", "insert", "rename_sheet", "resize", "set_cells"],
     );
+  });
+
+  it("holds further examples only of methods that have a type", () => {
+    expect(moreMethods.length).toBeGreaterThan(0);
+    for (const m of moreMethods) expect(Object.keys(methodNames), m.method).toContain(m.method);
+  });
+
+  it("has a text presence, a text join and a Markdown document among the further examples", () => {
+    const joined = examples.more_methods.find((m) => m.method === "session.join")?.result as Methods["session.join"]["result"] | undefined;
+    expect(joined?.doc.kind).toBe("markdown");
+    expect(joined?.info).toBeUndefined();
+    expect(joined?.users.every((u) => isTextPresence(u))).toBe(true);
+    expect(examples.more_methods.filter((m) => m.method === "session.presence").map((m) => "cursor" in m.params)).toEqual([true, true]);
+  });
+
+  it("tells the two presences apart by their fields", () => {
+    const sheetJoin = methods["session.join"].result;
+    expect(sheetJoin.users.every((u) => isSheetPresence(u as unknown as Presence))).toBe(true);
+    expect(sheetJoin.info).toBeDefined();
   });
 
   it("uses only the closed sets of strings the types name", () => {
@@ -79,14 +102,16 @@ describe("protocol examples", () => {
       }
     };
     walk(examples);
-    const allowed = new Set(["person", "ai", "named", "auto", "before_restore", "number", "date", "error", "bool", "text"]);
+    const allowed = new Set([
+      "person", "ai", "named", "auto", "before_restore", "number", "date", "error", "bool", "text", "sheet", "markdown",
+    ]);
     for (const k of kinds) expect(allowed.has(k), k).toBe(true);
   });
 
   it("lists the application error codes of section 3", () => {
     expect(errors.map((e) => e.data?.code)).toEqual([
       "not_found", "not_joined", "not_found", "forbidden", "forbidden", "conflict", "invalid_op", "too_large",
-      "unauthorized", "bad_file", "auth_failed", "auth_failed",
+      "unauthorized", "bad_file", "auth_failed", "auth_failed", "invalid_op", "invalid_op", "invalid_op",
     ]);
   });
 

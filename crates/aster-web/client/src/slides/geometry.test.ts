@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ShapeView } from "../protocol";
 import {
-  boundsOf, centreOf, meets, moveSets, nudge, resizeMany, resizeOne, rotate, selectionBox, turnTo, withGroups, type Handle,
+  boundsOf, centreOf, meets, moveSets, nudge, resizeMany, resizeOne, rotate, selectionBox, turnTo, withGroups,
 } from "./geometry";
 
 const shape = (id: number, x: number, y: number, w: number, h: number, extra: Partial<ShapeView> = {}): ShapeView => ({ id, kind: "shape", x, y, w, h, ...extra });

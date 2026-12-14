@@ -59,3 +59,18 @@ export const IconCopy = () => <Icon><rect x="7" y="7" width="9" height="9" rx="1
 export const IconSparkle = () => <Icon size={14}><path d="m10 3 1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6z" fill="currentColor" stroke="none" /></Icon>;
 export const IconGlobe = () => <Icon><circle cx="10" cy="10" r="6.5" /><path d="M3.5 10h13M10 3.5c2 2 2.8 4 2.8 6.5S12 14.500 10 16.500c-2-2-2.800-4-2.800-6.500S8 5.500 10 3.500z" /></Icon>;
 export const IconShare = () => <Icon><circle cx="14.5" cy="5" r="2.3" /><circle cx="5.5" cy="10" r="2.3" /><circle cx="14.5" cy="15" r="2.3" /><path d="m7.6 8.9 4.8-2.8M7.6 11.1l4.8 2.8" /></Icon>;
+
+// Presentation editor.
+export const IconMore = () => <Icon><circle cx="4.5" cy="10" r="1.2" fill="currentColor" /><circle cx="10" cy="10" r="1.2" fill="currentColor" /><circle cx="15.5" cy="10" r="1.2" fill="currentColor" /></Icon>;
+export const IconPlay = () => <Icon><path d="M6 4.5v11l9-5.5z" /></Icon>;
+export const IconTextBox = () => <Icon><rect x="3" y="4" width="14" height="12" rx="1" strokeDasharray="2 2" /><path d="M7 7.5h6M10 7.5v6" /></Icon>;
+export const IconRect = () => <Icon><rect x="3.5" y="5.5" width="13" height="9" /></Icon>;
+export const IconRoundRect = () => <Icon><rect x="3.5" y="5.5" width="13" height="9" rx="3" /></Icon>;
+export const IconEllipse = () => <Icon><ellipse cx="10" cy="10" rx="7" ry="5" /></Icon>;
+export const IconTriangle = () => <Icon><path d="M10 4.5 16.5 15.5h-13z" /></Icon>;
+export const IconArrowShape = () => <Icon><path d="M3.5 8h7V5l6 5-6 5v-3h-7z" /></Icon>;
+export const IconLineShape = () => <Icon><path d="M4 15 16 5" /></Icon>;
+export const IconToFront = () => <Icon><rect x="3.5" y="3.5" width="8" height="8" /><rect x="8.5" y="8.5" width="8" height="8" fill="currentColor" fillOpacity=".25" /></Icon>;
+export const IconToBack = () => <Icon><rect x="8.5" y="8.5" width="8" height="8" /><rect x="3.5" y="3.5" width="8" height="8" fill="currentColor" fillOpacity=".25" /></Icon>;
+export const IconTrash = () => <Icon><path d="M4.5 6h11M8 6V4h4v2M6 6l.6 10h6.8L14 6" /></Icon>;
+export const IconLineColor = () => <Icon><rect x="4" y="4" width="12" height="12" rx="1" /><path d="M4 18h12" strokeWidth="2.4" /></Icon>;

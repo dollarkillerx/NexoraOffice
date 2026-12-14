@@ -11,11 +11,11 @@ use std::time::Duration;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Row};
 
-use crate::book::{Note, Record};
-use crate::protocol::{Author, Grant, Role, Scope, User, UserKind};
+use crate::protocol::{Author, DocKind, Grant, Role, Scope, User, UserKind};
 use crate::store::{
+    Note, Record,
     AccountPatch, AccountRow, Appended, Fut, LinkRow, Listed, MemberRow, OpRow, SessionRow,
-    Storage, StoreError, StoreResult, StoredKind, TokenRow, VersionRow, WorkbookRow,
+    Storage, StoreError, StoreResult, StoredKind, TokenRow, VersionRow, DocRow,
 };
 
 /// SQL built from constants and a checked schema name, never from input.
@@ -28,6 +28,7 @@ macro_rules! sql {
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_accounts.sql")),
+    (3, include_str!("../migrations/0003_doc_kind.sql")),
 ];
 
 /// A number that names the migration lock.
@@ -137,9 +138,13 @@ impl PgStore {
     }
 }
 
-fn workbook_row(row: &sqlx::postgres::PgRow) -> Result<WorkbookRow, sqlx::Error> {
-    Ok(WorkbookRow {
+fn doc_row(row: &sqlx::postgres::PgRow) -> Result<DocRow, sqlx::Error> {
+    Ok(DocRow {
         id: row.try_get("id")?,
+        kind: {
+            let text: String = row.try_get("kind")?;
+            DocKind::parse(&text).ok_or_else(|| sqlx::Error::Decode("a document kind".into()))?
+        },
         title: row.try_get("title")?,
         seq: row.try_get::<i64, _>("seq")? as u64,
         created_at: row.try_get("created_at")?,
@@ -148,7 +153,7 @@ fn workbook_row(row: &sqlx::postgres::PgRow) -> Result<WorkbookRow, sqlx::Error>
     })
 }
 
-const WORKBOOK_COLUMNS: &str = "id, title, seq, created_at, updated_at, owner_id";
+const DOC_COLUMNS: &str = "id, kind, title, seq, created_at, updated_at, owner_id";
 
 fn role_of(text: &str) -> StoreResult<Role> {
     match text {
@@ -163,11 +168,11 @@ fn grant_of(text: &str) -> StoreResult<Grant> {
     Grant::parse(text).ok_or_else(|| bad("a role"))
 }
 
-/// A listed workbook: the workbook's columns, then `role` and `owner_name`.
+/// A listed doc: the doc's columns, then `role` and `owner_name`.
 fn listed(row: &sqlx::postgres::PgRow) -> StoreResult<Listed> {
     let role: String = row.try_get("role").map_err(fail)?;
     Ok(Listed {
-        row: workbook_row(row).map_err(fail)?,
+        row: doc_row(row).map_err(fail)?,
         role: role_of(&role)?,
         owner_name: row.try_get("owner_name").map_err(fail)?,
     })
@@ -207,7 +212,7 @@ fn link_row(row: &sqlx::postgres::PgRow) -> StoreResult<LinkRow> {
     let role: String = row.try_get("role").map_err(fail)?;
     Ok(LinkRow {
         id: row.try_get("id").map_err(fail)?,
-        workbook: row.try_get("workbook_id").map_err(fail)?,
+        doc: row.try_get("workbook_id").map_err(fail)?,
         secret: row.try_get("secret").map_err(fail)?,
         role: grant_of(&role)?,
         guests: row.try_get("guests").map_err(fail)?,
@@ -219,7 +224,7 @@ fn link_row(row: &sqlx::postgres::PgRow) -> StoreResult<LinkRow> {
 fn member_row(row: &sqlx::postgres::PgRow) -> StoreResult<MemberRow> {
     let role: String = row.try_get("m_role").map_err(fail)?;
     Ok(MemberRow {
-        workbook: row.try_get("m_workbook").map_err(fail)?,
+        doc: row.try_get("m_workbook").map_err(fail)?,
         account: row.try_get("m_account").map_err(fail)?,
         role: grant_of(&role)?,
         via_link: row.try_get("m_via_link").map_err(fail)?,
@@ -247,7 +252,7 @@ fn op_row(row: &sqlx::postgres::PgRow) -> StoreResult<OpRow> {
     let record: Record = serde_json::from_str(&get("record")?).map_err(|_| bad("a record"))?;
     let note: Note = serde_json::from_str(&get("note")?).map_err(|_| bad("a note"))?;
     Ok(OpRow {
-        workbook: get("workbook_id")?,
+        doc: get("workbook_id")?,
         seq: row.try_get::<i64, _>("seq").map_err(fail)? as u64,
         op_id: get("op_id")?,
         user: {
@@ -275,7 +280,7 @@ fn version_row(row: &sqlx::postgres::PgRow) -> StoreResult<VersionRow> {
     let by_kind: Option<String> = row.try_get("by_kind").map_err(fail)?;
     Ok(VersionRow {
         id: row.try_get("id").map_err(fail)?,
-        workbook: row.try_get("workbook_id").map_err(fail)?,
+        doc: row.try_get("workbook_id").map_err(fail)?,
         seq: row.try_get::<i64, _>("seq").map_err(fail)? as u64,
         name: row.try_get("name").map_err(fail)?,
         kind: StoredKind::parse(&kind).ok_or_else(|| bad("a version kind"))?,
@@ -296,7 +301,7 @@ fn token_row(row: &sqlx::postgres::PgRow) -> StoreResult<TokenRow> {
     let scope: String = row.try_get("scope").map_err(fail)?;
     Ok(TokenRow {
         id: row.try_get("id").map_err(fail)?,
-        workbook: row.try_get("workbook_id").map_err(fail)?,
+        doc: row.try_get("workbook_id").map_err(fail)?,
         name: row.try_get("name").map_err(fail)?,
         scope: if scope == "edit" {
             Scope::Edit
@@ -325,7 +330,7 @@ async fn insert_version(pool: &PgPool, row: &VersionRow, bytes: &[u8]) -> StoreR
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb, $10, $11, $12)",
     )
     .bind(&row.id)
-    .bind(&row.workbook)
+    .bind(&row.doc)
     .bind(row.seq as i64)
     .bind(&row.name)
     .bind(row.kind.as_str())
@@ -368,17 +373,18 @@ async fn insert_account(
 }
 
 impl Storage for PgStore {
-    fn create_workbook<'a>(
+    fn create_doc<'a>(
         &'a self,
-        row: &'a WorkbookRow,
+        row: &'a DocRow,
         origin: &'a VersionRow,
         bytes: &'a [u8],
     ) -> Fut<'a, ()> {
         Box::pin(async move {
             sqlx::query(
-                "insert into workbooks (id, title, seq, created_at, updated_at, owner_id) values ($1, $2, $3, $4, $5, $6)",
+                "insert into workbooks (id, kind, title, seq, created_at, updated_at, owner_id) values ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(&row.id)
+            .bind(row.kind.as_str())
             .bind(&row.title)
             .bind(row.seq as i64)
             .bind(row.created_at)
@@ -391,34 +397,34 @@ impl Storage for PgStore {
         })
     }
 
-    fn list_workbooks(&self) -> Fut<'_, Vec<WorkbookRow>> {
+    fn list_docs(&self) -> Fut<'_, Vec<DocRow>> {
         Box::pin(async move {
             let rows = sqlx::query(sql!(
-                "select {WORKBOOK_COLUMNS} from workbooks order by updated_at desc, id"
+                "select {DOC_COLUMNS} from workbooks order by updated_at desc, id"
             ))
             .fetch_all(&self.pool)
             .await
             .map_err(fail)?;
-            rows.iter().map(|r| workbook_row(r).map_err(fail)).collect()
+            rows.iter().map(|r| doc_row(r).map_err(fail)).collect()
         })
     }
 
-    fn get_workbook<'a>(&'a self, id: &'a str) -> Fut<'a, Option<WorkbookRow>> {
+    fn get_doc<'a>(&'a self, id: &'a str) -> Fut<'a, Option<DocRow>> {
         Box::pin(async move {
             let row = sqlx::query(sql!(
-                "select {WORKBOOK_COLUMNS} from workbooks where id = $1"
+                "select {DOC_COLUMNS} from workbooks where id = $1"
             ))
             .bind(id)
             .fetch_optional(&self.pool)
             .await
             .map_err(fail)?;
             row.as_ref()
-                .map(|r| workbook_row(r).map_err(fail))
+                .map(|r| doc_row(r).map_err(fail))
                 .transpose()
         })
     }
 
-    fn rename_workbook<'a>(&'a self, id: &'a str, title: &'a str, at: i64) -> Fut<'a, ()> {
+    fn rename_doc<'a>(&'a self, id: &'a str, title: &'a str, at: i64) -> Fut<'a, ()> {
         Box::pin(async move {
             sqlx::query("update workbooks set title = $2, updated_at = greatest(updated_at, $3) where id = $1")
                 .bind(id)
@@ -439,7 +445,7 @@ impl Storage for PgStore {
                  values ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb, $10::text::jsonb, $11, $12) \
                  on conflict (workbook_id, op_id) do nothing",
             )
-            .bind(&op.workbook)
+            .bind(&op.doc)
             .bind(op.seq as i64)
             .bind(&op.op_id)
             .bind(&op.user.id)
@@ -457,7 +463,7 @@ impl Storage for PgStore {
             if inserted.rows_affected() == 0 {
                 let seq: i64 =
                     sqlx::query("select seq from ops where workbook_id = $1 and op_id = $2")
-                        .bind(&op.workbook)
+                        .bind(&op.doc)
                         .bind(&op.op_id)
                         .fetch_one(&mut *tx)
                         .await
@@ -469,7 +475,7 @@ impl Storage for PgStore {
             sqlx::query(
                 "update workbooks set seq = greatest(seq, $2), updated_at = greatest(updated_at, $3) where id = $1",
             )
-            .bind(&op.workbook)
+            .bind(&op.doc)
             .bind(op.seq as i64)
             .bind(op.at)
             .execute(&mut *tx)
@@ -480,10 +486,10 @@ impl Storage for PgStore {
         })
     }
 
-    fn op_seq_by_id<'a>(&'a self, workbook: &'a str, op_id: &'a str) -> Fut<'a, Option<u64>> {
+    fn op_seq_by_id<'a>(&'a self, doc: &'a str, op_id: &'a str) -> Fut<'a, Option<u64>> {
         Box::pin(async move {
             let row = sqlx::query("select seq from ops where workbook_id = $1 and op_id = $2")
-                .bind(workbook)
+                .bind(doc)
                 .bind(op_id)
                 .fetch_optional(&self.pool)
                 .await
@@ -493,12 +499,12 @@ impl Storage for PgStore {
         })
     }
 
-    fn ops_after<'a>(&'a self, workbook: &'a str, after: u64, limit: u32) -> Fut<'a, Vec<OpRow>> {
+    fn ops_after<'a>(&'a self, doc: &'a str, after: u64, limit: u32) -> Fut<'a, Vec<OpRow>> {
         Box::pin(async move {
             let rows = sqlx::query(sql!(
                 "select {OP_COLUMNS} from ops where workbook_id = $1 and seq > $2 order by seq limit $3"
             ))
-            .bind(workbook)
+            .bind(doc)
             .bind(after as i64)
             .bind(i64::from(limit))
             .fetch_all(&self.pool)
@@ -510,7 +516,7 @@ impl Storage for PgStore {
 
     fn ops_before<'a>(
         &'a self,
-        workbook: &'a str,
+        doc: &'a str,
         before: Option<u64>,
         limit: u32,
     ) -> Fut<'a, Vec<OpRow>> {
@@ -518,7 +524,7 @@ impl Storage for PgStore {
             let rows = sqlx::query(sql!(
                 "select {OP_COLUMNS} from ops where workbook_id = $1 and seq < $2 order by seq desc limit $3"
             ))
-            .bind(workbook)
+            .bind(doc)
             .bind(before.map_or(i64::MAX, |b| b as i64))
             .bind(i64::from(limit))
             .fetch_all(&self.pool)
@@ -528,12 +534,12 @@ impl Storage for PgStore {
         })
     }
 
-    fn has_undo_into<'a>(&'a self, workbook: &'a str, seq: u64) -> Fut<'a, bool> {
+    fn has_undo_into<'a>(&'a self, doc: &'a str, seq: u64) -> Fut<'a, bool> {
         Box::pin(async move {
             let row = sqlx::query(
                 "select 1 from ops where workbook_id = $1 and seq > $2 and target_seq is not null and target_seq <= $2 limit 1",
             )
-            .bind(workbook)
+            .bind(doc)
             .bind(seq as i64)
             .fetch_optional(&self.pool)
             .await
@@ -546,12 +552,12 @@ impl Storage for PgStore {
         Box::pin(async move { insert_version(&self.pool, row, bytes).await })
     }
 
-    fn all_versions<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<VersionRow>> {
+    fn all_versions<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<VersionRow>> {
         Box::pin(async move {
             let rows = sqlx::query(sql!(
                 "select {VERSION_COLUMNS} from versions where workbook_id = $1 order by seq desc, created_at desc, id desc"
             ))
-            .bind(workbook)
+            .bind(doc)
             .fetch_all(&self.pool)
             .await
             .map_err(fail)?;
@@ -559,12 +565,12 @@ impl Storage for PgStore {
         })
     }
 
-    fn get_version<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, Option<VersionRow>> {
+    fn get_version<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, Option<VersionRow>> {
         Box::pin(async move {
             let row = sqlx::query(sql!(
                 "select {VERSION_COLUMNS} from versions where workbook_id = $1 and id = $2"
             ))
-            .bind(workbook)
+            .bind(doc)
             .bind(id)
             .fetch_optional(&self.pool)
             .await
@@ -573,10 +579,10 @@ impl Storage for PgStore {
         })
     }
 
-    fn version_bytes<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, Option<Vec<u8>>> {
+    fn version_bytes<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, Option<Vec<u8>>> {
         Box::pin(async move {
             let row = sqlx::query("select data from versions where workbook_id = $1 and id = $2")
-                .bind(workbook)
+                .bind(doc)
                 .bind(id)
                 .fetch_optional(&self.pool)
                 .await
@@ -586,7 +592,7 @@ impl Storage for PgStore {
         })
     }
 
-    fn prune_auto<'a>(&'a self, workbook: &'a str, keep: usize) -> Fut<'a, usize> {
+    fn prune_auto<'a>(&'a self, doc: &'a str, keep: usize) -> Fut<'a, usize> {
         Box::pin(async move {
             let done = sqlx::query(
                 "delete from versions where id in ( \
@@ -594,7 +600,7 @@ impl Storage for PgStore {
                      and not exists (select 1 from ops o where o.workbook_id = v.workbook_id and o.ref_version = v.id) \
                    order by v.seq desc, v.created_at desc, v.id desc offset $2)",
             )
-            .bind(workbook)
+            .bind(doc)
             .bind(keep as i64)
             .execute(&self.pool)
             .await
@@ -610,7 +616,7 @@ impl Storage for PgStore {
                  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
             .bind(&row.id)
-            .bind(&row.workbook)
+            .bind(&row.doc)
             .bind(&row.name)
             .bind(match row.scope {
                 Scope::Read => "read",
@@ -629,12 +635,12 @@ impl Storage for PgStore {
         })
     }
 
-    fn list_tokens<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<TokenRow>> {
+    fn list_tokens<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<TokenRow>> {
         Box::pin(async move {
             let rows = sqlx::query(sql!(
                 "select {TOKEN_COLUMNS} from tokens where workbook_id = $1 order by created_at desc, id desc"
             ))
-            .bind(workbook)
+            .bind(doc)
             .fetch_all(&self.pool)
             .await
             .map_err(fail)?;
@@ -653,11 +659,11 @@ impl Storage for PgStore {
         })
     }
 
-    fn revoke_token<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool> {
+    fn revoke_token<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, bool> {
         Box::pin(async move {
             let done =
                 sqlx::query("update tokens set revoked = true where workbook_id = $1 and id = $2")
-                    .bind(workbook)
+                    .bind(doc)
                     .bind(id)
                     .execute(&self.pool)
                     .await
@@ -678,10 +684,10 @@ impl Storage for PgStore {
         })
     }
 
-    fn list_workbooks_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>> {
+    fn list_docs_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>> {
         Box::pin(async move {
             let rows = sqlx::query(
-                "select w.id, w.title, w.seq, w.created_at, w.updated_at, w.owner_id, \
+                "select w.id, w.kind, w.title, w.seq, w.created_at, w.updated_at, w.owner_id, \
                         case when w.owner_id = $1 then 'owner' else m.role end as role, \
                         coalesce(o.display_name, '') as owner_name \
                  from workbooks w \
@@ -698,10 +704,10 @@ impl Storage for PgStore {
         })
     }
 
-    fn list_workbooks_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>> {
+    fn list_docs_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>> {
         Box::pin(async move {
             let rows = sqlx::query(
-                "select w.id, w.title, w.seq, w.created_at, w.updated_at, w.owner_id, \
+                "select w.id, w.kind, w.title, w.seq, w.created_at, w.updated_at, w.owner_id, \
                         case when bool_or(l.role = 'edit') then 'edit' else 'view' end as role, \
                         coalesce((select display_name from accounts where id = w.owner_id), '') as owner_name \
                  from workbooks w \
@@ -718,7 +724,7 @@ impl Storage for PgStore {
         })
     }
 
-    fn account_role<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, Option<Role>> {
+    fn account_role<'a>(&'a self, doc: &'a str, account: &'a str) -> Fut<'a, Option<Role>> {
         Box::pin(async move {
             let row = sqlx::query(
                 "select case when w.owner_id = a.id then 'owner' \
@@ -726,7 +732,7 @@ impl Storage for PgStore {
                  from workbooks w join accounts a on a.id = $2 and not a.disabled \
                  where w.id = $1",
             )
-            .bind(workbook)
+            .bind(doc)
             .bind(account)
             .fetch_optional(&self.pool)
             .await
@@ -737,14 +743,14 @@ impl Storage for PgStore {
         })
     }
 
-    fn guest_role<'a>(&'a self, workbook: &'a str, session: &'a str) -> Fut<'a, Option<Grant>> {
+    fn guest_role<'a>(&'a self, doc: &'a str, session: &'a str) -> Fut<'a, Option<Grant>> {
         Box::pin(async move {
             let row = sqlx::query(
                 "select l.role from guest_links g join share_links l on l.id = g.link_id \
                  where g.session_id = $2 and l.workbook_id = $1 and l.guests \
                  order by (l.role = 'edit') desc limit 1",
             )
-            .bind(workbook)
+            .bind(doc)
             .bind(session)
             .fetch_optional(&self.pool)
             .await
@@ -1035,7 +1041,7 @@ impl Storage for PgStore {
                  values ($1, $2, $3, $4, $5) \
                  on conflict (workbook_id, account_id) do update set role = excluded.role, via_link = excluded.via_link",
             )
-            .bind(&row.workbook)
+            .bind(&row.doc)
             .bind(&row.account)
             .bind(row.role.as_str())
             .bind(&row.via_link)
@@ -1047,11 +1053,11 @@ impl Storage for PgStore {
         })
     }
 
-    fn remove_member<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, bool> {
+    fn remove_member<'a>(&'a self, doc: &'a str, account: &'a str) -> Fut<'a, bool> {
         Box::pin(async move {
             let done =
                 sqlx::query("delete from members where workbook_id = $1 and account_id = $2")
-                    .bind(workbook)
+                    .bind(doc)
                     .bind(account)
                     .execute(&self.pool)
                     .await
@@ -1060,7 +1066,7 @@ impl Storage for PgStore {
         })
     }
 
-    fn list_members<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>> {
+    fn list_members<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>> {
         Box::pin(async move {
             let rows = sqlx::query(
                 "select m.workbook_id as m_workbook, m.account_id as m_account, m.role as m_role, \
@@ -1069,7 +1075,7 @@ impl Storage for PgStore {
                  from members m join accounts a on a.id = m.account_id \
                  where m.workbook_id = $1 order by a.display_name, a.username",
             )
-            .bind(workbook)
+            .bind(doc)
             .fetch_all(&self.pool)
             .await
             .map_err(fail)?;
@@ -1086,7 +1092,7 @@ impl Storage for PgStore {
                  values ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(&row.id)
-            .bind(&row.workbook)
+            .bind(&row.doc)
             .bind(&row.secret)
             .bind(row.role.as_str())
             .bind(row.guests)
@@ -1099,12 +1105,12 @@ impl Storage for PgStore {
         })
     }
 
-    fn list_links<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<LinkRow>> {
+    fn list_links<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<LinkRow>> {
         Box::pin(async move {
             let rows = sqlx::query(sql!(
                 "select {LINK_COLUMNS} from share_links where workbook_id = $1 order by created_at, id"
             ))
-            .bind(workbook)
+            .bind(doc)
             .fetch_all(&self.pool)
             .await
             .map_err(fail)?;
@@ -1127,7 +1133,7 @@ impl Storage for PgStore {
 
     fn update_link<'a>(
         &'a self,
-        workbook: &'a str,
+        doc: &'a str,
         id: &'a str,
         role: Option<Grant>,
         guests: Option<bool>,
@@ -1138,7 +1144,7 @@ impl Storage for PgStore {
                 "update share_links set role = coalesce($3, role), guests = coalesce($4, guests) \
                  where workbook_id = $1 and id = $2 returning {LINK_COLUMNS}"
             ))
-            .bind(workbook)
+            .bind(doc)
             .bind(id)
             .bind(role.map(Grant::as_str))
             .bind(guests)
@@ -1167,12 +1173,12 @@ impl Storage for PgStore {
         })
     }
 
-    fn delete_link<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool> {
+    fn delete_link<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, bool> {
         Box::pin(async move {
             // The members who came through the link and its guests go with
             // it (foreign keys that cascade).
             let done = sqlx::query("delete from share_links where workbook_id = $1 and id = $2")
-                .bind(workbook)
+                .bind(doc)
                 .bind(id)
                 .execute(&self.pool)
                 .await

@@ -46,7 +46,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// What someone may do with a workbook. The order is the strength: a role
+/// What someone may do with a doc. The order is the strength: a role
 /// "at least `Edit`" is `Edit` or `Owner`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,9 +99,36 @@ impl Grant {
     }
 }
 
+/// What a document is: the kind decides which methods, which changes and
+/// which file it has. More kinds will follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocKind {
+    Sheet,
+    Markdown,
+}
+
+impl DocKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DocKind::Sheet => "sheet",
+            DocKind::Markdown => "markdown",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "sheet" => Some(DocKind::Sheet),
+            "markdown" => Some(DocKind::Markdown),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkbookSummary {
+pub struct DocSummary {
     pub id: String,
+    pub kind: DocKind,
     pub title: String,
     pub seq: u64,
     pub updated_at: i64,
@@ -251,13 +278,45 @@ pub struct CellView {
     pub tc: Option<String>,
 }
 
+/// Where someone is in a sheet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Presence {
-    pub user: User,
+pub struct SheetPresence {
     pub sheet: Option<u32>,
     pub selection: Option<Range>,
     pub active: Option<Position>,
     pub editing: bool,
+}
+
+/// A caret and where its selection started, in the text as it was after
+/// change `seq`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub anchor: u64,
+    pub head: u64,
+    pub seq: u64,
+}
+
+/// Where someone is in a text document; `null` before the first report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextPresence {
+    pub cursor: Option<Cursor>,
+}
+
+/// Where someone is in a document; the shape goes by the document's kind.
+/// A sheet's has `editing`, which no other kind's has: that is how the two
+/// are told apart when a message is read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Where {
+    Sheet(SheetPresence),
+    Text(TextPresence),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Presence {
+    pub user: User,
+    #[serde(flatten)]
+    pub at: Where,
 }
 
 /// Styles by id, as the contract's `{ "7": Style }`.
@@ -417,11 +476,78 @@ pub enum Op {
     },
 }
 
+/// One edit of a text document: take `del` UTF-16 units out at `at` and put
+/// `ins` in their place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextEdit {
+    pub at: u64,
+    pub del: u64,
+    pub ins: String,
+}
+
+/// A change of a text document. The edits are in normal form (see
+/// `crate::text`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TextOp {
+    Edit { edits: Vec<TextEdit> },
+}
+
+/// A change as `op.apply` carries it: a sheet's or a text document's, told
+/// apart by `type`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DocOp {
+    Sheet(Op),
+    Text(TextOp),
+}
+
+fn is_text_type(value: &serde_json::Value) -> bool {
+    value.get("type").and_then(serde_json::Value::as_str) == Some("edit")
+}
+
+impl From<Op> for DocOp {
+    fn from(op: Op) -> Self {
+        DocOp::Sheet(op)
+    }
+}
+
+impl From<TextOp> for DocOp {
+    fn from(op: TextOp) -> Self {
+        DocOp::Text(op)
+    }
+}
+
+impl Serialize for DocOp {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            DocOp::Sheet(op) => op.serialize(serializer),
+            DocOp::Text(op) => op.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DocOp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if is_text_type(&value) {
+            serde_json::from_value(value)
+                .map(DocOp::Text)
+                .map_err(D::Error::custom)
+        } else {
+            serde_json::from_value(value)
+                .map(DocOp::Sheet)
+                .map_err(D::Error::custom)
+        }
+    }
+}
+
 /// What `op.applied` carries: the change as it was made, or the undo or
 /// redo that was made of an earlier one.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppliedOp {
     Op(Op),
+    Text(TextOp),
     Undo { target_seq: u64 },
     Redo { target_seq: u64 },
 }
@@ -430,6 +556,7 @@ impl Serialize for AppliedOp {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             AppliedOp::Op(op) => op.serialize(serializer),
+            AppliedOp::Text(op) => op.serialize(serializer),
             AppliedOp::Undo { target_seq } => {
                 serde_json::json!({ "type": "undo", "target_seq": target_seq })
                     .serialize(serializer)
@@ -459,6 +586,9 @@ impl<'de> Deserialize<'de> for AppliedOp {
             Some("redo") => Ok(AppliedOp::Redo {
                 target_seq: target(&value)?,
             }),
+            Some("edit") => serde_json::from_value(value)
+                .map(AppliedOp::Text)
+                .map_err(D::Error::custom),
             _ => serde_json::from_value(value)
                 .map(AppliedOp::Op)
                 .map_err(D::Error::custom),
@@ -522,6 +652,7 @@ pub enum EntryType {
     AddSheet,
     RenameSheet,
     DeleteSheet,
+    Edit,
     Undo,
     Redo,
     Restore,
@@ -530,6 +661,10 @@ pub enum EntryType {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub seq: u64,
+    /// The oldest change the entry stands for, when it stands for more than
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_seq: Option<u64>,
     pub at: i64,
     pub by: User,
     #[serde(rename = "type")]
@@ -538,6 +673,11 @@ pub struct HistoryEntry {
     pub range: Option<String>,
     pub cells: u64,
     pub detail: Option<String>,
+    /// Text documents: UTF-16 units put in and taken out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -582,23 +722,18 @@ pub struct HelloResult {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkbookParam {
-    pub workbook: String,
+pub struct DocParam {
+    pub doc: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JoinResult {
-    pub info: WorkbookInfo,
+    pub doc: DocSummary,
     pub users: Vec<Presence>,
     pub role: Role,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PresenceParams {
-    pub sheet: Option<u32>,
-    pub selection: Option<Range>,
-    pub active: Option<Position>,
-    pub editing: bool,
+    /// A sheet's: its sheets. Other kinds read their content next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<WorkbookInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -606,29 +741,33 @@ pub struct Empty {}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ListResult {
-    pub workbooks: Vec<WorkbookSummary>,
+    pub docs: Vec<DocSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateParams {
+    /// A sheet when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DocKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
 }
 
+/// One document: what `doc.create` and `doc.get` answer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CreateResult {
-    pub workbook: WorkbookSummary,
+pub struct DocResult {
+    pub doc: DocSummary,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenameParams {
-    pub workbook: String,
+    pub doc: String,
     pub title: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InfoParams {
-    pub workbook: String,
+    pub doc: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
 }
@@ -640,7 +779,7 @@ pub struct InfoResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellsParams {
-    pub workbook: String,
+    pub doc: String,
     pub sheet: u32,
     pub range: Range,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -655,17 +794,52 @@ pub struct CellsResult {
     pub styles: Styles,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextReadParams {
+    pub doc: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextReadResult {
+    pub seq: u64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextChangesParams {
+    pub doc: String,
+    pub after_seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextChange {
+    pub seq: u64,
+    pub op_id: String,
+    pub by: User,
+    pub op: TextOp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextChangesResult {
+    pub changes: Vec<TextChange>,
+    pub more: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ApplyParams {
-    pub workbook: String,
+    pub doc: String,
     pub op_id: String,
     pub base_seq: u64,
-    pub op: Op,
+    pub op: DocOp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndoParams {
-    pub workbook: String,
+    pub doc: String,
     pub op_id: String,
 }
 
@@ -681,7 +855,7 @@ pub struct VersionListResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionCreateParams {
-    pub workbook: String,
+    pub doc: String,
     pub name: String,
 }
 
@@ -692,13 +866,13 @@ pub struct VersionCreateResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionRestoreParams {
-    pub workbook: String,
+    pub doc: String,
     pub version: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryParams {
-    pub workbook: String,
+    pub doc: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -718,7 +892,7 @@ pub struct TokenListResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenCreateParams {
-    pub workbook: String,
+    pub doc: String,
     pub name: String,
     pub scope: Scope,
 }
@@ -731,7 +905,7 @@ pub struct TokenCreateResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenRevokeParams {
-    pub workbook: String,
+    pub doc: String,
     pub token: String,
 }
 
@@ -861,7 +1035,7 @@ pub struct ShareListResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareAddParams {
-    pub workbook: String,
+    pub doc: String,
     pub username: String,
     pub role: Grant,
 }
@@ -873,20 +1047,20 @@ pub struct MemberResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareRemoveParams {
-    pub workbook: String,
+    pub doc: String,
     pub account: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkCreateParams {
-    pub workbook: String,
+    pub doc: String,
     pub role: Grant,
     pub guests: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkUpdateParams {
-    pub workbook: String,
+    pub doc: String,
     pub link: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Grant>,
@@ -901,18 +1075,13 @@ pub struct LinkResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkRevokeParams {
-    pub workbook: String,
+    pub doc: String,
     pub link: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretParams {
     pub secret: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OpenResult {
-    pub workbook: WorkbookSummary,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -926,55 +1095,59 @@ pub struct PeekResult {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpApplied {
-    pub workbook: String,
+    pub doc: String,
     pub seq: u64,
     pub op_id: String,
     pub by: User,
     pub op: AppliedOp,
-    pub patch: Patch,
+    /// A sheet's change only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<Patch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CellsUpdated {
-    pub workbook: String,
+    pub doc: String,
     pub seq: u64,
     pub patch: Patch,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PresenceChanged {
-    pub workbook: String,
+    pub doc: String,
     pub presence: Presence,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UsersChanged {
-    pub workbook: String,
+    pub doc: String,
     pub users: Vec<Presence>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkbookRenamed {
-    pub workbook: String,
+pub struct DocRenamed {
+    pub doc: String,
     pub title: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WorkbookReset {
-    pub workbook: String,
+pub struct DocReset {
+    pub doc: String,
     pub seq: u64,
     pub by: User,
-    pub info: WorkbookInfo,
+    /// A sheet's only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<WorkbookInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionsChanged {
-    pub workbook: String,
+    pub doc: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessChanged {
-    pub workbook: String,
+    pub doc: String,
     pub role: Option<Role>,
 }
 
@@ -1033,18 +1206,19 @@ mod tests {
         let all = examples();
         let m = &all["methods"];
         pair::<HelloParams, HelloResult>(m, "session.hello");
-        pair::<WorkbookParam, JoinResult>(m, "session.join");
+        pair::<DocParam, JoinResult>(m, "session.join");
         pair::<Empty, Empty>(m, "session.leave");
-        pair::<PresenceParams, Empty>(m, "session.presence");
-        pair::<Empty, ListResult>(m, "workbook.list");
-        pair::<CreateParams, CreateResult>(m, "workbook.create");
-        pair::<RenameParams, Empty>(m, "workbook.rename");
+        pair::<Where, Empty>(m, "session.presence");
+        pair::<Empty, ListResult>(m, "doc.list");
+        pair::<CreateParams, DocResult>(m, "doc.create");
+        pair::<DocParam, DocResult>(m, "doc.get");
+        pair::<RenameParams, Empty>(m, "doc.rename");
         pair::<InfoParams, InfoResult>(m, "workbook.info");
         pair::<CellsParams, CellsResult>(m, "sheet.cells");
         pair::<ApplyParams, SeqResult>(m, "op.apply");
         pair::<UndoParams, SeqResult>(m, "op.undo");
         pair::<UndoParams, SeqResult>(m, "op.redo");
-        pair::<WorkbookParam, VersionListResult>(m, "version.list");
+        pair::<DocParam, VersionListResult>(m, "version.list");
         pair::<VersionCreateParams, VersionCreateResult>(m, "version.create");
         pair::<VersionRestoreParams, SeqResult>(m, "version.restore");
         pair::<HistoryParams, HistoryResult>(m, "history.list");
@@ -1059,29 +1233,70 @@ mod tests {
         pair::<AccountCreateParams, AccountResult>(m, "account.create");
         pair::<AccountUpdateParams, AccountResult>(m, "account.update");
         pair::<SetPasswordParams, Empty>(m, "account.set_password");
-        pair::<WorkbookParam, ShareListResult>(m, "share.list");
+        pair::<DocParam, ShareListResult>(m, "share.list");
         pair::<ShareAddParams, MemberResult>(m, "share.add");
         pair::<ShareRemoveParams, Empty>(m, "share.remove");
         pair::<LinkCreateParams, LinkResult>(m, "share.link_create");
         pair::<LinkUpdateParams, LinkResult>(m, "share.link_update");
         pair::<LinkRevokeParams, Empty>(m, "share.link_revoke");
         pair::<SecretParams, PeekResult>(m, "share.peek");
-        pair::<SecretParams, OpenResult>(m, "share.open");
-        pair::<WorkbookParam, TokenListResult>(m, "token.list");
+        pair::<SecretParams, DocResult>(m, "share.open");
+        pair::<DocParam, TokenListResult>(m, "token.list");
         pair::<TokenCreateParams, TokenCreateResult>(m, "token.create");
         pair::<TokenRevokeParams, Empty>(m, "token.revoke");
+        pair::<TextReadParams, TextReadResult>(m, "text.read");
+        pair::<TextChangesParams, TextChangesResult>(m, "text.changes");
         // Nothing in the file is left without a type: a new method in the
         // examples must get a line above.
-        assert_eq!(m.as_object().map(|o| o.len()), Some(38));
+        assert_eq!(m.as_object().map(|o| o.len()), Some(41));
+    }
+
+    /// The examples that go by the document's kind.
+    #[test]
+    fn every_further_method_example_parses_and_writes_back() {
+        let all = examples();
+        let more = all["more_methods"].as_array().expect("more_methods");
+        for example in more {
+            let method = example["method"].as_str().expect("a method name");
+            let (params, result) = (&example["params"], &example["result"]);
+            match method {
+                "session.join" => {
+                    round_trip::<DocParam>(method, params);
+                    round_trip::<JoinResult>(method, result);
+                }
+                "session.presence" => {
+                    round_trip::<Where>(method, params);
+                    round_trip::<Empty>(method, result);
+                }
+                "doc.create" => {
+                    round_trip::<CreateParams>(method, params);
+                    round_trip::<DocResult>(method, result);
+                }
+                "op.apply" => {
+                    round_trip::<ApplyParams>(method, params);
+                    round_trip::<SeqResult>(method, result);
+                }
+                "text.read" => {
+                    round_trip::<TextReadParams>(method, params);
+                    round_trip::<TextReadResult>(method, result);
+                }
+                "history.list" => {
+                    round_trip::<HistoryParams>(method, params);
+                    round_trip::<HistoryResult>(method, result);
+                }
+                other => panic!("{other} has no type here"),
+            }
+        }
+        assert_eq!(more.len(), 7);
     }
 
     #[test]
     fn every_op_example_parses_and_writes_back() {
         let all = examples();
         let ops = all["ops"].as_array().expect("ops");
-        assert!(ops.len() >= 14);
+        assert!(ops.len() >= 16);
         for op in ops {
-            round_trip::<Op>("op", op);
+            round_trip::<DocOp>("op", op);
             // An op is also what `op.applied` carries.
             round_trip::<AppliedOp>("applied op", op);
         }
@@ -1109,11 +1324,11 @@ mod tests {
         for value in each("users.changed") {
             round_trip::<UsersChanged>("users.changed", &value);
         }
-        for value in each("workbook.renamed") {
-            round_trip::<WorkbookRenamed>("workbook.renamed", &value);
+        for value in each("doc.renamed") {
+            round_trip::<DocRenamed>("doc.renamed", &value);
         }
-        for value in each("workbook.reset") {
-            round_trip::<WorkbookReset>("workbook.reset", &value);
+        for value in each("doc.reset") {
+            round_trip::<DocReset>("doc.reset", &value);
         }
         for value in each("versions.changed") {
             round_trip::<VersionsChanged>("versions.changed", &value);

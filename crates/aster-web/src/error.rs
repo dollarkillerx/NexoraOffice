@@ -26,6 +26,9 @@ pub mod reason {
     pub const BAD_PASSWORD: &str = "bad_password";
     pub const OWN_ACCOUNT: &str = "own_account";
     pub const IS_OWNER: &str = "is_owner";
+    pub const WRONG_KIND: &str = "wrong_kind";
+    pub const BAD_EDITS: &str = "bad_edits";
+    pub const BAD_TEXT: &str = "bad_text";
 }
 
 /// The reasons a `forbidden` gives.
@@ -223,6 +226,9 @@ mod tests {
             (Kind::BadFile, None, None),
             (Kind::AuthFailed, Some(auth::BAD_CREDENTIALS), None),
             (Kind::AuthFailed, Some(auth::TOO_MANY_ATTEMPTS), Some(412)),
+            (Kind::InvalidOp, Some(reason::WRONG_KIND), None),
+            (Kind::InvalidOp, Some(reason::BAD_EDITS), None),
+            (Kind::InvalidOp, Some(reason::BAD_TEXT), None),
         ];
         assert_eq!(errors.len(), ours.len());
         for (example, (kind, why, retry_after)) in errors.iter().zip(ours) {

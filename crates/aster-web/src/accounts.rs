@@ -195,7 +195,7 @@ async fn setup(hub: &Arc<Hub>, session: &mut Session, p: SetupParams) -> ApiResu
         must_change_password: false,
         created_at: now_ms(),
     };
-    // One step decides who is first, and hands over the workbooks that had
+    // One step decides who is first, and hands over the docs that had
     // no owner.
     if !hub
         .store
@@ -250,7 +250,7 @@ async fn login(hub: &Arc<Hub>, session: &mut Session, p: LoginParams) -> ApiResu
     })
 }
 
-/// Let the caller's session (a guest's) open the workbook of a link.
+/// Let the caller's session (a guest's) open the doc of a link.
 pub async fn attach_guest(hub: &Arc<Hub>, session_id: &str, secret: &str) -> ApiResult<()> {
     let link = hub
         .store
@@ -284,7 +284,7 @@ async fn guest(hub: &Arc<Hub>, session: &mut Session, p: GuestParams) -> ApiResu
         )),
         Some(Identity::Guest { session: id, .. }) => {
             // Already a guest: the name may change, and a link adds its
-            // workbook.
+            // doc.
             if let Some(secret) = &p.secret {
                 attach_guest(hub, &id, secret).await?;
             }

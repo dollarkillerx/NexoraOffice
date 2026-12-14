@@ -1,4 +1,4 @@
-//! Where workbooks, changes, versions, tokens, accounts, sessions and
+//! Where docs, changes, versions, tokens, accounts, sessions and
 //! sharing are kept.
 //!
 //! One interface, two implementations: [`MemoryStore`] (tests, and a server
@@ -11,8 +11,9 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::book::{Note, Record};
-use crate::protocol::{Author, Grant, Role, Scope, User, VersionKind};
+use crate::protocol::{
+    Author, DocKind, EntryType, Grant, Op, Role, Scope, TextEdit, User, VersionKind,
+};
 
 /// Something went wrong keeping or reading data. The text is for the log.
 #[derive(Debug)]
@@ -29,9 +30,45 @@ impl std::error::Error for StoreError {}
 pub type StoreResult<T> = Result<T, StoreError>;
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = StoreResult<T>> + Send + 'a>>;
 
+/// A change as it is kept in the `ops` table. Everything a replay needs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Record {
+    Op {
+        op: Op,
+    },
+    /// A text change as it was applied (already moved through the changes
+    /// that came before it).
+    Edit {
+        edits: Vec<TextEdit>,
+    },
+    Undo {
+        target_seq: u64,
+    },
+    Redo {
+        target_seq: u64,
+    },
+    /// The document was made equal to a saved version.
+    Restore {
+        version: String,
+    },
+}
+
+/// The history entry of a change, as it is kept with it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    #[serde(rename = "type")]
+    pub kind: EntryType,
+    pub sheet_name: Option<String>,
+    pub range: Option<String>,
+    pub cells: u64,
+    pub detail: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct WorkbookRow {
+pub struct DocRow {
     pub id: String,
+    pub kind: DocKind,
     pub title: String,
     pub seq: u64,
     pub created_at: i64,
@@ -41,10 +78,10 @@ pub struct WorkbookRow {
     pub owner: Option<String>,
 }
 
-/// A workbook as one caller sees it in a list.
+/// A doc as one caller sees it in a list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listed {
-    pub row: WorkbookRow,
+    pub row: DocRow,
     pub role: Role,
     /// The owner's display name, empty when there is no owner.
     pub owner_name: String,
@@ -89,7 +126,7 @@ pub struct SessionRow {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberRow {
-    pub workbook: String,
+    pub doc: String,
     pub account: String,
     pub role: Grant,
     /// The share link they came through; `None` when added by name.
@@ -100,7 +137,7 @@ pub struct MemberRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkRow {
     pub id: String,
-    pub workbook: String,
+    pub doc: String,
     /// Kept readable, so that the owner can copy the link again.
     pub secret: String,
     pub role: Grant,
@@ -112,7 +149,7 @@ pub struct LinkRow {
 /// A change as stored: the record that replays it and who made it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpRow {
-    pub workbook: String,
+    pub doc: String,
     pub seq: u64,
     pub op_id: String,
     pub user: User,
@@ -130,7 +167,7 @@ impl OpRow {
         }
     }
 
-    /// The version a restore made the workbook equal to.
+    /// The version a restore made the doc equal to.
     pub fn ref_version(&self) -> Option<&str> {
         match &self.record {
             Record::Restore { version } => Some(version),
@@ -139,7 +176,7 @@ impl OpRow {
     }
 }
 
-/// What a stored version is for. `Origin` is the file a workbook started
+/// What a stored version is for. `Origin` is the file a doc started
 /// from; it is never listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StoredKind {
@@ -183,7 +220,7 @@ impl StoredKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VersionRow {
     pub id: String,
-    pub workbook: String,
+    pub doc: String,
     pub seq: u64,
     pub name: String,
     pub kind: StoredKind,
@@ -198,7 +235,7 @@ pub struct VersionRow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TokenRow {
     pub id: String,
-    pub workbook: String,
+    pub doc: String,
     pub name: String,
     pub scope: Scope,
     /// The account that made it. Tokens from before there were accounts
@@ -221,59 +258,59 @@ pub enum Appended {
 }
 
 pub trait Storage: Send + Sync {
-    fn create_workbook<'a>(
+    fn create_doc<'a>(
         &'a self,
-        row: &'a WorkbookRow,
+        row: &'a DocRow,
         origin: &'a VersionRow,
         bytes: &'a [u8],
     ) -> Fut<'a, ()>;
-    fn list_workbooks(&self) -> Fut<'_, Vec<WorkbookRow>>;
-    /// Every workbook the account owns or is a member of, newest change
+    fn list_docs(&self) -> Fut<'_, Vec<DocRow>>;
+    /// Every doc the account owns or is a member of, newest change
     /// first.
-    fn list_workbooks_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>>;
-    /// Every workbook a guest session has a role on through a link that
+    fn list_docs_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>>;
+    /// Every doc a guest session has a role on through a link that
     /// still takes guests.
-    fn list_workbooks_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>>;
-    fn get_workbook<'a>(&'a self, id: &'a str) -> Fut<'a, Option<WorkbookRow>>;
-    /// The role an enabled account has on a workbook: `Owner` for the
+    fn list_docs_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>>;
+    fn get_doc<'a>(&'a self, id: &'a str) -> Fut<'a, Option<DocRow>>;
+    /// The role an enabled account has on a doc: `Owner` for the
     /// owner, else a member's role. `None` for a disabled account.
-    fn account_role<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, Option<Role>>;
-    /// The highest role a guest session has on a workbook through the links
+    fn account_role<'a>(&'a self, doc: &'a str, account: &'a str) -> Fut<'a, Option<Role>>;
+    /// The highest role a guest session has on a doc through the links
     /// it came through that still take guests.
-    fn guest_role<'a>(&'a self, workbook: &'a str, session: &'a str) -> Fut<'a, Option<Grant>>;
-    fn rename_workbook<'a>(&'a self, id: &'a str, title: &'a str, at: i64) -> Fut<'a, ()>;
+    fn guest_role<'a>(&'a self, doc: &'a str, session: &'a str) -> Fut<'a, Option<Grant>>;
+    fn rename_doc<'a>(&'a self, id: &'a str, title: &'a str, at: i64) -> Fut<'a, ()>;
 
-    /// Store a change. It is durable when this returns. The workbook's
+    /// Store a change. It is durable when this returns. The doc's
     /// `seq` and `updated_at` move with it.
     fn append_op<'a>(&'a self, op: &'a OpRow) -> Fut<'a, Appended>;
-    fn op_seq_by_id<'a>(&'a self, workbook: &'a str, op_id: &'a str) -> Fut<'a, Option<u64>>;
+    fn op_seq_by_id<'a>(&'a self, doc: &'a str, op_id: &'a str) -> Fut<'a, Option<u64>>;
     /// Changes with a `seq` above `after`, in order, at most `limit`.
-    fn ops_after<'a>(&'a self, workbook: &'a str, after: u64, limit: u32) -> Fut<'a, Vec<OpRow>>;
+    fn ops_after<'a>(&'a self, doc: &'a str, after: u64, limit: u32) -> Fut<'a, Vec<OpRow>>;
     /// Changes below `before` (or the newest), newest first, at most `limit`.
     fn ops_before<'a>(
         &'a self,
-        workbook: &'a str,
+        doc: &'a str,
         before: Option<u64>,
         limit: u32,
     ) -> Fut<'a, Vec<OpRow>>;
     /// Is there an undo or redo after `seq` that points at a change at or
     /// before `seq`? Replaying from a version at `seq` would then fail.
-    fn has_undo_into<'a>(&'a self, workbook: &'a str, seq: u64) -> Fut<'a, bool>;
+    fn has_undo_into<'a>(&'a self, doc: &'a str, seq: u64) -> Fut<'a, bool>;
 
     fn add_version<'a>(&'a self, row: &'a VersionRow, bytes: &'a [u8]) -> Fut<'a, ()>;
-    /// Every version of the workbook with its kind (the origin too), newest
+    /// Every version of the doc with its kind (the origin too), newest
     /// first.
-    fn all_versions<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<VersionRow>>;
-    fn get_version<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, Option<VersionRow>>;
-    fn version_bytes<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, Option<Vec<u8>>>;
+    fn all_versions<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<VersionRow>>;
+    fn get_version<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, Option<VersionRow>>;
+    fn version_bytes<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, Option<Vec<u8>>>;
     /// Delete the oldest automatic versions beyond the newest `keep`, except
     /// any a restore refers to. Returns how many went.
-    fn prune_auto<'a>(&'a self, workbook: &'a str, keep: usize) -> Fut<'a, usize>;
+    fn prune_auto<'a>(&'a self, doc: &'a str, keep: usize) -> Fut<'a, usize>;
 
     fn create_token<'a>(&'a self, row: &'a TokenRow) -> Fut<'a, ()>;
-    fn list_tokens<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<TokenRow>>;
+    fn list_tokens<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<TokenRow>>;
     fn token_by_hash<'a>(&'a self, hash: &'a str) -> Fut<'a, Option<TokenRow>>;
-    fn revoke_token<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool>;
+    fn revoke_token<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, bool>;
     /// One more call on the token, at `at`.
     fn touch_token<'a>(&'a self, id: &'a str, at: i64) -> Fut<'a, ()>;
 
@@ -282,7 +319,7 @@ pub trait Storage: Send + Sync {
     fn count_accounts(&self) -> Fut<'_, u64>;
     /// Make the first account, but only if there is none: decided in one
     /// step, so two requests at once make one account. The account takes
-    /// every workbook that has no owner. `false`: there was an account.
+    /// every doc that has no owner. `false`: there was an account.
     fn create_first_account<'a>(&'a self, row: &'a AccountRow, hash: &'a str) -> Fut<'a, bool>;
     /// `false`: the username is taken.
     fn create_account<'a>(&'a self, row: &'a AccountRow, hash: &'a str) -> Fut<'a, bool>;
@@ -316,7 +353,7 @@ pub trait Storage: Send + Sync {
     ) -> Fut<'a, Vec<String>>;
     /// Sessions last used before `before`; the ids that went.
     fn delete_sessions_before(&self, before: i64) -> Fut<'_, Vec<String>>;
-    /// The guest session may open the workbook of the link. Doing it twice
+    /// The guest session may open the doc of the link. Doing it twice
     /// is the same as once; `true` when the link is new to the session.
     fn add_guest_link<'a>(&'a self, session: &'a str, link: &'a str) -> Fut<'a, bool>;
 
@@ -325,24 +362,24 @@ pub trait Storage: Send + Sync {
     /// Make or change a member: role and the link they came through are
     /// set, the time they were first added is kept.
     fn upsert_member<'a>(&'a self, row: &'a MemberRow) -> Fut<'a, ()>;
-    fn remove_member<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, bool>;
+    fn remove_member<'a>(&'a self, doc: &'a str, account: &'a str) -> Fut<'a, bool>;
     /// With their accounts, by display name.
-    fn list_members<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>>;
+    fn list_members<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>>;
     fn create_link<'a>(&'a self, row: &'a LinkRow) -> Fut<'a, ()>;
     /// Oldest first.
-    fn list_links<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<LinkRow>>;
+    fn list_links<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<LinkRow>>;
     fn link_by_secret<'a>(&'a self, secret: &'a str) -> Fut<'a, Option<LinkRow>>;
     /// A new role also becomes the role of the members who came through the
     /// link; `guests: false` sends its guests away for good.
     fn update_link<'a>(
         &'a self,
-        workbook: &'a str,
+        doc: &'a str,
         id: &'a str,
         role: Option<Grant>,
         guests: Option<bool>,
     ) -> Fut<'a, Option<LinkRow>>;
     /// Takes the members who came through it and its guests with it.
-    fn delete_link<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool>;
+    fn delete_link<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, bool>;
     /// One more use of the link.
     fn bump_link<'a>(&'a self, id: &'a str) -> Fut<'a, ()>;
 }
@@ -351,7 +388,7 @@ pub trait Storage: Send + Sync {
 
 #[derive(Default)]
 struct Memory {
-    workbooks: Vec<WorkbookRow>,
+    docs: Vec<DocRow>,
     ops: Vec<OpRow>,
     versions: Vec<(VersionRow, Vec<u8>)>,
     tokens: Vec<TokenRow>,
@@ -368,19 +405,19 @@ impl Memory {
         self.accounts.iter().map(|(a, _)| a).find(|a| a.id == id)
     }
 
-    fn owner_name(&self, row: &WorkbookRow) -> String {
+    fn owner_name(&self, row: &DocRow) -> String {
         row.owner
             .as_deref()
             .and_then(|id| self.account(id))
             .map_or_else(String::new, |a| a.display_name.clone())
     }
 
-    fn guest_role(&self, workbook: &str, session: &str) -> Option<Grant> {
+    fn guest_role(&self, doc: &str, session: &str) -> Option<Grant> {
         self.guest_links
             .iter()
             .filter(|(s, _)| s == session)
             .filter_map(|(_, l)| self.links.iter().find(|x| x.id == *l))
-            .filter(|l| l.workbook == workbook && l.guests)
+            .filter(|l| l.doc == doc && l.guests)
             .map(|l| l.role)
             .max()
     }
@@ -428,14 +465,14 @@ fn ready<'a, T: Send + 'a>(value: T) -> Fut<'a, T> {
 }
 
 impl Storage for MemoryStore {
-    fn create_workbook<'a>(
+    fn create_doc<'a>(
         &'a self,
-        row: &'a WorkbookRow,
+        row: &'a DocRow,
         origin: &'a VersionRow,
         bytes: &'a [u8],
     ) -> Fut<'a, ()> {
         self.with(|m| {
-            m.workbooks.push(row.clone());
+            m.docs.push(row.clone());
             m.versions.push((
                 VersionRow {
                     size: bytes.len() as u64,
@@ -447,19 +484,19 @@ impl Storage for MemoryStore {
         ready(())
     }
 
-    fn list_workbooks(&self) -> Fut<'_, Vec<WorkbookRow>> {
-        let mut rows = self.with(|m| m.workbooks.clone());
+    fn list_docs(&self) -> Fut<'_, Vec<DocRow>> {
+        let mut rows = self.with(|m| m.docs.clone());
         rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.id.cmp(&b.id)));
         ready(rows)
     }
 
-    fn get_workbook<'a>(&'a self, id: &'a str) -> Fut<'a, Option<WorkbookRow>> {
-        ready(self.with(|m| m.workbooks.iter().find(|w| w.id == id).cloned()))
+    fn get_doc<'a>(&'a self, id: &'a str) -> Fut<'a, Option<DocRow>> {
+        ready(self.with(|m| m.docs.iter().find(|w| w.id == id).cloned()))
     }
 
-    fn rename_workbook<'a>(&'a self, id: &'a str, title: &'a str, at: i64) -> Fut<'a, ()> {
+    fn rename_doc<'a>(&'a self, id: &'a str, title: &'a str, at: i64) -> Fut<'a, ()> {
         self.with(|m| {
-            if let Some(w) = m.workbooks.iter_mut().find(|w| w.id == id) {
+            if let Some(w) = m.docs.iter_mut().find(|w| w.id == id) {
                 w.title = title.to_owned();
                 w.updated_at = at;
             }
@@ -472,12 +509,12 @@ impl Storage for MemoryStore {
             if let Some(old) = m
                 .ops
                 .iter()
-                .find(|o| o.workbook == op.workbook && o.op_id == op.op_id)
+                .find(|o| o.doc == op.doc && o.op_id == op.op_id)
             {
                 return Appended::Duplicate(old.seq);
             }
             m.ops.push(op.clone());
-            if let Some(w) = m.workbooks.iter_mut().find(|w| w.id == op.workbook) {
+            if let Some(w) = m.docs.iter_mut().find(|w| w.id == op.doc) {
                 w.seq = w.seq.max(op.seq);
                 w.updated_at = w.updated_at.max(op.at);
             }
@@ -485,20 +522,20 @@ impl Storage for MemoryStore {
         }))
     }
 
-    fn op_seq_by_id<'a>(&'a self, workbook: &'a str, op_id: &'a str) -> Fut<'a, Option<u64>> {
+    fn op_seq_by_id<'a>(&'a self, doc: &'a str, op_id: &'a str) -> Fut<'a, Option<u64>> {
         ready(self.with(|m| {
             m.ops
                 .iter()
-                .find(|o| o.workbook == workbook && o.op_id == op_id)
+                .find(|o| o.doc == doc && o.op_id == op_id)
                 .map(|o| o.seq)
         }))
     }
 
-    fn ops_after<'a>(&'a self, workbook: &'a str, after: u64, limit: u32) -> Fut<'a, Vec<OpRow>> {
+    fn ops_after<'a>(&'a self, doc: &'a str, after: u64, limit: u32) -> Fut<'a, Vec<OpRow>> {
         let mut rows: Vec<OpRow> = self.with(|m| {
             m.ops
                 .iter()
-                .filter(|o| o.workbook == workbook && o.seq > after)
+                .filter(|o| o.doc == doc && o.seq > after)
                 .cloned()
                 .collect()
         });
@@ -509,14 +546,14 @@ impl Storage for MemoryStore {
 
     fn ops_before<'a>(
         &'a self,
-        workbook: &'a str,
+        doc: &'a str,
         before: Option<u64>,
         limit: u32,
     ) -> Fut<'a, Vec<OpRow>> {
         let mut rows: Vec<OpRow> = self.with(|m| {
             m.ops
                 .iter()
-                .filter(|o| o.workbook == workbook && before.is_none_or(|b| o.seq < b))
+                .filter(|o| o.doc == doc && before.is_none_or(|b| o.seq < b))
                 .cloned()
                 .collect()
         });
@@ -525,10 +562,10 @@ impl Storage for MemoryStore {
         ready(rows)
     }
 
-    fn has_undo_into<'a>(&'a self, workbook: &'a str, seq: u64) -> Fut<'a, bool> {
+    fn has_undo_into<'a>(&'a self, doc: &'a str, seq: u64) -> Fut<'a, bool> {
         ready(self.with(|m| {
             m.ops.iter().any(|o| {
-                o.workbook == workbook && o.seq > seq && o.target_seq().is_some_and(|t| t <= seq)
+                o.doc == doc && o.seq > seq && o.target_seq().is_some_and(|t| t <= seq)
             })
         }))
     }
@@ -546,11 +583,11 @@ impl Storage for MemoryStore {
         ready(())
     }
 
-    fn all_versions<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<VersionRow>> {
+    fn all_versions<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<VersionRow>> {
         let mut rows: Vec<VersionRow> = self.with(|m| {
             m.versions
                 .iter()
-                .filter(|(v, _)| v.workbook == workbook)
+                .filter(|(v, _)| v.doc == doc)
                 .map(|(v, _)| v.clone())
                 .collect()
         });
@@ -563,37 +600,37 @@ impl Storage for MemoryStore {
         ready(rows)
     }
 
-    fn get_version<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, Option<VersionRow>> {
+    fn get_version<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, Option<VersionRow>> {
         ready(self.with(|m| {
             m.versions
                 .iter()
-                .find(|(v, _)| v.workbook == workbook && v.id == id)
+                .find(|(v, _)| v.doc == doc && v.id == id)
                 .map(|(v, _)| v.clone())
         }))
     }
 
-    fn version_bytes<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, Option<Vec<u8>>> {
+    fn version_bytes<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, Option<Vec<u8>>> {
         ready(self.with(|m| {
             m.versions
                 .iter()
-                .find(|(v, _)| v.workbook == workbook && v.id == id)
+                .find(|(v, _)| v.doc == doc && v.id == id)
                 .map(|(_, b)| b.clone())
         }))
     }
 
-    fn prune_auto<'a>(&'a self, workbook: &'a str, keep: usize) -> Fut<'a, usize> {
+    fn prune_auto<'a>(&'a self, doc: &'a str, keep: usize) -> Fut<'a, usize> {
         ready(self.with(|m| {
             let mut autos: Vec<(u64, i64, String)> = m
                 .versions
                 .iter()
-                .filter(|(v, _)| v.workbook == workbook && v.kind == StoredKind::Auto)
+                .filter(|(v, _)| v.doc == doc && v.kind == StoredKind::Auto)
                 .map(|(v, _)| (v.seq, v.created_at, v.id.clone()))
                 .collect();
             autos.sort_by(|a, b| b.cmp(a));
             let referred: Vec<String> = m
                 .ops
                 .iter()
-                .filter(|o| o.workbook == workbook)
+                .filter(|o| o.doc == doc)
                 .filter_map(|o| o.ref_version().map(str::to_owned))
                 .collect();
             let doomed: Vec<String> = autos
@@ -603,7 +640,7 @@ impl Storage for MemoryStore {
                 .filter(|id| !referred.contains(id))
                 .collect();
             m.versions
-                .retain(|(v, _)| !(v.workbook == workbook && doomed.contains(&v.id)));
+                .retain(|(v, _)| !(v.doc == doc && doomed.contains(&v.id)));
             doomed.len()
         }))
     }
@@ -613,11 +650,11 @@ impl Storage for MemoryStore {
         ready(())
     }
 
-    fn list_tokens<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<TokenRow>> {
+    fn list_tokens<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<TokenRow>> {
         let mut rows: Vec<TokenRow> = self.with(|m| {
             m.tokens
                 .iter()
-                .filter(|t| t.workbook == workbook)
+                .filter(|t| t.doc == doc)
                 .cloned()
                 .collect()
         });
@@ -629,12 +666,12 @@ impl Storage for MemoryStore {
         ready(self.with(|m| m.tokens.iter().find(|t| t.hash == hash).cloned()))
     }
 
-    fn revoke_token<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool> {
+    fn revoke_token<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, bool> {
         ready(self.with(|m| {
             match m
                 .tokens
                 .iter_mut()
-                .find(|t| t.workbook == workbook && t.id == id)
+                .find(|t| t.doc == doc && t.id == id)
             {
                 Some(t) => {
                     t.revoked = true;
@@ -655,9 +692,9 @@ impl Storage for MemoryStore {
         ready(())
     }
 
-    fn list_workbooks_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>> {
+    fn list_docs_of<'a>(&'a self, account: &'a str) -> Fut<'a, Vec<Listed>> {
         let mut list: Vec<Listed> = self.with(|m| {
-            m.workbooks
+            m.docs
                 .iter()
                 .filter_map(|w| {
                     let role = if w.owner.as_deref() == Some(account) {
@@ -665,7 +702,7 @@ impl Storage for MemoryStore {
                     } else {
                         m.members
                             .iter()
-                            .find(|x| x.workbook == w.id && x.account == account)?
+                            .find(|x| x.doc == w.id && x.account == account)?
                             .role
                             .role()
                     };
@@ -681,9 +718,9 @@ impl Storage for MemoryStore {
         ready(list)
     }
 
-    fn list_workbooks_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>> {
+    fn list_docs_of_guest<'a>(&'a self, session: &'a str) -> Fut<'a, Vec<Listed>> {
         let mut list: Vec<Listed> = self.with(|m| {
-            m.workbooks
+            m.docs
                 .iter()
                 .filter_map(|w| {
                     Some(Listed {
@@ -698,24 +735,24 @@ impl Storage for MemoryStore {
         ready(list)
     }
 
-    fn account_role<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, Option<Role>> {
+    fn account_role<'a>(&'a self, doc: &'a str, account: &'a str) -> Fut<'a, Option<Role>> {
         ready(self.with(|m| {
             if m.account(account)?.disabled {
                 return None;
             }
-            let w = m.workbooks.iter().find(|w| w.id == workbook)?;
+            let w = m.docs.iter().find(|w| w.id == doc)?;
             if w.owner.as_deref() == Some(account) {
                 return Some(Role::Owner);
             }
             m.members
                 .iter()
-                .find(|x| x.workbook == workbook && x.account == account)
+                .find(|x| x.doc == doc && x.account == account)
                 .map(|x| x.role.role())
         }))
     }
 
-    fn guest_role<'a>(&'a self, workbook: &'a str, session: &'a str) -> Fut<'a, Option<Grant>> {
-        ready(self.with(|m| m.guest_role(workbook, session)))
+    fn guest_role<'a>(&'a self, doc: &'a str, session: &'a str) -> Fut<'a, Option<Grant>> {
+        ready(self.with(|m| m.guest_role(doc, session)))
     }
 
     fn count_accounts(&self) -> Fut<'_, u64> {
@@ -728,7 +765,7 @@ impl Storage for MemoryStore {
                 return false;
             }
             m.accounts.push((row.clone(), hash.to_owned()));
-            for w in m.workbooks.iter_mut().filter(|w| w.owner.is_none()) {
+            for w in m.docs.iter_mut().filter(|w| w.owner.is_none()) {
                 w.owner = Some(row.id.clone());
             }
             true
@@ -900,7 +937,7 @@ impl Storage for MemoryStore {
             match m
                 .members
                 .iter_mut()
-                .find(|x| x.workbook == row.workbook && x.account == row.account)
+                .find(|x| x.doc == row.doc && x.account == row.account)
             {
                 Some(old) => {
                     old.role = row.role;
@@ -912,20 +949,20 @@ impl Storage for MemoryStore {
         ready(())
     }
 
-    fn remove_member<'a>(&'a self, workbook: &'a str, account: &'a str) -> Fut<'a, bool> {
+    fn remove_member<'a>(&'a self, doc: &'a str, account: &'a str) -> Fut<'a, bool> {
         ready(self.with(|m| {
             let before = m.members.len();
             m.members
-                .retain(|x| !(x.workbook == workbook && x.account == account));
+                .retain(|x| !(x.doc == doc && x.account == account));
             m.members.len() != before
         }))
     }
 
-    fn list_members<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>> {
+    fn list_members<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<(MemberRow, AccountRow)>> {
         let mut rows: Vec<(MemberRow, AccountRow)> = self.with(|m| {
             m.members
                 .iter()
-                .filter(|x| x.workbook == workbook)
+                .filter(|x| x.doc == doc)
                 .filter_map(|x| Some((x.clone(), m.account(&x.account)?.clone())))
                 .collect()
         });
@@ -942,11 +979,11 @@ impl Storage for MemoryStore {
         ready(())
     }
 
-    fn list_links<'a>(&'a self, workbook: &'a str) -> Fut<'a, Vec<LinkRow>> {
+    fn list_links<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<LinkRow>> {
         let mut rows: Vec<LinkRow> = self.with(|m| {
             m.links
                 .iter()
-                .filter(|l| l.workbook == workbook)
+                .filter(|l| l.doc == doc)
                 .cloned()
                 .collect()
         });
@@ -960,7 +997,7 @@ impl Storage for MemoryStore {
 
     fn update_link<'a>(
         &'a self,
-        workbook: &'a str,
+        doc: &'a str,
         id: &'a str,
         role: Option<Grant>,
         guests: Option<bool>,
@@ -969,7 +1006,7 @@ impl Storage for MemoryStore {
             let link = m
                 .links
                 .iter_mut()
-                .find(|l| l.workbook == workbook && l.id == id)?;
+                .find(|l| l.doc == doc && l.id == id)?;
             if let Some(role) = role {
                 link.role = role;
             }
@@ -993,10 +1030,10 @@ impl Storage for MemoryStore {
         }))
     }
 
-    fn delete_link<'a>(&'a self, workbook: &'a str, id: &'a str) -> Fut<'a, bool> {
+    fn delete_link<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, bool> {
         ready(self.with(|m| {
             let before = m.links.len();
-            m.links.retain(|l| !(l.workbook == workbook && l.id == id));
+            m.links.retain(|l| !(l.doc == doc && l.id == id));
             let found = m.links.len() != before;
             if found {
                 m.members.retain(|x| x.via_link.as_deref() != Some(id));

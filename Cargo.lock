@@ -557,6 +557,7 @@ name = "aster-web"
 version = "0.0.1"
 dependencies = [
  "aster-calc",
+ "aster-markdown",
  "aster-ooxml",
  "aster-sheets",
  "axum",

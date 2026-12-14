@@ -1,9 +1,9 @@
-//! Who is calling, and what they may do with a workbook.
+//! Who is calling, and what they may do with a doc.
 //!
 //! A caller is an account, a guest or an AI token ([`Identity`]), found once
 //! per HTTP request or WebSocket. [`Hub::role_on`] is the one place that
-//! says what role a caller has on a workbook; every method, both file routes
-//! and `/mcp` go through it. No role is answered like a workbook that does
+//! says what role a caller has on a doc; every method, both file routes
+//! and `/mcp` go through it. No role is answered like a doc that does
 //! not exist.
 
 use std::sync::Arc;
@@ -204,36 +204,36 @@ pub struct Found {
 }
 
 impl Hub {
-    /// The role an account or a guest has on a workbook right now.
-    pub async fn role_for(&self, subject: &Subject, workbook: &str) -> ApiResult<Option<Role>> {
+    /// The role an account or a guest has on a doc right now.
+    pub async fn role_for(&self, subject: &Subject, doc: &str) -> ApiResult<Option<Role>> {
         Ok(match subject {
             Subject::Granted(role) => Some(*role),
             Subject::Account(id) => self
                 .store
-                .account_role(workbook, id)
+                .account_role(doc, id)
                 .await
                 .map_err(store_error)?,
             Subject::Guest(session) => self
                 .store
-                .guest_role(workbook, session)
+                .guest_role(doc, session)
                 .await
                 .map_err(store_error)?
                 .map(crate::protocol::Grant::role),
         })
     }
 
-    /// What `who` may do with a workbook: the one answer every method and
+    /// What `who` may do with a doc: the one answer every method and
     /// file route is held to. `None` means no role at all.
-    pub async fn role_on(&self, who: &Identity, workbook: &str) -> ApiResult<Option<Role>> {
+    pub async fn role_on(&self, who: &Identity, doc: &str) -> ApiResult<Option<Role>> {
         match who {
             Identity::Token(token) => {
-                Ok((token.workbook == workbook).then_some(match token.scope {
+                Ok((token.doc == doc).then_some(match token.scope {
                     Scope::Read => Role::View,
                     Scope::Edit => Role::Edit,
                 }))
             }
             other => match other.subject() {
-                Some(subject) => self.role_for(&subject, workbook).await,
+                Some(subject) => self.role_for(&subject, doc).await,
                 None => Ok(None),
             },
         }
@@ -402,7 +402,7 @@ impl Hub {
             Some(maker) => Some(maker.clone()),
             None => self
                 .store
-                .get_workbook(&row.workbook)
+                .get_doc(&row.doc)
                 .await
                 .map_err(store_error)?
                 .and_then(|w| w.owner),
@@ -414,7 +414,7 @@ impl Hub {
         let has = match maker {
             Some(maker) => self
                 .store
-                .account_role(&row.workbook, &maker)
+                .account_role(&row.doc, &maker)
                 .await
                 .map_err(store_error)?,
             None => None,

@@ -1,6 +1,6 @@
 //! `share.*`: members, share links, and opening a link.
 //!
-//! A change of sharing is stored first; then the workbook's open room looks
+//! A change of sharing is stored first; then the doc's open room looks
 //! everyone's role up again (see [`Hub::recheck`]) and answers only when it
 //! has told them, so that the next call of someone whose role went is
 //! already held to the new one.
@@ -16,8 +16,8 @@ use crate::ids::{base64url, new_id, random_bytes};
 use crate::now_ms;
 use crate::protocol::{
     Empty, LinkCreateParams, LinkResult, LinkRevokeParams, LinkUpdateParams, Member, MemberResult,
-    OpenResult, OwnerInfo, PeekResult, SecretParams, ShareAddParams, ShareLink, ShareListResult,
-    ShareRemoveParams, WorkbookParam,
+    DocResult, OwnerInfo, PeekResult, SecretParams, ShareAddParams, ShareLink, ShareListResult,
+    ShareRemoveParams, DocParam,
 };
 use crate::room::{Hub, store_error};
 use crate::rpc::{Session, parse_params, result};
@@ -68,7 +68,7 @@ pub async fn share_method(
             // account: nobody else has been let in yet.
             let title = if link.guests {
                 hub.store
-                    .get_workbook(&link.workbook)
+                    .get_doc(&link.doc)
                     .await
                     .map_err(store_error)?
                     .map(|w| w.title)
@@ -87,8 +87,8 @@ pub async fn share_method(
         }
         // The rest are the owner's; the gate has checked that.
         "share.list" => {
-            let p: WorkbookParam = parse_params(value)?;
-            list(hub, &p.workbook).await
+            let p: DocParam = parse_params(value)?;
+            list(hub, &p.doc).await
         }
         "share.add" => {
             let p: ShareAddParams = parse_params(value)?;
@@ -98,20 +98,20 @@ pub async fn share_method(
             let p: ShareRemoveParams = parse_params(value)?;
             let removed = hub
                 .store
-                .remove_member(&p.workbook, &p.account)
+                .remove_member(&p.doc, &p.account)
                 .await
                 .map_err(store_error)?;
             if !removed {
                 return Err(ApiError::not_found("no such member"));
             }
-            hub.recheck(&p.workbook).await;
+            hub.recheck(&p.doc).await;
             result(Empty {})
         }
         "share.link_create" => {
             let p: LinkCreateParams = parse_params(value)?;
             let link = LinkRow {
                 id: new_id("l").map_err(ApiError::internal)?,
-                workbook: p.workbook,
+                doc: p.doc,
                 secret: base64url(&random_bytes(16).map_err(ApiError::internal)?),
                 role: p.role,
                 guests: p.guests,
@@ -127,11 +127,11 @@ pub async fn share_method(
             let p: LinkUpdateParams = parse_params(value)?;
             let link = hub
                 .store
-                .update_link(&p.workbook, &p.link, p.role, p.guests)
+                .update_link(&p.doc, &p.link, p.role, p.guests)
                 .await
                 .map_err(store_error)?
                 .ok_or_else(no_link)?;
-            hub.recheck(&p.workbook).await;
+            hub.recheck(&p.doc).await;
             result(LinkResult {
                 link: link_wire(&link),
             })
@@ -140,13 +140,13 @@ pub async fn share_method(
             let p: LinkRevokeParams = parse_params(value)?;
             if !hub
                 .store
-                .delete_link(&p.workbook, &p.link)
+                .delete_link(&p.doc, &p.link)
                 .await
                 .map_err(store_error)?
             {
                 return Err(no_link());
             }
-            hub.recheck(&p.workbook).await;
+            hub.recheck(&p.doc).await;
             result(Empty {})
         }
         _ => Err(ApiError::new(
@@ -156,24 +156,24 @@ pub async fn share_method(
     }
 }
 
-async fn list(hub: &Arc<Hub>, workbook: &str) -> ApiResult<Value> {
+async fn list(hub: &Arc<Hub>, doc: &str) -> ApiResult<Value> {
     let row = hub
         .store
-        .get_workbook(workbook)
+        .get_doc(doc)
         .await
         .map_err(store_error)?
-        .ok_or_else(|| ApiError::not_found("no such workbook"))?;
+        .ok_or_else(|| ApiError::not_found("no such doc"))?;
     let owner = match &row.owner {
         Some(id) => hub.store.get_account(id).await.map_err(store_error)?,
         None => None,
     }
-    .ok_or_else(|| ApiError::internal("a workbook with an owner role has no owner"))?;
+    .ok_or_else(|| ApiError::internal("a doc with an owner role has no owner"))?;
     let members = hub
         .store
-        .list_members(workbook)
+        .list_members(doc)
         .await
         .map_err(store_error)?;
-    let links = hub.store.list_links(workbook).await.map_err(store_error)?;
+    let links = hub.store.list_links(doc).await.map_err(store_error)?;
     result(ShareListResult {
         owner: OwnerInfo {
             username: owner.username,
@@ -187,10 +187,10 @@ async fn list(hub: &Arc<Hub>, workbook: &str) -> ApiResult<Value> {
 async fn add(hub: &Arc<Hub>, p: ShareAddParams) -> ApiResult<Value> {
     let row = hub
         .store
-        .get_workbook(&p.workbook)
+        .get_doc(&p.doc)
         .await
         .map_err(store_error)?
-        .ok_or_else(|| ApiError::not_found("no such workbook"))?;
+        .ok_or_else(|| ApiError::not_found("no such doc"))?;
     let account = hub
         .store
         .account_by_username(&p.username.to_lowercase())
@@ -207,14 +207,14 @@ async fn add(hub: &Arc<Hub>, p: ShareAddParams) -> ApiResult<Value> {
     if row.owner.as_deref() == Some(account.id.as_str()) {
         return Err(ApiError::invalid_op(
             reason::IS_OWNER,
-            "the owner has the workbook already",
+            "the owner has the doc already",
         ));
     }
     // Naming someone who is a member already sets their role and makes
     // them a member by name.
     hub.store
         .upsert_member(&MemberRow {
-            workbook: p.workbook.clone(),
+            doc: p.doc.clone(),
             account: account.id.clone(),
             role: p.role,
             via_link: None,
@@ -222,10 +222,10 @@ async fn add(hub: &Arc<Hub>, p: ShareAddParams) -> ApiResult<Value> {
         })
         .await
         .map_err(store_error)?;
-    hub.recheck(&p.workbook).await;
+    hub.recheck(&p.doc).await;
     let members = hub
         .store
-        .list_members(&p.workbook)
+        .list_members(&p.doc)
         .await
         .map_err(store_error)?;
     let (member, account) = members
@@ -238,7 +238,7 @@ async fn add(hub: &Arc<Hub>, p: ShareAddParams) -> ApiResult<Value> {
 }
 
 /// `share.open`: the caller, an account or a guest, gets the link's
-/// workbook, never with a lower role than they have.
+/// doc, never with a lower role than they have.
 async fn open(hub: &Arc<Hub>, who: &Identity, secret: &str) -> ApiResult<Value> {
     let link = hub
         .store
@@ -246,22 +246,22 @@ async fn open(hub: &Arc<Hub>, who: &Identity, secret: &str) -> ApiResult<Value> 
         .await
         .map_err(store_error)?
         .ok_or_else(no_link)?;
-    let workbook = hub
+    let doc = hub
         .store
-        .get_workbook(&link.workbook)
+        .get_doc(&link.doc)
         .await
         .map_err(store_error)?
         .ok_or_else(no_link)?;
     match who {
         Identity::Account { account, .. } => {
-            let have = hub.role_on(who, &workbook.id).await?;
+            let have = hub.role_on(who, &doc.id).await?;
             // The owner and people added by name are not changed by any
             // link; only someone with no role, or who came through a link
             // that gives less, takes this one.
-            let by_name = workbook.owner.as_deref() == Some(account.id.as_str())
+            let by_name = doc.owner.as_deref() == Some(account.id.as_str())
                 || hub
                     .store
-                    .list_members(&workbook.id)
+                    .list_members(&doc.id)
                     .await
                     .map_err(store_error)?
                     .iter()
@@ -269,7 +269,7 @@ async fn open(hub: &Arc<Hub>, who: &Identity, secret: &str) -> ApiResult<Value> 
             if !by_name && have.is_none_or(|have| have < link.role.role()) {
                 hub.store
                     .upsert_member(&MemberRow {
-                        workbook: workbook.id.clone(),
+                        doc: doc.id.clone(),
                         account: account.id.clone(),
                         role: link.role,
                         via_link: Some(link.id.clone()),
@@ -279,7 +279,7 @@ async fn open(hub: &Arc<Hub>, who: &Identity, secret: &str) -> ApiResult<Value> 
                     .map_err(store_error)?;
                 // `opens` counts arrivals: only a link that gave something.
                 hub.store.bump_link(&link.id).await.map_err(store_error)?;
-                hub.recheck(&workbook.id).await;
+                hub.recheck(&doc.id).await;
             }
         }
         Identity::Guest { session, .. } => attach_guest(hub, session, secret).await?,
@@ -291,11 +291,11 @@ async fn open(hub: &Arc<Hub>, who: &Identity, secret: &str) -> ApiResult<Value> 
         }
     }
     let role = hub
-        .role_on(who, &workbook.id)
+        .role_on(who, &doc.id)
         .await?
         .ok_or_else(|| ApiError::internal("a link was opened and gave no role"))?;
-    let owner = hub.owner_name(&workbook).await?;
-    result(OpenResult {
-        workbook: Hub::summary(&workbook, role, &owner),
+    let owner = hub.owner_name(&doc).await?;
+    result(DocResult {
+        doc: Hub::summary(&doc, role, &owner),
     })
 }

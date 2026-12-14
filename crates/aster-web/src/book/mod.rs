@@ -27,7 +27,6 @@ use aster_sheets::{
     Cell, CellRange, CellRef, Computed, DateOrder, Edit, Format, HAlign, MAX_COLUMNS, MAX_ROWS,
     NameProblem, Sheet, VAlign, Value, Workbook, column_name,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::error::{ApiError, ApiResult, reason};
 use crate::marks::{SavePlan, SheetMarks};
@@ -36,6 +35,8 @@ use crate::protocol::{
     VAlign as WireVAlign, WorkbookInfo,
 };
 use crate::view;
+
+pub use crate::store::{Note, Record};
 
 /// The most cells one change may touch.
 pub const MAX_OP_CELLS: usize = 50_000;
@@ -50,25 +51,6 @@ const MAX_PATCH_CELLS: usize = 5_000;
 const MAX_STRUCTURAL: usize = 5_000;
 /// How many steps of undo one caller has.
 const MAX_UNDO: usize = 100;
-
-/// A change as it is kept in the `ops` table. Everything a replay needs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Record {
-    Op {
-        op: Op,
-    },
-    Undo {
-        target_seq: u64,
-    },
-    Redo {
-        target_seq: u64,
-    },
-    /// The workbook was made equal to a saved version.
-    Restore {
-        version: String,
-    },
-}
 
 /// What the room must tell the calculation thread after a change.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,17 +70,6 @@ pub struct Applied {
     pub patch: Patch,
     pub calc: Calc,
     pub note: Note,
-}
-
-/// The history entry of a change, as it is kept with it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Note {
-    #[serde(rename = "type")]
-    pub kind: EntryType,
-    pub sheet_name: Option<String>,
-    pub range: Option<String>,
-    pub cells: u64,
-    pub detail: Option<String>,
 }
 
 /// Who is changing the workbook.
@@ -605,6 +576,7 @@ impl Book {
             Record::Undo { target_seq } => self.step(who, *target_seq, true, want_patch),
             Record::Redo { target_seq } => self.step(who, *target_seq, false, want_patch),
             Record::Restore { .. } => Err(ApiError::internal("a restore is not applied here")),
+            Record::Edit { .. } => Err(ApiError::internal("a text change is not for a sheet")),
         }
     }
 

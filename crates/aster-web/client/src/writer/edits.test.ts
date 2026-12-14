@@ -257,6 +257,24 @@ describe("tables", () => {
   });
 });
 
+describe("Tab in a table", () => {
+  const cell = (...blocks: BlockView[]) => ({ blocks });
+  const table: BlockView = { id: "t", type: "table", cols: [100, 100], rows: [{ cells: [cell(p("c1", "a")), cell(p("c2", "b"))] }, { cells: [cell(p("c3", "c")), cell(p("c4", "d"))] }] };
+  const doc = WriterDoc.from([p("b1", "x"), table, p("b2", "y")]);
+
+  it("goes to the start of the next cell, across rows, and back with Shift", () => {
+    expect(E.tabCell(doc, "c1", false)).toEqual(caretAt({ block: "c2", at: 0 }));
+    expect(E.tabCell(doc, "c2", false)).toEqual(caretAt({ block: "c3", at: 0 }));
+    expect(E.tabCell(doc, "c3", true)).toEqual(caretAt({ block: "c2", at: 0 }));
+  });
+
+  it("does nothing in the last cell going on, or the first going back, and is null outside a table", () => {
+    expect(E.tabCell(doc, "c4", false)).toBe("edge");
+    expect(E.tabCell(doc, "c1", true)).toBe("edge");
+    expect(E.tabCell(doc, "b1", false)).toBeNull();
+  });
+});
+
 describe("the selected text", () => {
   it("joins paragraphs with a line break and leaves objects out", () => {
     const doc = WriterDoc.from([p("b1", "", {}, [{ t: "ab" }, { t: "￼", obj: { type: "note", label: "1" } }, { t: "cd" }]), p("b2", "ef")]);

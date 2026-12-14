@@ -92,6 +92,10 @@ export type FakeOptions = {
   /** Send `op.applied` before the answer of `op.apply` (true) or after it (false); the client must cope with both. */
   notifyBeforeReply?: boolean;
   now?: () => number;
+  /**
+   * Replaces the timers: every delivery (a call reaching the server, an answer or a notification reaching a client) is handed to this function, with the name of its lane (one per connection and direction; a lane must stay in order). For tests that choose the order in which things happen.
+   */
+  schedule?: (run: () => void, lane: string) => void;
   /** The code `auth.setup` asks for (a server open to other machines); null (the default) asks for none. */
   setupCode?: string | null;
 };
@@ -138,7 +142,7 @@ function cloneSheet(s: FakeSheet): FakeSheet {
 
 export class FakeServer {
   readonly docs = new Map<string, FakeDoc>();
-  readonly options: Required<FakeOptions>;
+  readonly options: Required<Omit<FakeOptions, "schedule">> & Pick<FakeOptions, "schedule">;
   private connections = new Map<number, Connection>();
   private nextConn = 1;
   private nextDoc = 1;
@@ -1265,6 +1269,8 @@ function rangeText(r: Range): string {
 
 /** A transport that talks to a FakeServer in memory. */
 export class FakeTransport implements Transport {
+  private static count = 0;
+  private readonly lane = `c${++FakeTransport.count}`;
   state: ConnectionState = "connecting";
   private notifications = new Emitter<Notification>();
   private states = new Emitter<ConnectionState>();
@@ -1302,11 +1308,16 @@ export class FakeTransport implements Transport {
     this.states.emit(s);
   }
 
-  private later(fn: () => void): void {
+  private later(fn: () => void, dir: "up" | "down" = "down"): void {
     const life = this.chain;
     const run = () => {
       if (life === this.chain) fn();
     };
+    const schedule = this.server.options.schedule;
+    if (schedule) {
+      schedule(run, this.lane + dir);
+      return;
+    }
     const ms = this.server.options.latencyMs;
     if (ms > 0) setTimeout(run, ms);
     else queueMicrotask(run);
@@ -1340,7 +1351,7 @@ export class FakeTransport implements Transport {
           reply();
           out.after?.();
         }
-      });
+      }, "up");
     });
   }
 

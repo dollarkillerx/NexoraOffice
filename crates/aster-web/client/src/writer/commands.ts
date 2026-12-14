@@ -88,7 +88,7 @@ export class WriterCommands {
 
   clear(): boolean {
     const styles = this.store.info?.styles ?? [];
-    const plain = styles.find((s) => s.heading === undefined)?.id ?? null;
+    const plain = (styles.find((s) => s.default) ?? styles.find((s) => s.heading === undefined))?.id ?? null;
     return this.with((sel) => E.planClear(this.store.doc, sel, plain));
   }
 

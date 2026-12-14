@@ -1,13 +1,14 @@
 // The steps of "A Word document" in section 6 of protocol.md, in one place:
-// join and read the blocks by pages; keep at most one change unanswered and let
-// what the person does meanwhile wait in a list, to be sent as one change;
-// take other people's changes in, block by block, moving the person's own
-// changes and theirs through each other where both touched one paragraph;
-// take the answer to the person's own change in; undo and redo through the
-// server; read the document again after a conflict, a reset or a gap; and keep
-// the person's selection and other people's carets with the text. Every change
-// the person makes goes through `change`, the one place that checks the role.
-// It fills a WriterStore and knows nothing of React or the DOM.
+// join and read the blocks by pages; keep the server's document (`confirmed`,
+// changed only by a patch) apart from the person's own changes that are not
+// answered yet (one unanswered, the rest waiting in a list, sent as one change);
+// move those through a change of someone else's by the server's rules and show
+// the server's document with them made on top; take the answer to the
+// person's own change in; undo and redo through the server; read the document
+// again after a reset or a gap; and keep the person's selection and other
+// people's carets with the text. Every change the person makes goes through
+// `change`, the one place that checks the role. It fills a WriterStore and knows
+// nothing of React or the DOM.
 
 import type { BlockId, BlockView, Notification, Notifications, ParaView, Presence, Role, Version, WriterOp, WriterPatch, WriterPos } from "../protocol";
 import { isWriterPresence } from "../protocol";
@@ -16,8 +17,8 @@ import type { Client, ClientStatus } from "../net/client";
 import { newOpId } from "../net/ids";
 import { compose } from "../text/ot";
 import { OpError, applyOp, newBlockId, type Rules } from "../writer/apply";
-import { WriterDoc, emptyParagraph, idsIn } from "../writer/doc";
-import { flatten, mergeOwn, namedBlocks, onlyPlain } from "../writer/moving";
+import { WriterDoc } from "../writer/doc";
+import { Moving, MovingConflict, effectOf, flatten, isEmpty, type MovedHook, type Member } from "../writer/moving";
 import { mapPos, sameSel, type WSelection } from "../writer/position";
 import { paraLength, paraText } from "../writer/spans";
 import { SessionBase } from "./sessionBase";
@@ -38,19 +39,7 @@ const isWriterOp = (op: AnyOp): op is WriterOp =>
 /** An id made here for a block the server will give another id (cells of a new table); never sent. */
 export const isTempId = (id: BlockId): boolean => id.startsWith("~");
 
-const toOp = (ops: readonly WriterOp[]): WriterOp | null => (ops.length === 0 ? null : ops.length === 1 ? ops[0]! : { type: "batch", ops: [...ops] });
-
-/** Whether a change names one of the blocks, as the block it changes or the one it is placed by. */
-function mentions(m: Exclude<WriterOp, { type: "batch" }>, ids: ReadonlySet<BlockId>): boolean {
-  switch (m.type) {
-    case "text": case "look": return ids.has(m.block);
-    case "para": case "remove": return m.blocks.some((b) => ids.has(b));
-    case "split": return ids.has(m.block);
-    case "join": return ids.has(m.block) || ids.has(m.next);
-    case "rows": case "columns": return ids.has(m.table);
-    case "add": return "after" in m.at ? ids.has(m.at.after) : ids.has(m.at.before);
-  }
-}
+const toOp = (ops: readonly Member[]): WriterOp | null => (ops.length === 0 ? null : ops.length === 1 ? ops[0]! : { type: "batch", ops: [...ops] });
 
 export class WriterSession extends SessionBase<WriterStore> {
   readonly kind = "writer" as const;
@@ -66,9 +55,14 @@ export class WriterSession extends SessionBase<WriterStore> {
   private holding = false;
   private held: Applied[] = [];
   private resent = false;
-  /** Blocks this client removed whose removal the server has not answered yet, with the blocks that were beside them. */
-  private ghosts = new Map<BlockId, { after: BlockId | null; before: BlockId | null }>();
-  private temp = 0;
+  /** The numbers of the ids made here for blocks the server will give other ids (the paragraphs of new table cells); counted again at every rebuild. */
+  private tempN = 0;
+  /** Told which kinds of change were really moved through a change of someone else's (the tests count them). */
+  moveHook?: MovedHook;
+  /** Told when the server refused the unanswered change, and whether the screen still showed it (when moving it had ended in conflict here too, it did not). */
+  failHook?: (error: unknown, shown: boolean) => void;
+  /** Told, when the answer to our own change comes, what was on screen (with the change moved through everything that came meanwhile) and the server's document with the answer in it. The tests compare the two. */
+  ackHook?: (shown: WriterDoc, confirmed: WriterDoc, info: { waiting: number; shown: boolean; kind: "change" | "undo" | "redo" }) => void;
   private idle: ((ok: boolean) => void)[] = [];
 
   constructor(
@@ -115,7 +109,7 @@ export class WriterSession extends SessionBase<WriterStore> {
     const page = info?.page;
     return {
       styles: info?.styles ?? [],
-      makeId: () => `~${++this.temp}`,
+      makeId: () => `~${++this.tempN}`,
       textWidth: page ? page.width - page.margin.left - page.margin.right : 600,
     };
   }
@@ -224,14 +218,14 @@ export class WriterSession extends SessionBase<WriterStore> {
   private install(info: NonNullable<WriterStore["info"]>, seq: number, blocks: BlockView[]): void {
     const store = this.store;
     store.info = info;
-    store.doc = WriterDoc.from(blocks);
+    store.confirmed = WriterDoc.from(blocks);
     store.appliedSeq = seq;
     store.loaded = true;
     store.typingLook = null;
     store.carets = new Map();
-    this.ghosts.clear();
     this.recent = [];
     this.held = [];
+    this.rebuild();
     store.selection = store.selection ? this.keepSelection(store.selection) : null;
   }
 
@@ -399,6 +393,74 @@ export class WriterSession extends SessionBase<WriterStore> {
 
   // Taking a change in ----------------------------------------------------------------------------------
 
+  private lenIn(doc: WriterDoc, id: BlockId): number | undefined {
+    const p = doc.para(id);
+    return p ? paraLength(p) : undefined;
+  }
+
+  /** The person's own changes the server has not answered: the unanswered one (when the screen shows it) and then the waiting ones. */
+  private pending(): Member[] {
+    const i = this.store.inflight;
+    return [...(i && i.shown ? i.ops : []), ...this.store.waiting];
+  }
+
+  /** What is on screen: the server's document with the pending changes made on top by the local rules. Returns the place in `pending()` of the change that cannot be made (-1: all could). */
+  private rebuild(): number {
+    const shown = this.store.confirmed.fork();
+    this.tempN = 0;
+    const rules = this.rules();
+    const members = this.pending();
+    for (let i = 0; i < members.length; i++) {
+      try {
+        applyOp(shown, members[i]!, rules);
+      } catch (e) {
+        if (e instanceof OpError) return i;
+        throw e;
+      }
+    }
+    this.store.doc = shown;
+    return -1;
+  }
+
+  /** Show the server's document with the pending changes on top. When one of them cannot be made, it is a conflict: the waiting changes go, and the unanswered one too when it is the one that fails. */
+  private rebuildOrLose(): void {
+    const failed = this.rebuild();
+    if (failed < 0) return;
+    const inf = this.store.inflight;
+    const own = inf && inf.shown ? inf.ops.length : 0;
+    if (failed >= own) {
+      this.store.waiting = [];
+      this.rebuild();
+      this.events.emit({ type: "unsaved" });
+    } else this.loseChanges();
+  }
+
+  /** Step 4, moving ended in conflict: the waiting changes go, the unanswered one is no longer shown (its answer is awaited), the person is told. */
+  private loseChanges(): void {
+    const store = this.store;
+    const lost = store.waiting.length > 0 || (store.inflight !== null && store.inflight.kind === "change" && store.inflight.shown);
+    store.waiting = [];
+    if (store.inflight && store.inflight.kind === "change") store.inflight.shown = false;
+    this.rebuild();
+    if (lost) this.events.emit({ type: "unsaved" });
+  }
+
+  /** Step 6: the server did not take the change. Everything unanswered goes and the server's document is shown; nothing is read again. */
+  private failChange(e: unknown): void {
+    const store = this.store;
+    this.failHook?.(e, store.inflight?.shown ?? false);
+    this.report(e);
+    const lost = store.inflight !== null || store.waiting.length > 0;
+    store.inflight = null;
+    store.waiting = [];
+    this.rebuild();
+    store.selection = store.selection ? this.keepSelection(store.selection) : null;
+    this.settleAll(false);
+    if (lost) this.events.emit({ type: "unsaved" });
+    store.notify();
+    this.afterAnswer();
+  }
+
   private applyServerChange(p: Applied, patch: WriterPatch): void {
     const store = this.store;
     store.adoptColor(p.by);
@@ -407,18 +469,50 @@ export class WriterSession extends SessionBase<WriterStore> {
     if (this.recent.length > RECENT) this.recent.shift();
     const inflight = store.inflight;
     if (inflight && inflight.opId === p.op_id) {
-      // Step 4 (and 6): our own change comes back.
+      // Step 5: our own change comes back: its patch goes into the server's document, nothing else.
       const before = inflight.kind === "change" ? null : this.snapshotParas(patch);
-      this.integrate(p.op, patch, "own");
+      const shownBefore = store.doc;
+      if (!this.patchConfirmed(patch)) return;
+      this.ackHook?.(shownBefore, store.confirmed, { waiting: store.waiting.length, shown: inflight.shown, kind: inflight.kind });
+      const unseen = !inflight.shown && store.waiting.length > 0;
       store.inflight = null;
+      if (unseen) {
+        // The waiting changes were made without this one on screen: they do not follow from the server's document.
+        store.waiting = [];
+        this.events.emit({ type: "unsaved" });
+      }
+      this.rebuildOrLose();
       if (before) this.placeCaretAfterUndo(patch, before);
       store.notify();
       this.afterAnswer();
       return;
     }
-    this.integrate(p.op, patch, "foreign");
+    this.foreign(p, patch);
     store.bump(p.by.id, this.now());
     store.notify();
+  }
+
+  /** Apply a patch to the server's document: views replace the blocks of their ids, the places of new blocks are done in order, then the removals. False when a place is not there (the document is read again). */
+  private patchConfirmed(patch: WriterPatch): boolean {
+    const doc = this.store.confirmed;
+    const views = new Map<BlockId, BlockView>();
+    for (const v of patch.blocks) {
+      views.set(v.id, v);
+      if (doc.has(v.id)) doc.replace(v);
+    }
+    let fits = true;
+    for (const pl of patch.placed) {
+      const v = views.get(pl.id);
+      if (!v || doc.has(pl.id)) continue;
+      const ok = "after" in pl ? doc.insertAfter(pl.after, [v]) : doc.insertBefore(pl.before, [v]);
+      if (!ok) fits = false;
+    }
+    for (const id of patch.removed) doc.remove(id);
+    if (!fits) {
+      void this.resync("gap");
+      return false;
+    }
+    return true;
   }
 
   private snapshotParas(patch: WriterPatch): Map<BlockId, ParaView> {
@@ -430,7 +524,7 @@ export class WriterSession extends SessionBase<WriterStore> {
     return out;
   }
 
-  /** Step 6: the caret goes to the first place where a block the undo changed differs from before. */
+  /** Step 7: the caret goes to the first place where a block the undo changed differs from before. */
   private placeCaretAfterUndo(patch: WriterPatch, before: Map<BlockId, ParaView>): void {
     const store = this.store;
     const ids = new Set(patch.blocks.map((b) => b.id));
@@ -451,156 +545,82 @@ export class WriterSession extends SessionBase<WriterStore> {
   }
 
   /**
-   * Take the views of a patch in, then the places of new blocks, then the
-   * removals (step 3). `foreign` is someone else's change; `own` is the answer
-   * to ours, which differs in that blocks named by what still waits are left
-   * alone, and nothing is moved.
+   * Step 4: a change of someone else's. Our own changes (the unanswered one
+   * and the waiting ones, one sequence) are moved through it by the server's
+   * rules; its patch goes into the server's document; what is on screen is
+   * the server's document with the moved changes made on top again.
    */
-  private integrate(op: AnyOp, patch: WriterPatch, mode: "own" | "foreign"): void {
+  private foreign(p: Applied, patch: WriterPatch): void {
     const store = this.store;
-    const doc = store.doc;
-    const rules = this.rules();
-    const inflight = store.inflight;
-    const sent = mode === "foreign" && inflight && inflight.shown ? inflight.ops : [];
-    const pending = mode === "foreign" ? [...sent, ...store.waiting] : store.waiting;
-    const names = namedBlocks(pending);
-    const theirs = mode === "foreign" && isWriterOp(op) ? flatten(op) : null;
-
-    // Which views are taken, which merged, which left as they are.
-    const namedView = (v: BlockView): boolean => idsIn(v).some((id) => names.has(id)) || (doc.get(v.id)?.type === "table" && idsIn(doc.get(v.id)!).some((id) => names.has(id)));
-    const take: BlockView[] = [];
-    const merge: BlockId[] = [];
-    const left = new Set<BlockId>();
-    // A table comes whole: take it, and do our own changes inside it again on top (below).
-    const tables: BlockView[] = [];
-    for (const v of patch.blocks) {
-      if (v.type === "table") {
-        take.push(v);
-        tables.push(v);
-      } else if (!namedView(v)) take.push(v);
-      else if (theirs && v.type === "p" && names.get(v.id) === true && onlyPlain(op as WriterOp, v.id)) merge.push(v.id);
-      else left.add(v.id);
+    const op = p.op;
+    const writerOp = isWriterOp(op) ? op : null;
+    const effect = effectOf(writerOp ?? { type: op.type === "redo" ? "redo" : "undo" }, patch, (id) => this.lenIn(store.confirmed, id));
+    const pending = this.pending();
+    let moving: Moving | null = null;
+    // The pending changes as moved so far, and where moving ended in conflict (-1: it did not).
+    const moved: Member[] = [];
+    let failedAt = -1;
+    if (pending.length > 0) {
+      this.moveHook?.("pending");
+      moving = new Moving([effect], (id) => this.lenIn(store.confirmed, id), this.moveHook);
+      for (let i = 0; i < pending.length; i++) {
+        try {
+          moved.push(moving.member(pending[i]!));
+        } catch (e) {
+          if (!(e instanceof MovingConflict)) throw e;
+          failedAt = i;
+          break;
+        }
+      }
     }
 
     // Where the person's places and other people's carets go, worked out on the blocks as they are now.
-    const lenOf = (id: BlockId): number => {
-      const p = doc.para(id);
-      return p ? paraLength(p) : 0;
-    };
-    const mapOne = (pos: WriterPos): WriterPos | null => {
-      // The answer to our own change moves nothing: the person's places were moved when it was made.
-      if (mode === "own" || left.has(pos.block) || !isWriterOp(op)) return pos;
-      return mapPos(pos, op, lenOf);
+    const lenOf = (id: BlockId): number => this.lenIn(store.doc, id) ?? 0;
+    const members = writerOp ? flatten(writerOp) : [];
+    const through = (pos: WriterPos): WriterPos | null => {
+      let cur: WriterPos | null = pos;
+      const seen = new Map<BlockId, number>();
+      for (const m of members) {
+        if (!cur) return null;
+        let mm: Member = m;
+        if (m.type === "text") {
+          // The edits as they read on top of our own pending changes, when they were moved through them.
+          const i = seen.get(m.block) ?? 0;
+          seen.set(m.block, i + 1);
+          const e = moving?.movedEvents(m.block)?.[i];
+          if (e && failedAt < 0) mm = { ...m, edits: e };
+        } else if (m.type === "join") seen.set(m.block, (seen.get(m.block) ?? 0) + 1);
+        cur = mapPos(cur, mm, lenOf);
+      }
+      return cur;
     };
     const gone = new Set(patch.removed);
     const landing = this.landing(gone);
     const sel = store.selection;
-    const newSel = sel ? this.mapSelectionWith(sel, mapOne, landing) : null;
+    const newSel = sel ? this.mapSelectionWith(sel, through, landing) : null;
     const newCarets = new Map<string, WSelection>();
     for (const [id, c] of store.carets) {
-      const a = mapOne(c.anchor);
-      const h = mapOne(c.head);
+      const a = through(c.anchor);
+      const h = through(c.head);
       if (a && h && !gone.has(a.block) && !gone.has(h.block)) newCarets.set(id, { anchor: a, head: h });
     }
 
-    // The changes.
-    const fresh = new Map<BlockId, BlockView>();
-    for (const v of take) {
-      const view = structuredClone(v);
-      if (doc.has(v.id)) doc.replace(view);
-      else fresh.set(v.id, view);
-    }
-    for (const id of merge) {
-      const r = mergeOwn([sent, store.waiting], id, flatten(op as WriterOp).filter((m) => this.names(m, id)));
-      if (inflight && inflight.shown) inflight.ops = r.groups[0]!;
-      store.waiting = r.groups[1]!;
-      for (const a of r.apply) this.tryApply(a, rules);
-    }
-    // The places can name each other (a block after a block placed in the same change): go on until none is left.
-    let todo = patch.placed.slice();
-    let force = false;
-    while (todo.length > 0) {
-      const rest: typeof todo = [];
-      for (const pl of todo) {
-        // Our own block whose anchor is itself still to be placed: place the anchor first, or this one is left behind when the anchor moves.
-        if (!force && mode === "own") {
-          const named = "after" in pl ? pl.after : pl.before;
-          if (named !== pl.id && todo.some((o) => o !== pl && o.id === named) && doc.has(pl.id)) {
-            rest.push(pl);
-            continue;
-          }
-        }
-        let place: { after: BlockId } | { before: BlockId } | null = "after" in pl ? { after: pl.after } : { before: pl.before };
-        // A block we removed ourselves, which the server still has: the new block goes where it was.
-        for (let depth = 0; place && depth < 20; depth++) {
-          const a: BlockId = "after" in place ? place.after : place.before;
-          if (doc.has(a)) break;
-          const g = this.ghosts.get(a);
-          place = g ? (g.after ? { after: g.after } : g.before ? { before: g.before } : null) : null;
-        }
-        if (!place || !doc.has("after" in place ? place.after : place.before)) {
-          rest.push(pl);
-          continue;
-        }
-        const anchor = "after" in place ? place.after : place.before;
-        if (doc.has(pl.id)) {
-          // Our own new block, placed on screen by the local rules: the server's place is the true one.
-          if (mode !== "own") continue;
-          const now = "after" in place ? doc.prevOf(pl.id)?.id : doc.nextOf(pl.id)?.id;
-          if (now === anchor || pl.id === anchor) continue;
-          const view = doc.remove(pl.id);
-          if (!view) continue;
-          if ("after" in place) doc.insertAfter(place.after, [view]);
-          else doc.insertBefore(place.before, [view]);
-          continue;
-        }
-        const v = fresh.get(pl.id);
-        if (!v) continue;
-        if ("after" in place) doc.insertAfter(place.after, [v]);
-        else doc.insertBefore(place.before, [v]);
-      }
-      if (rest.length === todo.length) {
-        if (force) break;
-        force = true;
-      } else force = false;
-      todo = rest;
-    }
-    for (const id of patch.removed) doc.remove(id);
-    // What the person did to a table that was just replaced: do it again on the new table.
-    if (tables.length > 0) {
-      const inside = new Set<BlockId>();
-      for (const v of tables) for (const id of idsIn(v)) inside.add(id);
-      for (const m of [...sent, ...store.waiting].flatMap(flatten)) if (mentions(m, inside)) this.tryApply(m, rules);
-    }
-    this.fillEmpty(doc);
-
-    store.selection = newSel ? this.clampSelection(newSel) : null;
+    if (!this.patchConfirmed(patch)) return;
+    const inf = store.inflight;
+    const own = inf && inf.shown ? inf.ops.length : 0;
+    if (failedAt < 0) {
+      if (inf && inf.shown) inf.ops = moved.slice(0, own).filter((m) => !isEmpty(m));
+      store.waiting = moved.slice(own).filter((m) => !isEmpty(m));
+      this.rebuildOrLose();
+    } else if (failedAt >= own) {
+      // The unanswered change was moved all the way (the server will take it); only what waited meets the conflict.
+      if (inf && inf.shown) inf.ops = moved.slice(0, own).filter((m) => !isEmpty(m));
+      store.waiting = [];
+      this.rebuild();
+      this.events.emit({ type: "unsaved" });
+    } else this.loseChanges();
+    store.selection = newSel ? this.keepSelection(newSel) : null;
     store.carets = newCarets;
-  }
-
-  /** Whether a member of a change is a `text`, `look` or `para` change to one of the blocks. */
-  private names(m: Exclude<WriterOp, { type: "batch" }>, ids: ReadonlySet<BlockId> | BlockId): boolean {
-    const has = (id: BlockId) => (typeof ids === "string" ? ids === id : ids.has(id));
-    switch (m.type) {
-      case "text": case "look": return has(m.block);
-      case "para": return m.blocks.some(has);
-      default: return false;
-    }
-  }
-
-  private tryApply(op: WriterOp, rules: Rules): boolean {
-    try {
-      applyOp(this.store.doc, op, rules);
-      return true;
-    } catch (e) {
-      if (e instanceof OpError) return false;
-      throw e;
-    }
-  }
-
-  /** A body with nothing in it (everything was removed) shows an empty paragraph. */
-  private fillEmpty(doc: WriterDoc): void {
-    if (doc.body.length === 0) doc.insertInto(doc.body, null, 0, [emptyParagraph(`~${++this.temp}`, {})]);
   }
 
   /** For every paragraph that is going away: the start of the paragraph after it (or the end of the one before). */
@@ -651,10 +671,6 @@ export class WriterSession extends SessionBase<WriterStore> {
     return a && h ? { anchor: goneA ?? a, head: goneH ?? h } : null;
   }
 
-  private clampSelection(sel: WSelection): WSelection | null {
-    return this.keepSelection(sel);
-  }
-
   // Making changes ----------------------------------------------------------------------------------------
 
   /**
@@ -675,6 +691,7 @@ export class WriterSession extends SessionBase<WriterStore> {
     };
     let sel = store.selection;
     let carets = store.carets;
+    const waitingBefore = store.waiting.slice();
     for (const m of flatten(op)) {
       if (selection === undefined && sel) {
         const a = mapPos(sel.anchor, m, lenOf, true);
@@ -688,13 +705,14 @@ export class WriterSession extends SessionBase<WriterStore> {
         if (a && h) moved.set(id, { anchor: a, head: h });
       }
       carets = moved;
-      this.noteGhosts(m);
       try {
         applyOp(doc, m, rules);
       } catch (e) {
         if (!(e instanceof OpError)) throw e;
-        // The rules refused what the editor planned: what is on screen cannot be trusted any more.
-        void this.resync("reload");
+        // The rules refused what the editor planned: none of it is made, and what is on screen is built again without it.
+        store.waiting = waitingBefore;
+        this.rebuildOrLose();
+        store.notify();
         return false;
       }
       this.addWaiting(m);
@@ -708,15 +726,8 @@ export class WriterSession extends SessionBase<WriterStore> {
     return true;
   }
 
-  /** Remember where the blocks a change removes stood. */
-  private noteGhosts(m: Exclude<WriterOp, { type: "batch" }>): void {
-    const doc = this.store.doc;
-    const ids = m.type === "remove" ? m.blocks : m.type === "join" ? [m.next] : [];
-    for (const id of ids) this.ghosts.set(id, { after: doc.prevOf(id)?.id ?? null, before: doc.nextOf(id)?.id ?? null });
-  }
-
   /** Consecutive `text` changes to one paragraph become one. */
-  private addWaiting(m: Exclude<WriterOp, { type: "batch" }>): void {
+  private addWaiting(m: Member): void {
     const w = this.store.waiting;
     const last = w[w.length - 1];
     if (last && last.type === "text" && m.type === "text" && last.block === m.block) {
@@ -767,9 +778,8 @@ export class WriterSession extends SessionBase<WriterStore> {
     } catch (e) {
       if (e instanceof OfflineError) return; // sent again after the next join
       if (epoch !== this.epoch || this.disposed || this.store.inflight?.opId !== p.opId) return;
-      // Step 5: the document on screen no longer follows from the server's.
-      this.report(e);
-      void this.resync("reload");
+      // Step 6: nothing of what is unanswered is kept; the server's document is shown.
+      this.failChange(e);
     }
   }
 
@@ -887,7 +897,7 @@ export class WriterSession extends SessionBase<WriterStore> {
     const through = (pos: WriterPos): WriterPos | null => {
       let cur: WriterPos | null = pos;
       for (const r of this.recent) if (r.seq > c.seq && cur && isWriterOp(r.op)) cur = mapPos(cur, r.op, lenOf);
-      for (const op of [...(store.inflight?.shown ? store.inflight.ops : []), ...store.waiting]) if (cur) cur = mapPos(cur, op, lenOf);
+      for (const op of this.pending()) if (cur) cur = mapPos(cur, op, lenOf);
       return cur;
     };
     const a = through(c.anchor);

@@ -320,6 +320,35 @@ export function tableSpot(doc: WriterDoc, block: BlockId): TableSpot | null {
   return null;
 }
 
+/**
+ * Tab (Shift+Tab) in a table: a caret at the start of the first paragraph of
+ * the next (previous) cell in reading order; "edge" when there is none (the
+ * last cell, the first cell); null when the caret is not in a table.
+ */
+export function tabCell(doc: WriterDoc, block: BlockId, back: boolean): WSelection | "edge" | null {
+  const loc = doc.locOf(block);
+  if (!loc || loc.table === null) return null;
+  const table = doc.table(loc.table);
+  if (!table) return null;
+  const cells = table.rows.flatMap((r) => r.cells.filter((c) => c.merge !== "cont"));
+  const i = cells.findIndex((c) => c.blocks === loc.list);
+  if (i < 0) return null;
+  const to = cells[back ? i - 1 : i + 1];
+  const first = to ? firstParagraph(to.blocks) : undefined;
+  return first ? { anchor: { block: first.id, at: 0 }, head: { block: first.id, at: 0 } } : "edge";
+}
+
+function firstParagraph(blocks: readonly BlockView[]): ParaView | undefined {
+  for (const b of blocks) {
+    if (b.type === "p") return b;
+    for (const row of b.rows) for (const cell of row.cells) {
+      const p = firstParagraph(cell.blocks);
+      if (p) return p;
+    }
+  }
+  return undefined;
+}
+
 export type TableCommand = "rowAbove" | "rowBelow" | "columnLeft" | "columnRight" | "deleteRow" | "deleteColumn";
 
 export function planTable(doc: WriterDoc, sel: WSelection, command: TableCommand): Plan {

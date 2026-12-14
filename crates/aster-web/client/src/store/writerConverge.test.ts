@@ -5,7 +5,6 @@
 
 import { describe, expect, it } from "vitest";
 import type { BlockView, ParaView, WriterOp } from "../protocol";
-import { settle } from "./testEnv";
 import { isTempId } from "./writerSession";
 import { makeWriterEnv, para, type WPeer, type WriterEnv } from "./writerEnv";
 
@@ -93,43 +92,180 @@ function compact(blocks: readonly BlockView[]): unknown[] {
 const INITIAL: ParaView[] = [para("b1", "Hello world"), para("b2", "Second paragraph"), para("b3", "漢字 and 😀 emoji"), para("b4", "")];
 
 
+/** Everything the world counted over all runs. */
+const totals = { runs: 0, applied: 0, pending: 0, text: 0, look: 0, split: 0, join: 0, serverText: 0, serverLook: 0, serverSplit: 0, serverJoin: 0, lost: 0, refused: 0, compared: 0, undo: 0 };
+
+/**
+ * Runs the world by ticks: every delivery (a call reaching the server, an
+ * answer or a notification reaching a client) waits a random number of ticks,
+ * one lane per connection and direction staying in order, so that changes
+ * really overlap each other.
+ */
 async function run(seed: number, steps: number, peersN: number): Promise<{ env: WriterEnv; applied: number }> {
   const rand = rng(seed);
-  const env = await makeWriterEnv({ latencyMs: 1, notifyBeforeReply: rand() < 0.5 }, structuredClone(INITIAL));
+  let manual = false;
+  let tick = 0;
+  let order = 0;
+  const lastDue = new Map<string, number>();
+  const queue: { due: number; n: number; run: () => void }[] = [];
+  const maxDelay = 1 + Math.floor(rand() * 6);
+  const schedule = (fn: () => void, lane: string) => {
+    if (!manual) {
+      queueMicrotask(fn);
+      return;
+    }
+    const due = Math.max(tick + 1 + Math.floor(rand() * maxDelay), lastDue.get(lane) ?? 0);
+    lastDue.set(lane, due);
+    queue.push({ due, n: order++, run: fn });
+  };
+  const env = await makeWriterEnv({ schedule, notifyBeforeReply: rand() < 0.5 }, structuredClone(INITIAL));
   for (let i = 1; i < peersN; i++) await env.add(`Peer${i}`);
+  const wb = env.server.docs.get(env.docId)!;
+  const model = wb.writer!;
+  const snapshots = new Map<number, string>();
+  const snap = () => {
+    if (!snapshots.has(wb.seq)) snapshots.set(wb.seq, JSON.stringify(model.doc.body));
+  };
+  snap();
+  const mine = { pending: 0, text: 0, look: 0, split: 0, join: 0 };
+  const theirs = { text: 0, look: 0, split: 0, join: 0 };
+  for (const p of env.peers) p.session.moveHook = (k) => { mine[k]++; };
+  model.moveHook = (k) => { if (k !== "pending") theirs[k]++; };
+  // What the client showed just before its own answer came, with its change moved through what came meanwhile, is what the server made of it (the text, and the blocks and where they are).
+  // Where the text is bold or coloured: the places a `look` change was moved to (the looks of text typed meanwhile are the client\'s guess and are left out).
+  const look = (b: BlockView & { type: "p" }): string => {
+    let at = 0;
+    const out: string[] = [];
+    for (const sp of b.spans) {
+      if (sp.b || sp.i || sp.color) out.push(`${at}-${at + sp.t.length}`);
+      at += sp.t.length;
+    }
+    return out.join(",");
+  };
+  const sign = (doc: { body: readonly BlockView[] }): string => {
+    const id = (x: string) => (/^~/.test(x) || (/^b\d+$/.test(x) && Number(x.slice(1)) > 4) ? "?" : x);
+    const one = (b: BlockView, inCell: boolean): unknown =>
+      b.type === "p" ? [inCell ? "" : id(b.id), b.spans.map((s) => s.t).join(""), look(b)] : ["table", b.cols.length, b.rows.map((r) => r.cells.map((c) => c.blocks.map((x) => one(x, true))))];
+    return JSON.stringify(doc.body.map((b) => one(b, false)));
+  };
+  const mismatches: string[] = [];
+  const LOG: string[] = [];
+  for (const p of env.peers) {
+    p.session.ackHook = (shown, confirmed, info) => {
+      // Moving had ended in conflict here, and the server took the change all the same.
+      if (!info.shown && info.kind === "change") { mismatches.push(`${p.account.username} dropped a change the server took`); LOG.push("MISMATCH dropped " + p.account.username); }
+      if (info.waiting > 0 || !info.shown || info.kind !== "change") return;
+      totals.compared++;
+      if (sign(shown) !== sign(confirmed)) mismatches.push(`${p.account.username} at ${confirmed === p.store.confirmed ? p.store.appliedSeq : "?"}\n  shown     ${sign(shown)}\n  confirmed ${sign(confirmed)}`);
+    };
+    // The server refused a change the client still showed: moving did not end in conflict here.
+    p.session.failHook = (e, shown) => {
+      totals.refused++;
+      if (shown) { mismatches.push(`${p.account.username} showed a change the server refused: ${String(e)}`); LOG.push("MISMATCH refused " + p.account.username); }
+    };
+  }
+  const orig = model.apply.bind(model);
+  model.apply = (u, b, op, sq) => {
+    try {
+      const r = orig(u, b, op, sq);
+      LOG.push(`S seq${sq} by ${u.name} base ${b} ${JSON.stringify(op)} => ${JSON.stringify(r.op)}`);
+      return r;
+    } catch (e) {
+      LOG.push(`S REFUSE by ${u.name} base ${b} ${JSON.stringify(op)}`);
+      throw e;
+    }
+  };
+  for (const p of env.peers) {
+    p.client.onNotification((n) => {
+      if (n.method === "op.applied") LOG.push(`${p.account.username} got #${n.params.seq} ${n.params.op_id.slice(0, 5)} ${JSON.stringify(n.params.op)} | after: inflight=${p.store.inflight ? p.store.inflight.opId.slice(0, 5) + (p.store.inflight.shown ? "" : "(hidden)") + JSON.stringify(p.store.inflight.ops) : "-"} waiting=${JSON.stringify(p.store.waiting)}`);
+    });
+  }
+  manual = true;
+
+  const flush = async () => {
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+  };
+  const check = (where: string) => {
+    for (const p of env.peers) {
+      if (!p.session.live) continue;
+      const confirmed = snapshots.get(p.store.appliedSeq);
+      expect(JSON.stringify(p.store.confirmed.body), `${p.account.username} confirmed at ${p.store.appliedSeq} ${where}`).toBe(confirmed);
+    }
+  };
+  const step = async () => {
+    tick++;
+    queue.sort((a, b) => a.due - b.due || a.n - b.n);
+    while (queue.length > 0 && queue[0]!.due <= tick) {
+      queue.shift()!.run();
+      snap();
+      await flush();
+    }
+    check(`tick ${tick}`);
+  };
+
   let applied = 0;
   for (let s = 0; s < steps; s++) {
-    const peer = env.peers[Math.floor(rand() * env.peers.length)]!;
-    if (!peer.session.live) {
-      await new Promise((r) => setTimeout(r, 3));
-      continue;
+    const acts = Math.floor(rand() * 3);
+    for (let k = 0; k < acts; k++) {
+      const peer = env.peers[Math.floor(rand() * env.peers.length)]!;
+      if (!peer.session.live) continue;
+      if (rand() < 0.05) {
+        totals.undo++;
+        void peer.session.undoRedo(rand() < 0.65 ? "undo" : "redo");
+      } else {
+        const op = randomOp(peer, rand);
+        if (op && peer.session.change(op)) { applied++; LOG.push(`${peer.account.username} does ${JSON.stringify(op)}`); }
+      }
     }
-    if (rand() < 0.03) await peer.session.undoRedo(rand() < 0.7 ? "undo" : "redo");
-    else {
-      const op = randomOp(peer, rand);
-      if (op && peer.session.change(op)) applied++;
-    }
-    const w = rand();
-    if (w < 0.25) await settle(1);
-    else if (w < 0.4) await new Promise((r) => setTimeout(r, 1 + Math.floor(rand() * 4)));
+    await step();
   }
-  await env.quiet();
+  // Let everything arrive.
+  for (let i = 0; i < 4000; i++) {
+    if (queue.length === 0 && env.peers.every((p) => p.store.unsaved === 0 && p.session.live)) break;
+    await step();
+  }
+  await flush();
+  expect(queue.length, "the world settled").toBe(0);
+  if (mismatches.length > 0) { const i = LOG.findIndex((l) => l.startsWith("MISMATCH")); throw new Error(mismatches.join("\n") + "\n" + LOG.filter((_l, k) => k >= i - 12 && k <= i + 1).join("\n")); }
+  expect(mismatches, "what a client showed of its change is what the server made of it").toEqual([]);
+  totals.runs++;
+  totals.applied += applied;
+  totals.pending += mine.pending;
+  totals.text += mine.text; totals.look += mine.look; totals.split += mine.split; totals.join += mine.join;
+  totals.serverText += theirs.text; totals.serverLook += theirs.look; totals.serverSplit += theirs.split; totals.serverJoin += theirs.join;
+  for (const p of env.peers) totals.lost += p.events.filter((e) => e.type === "unsaved").length;
   return { env, applied };
 }
 
 describe("several people changing a Word document at once", () => {
-  for (const seed of Array.from({ length: 24 }, (_, i) => i + 1)) {
+  for (const seed of Array.from({ length: 300 }, (_, i) => i + 1)) {
     it(`ends with the server's blocks (seed ${seed})`, async () => {
-      const { env, applied } = await run(seed, 70, seed % 3 === 0 ? 3 : 2);
+      const { env, applied } = await run(seed, 90, seed % 3 === 0 ? 3 : 2);
       const server = JSON.stringify(env.serverBlocks());
       for (const p of env.peers) {
-        expect(compact(p.store.doc.body), `${p.account.username}`).toEqual(compact(env.serverBlocks()));
+        expect(p.session.live, `${p.account.username} is live`).toBe(true);
+        expect(compact(p.store.confirmed.body), `${p.account.username} confirmed`).toEqual(compact(env.serverBlocks()));
+        expect(compact(p.store.doc.body), `${p.account.username} shown`).toEqual(compact(env.serverBlocks()));
         expect(JSON.stringify(p.store.doc.body), `${p.account.username}`).toBe(server);
       }
-      expect(applied).toBeGreaterThan(20);
-      expect(env.server.docs.get(env.docId)!.seq).toBeGreaterThan(5);
-    }, 20_000);
+      expect(applied).toBeGreaterThan(5);
+    }, 30_000);
   }
+
+  it("really moved changes through each other, of every kind", () => {
+    // eslint-disable-next-line no-console
+    console.log("converge totals", JSON.stringify(totals));
+    expect(totals.runs).toBeGreaterThanOrEqual(300);
+    // A change of someone else's arrived while the client had changes of its own that had no answer yet.
+    expect(totals.pending).toBeGreaterThan(300);
+    // Answers whose change was shown moved and could be compared with what the server made of it.
+    expect(totals.compared).toBeGreaterThan(2000);
+    for (const kind of ["text", "look", "split", "join"] as const) {
+      expect(totals[kind], `clients moved ${kind}`).toBeGreaterThan(20);
+      const server = { text: totals.serverText, look: totals.serverLook, split: totals.serverSplit, join: totals.serverJoin }[kind];
+      expect(server, `the server moved ${kind}`).toBeGreaterThan(20);
+    }
+  });
 
   it("keeps the change in flight when the connection drops", async () => {
     const rand = rng(77);

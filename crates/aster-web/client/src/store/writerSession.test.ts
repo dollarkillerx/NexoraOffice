@@ -215,4 +215,89 @@ describe("a Word document session", () => {
     a.session.closePreview();
     expect(textOf(a.store.shown.para("b1")!.spans)).toBe("BAHello world");
   });
+
+  it("keeps the server's document apart from what is on screen", async () => {
+    const env = await makeWriterEnv({ latencyMs: 3 });
+    const a = env.owner;
+    const b = await env.add("Mika");
+    a.session.change({ type: "text", block: "b1", edits: [{ at: 0, del: 0, ins: "AAA" }] });
+    expect(text("b1", a)).toBe("AAAHello world");
+    // The server's blocks are not touched by what the person typed.
+    expect(textOf(a.store.confirmed.para("b1")!.spans)).toBe("Hello world");
+    b.session.change({ type: "text", block: "b1", edits: [{ at: 11, del: 0, ins: "BBB" }] });
+    await new Promise((r) => setTimeout(r, 4));
+    await env.quiet();
+    expect(JSON.stringify(a.store.confirmed.body)).toBe(JSON.stringify(env.serverBlocks()));
+    expect(JSON.stringify(a.store.doc.body)).toBe(JSON.stringify(env.serverBlocks()));
+  });
+
+  it("shows its own change moved through a change that came meanwhile, before its answer", async () => {
+    const env = await makeWriterEnv({ latencyMs: 4, notifyBeforeReply: false });
+    const a = env.owner;
+    const b = await env.add("Mika");
+    b.session.change({ type: "text", block: "b1", edits: [{ at: 0, del: 0, ins: "12345" }] });
+    a.session.change({ type: "text", block: "b1", edits: [{ at: 5, del: 0, ins: "!" }] });
+    a.session.setSelection(caretAt({ block: "b1", at: 6 }));
+    // Mika's change reaches the owner first; its own is still unanswered.
+    for (let i = 0; i < 100 && text("b1", a) !== "12345Hello! world"; i++) await new Promise((r) => setTimeout(r, 1));
+    expect(text("b1", a)).toBe("12345Hello! world");
+    expect(a.store.selection?.head).toEqual({ block: "b1", at: 11 });
+    await env.quiet();
+    expect(text("b1", a)).toBe("12345Hello! world");
+  });
+
+  it("drops what waits, and tells, when moving ends in conflict; the unanswered change stays when it is the waiting one that does", async () => {
+    const env = await makeWriterEnv({ latencyMs: 4 });
+    const a = env.owner;
+    const b = await env.add("Mika");
+    b.session.change({ type: "split", block: "b1", at: 3, id: "nMikaSplit0001" });
+    a.session.change({ type: "text", block: "b2", edits: [{ at: 0, del: 0, ins: "ok " }] });
+    a.session.change({ type: "text", block: "b1", edits: [{ at: 0, del: 0, ins: "lost" }] });
+    expect(a.store.waiting.length).toBe(1);
+    await env.quiet();
+    expect(a.events.some((e) => e.type === "unsaved")).toBe(true);
+    expect(text("b2", a)).toBe("ok Second paragraph");
+    expect(text("b1", a)).toBe("Hel");
+    expect(a.errors.length).toBe(0);
+  });
+
+  it("shows the server's document when a change is refused, without reading it again", async () => {
+    const env = await makeWriterEnv({ latencyMs: 2 });
+    const a = env.owner;
+    const reads = () => env.server.calls.filter((c) => c.method === "writer.blocks").length;
+    const before = reads();
+    // A change that no longer fits and that the client cannot know of: the block is taken away on the server behind its back.
+    env.server.docs.get(env.docId)!.writer!.doc.remove("b2");
+    a.session.change({ type: "text", block: "b2", edits: [{ at: 0, del: 0, ins: "x" }] });
+    await env.quiet();
+    expect(a.store.inflight).toBeNull();
+    expect(a.store.waiting.length).toBe(0);
+    expect(text("b2", a)).toBe("Second paragraph");
+    expect(reads()).toBe(before);
+    expect(a.events.some((e) => e.type === "unsaved")).toBe(true);
+  });
+
+  it("costs little per keystroke in a document of 3,000 paragraphs", async () => {
+    const blocks = Array.from({ length: 3000 }, (_, i) => para(`b${i + 1}`, `line number ${i}`));
+    const env = await makeWriterEnv({}, blocks);
+    const a = env.owner;
+    const b = await env.add("Mika");
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i++) a.session.change({ type: "text", block: "b1500", edits: [{ at: i, del: 0, ins: "k" }] });
+    const mine = (performance.now() - t0) / 100;
+    await env.quiet();
+    // The same keystrokes of someone else, taken in one by one with its own change waiting.
+    a.session.change({ type: "text", block: "b10", edits: [{ at: 0, del: 0, ins: "z" }] });
+    const t1 = performance.now();
+    for (let i = 0; i < 20; i++) {
+      b.session.change({ type: "text", block: "b2000", edits: [{ at: i, del: 0, ins: "m" }] });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await env.quiet();
+    const theirs = (performance.now() - t1) / 20;
+    // eslint-disable-next-line no-console
+    console.log(`3000 paragraphs: ${mine.toFixed(2)} ms per own keystroke, ${theirs.toFixed(2)} ms per keystroke of someone else (including the wait)`);
+    expect(mine).toBeLessThan(5);
+    expect(JSON.stringify(a.store.doc.body.length)).toBe("3000");
+  }, 30_000);
 });

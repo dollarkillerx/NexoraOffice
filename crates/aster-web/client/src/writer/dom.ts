@@ -13,7 +13,7 @@
 // the paragraph is then drawn again from the model ("foreign markup").
 
 import type { BlockId, BlockView, Look, ParaView, Span, TableView, WriterObject, WriterPos } from "../protocol";
-import { WriterDoc } from "./doc";
+import { WriterDoc, tableOrigin } from "./doc";
 import { OBJ, effectiveLook } from "./spans";
 
 // The slice of the DOM used -----------------------------------------------------------------
@@ -416,13 +416,14 @@ export function renderParagraph(env: RenderEnv, p: ParaView, temp: boolean): DEl
 
 // Keeping the page in step with the document --------------------------------------------------------------------
 
-type Entry = { el: DElement; rev: number };
+type Entry = { el: DElement; view: BlockView };
 
 /**
  * Draws a WriterDoc into a root element and keeps it drawn: a block whose
- * revision is the one drawn is left alone (its element, caret and all), a
- * changed paragraph is filled again, a changed table is built again around
- * the paragraph elements it already has.
+ * view is the one drawn is left alone (its element, caret and all), a
+ * changed paragraph is filled again, a table that is the one drawn (or a copy
+ * made to change a cell of it) keeps its elements and has its cells brought up
+ * to date, a table that was replaced is built again.
  */
 export class WriterPage {
   private entries = new Map<BlockId, Entry>();
@@ -447,8 +448,8 @@ export class WriterPage {
 
   /** The browser changed this paragraph itself and the DOM shows what the model now says: do not draw it again. */
   adopt(id: BlockId, doc: WriterDoc, e: DElement): void {
-    const rev = doc.rev.get(id);
-    if (rev !== undefined) this.entries.set(id, { el: e, rev });
+    const view = doc.get(id);
+    if (view) this.entries.set(id, { el: e, view });
   }
 
   /** Throw away what is drawn (another document is shown). */
@@ -471,19 +472,21 @@ export class WriterPage {
   }
 
   private blockElement(b: BlockView, doc: WriterDoc, redrawn: BlockId[]): DElement {
-    const rev = doc.rev.get(b.id) ?? 0;
     const old = this.entries.get(b.id);
     if (b.type === "p") {
-      if (old && old.rev === rev) return old.el;
+      if (old && old.view === b) return old.el;
       const e = renderParagraph(this.env, b, this.isTemp(b.id));
-      this.entries.set(b.id, { el: e, rev });
+      this.entries.set(b.id, { el: e, view: b });
       redrawn.push(b.id);
       return e;
     }
-    // A table whose own revision is the one drawn keeps its elements (and so the person's focus): only the blocks in its cells are brought up to date.
-    if (old && old.rev === rev && this.syncCells(old.el, b, doc, redrawn)) return old.el;
+    // The table that is drawn, or a copy made to change a cell of it, keeps its elements (and so the person's focus): only the blocks in its cells are brought up to date.
+    if (old && old.view.type === "table" && tableOrigin(old.view) === tableOrigin(b) && this.syncCells(old.el, b, doc, redrawn)) {
+      this.entries.set(b.id, { el: old.el, view: b });
+      return old.el;
+    }
     const e = this.renderTable(b, doc, redrawn);
-    this.entries.set(b.id, { el: e, rev });
+    this.entries.set(b.id, { el: e, view: b });
     return e;
   }
 

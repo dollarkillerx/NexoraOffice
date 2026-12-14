@@ -8,12 +8,12 @@
 // `conflict`.
 
 import type {
-  BlockId, BlockView, HistoryEntry, User, WriterInfo, WriterOp, WriterPatch, TextEdit,
+  BlockId, BlockView, HistoryEntry, User, WriterInfo, WriterOp, WriterPatch,
 } from "../protocol";
-import { compose, normalize, transform } from "../text/ot";
 import { OpError, applyOp, type Effect, type Rules, type StyleInfo } from "../writer/apply";
 import { WriterDoc } from "../writer/doc";
-import { mapPosition } from "../text/ot";
+import { Moving, MovingConflict, effectOf, isEmpty, lengthBefore, type Effect as MovingEffect, type MovedHook } from "../writer/moving";
+import { paraLength } from "../writer/spans";
 
 export const WRITER_STYLES: StyleInfo[] = [
   { id: "Normal", name: "Normal" },
@@ -44,6 +44,8 @@ type LogEntry = {
   /** For an undo or redo: the blocks it changed. */
   restored: Set<BlockId> | null;
   touched: Set<BlockId>;
+  /** What it did, for moving later changes through it (`writer/moving.ts`, the port of the server's `word/moving.rs`). */
+  effect: MovingEffect;
 };
 
 type Snap = { before: BlockView | null; after: BlockView | null; beforeAt: Place | null; afterAt: Place | null };
@@ -128,76 +130,27 @@ export class WriterServer {
     if (baseSeq < this.restoreSeq || baseSeq < this.logFloor) throw new OpError("conflict");
     const later = this.log.filter((e) => e.seq > baseSeq);
     if (later.length === 0) return op;
-    const gone = new Set<BlockId>();
-    const split = new Set<BlockId>();
-    const redone = new Set<BlockId>();
-    const tables = new Set<BlockId>();
-    const textOf = new Map<BlockId, TextEdit[]>();
-    const odd = new Set<BlockId>(); // changed in some way other than text, look and para
-    for (const e of later) {
-      if (e.restored) for (const id of e.restored) redone.add(id);
-      for (const m of e.members) {
-        switch (m.type) {
-          case "text": textOf.set(m.block, compose(textOf.get(m.block) ?? [], normalize(m.edits))); break;
-          case "look": case "para": break;
-          case "split": split.add(m.block); break;
-          case "join": gone.add(m.next); break;
-          case "remove": for (const id of m.blocks) gone.add(id); break;
-          case "rows": case "columns": tables.add(m.table); break;
-          default: break;
-        }
-      }
-    }
-    void odd;
-    const members = flatten(op);
+    const effects = later.map((e) => e.effect);
+    const moving = new Moving(effects, (id) => {
+      const p = this.doc.para(id);
+      return p ? lengthBefore(paraLength(p), effects, id) : undefined;
+    }, this.moveHook);
     const out: Member[] = [];
-    const splitHere = new Set<BlockId>(); // blocks this change splits, and the new ones
-    for (const m of members) {
-      const names: BlockId[] =
-        m.type === "text" || m.type === "look" || m.type === "split" ? [m.block]
-        : m.type === "join" ? [m.block, m.next]
-        : m.type === "rows" || m.type === "columns" ? [m.table]
-        : m.type === "add" ? ["after" in m.at ? m.at.after : m.at.before]
-        : [];
-      if (m.type === "para" || m.type === "remove") {
-        const keep = m.blocks.filter((id) => !gone.has(id));
-        if (keep.length === 0) continue; // still a change, with nothing left to do
-        out.push({ ...m, blocks: keep });
-        continue;
+    try {
+      for (const m of flatten(op)) {
+        const r = moving.member(m);
+        if (!isEmpty(r)) out.push(r);
       }
-      for (const id of names) {
-        if (gone.has(id)) throw new OpError("conflict");
-        if (m.type !== "add" && (split.has(id) || redone.has(id))) throw new OpError("conflict");
-      }
-      if ((m.type === "rows" || m.type === "columns") && tables.has(m.table)) throw new OpError("conflict");
-      if (m.type === "add" || m.type === "rows" || m.type === "columns" || m.type === "join") {
-        out.push(m);
-        continue;
-      }
-      const e = textOf.get(m.block);
-      // The contract is silent about edits to the new paragraph after a split of one that others changed.
-      if (splitHere.has(m.block) && e && e.length > 0) throw new OpError("conflict");
-      if (!e || e.length === 0) {
-        if (m.type === "split") splitHere.add(m.block).add(m.id);
-        out.push(m);
-        continue;
-      }
-      if (m.type === "text") {
-        const t = transform(e, normalize(m.edits));
-        textOf.set(m.block, t.firstMoved);
-        if (t.secondMoved.length > 0) out.push({ ...m, edits: t.secondMoved });
-      } else if (m.type === "look") {
-        const from = mapPosition(m.from, e);
-        const to = mapPosition(m.to, e);
-        if (from < to) out.push({ ...m, from, to });
-      } else {
-        out.push({ ...m, at: mapPosition(m.at, e, true) });
-        splitHere.add(m.block).add(m.id);
-      }
+    } catch (e) {
+      if (e instanceof MovingConflict) throw new OpError("conflict");
+      throw e;
     }
     if (out.length === 0) return null;
     return op.type === "batch" ? { type: "batch", ops: out } : out[0]!;
   }
+
+  /** Told which kinds of member were really moved (the tests count them). */
+  moveHook?: MovedHook;
 
   // Changing ----------------------------------------------------------------------------------
 
@@ -212,8 +165,12 @@ export class WriterServer {
     const touched = new Set(work.takeTouched());
     const patch = this.patchOf(work, touched, effect);
     const steps = this.stepOf(this.doc, work, touched, effect, seq, moved);
+    const did = effectOf(moved ?? { type: "batch", ops: [] }, patch, (id) => {
+      const p = this.doc.para(id);
+      return p ? paraLength(p) : undefined;
+    });
     this.doc = work;
-    this.log.push({ seq, by: user.id, members: moved ? flatten(moved) : [], restored: null, touched: new Set([...touched, ...effect.removed]) });
+    this.log.push({ seq, by: user.id, members: moved ? flatten(moved) : [], restored: null, touched: new Set([...touched, ...effect.removed]), effect: did });
     if (this.log.length > KEEP) {
       const dropped = this.log.shift()!;
       this.logFloor = dropped.seq;
@@ -339,7 +296,10 @@ export class WriterServer {
     const touched = new Set(work.takeTouched());
     const patch = this.patchOf(work, touched, effect);
     this.doc = work;
-    this.log.push({ seq, by: user.id, members: [], restored: new Set([...touched, ...effect.removed]), touched: new Set([...touched, ...effect.removed]) });
+    this.log.push({
+      seq, by: user.id, members: [], restored: new Set([...touched, ...effect.removed]), touched: new Set([...touched, ...effect.removed]),
+      effect: effectOf({ type: redo ? "redo" : "undo" }, patch, () => undefined),
+    });
     return { op: { type: redo ? "redo" : "undo", target_seq: step.seq }, patch, touched };
   }
 

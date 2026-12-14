@@ -105,6 +105,7 @@ const BULLETS = ["•", "◦", "▪"];
 
 /** Number the run of list paragraphs that holds `id` again, the way a person expects (1. 2. 3., restarting under a bullet). */
 export function renumberAround(doc: WriterDoc, id: BlockId): void {
+  doc.own(id);
   const loc = doc.locOf(id);
   if (!loc) return;
   const list = loc.list;
@@ -396,12 +397,14 @@ export function applyOp(doc: WriterDoc, op: WriterOp, rules: Rules, effect: Effe
       const lists = new Set<BlockView[]>();
       const owners = new Map<BlockView[], BlockId | null>();
       for (const id of op.blocks) {
+        doc.own(id);
         const loc = doc.locOf(id);
         if (!loc) continue;
         lists.add(loc.list);
         owners.set(loc.list, loc.table);
-        doc.remove(id);
-        effect.removed.push(id);
+        const gone = doc.remove(id);
+        // The ids of everything inside a table go with it.
+        effect.removed.push(...(gone ? idsIn(gone) : [id]));
       }
       // A body or a cell with nothing left gets an empty paragraph.
       for (const list of lists) {

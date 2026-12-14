@@ -218,6 +218,12 @@ export function pointOf(root: DElement, pos: WriterPos): { node: DNode; offset: 
 // Looks as CSS -----------------------------------------------------------------------------------------
 
 const COLOR = /^#[0-9a-fA-F]{6}$/;
+
+/** Whether a "#rrggbb" fill is light enough for dark text. */
+function isLight(hex: string): boolean {
+  const n = parseInt(hex.slice(1), 16);
+  return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 140;
+}
 const FONT_CHARS = /[^\p{L}\p{N} _.-]/gu;
 
 /** A font name made safe to put in a style: letters, digits, spaces, underscore, dot and hyphen only. */
@@ -522,7 +528,10 @@ export class WriterPage {
       for (const cell of row.cells) {
         if (cell.merge === "cont") continue;
         const css: string[] = [];
-        if (cell.bg && COLOR.test(cell.bg)) css.push(`background-color:${cell.bg}`);
+        if (cell.bg && COLOR.test(cell.bg)) {
+          // Text of automatic colour reads on the fill, as in Word: dark on a light fill, light on a dark one, in either theme.
+          css.push(`background-color:${cell.bg}`, `color:${isLight(cell.bg) ? "#111111" : "#ffffff"}`);
+        }
         if (cell.valign) css.push(`vertical-align:${cell.valign}`);
         borders(cell.borders, css);
         const td = el(f, "td", { "data-k": "cell", contenteditable: this.env.editable ? "true" : "false", ...(css.length ? { style: css.join(";") } : {}) });

@@ -534,15 +534,17 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 
 .w-editor { overflow-x: hidden; }
 .w-editor .editor-main { min-width: 0; }
-.w-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--surface-3); padding: 18px 12px 80px; -webkit-overflow-scrolling: touch; }
+.w-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--surface-3); padding: 18px 12px 80px; cursor: text; -webkit-overflow-scrolling: touch; }
 .w-page {
-  position: relative; box-sizing: border-box; width: min(100%, calc(var(--w-width, 640px) + 96px)); margin: 0 auto; padding: 36px 48px 60px;
+  /* The page is as wide as the document's own (margins included) when the screen has room; narrower screens take the margins in first, then the text column. */
+  position: relative; box-sizing: border-box; width: min(100%, calc(var(--w-pagew, 794px) + 2px)); margin: 0 auto;
+  padding: 36px clamp(14px, calc((100% - var(--w-width, 602px)) / 2), var(--w-mx, 96px)) 60px;
   background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 4px; min-height: 60vh;
   box-shadow: 0 1px 3px rgba(11, 11, 11, 0.08);
 }
-.w-page.phone { padding: 14px 14px 48px; border-radius: 0; border-left: 0; border-right: 0; width: 100%; }
+.w-page.phone { padding: 14px 14px 48px 28px; border-radius: 0; border-left: 0; border-right: 0; width: 100%; }
 .w-scroll:has(.w-page.phone) { padding: 0 0 60px; background: var(--surface); }
-.w-root { outline: 0; min-height: 40vh; padding-left: 14px; font-family: Calibri, var(--font); font-size: 11pt; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-wrap; caret-color: var(--text); }
+.w-root { outline: 0; min-height: 40vh; font-family: Calibri, var(--font); font-size: 11pt; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-wrap; caret-color: var(--text); }
 .w-p { position: relative; margin: 0 0 6px; min-height: 1.3em; }
 .w-p.w-h1, .w-p.w-h2, .w-p.w-h3, .w-p.w-h4, .w-p.w-h5, .w-p.w-h6 { margin-top: 12px; }
 .w-p.w-pb::before { content: ""; position: absolute; left: 0; right: 0; top: -4px; border-top: 1px dashed var(--line); }

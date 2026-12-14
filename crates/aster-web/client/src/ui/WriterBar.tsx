@@ -18,6 +18,11 @@ import {
 } from "./icons";
 import { ColorButton, FILL_COLORS, TEXT_COLORS } from "./Toolbar";
 
+/** A select keeps the focus until its change is over: give it back to the page just after. */
+const later = (f: () => void): void => {
+  setTimeout(f, 0);
+};
+
 const SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72];
 
 type Props = { store: WriterStore; commands: WriterCommands; phone: boolean; onLink: () => void; refocus: () => void };
@@ -43,7 +48,7 @@ export function WriterBar({ store, commands, phone, onLink, refocus }: Props) {
     <IconButton key={label} label={label} keepFocus pressed={on} disabled={disabled} className={big} onClick={run(f)}>{icon}</IconButton>
   );
   const sizes = s.size !== null && !SIZES.includes(s.size) ? [...SIZES, s.size].sort((a, b) => a - b) : SIZES;
-  const defaultStyle = s.styles.find((x) => x.heading === undefined)?.id ?? "";
+  const defaultStyle = (s.styles.find((x) => x.default) ?? s.styles.find((x) => x.heading === undefined))?.id ?? "";
   const style = s.style ?? defaultStyle;
   const sep = <span className="tb-sep" aria-hidden="true" />;
   return (
@@ -53,14 +58,14 @@ export function WriterBar({ store, commands, phone, onLink, refocus }: Props) {
       {sep}
       <select
         className="tb-select w-style" aria-label={t("w.style")} disabled={s.ro} value={style}
-        onChange={(e) => { commands.style(e.target.value); refocus(); }}
+        onChange={(e) => { commands.style(e.target.value); later(refocus); }}
       >
         {s.styles.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
         {style !== "" && !s.styles.some((x) => x.id === style) && <option value={style}>{style}</option>}
       </select>
       <select
         className="tb-select w-size" aria-label={t("w.size")} disabled={s.ro} value={s.size ?? ""}
-        onChange={(e) => { commands.look({ size: Number(e.target.value) }); refocus(); }}
+        onChange={(e) => { commands.look({ size: Number(e.target.value) }); later(refocus); }}
       >
         {s.size === null && <option value="" />}
         {sizes.map((n) => <option key={n} value={n}>{n}</option>)}

@@ -104,7 +104,7 @@ function EditorBody({ store, session, onRetry }: { store: WriterStore; session: 
       <PreviewBanner store={store} session={session} />
       <KeptBanner store={store} docId={session.docId} />
       <div className="editor-main">
-        <WriterSurface store={store} session={session} commands={commands} media={media} textWidth={textWidth} phone={layout.phone} onLink={openLink} label={t("w.page")} focusRef={focusRef} />
+        <WriterSurface store={store} session={session} commands={commands} media={media} textWidth={textWidth} pageWidth={pageInfo?.width ?? textWidth + 192} marginX={pageInfo?.margin.left ?? 96} phone={layout.phone} onLink={openLink} label={t("w.page")} focusRef={focusRef} />
         {dockedPanel && <PanelHost kind={panel} phone={layout.phone} overlay={layout.overlay} onClose={() => setPanel(null)} store={store} session={session} />}
         {linkAsk && !readOnly && (
           <LinkAsk

@@ -30,6 +30,9 @@ type Props = {
   media: (media: string) => string;
   /** The width of the text column, CSS pixels. */
   textWidth: number;
+  /** The width of the page and of its side margin: the text column is as wide as `textWidth` when the screen has room for the whole page, and the margins shrink before it does. */
+  pageWidth: number;
+  marginX: number;
   phone: boolean;
   /** Cmd/Ctrl+K: ask for a link address. */
   onLink: () => void;
@@ -54,7 +57,10 @@ const factory: DFactory = {
 
 const asDom = (n: unknown): Node => n as Node;
 
-export function WriterSurface({ store, session, commands, media, textWidth, phone, onLink, label, focusRef }: Props) {
+/** Stands for the live document in `drawnDoc`. */
+const LIVE = {};
+
+export function WriterSurface({ store, session, commands, media, textWidth, pageWidth, marginX, phone, onLink, label, focusRef }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
@@ -133,11 +139,13 @@ export function WriterSurface({ store, session, commands, media, textWidth, phon
     }
     dirty.current = false;
     const doc = store.shown;
-    if (drawnDoc.current !== doc) {
+    // The blocks on screen are a new object after every change that arrives; what is drawn is kept by the views in it. Only another document (a saved version on show, or back) starts from nothing.
+    const source: object = store.preview ?? LIVE;
+    if (drawnDoc.current !== source) {
       const r = root.current!;
       while (r.firstChild) r.removeChild(r.firstChild);
       page.reset();
-      drawnDoc.current = doc;
+      drawnDoc.current = source;
     }
     page.isTemp = isTempId;
     const had = hasFocus();
@@ -384,7 +392,14 @@ export function WriterSurface({ store, session, commands, media, textWidth, phon
         if (!sel) return;
         e.preventDefault();
         const p = store.doc.para(sel.head.block);
-        if (p?.list && sel.anchor.block === sel.head.block) commands.indent(e.shiftKey ? -1 : 1);
+        const cell = E.tabCell(store.doc, sel.head.block, e.shiftKey);
+        if (cell !== null) {
+          // In a table: on to the next cell (back to the one before); nothing in the last (first) one.
+          if (cell !== "edge" && !isTempId(cell.head.block)) {
+            session.setSelection(cell);
+            restoreSelection(true);
+          }
+        } else if (p?.list && sel.anchor.block === sel.head.block) commands.indent(e.shiftKey ? -1 : 1);
         else if (!e.shiftKey) commands.run(E.planInsert(store.doc, sel, "\t", commands.typingAt()));
       }
     };
@@ -438,9 +453,46 @@ export function WriterSurface({ store, session, commands, media, textWidth, phon
     };
   }, [store, session, commands, page, readSelection, sync, onLink]);
 
+  /** A click beside or below the paragraphs (the margins, the page's empty end) puts the caret in the nearest paragraph, and below the last one at its end. */
+  const onBackgroundDown = (e: React.MouseEvent): void => {
+    const el = root.current;
+    if (!el || readOnly || e.button !== 0) return;
+    if (e.target instanceof Node && el.contains(e.target)) return;
+    const paras = [...el.querySelectorAll<HTMLElement>('[data-k="p"]')];
+    if (paras.length === 0) return;
+    e.preventDefault();
+    let best = paras[0]!;
+    let bestD = Infinity;
+    for (const p of paras) {
+      const r = p.getBoundingClientRect();
+      const d = e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
+      const dx = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
+      if (d + dx / 1000 < bestD) {
+        best = p;
+        bestD = d + dx / 1000;
+      }
+    }
+    const r = best.getBoundingClientRect();
+    const last = paras[paras.length - 1] === best;
+    const first = paras[0] === best;
+    // Inside the paragraph's own box the browser finds the place; outside it the click counts as at the nearest edge.
+    const x = last && e.clientY > r.bottom ? r.right - 1 : first && e.clientY < r.top ? r.left + 1 : Math.min(Math.max(e.clientX, r.left + 1), r.right - 1);
+    const y = Math.min(Math.max(e.clientY, r.top + 1), r.bottom - 1);
+    el.focus({ preventScroll: true });
+    const range = rangeAtPoint(x, y);
+    const sel = document.getSelection();
+    if (range && best.contains(range.startContainer) && sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } else if (sel) {
+      sel.selectAllChildren(best);
+      sel.collapseToEnd();
+    }
+  };
+
   return (
-    <div className="w-scroll">
-      <div ref={wrap} className={`w-page${phone ? " phone" : ""}${readOnly ? " readonly" : ""}`} style={{ ["--w-width" as string]: `${textWidth}px` }}>
+    <div className="w-scroll" onMouseDown={onBackgroundDown}>
+      <div ref={wrap} className={`w-page${phone ? " phone" : ""}${readOnly ? " readonly" : ""}`} style={{ ["--w-width" as string]: `${textWidth}px`, ["--w-pagew" as string]: `${pageWidth}px`, ["--w-mx" as string]: `${marginX}px` }}>
         <div
           ref={root} className="w-root" role="textbox" aria-multiline="true" aria-label={label}
           contentEditable={!readOnly} suppressContentEditableWarning spellCheck autoCapitalize="sentences"
@@ -460,6 +512,18 @@ export function WriterSurface({ store, session, commands, media, textWidth, phon
       </div>
     </div>
   );
+}
+
+/** The collapsed range at a point of the page, in the browsers that can say. */
+function rangeAtPoint(x: number, y: number): Range | null {
+  const d = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null; caretRangeFromPoint?: (x: number, y: number) => Range | null };
+  if (d.caretRangeFromPoint) return d.caretRangeFromPoint(x, y);
+  const pos = d.caretPositionFromPoint?.(x, y);
+  if (!pos) return null;
+  const range = document.createRange();
+  range.setStart(pos.offsetNode, pos.offset);
+  range.collapse(true);
+  return range;
 }
 
 /** The caret and the selection rectangles of one other person, relative to the page box; null when their place is not on the page. */

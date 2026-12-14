@@ -166,7 +166,11 @@ fn paragraphs_arg(args: &Value, key: &str) -> Result<Vec<(String, Option<u32>)>,
                 };
                 (text, level)
             }
-            _ => return Err(format!("a paragraph of `{key}` is a string or {{text, level}}")),
+            _ => {
+                return Err(format!(
+                    "a paragraph of `{key}` is a string or {{text, level}}"
+                ));
+            }
         };
         let text = clean(text, key)?;
         total += text.chars().count();
@@ -348,13 +352,7 @@ fn title_of(view: &SlideView) -> String {
         .iter()
         .find(|s| s.placeholder == Some(PlaceholderKind::Title))
         .and_then(|s| s.text.as_ref())
-        .map(|t| {
-            t.paras
-                .iter()
-                .map(para_text)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+        .map(|t| t.paras.iter().map(para_text).collect::<Vec<_>>().join(" "))
         .unwrap_or_default()
 }
 
@@ -420,7 +418,11 @@ pub fn read_slides(
                     .paras
                     .iter()
                     .flat_map(|p| p.spans.iter())
-                    .filter_map(|s| s.link.as_ref().map(|l| json!({ "text": cut(&s.t, 80).0, "link": cut(l, 300).0 })))
+                    .filter_map(|s| {
+                        s.link
+                            .as_ref()
+                            .map(|l| json!({ "text": cut(&s.t, 80).0, "link": cut(l, 300).0 }))
+                    })
                     .take(20)
                     .collect();
                 if !links.is_empty() {
@@ -453,7 +455,10 @@ pub fn read_slides(
                 one.insert("columns".into(), json!(table.cols.len()));
                 one.insert("cells".into(), json!(rows));
                 if table.rows.len() > max_rows {
-                    one.insert("note".into(), json!(format!("only the first {max_rows} rows are listed")));
+                    one.insert(
+                        "note".into(),
+                        json!(format!("only the first {max_rows} rows are listed")),
+                    );
                 }
             }
             if let Some(label) = &shape.label {
@@ -534,8 +539,16 @@ pub fn outline(slides: &[SlideView]) -> String {
         .enumerate()
         .map(|(i, view)| {
             let title = title_of(view);
-            let title = if title.is_empty() { "(no title)" } else { &title };
-            let hidden = if view.hidden == Some(true) { " (hidden)" } else { "" };
+            let title = if title.is_empty() {
+                "(no title)"
+            } else {
+                &title
+            };
+            let hidden = if view.hidden == Some(true) {
+                " (hidden)"
+            } else {
+                ""
+            };
             format!("{}. {title}{hidden}", i + 1)
         })
         .collect::<Vec<_>>()
@@ -549,10 +562,19 @@ pub fn search(slides: &[SlideView], args: &Value) -> Result<String, String> {
         return Err("`query` is empty".to_owned());
     }
     if flag(args, "regex")? == Some(true) {
-        return Err("regular expressions are not supported in a presentation: search for literal text".to_owned());
+        return Err(
+            "regular expressions are not supported in a presentation: search for literal text"
+                .to_owned(),
+        );
     }
     let sensitive = flag(args, "case_sensitive")?.unwrap_or(false);
-    let fold = |s: &str| if sensitive { s.to_owned() } else { s.to_lowercase() };
+    let fold = |s: &str| {
+        if sensitive {
+            s.to_owned()
+        } else {
+            s.to_lowercase()
+        }
+    };
     let needle = fold(query);
     let mut found = Vec::new();
     let mut total = 0;
@@ -687,7 +709,10 @@ fn layout_arg(work: &Work, value: &Value) -> Result<u32, String> {
         return if (1..=layouts.len() as u64).contains(&n) {
             Ok(n as u32)
         } else {
-            Err(format!("layout {n} does not exist; the layouts are {}", names()))
+            Err(format!(
+                "layout {n} does not exist; the layouts are {}",
+                names()
+            ))
         };
     }
     let wanted = value
@@ -771,16 +796,21 @@ impl AddSlide {
             None | Some(Value::Null) => None,
             Some(v) => Some(
                 v.as_u64()
-                    .ok_or("`after` is a slide number (0 puts the slide first)")? as usize,
+                    .ok_or("`after` is a slide number (0 puts the slide first)")?
+                    as usize,
             ),
         };
         Ok(AddSlide {
             layout: args.get("layout").filter(|l| !l.is_null()).cloned(),
             after,
-            title: text(args, "title")?.map(|t| clean(t, "title")).transpose()?,
+            title: text(args, "title")?
+                .map(|t| clean(t, "title"))
+                .transpose()?,
             has_body: args.get("body").is_some_and(|b| !b.is_null()),
             body: paragraphs_arg(args, "body")?,
-            notes: text(args, "notes")?.map(|t| clean(t, "notes")).transpose()?,
+            notes: text(args, "notes")?
+                .map(|t| clean(t, "notes"))
+                .transpose()?,
         })
     }
 }
@@ -814,14 +844,19 @@ fn add_slide(work: &Work, a: &AddSlide) -> Result<SlidesPlan, String> {
     let mut ops = vec![add];
     let mut handles = Map::new();
     for (i, shape) in view.shapes.iter().enumerate() {
-        handles.insert(format!("{}_{}", kind_name(shape), i + 1), json!(handle(shape)));
+        handles.insert(
+            format!("{}_{}", kind_name(shape), i + 1),
+            json!(handle(shape)),
+        );
     }
     if let Some(title) = &a.title {
         let shape = view
             .shapes
             .iter()
             .find(|s| s.placeholder == Some(PlaceholderKind::Title) && s.text.is_some())
-            .ok_or("this layout has no title placeholder: pick another layout or leave `title` out")?;
+            .ok_or(
+                "this layout has no title placeholder: pick another layout or leave `title` out",
+            )?;
         ops.push(SlidesOp::SetText {
             slide: id,
             shape: shape.id,
@@ -838,7 +873,9 @@ fn add_slide(work: &Work, a: &AddSlide) -> Result<SlidesPlan, String> {
                     && s.text.is_some()
                     && s.kind == ShapeKind::Shape
             })
-            .ok_or("this layout has no body placeholder: pick another layout or leave `body` out")?;
+            .ok_or(
+                "this layout has no body placeholder: pick another layout or leave `body` out",
+            )?;
         ops.push(SlidesOp::SetText {
             slide: id,
             shape: shape.id,
@@ -867,7 +904,9 @@ fn slides_arg(work: &Work, args: &Value) -> Result<Vec<usize>, String> {
     let total = work.slides.len();
     let mut out = Vec::new();
     if let Some(list) = args.get("slides").filter(|l| !l.is_null()) {
-        let list = list.as_array().ok_or("`slides` is a list of slide numbers")?;
+        let list = list
+            .as_array()
+            .ok_or("`slides` is a list of slide numbers")?;
         if list.len() > 5_000 {
             return Err("`slides` has too many entries".to_owned());
         }
@@ -877,7 +916,9 @@ fn slides_arg(work: &Work, args: &Value) -> Result<Vec<usize>, String> {
                 .filter(|n| *n >= 1)
                 .ok_or("`slides` holds whole numbers from 1")? as usize;
             if n > total {
-                return Err(format!("there is no slide {n}; the presentation has {total} slides"));
+                return Err(format!(
+                    "there is no slide {n}; the presentation has {total} slides"
+                ));
             }
             out.push(n);
         }
@@ -914,7 +955,10 @@ fn edit_slides(work: &Work, args: &Value) -> Result<SlidesPlan, String> {
             let n = slide_number(args, "slide", total)?;
             let id = fresh_slide_id(work);
             plan(
-                vec![SlidesOp::DuplicateSlide { slide: id_of(n), id }],
+                vec![SlidesOp::DuplicateSlide {
+                    slide: id_of(n),
+                    id,
+                }],
                 json!({ "copy": n + 1 }),
             )
         }
@@ -955,7 +999,9 @@ fn edit_slides(work: &Work, args: &Value) -> Result<SlidesPlan, String> {
             let numbers = slides_arg(work, args)?;
             let layout = layout_arg(
                 work,
-                args.get("layout").filter(|l| !l.is_null()).ok_or("`layout` is needed")?,
+                args.get("layout")
+                    .filter(|l| !l.is_null())
+                    .ok_or("`layout` is needed")?,
             )?;
             plan(
                 numbers
@@ -989,7 +1035,9 @@ impl SetText {
     fn read(args: &Value) -> Result<Self, String> {
         Ok(SetText {
             slide: number(args, "slide", 1)?.ok_or("`slide` is needed")?,
-            target: text(args, "target")?.ok_or("`target` is needed")?.to_owned(),
+            target: text(args, "target")?
+                .ok_or("`target` is needed")?
+                .to_owned(),
             paragraphs: paragraphs_arg(args, "paragraphs")?,
         })
     }
@@ -1071,7 +1119,10 @@ fn colour(text: &str) -> Result<String, String> {
     if digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()) {
         Ok(named.to_lowercase())
     } else if named == "none" {
-        Err("restoring the slide's own colour (\"none\") is not possible here: name a colour".to_owned())
+        Err(
+            "restoring the slide's own colour (\"none\") is not possible here: name a colour"
+                .to_owned(),
+        )
     } else {
         Err(format!("`color` is #RRGGBB or a colour name, not `{text}`"))
     }
@@ -1092,7 +1143,11 @@ impl Format {
             Some("center") => Some(Align::Center),
             Some("right") => Some(Align::Right),
             Some("justify") => Some(Align::Justify),
-            Some(other) => return Err(format!("`align` is left, center, right or justify, not `{other}`")),
+            Some(other) => {
+                return Err(format!(
+                    "`align` is left, center, right or justify, not `{other}`"
+                ));
+            }
         };
         let a = Format {
             slide: number(args, "slide", 1)?.ok_or("`slide` is needed")?,
@@ -1111,7 +1166,10 @@ impl Format {
             && a.color.is_none()
             && a.align.is_none()
         {
-            return Err("name something to change: bold, italic, underline, size, color or align".to_owned());
+            return Err(
+                "name something to change: bold, italic, underline, size, color or align"
+                    .to_owned(),
+            );
         }
         Ok(a)
     }
@@ -1244,7 +1302,8 @@ struct MoveShape {
 impl MoveShape {
     fn read(args: &Value) -> Result<Self, String> {
         let frame = frame_arg(args)?.ok_or("`frame` is needed")?;
-        if frame.x.is_none() && frame.y.is_none() && frame.width.is_none() && frame.height.is_none() {
+        if frame.x.is_none() && frame.y.is_none() && frame.width.is_none() && frame.height.is_none()
+        {
             return Err("`frame` names at least one of x, y, width and height".to_owned());
         }
         Ok(MoveShape {

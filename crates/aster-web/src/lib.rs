@@ -22,10 +22,10 @@ pub mod room;
 pub mod roster;
 pub mod rpc;
 pub mod sharing;
+pub mod slides;
 pub mod store;
 pub mod text;
 pub mod view;
-pub mod slides;
 pub mod word;
 
 /// Milliseconds since 1970 UTC.

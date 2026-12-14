@@ -9,10 +9,7 @@ use std::sync::Arc;
 use aster_slides::group::Object;
 use aster_slides::layout::set_layout;
 use aster_slides::link::{drop_links_to, links_of};
-use aster_slides::{
-    Fill, Frame, Geometry, Outline, Role, Shape, Slide, SlideSource,
-    TextBody,
-};
+use aster_slides::{Fill, Frame, Geometry, Outline, Role, Shape, Slide, SlideSource, TextBody};
 
 use super::file::{MAX_ID, MIN_CLIENT_ID, count_shapes, smallest_unused};
 use super::text;
@@ -100,7 +97,11 @@ pub fn validate(op: &SlidesOp, nested: bool) -> ApiResult<()> {
             Ok(())
         }
         SlidesOp::DuplicateShapes {
-            shapes, ids, dx, dy, ..
+            shapes,
+            ids,
+            dx,
+            dy,
+            ..
         } => {
             count_ok(shapes.len(), 500, "shapes")?;
             if ids.len() != shapes.len() {
@@ -165,7 +166,11 @@ pub fn validate(op: &SlidesOp, nested: bool) -> ApiResult<()> {
 /// cell. Text boxes look like the desktop's new ones.
 pub fn new_body(slide: &Slide, cell: bool) -> TextBody {
     let mut body = TextBody {
-        levels: if cell { None } else { Some(slide.look.text.clone()) },
+        levels: if cell {
+            None
+        } else {
+            Some(slide.look.text.clone())
+        },
         grow: !cell,
         ..TextBody::default()
     };
@@ -337,17 +342,14 @@ pub fn apply(work: &mut Work, op: &SlidesOp) -> ApiResult<()> {
             {
                 return Err(gone("the slide it goes after"));
             }
-            let (moving, mut rest): (Vec<_>, Vec<_>) = work
-                .slides
-                .drain(..)
-                .partition(|s| wanted.contains(&s.id));
+            let (moving, mut rest): (Vec<_>, Vec<_>) =
+                work.slides.drain(..).partition(|s| wanted.contains(&s.id));
             let at = match after {
                 None => 0,
-                Some(after) => {
-                    rest.iter()
-                        .position(|s| s.id == u64::from(*after))
-                        .map_or(rest.len(), |i| i + 1)
-                }
+                Some(after) => rest
+                    .iter()
+                    .position(|s| s.id == u64::from(*after))
+                    .map_or(rest.len(), |i| i + 1),
             };
             rest.splice(at..at, moving);
             work.slides = rest;
@@ -476,11 +478,15 @@ fn frame_of(work: &Work, shape: &NewShape) -> ApiResult<Frame> {
     let limit = 10.0 * super::view::px(width);
     for v in [shape.x, shape.y, shape.x + shape.w, shape.y + shape.h] {
         if v.abs() > limit + super::view::px(work.head.size.0) {
-            return Err(out_of_range("a shape lies within 10 slide widths of the slide"));
+            return Err(out_of_range(
+                "a shape lies within 10 slide widths of the slide",
+            ));
         }
     }
     if shape.w > limit || shape.h > limit {
-        return Err(out_of_range("a shape lies within 10 slide widths of the slide"));
+        return Err(out_of_range(
+            "a shape lies within 10 slide widths of the slide",
+        ));
     }
     Ok(Frame::new(
         emu(shape.x),
@@ -546,7 +552,9 @@ fn duplicate_shapes(
 ) -> ApiResult<()> {
     let from = work.position(slide).ok_or_else(|| gone("the slide"))?;
     let target_at = match to {
-        Some(to) => work.position(to).ok_or_else(|| gone("the slide copies go to"))?,
+        Some(to) => work
+            .position(to)
+            .ok_or_else(|| gone("the slide copies go to"))?,
         None => from,
     };
     let source = &work.slides[from];
@@ -573,15 +581,11 @@ fn duplicate_shapes(
     // Objects: a group whose shapes are all named is copied as a group.
     let mut objects: Vec<Object> = Vec::new();
     for &i in &named {
-        let object = match scratch.shapes[i].group.and_then(|_| scratch.outermost_group(i)) {
-            Some(g)
-                if scratch
-                    .members(g)
-                    .iter()
-                    .all(|m| named.contains(m)) =>
-            {
-                Object::Group(g)
-            }
+        let object = match scratch.shapes[i]
+            .group
+            .and_then(|_| scratch.outermost_group(i))
+        {
+            Some(g) if scratch.members(g).iter().all(|m| named.contains(m)) => Object::Group(g),
             _ => Object::Shape(i),
         };
         if !objects.contains(&object) {
@@ -694,10 +698,11 @@ fn set_shapes(slide: &mut Slide, sets: &[ShapeSet]) -> ApiResult<()> {
         }
         if let Some(fill) = &set.fill {
             shape.fill = match fill {
-                Some(solid) => Some(Fill::Solid(
-                    parse_color(&solid.color)
-                        .ok_or_else(|| ApiError::params("a color is #rrggbb or #rrggbbaa"))?,
-                )),
+                Some(solid) => {
+                    Some(Fill::Solid(parse_color(&solid.color).ok_or_else(|| {
+                        ApiError::params("a color is #rrggbb or #rrggbbaa")
+                    })?))
+                }
                 None => None,
             };
         }

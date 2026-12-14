@@ -30,11 +30,7 @@ pub fn make(delta: &Delta, new: &Work) -> SlidesPatch {
         let order = own_ids(slide);
         let set = order
             .iter()
-            .filter(|id| {
-                d.shapes
-                    .iter()
-                    .any(|s| s.id == **id && s.after.is_some())
-            })
+            .filter(|id| d.shapes.iter().any(|s| s.id == **id && s.after.is_some()))
             .filter_map(|id| shape_view_by_id(slide, *id))
             .collect();
         shapes.push(ShapesPatch {

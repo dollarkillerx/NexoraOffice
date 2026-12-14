@@ -6,9 +6,7 @@ use aster_slides::link::{Link, LinkKind};
 use aster_slides::{Align, List, Run, TextBody, UnderlineKind};
 
 use super::view::parse_color;
-use super::wire::{
-    Align as WireAlign, ListType, ParaSet, SpanSet, Va,
-};
+use super::wire::{Align as WireAlign, ListType, ParaSet, SpanSet, Va};
 use crate::error::{ApiError, ApiResult, Kind, reason};
 use crate::text::units::utf16_len;
 
@@ -40,7 +38,10 @@ pub fn check(paras: &[ParaSet]) -> ApiResult<()> {
         for span in &para.spans {
             check_str(&span.t)?;
             units += utf16_len(&span.t);
-            if span.size.is_some_and(|s| !s.is_finite() || !(1.0..=4000.0).contains(&s)) {
+            if span
+                .size
+                .is_some_and(|s| !s.is_finite() || !(1.0..=4000.0).contains(&s))
+            {
                 return Err(ApiError::params("a size is 1 to 4000 points"));
             }
             if let Some(color) = &span.color

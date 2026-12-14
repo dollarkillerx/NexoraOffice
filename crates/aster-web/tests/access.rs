@@ -127,8 +127,8 @@ fn params_of(world: &World, method: &str) -> Value {
     let wb = &world.wb;
     match method {
         "doc.get" | "workbook.info" | "text.read" | "writer.info" | "writer.blocks"
-        | "slides.info" | "slides.read"
-        | "version.list" | "share.list" | "token.list" | "session.join" => {
+        | "slides.info" | "slides.read" | "version.list" | "share.list" | "token.list"
+        | "session.join" => {
             json!({ "doc": wb })
         }
         "text.changes" => json!({ "doc": wb, "after_seq": 0 }),

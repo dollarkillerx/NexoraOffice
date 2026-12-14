@@ -142,9 +142,7 @@ impl Lists {
                 "a stored undo names a step that is not there",
             ));
         }
-        let conflict = || {
-            ApiError::conflict("someone else has changed what this would put back")
-        };
+        let conflict = || ApiError::conflict("someone else has changed what this would put back");
         if !stands(work, &step.delta) {
             return Err(conflict());
         }

@@ -97,7 +97,10 @@ impl Follower {
             self.slides.insert(slide.id, slide.clone());
         }
         for one in patch.shapes.iter().flatten() {
-            let slide = self.slides.get_mut(&one.slide).expect("a slide of the patch");
+            let slide = self
+                .slides
+                .get_mut(&one.slide)
+                .expect("a slide of the patch");
             match &one.order {
                 Some(order) => {
                     let mut have: HashMap<u32, ShapeView> =
@@ -126,7 +129,10 @@ impl Follower {
     }
 
     fn views(&self) -> Vec<SlideView> {
-        self.order.iter().map(|id| self.slides[id].clone()).collect()
+        self.order
+            .iter()
+            .map(|id| self.slides[id].clone())
+            .collect()
     }
 }
 
@@ -136,7 +142,8 @@ fn first_difference(a: &Value, b: &Value, at: String) -> Option<String> {
         // reading JSON does not: numbers are equal when they are that near.
         (Value::Number(x), Value::Number(y)) => {
             let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
-            return ((x - y).abs() > 1e-9 * x.abs().max(1.0)).then(|| format!("{at}: {x} against {y}"));
+            return ((x - y).abs() > 1e-9 * x.abs().max(1.0))
+                .then(|| format!("{at}: {x} against {y}"));
         }
         _ if a == b => return None,
         _ => {}
@@ -175,7 +182,13 @@ fn same(a: &[SlideView], b: &[SlideView], what: &str) {
     if let Some(at) = first_difference(&a, &b, String::new()) {
         let mut here = &a;
         let mut there = &b;
-        for part in at.split(':').next().unwrap().split('/').filter(|p| !p.is_empty()) {
+        for part in at
+            .split(':')
+            .next()
+            .unwrap()
+            .split('/')
+            .filter(|p| !p.is_empty())
+        {
             let up = part == "before" || part == "after";
             if up {
                 break;
@@ -211,7 +224,14 @@ fn text_of(shape: &ShapeView) -> Vec<String> {
 }
 
 const WORDS: &[&str] = &[
-    "alpha", "beta ", "\u{4e2d}\u{6587}", "\u{1F600}", "line\nbreak", " x ", "\u{3053}\u{3093}", "",
+    "alpha",
+    "beta ",
+    "\u{4e2d}\u{6587}",
+    "\u{1F600}",
+    "line\nbreak",
+    " x ",
+    "\u{3053}\u{3093}",
+    "",
     "caf\u{e9}",
 ];
 
@@ -230,15 +250,29 @@ fn spans(rng: &mut Rng) -> Vec<Value> {
             map.insert("size".into(), json!(8 + rng.below(40)));
         }
         if rng.chance(15) {
-            map.insert("color".into(), json!(format!("#{:06x}", rng.below(0xffffff))));
+            map.insert(
+                "color".into(),
+                json!(format!("#{:06x}", rng.below(0xffffff))),
+            );
         }
         if rng.chance(10) {
-            map.insert("va".into(), if rng.chance(50) { json!("sup") } else { Value::Null });
+            map.insert(
+                "va".into(),
+                if rng.chance(50) {
+                    json!("sup")
+                } else {
+                    Value::Null
+                },
+            );
         }
         if rng.chance(10) {
             map.insert(
                 "link".into(),
-                if rng.chance(50) { json!("https://example.com/x") } else { Value::Null },
+                if rng.chance(50) {
+                    json!("https://example.com/x")
+                } else {
+                    Value::Null
+                },
             );
         }
         if rng.chance(8) {
@@ -272,13 +306,19 @@ fn paras_from(rng: &mut Rng, old: &[String]) -> Value {
             let mut p = json!({"spans": spans(rng)});
             let map = p.as_object_mut().unwrap();
             if rng.chance(15) {
-                map.insert("align".into(), json!(["left", "center", "right", "justify"][rng.below(4) as usize]));
+                map.insert(
+                    "align".into(),
+                    json!(["left", "center", "right", "justify"][rng.below(4) as usize]),
+                );
             }
             if rng.chance(15) {
                 map.insert("level".into(), json!(rng.below(3)));
             }
             if rng.chance(15) {
-                map.insert("list".into(), [json!("bullet"), json!("number"), Value::Null][rng.below(3) as usize].clone());
+                map.insert(
+                    "list".into(),
+                    [json!("bullet"), json!("number"), Value::Null][rng.below(3) as usize].clone(),
+                );
             }
             paras.push(p);
         }
@@ -288,11 +328,7 @@ fn paras_from(rng: &mut Rng, old: &[String]) -> Value {
 
 /// One change, naming things from `seen` (an older or newer snapshot).
 fn make_op(rng: &mut Rng, seen: &[SlideView], depth: u32) -> Value {
-    let slide = if rng.chance(4) {
-        None
-    } else {
-        rng.pick(seen)
-    };
+    let slide = if rng.chance(4) { None } else { rng.pick(seen) };
     let slide_id = slide.map_or(rng.id(), |s| s.id);
     let own = slide.map(|s| s.shapes.clone()).unwrap_or_default();
     let shape_id = |rng: &mut Rng| rng.pick(&own).map_or(rng.id(), |s| s.id);
@@ -316,11 +352,15 @@ fn make_op(rng: &mut Rng, seen: &[SlideView], depth: u32) -> Value {
         }
         8..=11 => json!({"type": "duplicate_slide", "slide": slide_id, "id": rng.id()}),
         12..=15 => {
-            let slides: Vec<u32> = (0..1 + rng.below(2)).map(|_| rng.pick(seen).map_or(rng.id(), |s| s.id)).collect();
+            let slides: Vec<u32> = (0..1 + rng.below(2))
+                .map(|_| rng.pick(seen).map_or(rng.id(), |s| s.id))
+                .collect();
             json!({"type": "delete_slides", "slides": slides})
         }
         16..=20 => {
-            let slides: Vec<u32> = (0..1 + rng.below(3)).map(|_| rng.pick(seen).map_or(rng.id(), |s| s.id)).collect();
+            let slides: Vec<u32> = (0..1 + rng.below(3))
+                .map(|_| rng.pick(seen).map_or(rng.id(), |s| s.id))
+                .collect();
             json!({"type": "move_slides", "slides": slides, "after": after(rng)})
         }
         21..=28 => {
@@ -343,10 +383,21 @@ fn make_op(rng: &mut Rng, seen: &[SlideView], depth: u32) -> Value {
             op
         }
         29..=40 => {
-            let kind = ["text", "rect", "round_rect", "ellipse", "triangle", "right_arrow", "line"][rng.below(7) as usize];
+            let kind = [
+                "text",
+                "rect",
+                "round_rect",
+                "ellipse",
+                "triangle",
+                "right_arrow",
+                "line",
+            ][rng.below(7) as usize];
             let mut shape = json!({"kind": kind, "x": pos(rng), "y": pos(rng), "w": if kind == "line" && rng.chance(50) { 0.0 } else { size(rng) }, "h": if kind == "line" && rng.chance(50) { 0.0 } else { size(rng) }});
             if kind != "line" && rng.chance(40) {
-                shape["text"] = json!(format!("{}\n{}", rng.pick(WORDS).unwrap(), rng.pick(WORDS).unwrap()).replace('\r', ""));
+                shape["text"] = json!(
+                    format!("{}\n{}", rng.pick(WORDS).unwrap(), rng.pick(WORDS).unwrap())
+                        .replace('\r', "")
+                );
             }
             json!({"type": "add_shape", "slide": slide_id, "id": rng.id(), "shape": shape})
         }
@@ -408,7 +459,10 @@ fn make_op(rng: &mut Rng, seen: &[SlideView], depth: u32) -> Value {
             let (shape, cell, old) = match &target {
                 Some(s) => match &s.table {
                     Some(table) if rng.chance(85) => {
-                        let (r, c) = (rng.below(table.rows.len() as u64) as usize, rng.below(table.cols.len() as u64) as usize);
+                        let (r, c) = (
+                            rng.below(table.rows.len() as u64) as usize,
+                            rng.below(table.cols.len() as u64) as usize,
+                        );
                         let old: Vec<String> = table.rows[r].cells[c]
                             .text
                             .paras
@@ -428,7 +482,9 @@ fn make_op(rng: &mut Rng, seen: &[SlideView], depth: u32) -> Value {
             op
         }
         _ if depth == 0 => {
-            let ops: Vec<Value> = (0..1 + rng.below(4)).map(|_| make_op(rng, seen, 1)).collect();
+            let ops: Vec<Value> = (0..1 + rng.below(4))
+                .map(|_| make_op(rng, seen, 1))
+                .collect();
             json!({"type": "batch", "ops": ops})
         }
         _ => json!({"type": "delete_slides", "slides": [rng.id()]}),
@@ -436,7 +492,9 @@ fn make_op(rng: &mut Rng, seen: &[SlideView], depth: u32) -> Value {
 }
 
 fn kinds(op: &Value, into: &mut HashMap<String, u64>) {
-    *into.entry(op["type"].as_str().unwrap().to_owned()).or_default() += 1;
+    *into
+        .entry(op["type"].as_str().unwrap().to_owned())
+        .or_default() += 1;
     for member in op["ops"].as_array().into_iter().flatten() {
         kinds(member, into);
     }
@@ -496,8 +554,16 @@ async fn replayed(hub: &Arc<Hub>, doc: &str) -> Vec<SlideView> {
     use aster_web::doc_room::Content;
     use aster_web::store::{Record, StoredKind};
     let versions = hub.store.all_versions(doc).await.unwrap();
-    let origin = versions.iter().find(|v| v.kind == StoredKind::Origin).unwrap();
-    let bytes = hub.store.version_bytes(doc, &origin.id).await.unwrap().unwrap();
+    let origin = versions
+        .iter()
+        .find(|v| v.kind == StoredKind::Origin)
+        .unwrap();
+    let bytes = hub
+        .store
+        .version_bytes(doc, &origin.id)
+        .await
+        .unwrap()
+        .unwrap();
     let mut content = aster_web::slides::content::SlidesContent::open(bytes, origin).unwrap();
     loop {
         let rows = hub.store.ops_after(doc, content.seq(), 500).await.unwrap();
@@ -506,7 +572,12 @@ async fn replayed(hub: &Arc<Hub>, doc: &str) -> Vec<SlideView> {
         }
         for row in rows {
             if let Record::Restore { version } = &row.record {
-                let bytes = hub.store.version_bytes(doc, version).await.unwrap().unwrap();
+                let bytes = hub
+                    .store
+                    .version_bytes(doc, version)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 let target = hub.store.get_version(doc, version).await.unwrap().unwrap();
                 content.restore(bytes, &target, row.seq).await.unwrap();
             } else {
@@ -524,7 +595,7 @@ struct Tally {
 async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ (seed + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
     let owner = account(&hub, &format!("random-{seed}")).await;
-    let bytes = (seed % 2 == 0).then(model_pptx);
+    let bytes = seed.is_multiple_of(2).then(model_pptx);
     let doc = hub
         .create_doc(Some(&owner), DocKind::Slides, Some("R".into()), bytes)
         .await
@@ -541,7 +612,11 @@ async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
     for step in 0..steps {
         let who = rng.below(3) as usize;
         let seq = server_views(&hub, &doc).await.0;
-        let base = if rng.chance(50) { seq } else { rng.below(seq + 1) };
+        let base = if rng.chance(50) {
+            seq
+        } else {
+            rng.below(seq + 1)
+        };
         let id = op_id(seed * 1000 + step);
         let mut said = String::new();
         let result = match rng.below(100) {
@@ -562,7 +637,11 @@ async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
                     .apply(&doc, &people[who], &id, base, DocOp::Slides(parsed))
                     .await;
                 if std::env::var("SLIDES_TRACE").is_ok_and(|v| v == seed.to_string()) {
-                    eprintln!("step {step} {} {:?}", op, result.as_ref().map_err(|e| e.reason));
+                    eprintln!(
+                        "step {step} {} {:?}",
+                        op,
+                        result.as_ref().map_err(|e| e.reason)
+                    );
                 }
                 if result.is_ok() {
                     kinds(&op, &mut tally.applied);
@@ -573,7 +652,10 @@ async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
         match &result {
             Ok(_) => {}
             Err(e) => {
-                let ok = matches!(e.kind, Kind::Conflict | Kind::InvalidOp | Kind::TooLarge | Kind::InvalidParams);
+                let ok = matches!(
+                    e.kind,
+                    Kind::Conflict | Kind::InvalidOp | Kind::TooLarge | Kind::InvalidParams
+                );
                 assert!(ok, "seed {seed} step {step}: {e:?}");
                 let key = format!("{:?}/{}", e.kind, e.reason.unwrap_or(""));
                 *tally.refused.entry(key).or_default() += 1;
@@ -582,7 +664,10 @@ async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
         let (server_seq, server) = server_views(&hub, &doc).await;
         for (i, follower) in followers.iter_mut().enumerate() {
             follower.pump();
-            assert_eq!(follower.seq, server_seq, "seed {seed} step {step} client {i}");
+            assert_eq!(
+                follower.seq, server_seq,
+                "seed {seed} step {step} client {i}"
+            );
             let a = serde_json::to_value(follower.views()).unwrap();
             let b = serde_json::to_value(&server).unwrap();
             if first_difference(&a, &b, String::new()).is_some() {
@@ -602,13 +687,24 @@ async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
         hub.tell_open(&doc, Cmd::Leave { conn }).await;
     }
     // Every stored change replayed from the file the document began as.
-    same(&replayed(&hub, &doc).await, &want, &format!("seed {seed}: replay"));
+    same(
+        &replayed(&hub, &doc).await,
+        &want,
+        &format!("seed {seed}: replay"),
+    );
     if deep {
         // Saved and read back with its ids.
-        hub.create_version(&doc, &people[0], "kept".into()).await.unwrap();
+        hub.create_version(&doc, &people[0], "kept")
+            .await
+            .unwrap();
         let rows = hub.store.all_versions(&doc).await.unwrap();
         let row = rows.iter().find(|r| r.name == "kept").unwrap();
-        let bytes = hub.store.version_bytes(&doc, &row.id).await.unwrap().unwrap();
+        let bytes = hub
+            .store
+            .version_bytes(&doc, &row.id)
+            .await
+            .unwrap()
+            .unwrap();
         let read = aster_web::slides::file::read(bytes, Some(row)).unwrap();
         let work = aster_web::slides::work::Work::new(read);
         let views: Vec<SlideView> = work
@@ -616,10 +712,18 @@ async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
             .iter()
             .map(|s| aster_web::slides::view::slide_view(0, s))
             .collect();
-        same_value(&skeleton_value(&views), &skeleton_value(&want), &format!("seed {seed}: the saved file"));
+        same_value(
+            &skeleton_value(&views),
+            &skeleton_value(&want),
+            &format!("seed {seed}: the saved file"),
+        );
         // And a room loaded from the store.
         drop_the_room(&hub).await;
-        same_value(&skeleton_value(&server_views(&hub, &doc).await.1), &skeleton_value(&want), &format!("seed {seed}: reloaded"));
+        same_value(
+            &skeleton_value(&server_views(&hub, &doc).await.1),
+            &skeleton_value(&want),
+            &format!("seed {seed}: reloaded"),
+        );
     }
 }
 
@@ -650,7 +754,11 @@ fn check_tally(tally: &Tally) {
         "batch",
     ] {
         let n = tally.applied.get(kind).copied().unwrap_or(0);
-        assert!(n >= 50, "{kind} was applied only {n} times: {:?}", tally.applied);
+        assert!(
+            n >= 50,
+            "{kind} was applied only {n} times: {:?}",
+            tally.applied
+        );
     }
     for kind in ["undo_tried", "redo_tried"] {
         assert!(tally.applied.get(kind).copied().unwrap_or(0) >= 50);

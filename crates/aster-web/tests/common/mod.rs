@@ -839,7 +839,13 @@ pub fn model_pptx() -> Vec<u8> {
     use aster_slides::{
         Arrow, ArrowKind, ArrowSize, Fill, Frame, Geometry, Outline, Picture, Role, Shape,
     };
-    let names = ["Title Slide", "Title and Content", "Section Header", "Title Only", "Blank"];
+    let names = [
+        "Title Slide",
+        "Title and Content",
+        "Section Header",
+        "Title Only",
+        "Blank",
+    ];
     let blank = aster_ooxml::pptx_save::blank::presentation(&names);
     let mut deck = aster_ooxml::pptx::read(blank.clone()).unwrap();
     // The title slide's title.
@@ -861,7 +867,10 @@ pub fn model_pptx() -> Vec<u8> {
         text.insert(TextPos::new(0, 0), "Features");
     }
     if let Some(text) = second.shapes[own[1]].text.as_mut() {
-        text.insert(TextPos::new(0, 0), "first point\nsecond point\n\u{1F600} third");
+        text.insert(
+            TextPos::new(0, 0),
+            "first point\nsecond point\n\u{1F600} third",
+        );
     }
     // A preset shape with a gradient.
     let mut round = Shape::new(
@@ -870,7 +879,10 @@ pub fn model_pptx() -> Vec<u8> {
         Role::Shape,
     );
     round.fill = Some(Fill::linear(
-        vec![(0.0, [0x7c, 0x5c, 0xe0, 0xff]), (1.0, [0x7c, 0x5c, 0xe0, 0x80])],
+        vec![
+            (0.0, [0x7c, 0x5c, 0xe0, 0xff]),
+            (1.0, [0x7c, 0x5c, 0xe0, 0x80]),
+        ],
         90.0,
     ));
     round.line = Some(Outline::new([0x3d, 0x2f, 0x8f, 0xff], 12_700));

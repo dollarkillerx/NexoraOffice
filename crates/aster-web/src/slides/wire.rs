@@ -43,16 +43,9 @@ pub struct SlidesInfo {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FillView {
-    Solid {
-        color: String,
-    },
-    Gradient {
-        angle: f64,
-        stops: Vec<StopView>,
-    },
-    Picture {
-        media: String,
-    },
+    Solid { color: String },
+    Gradient { angle: f64, stops: Vec<StopView> },
+    Picture { media: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

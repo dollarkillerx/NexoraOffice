@@ -54,7 +54,10 @@ impl Work {
 
     /// The ids of every slide and every own shape, as a version stores them.
     pub fn ids(&self) -> Vec<Vec<u32>> {
-        self.slides.iter().map(|s| super::file::slide_ids(s)).collect()
+        self.slides
+            .iter()
+            .map(|s| super::file::slide_ids(s))
+            .collect()
     }
 }
 
@@ -231,10 +234,9 @@ pub fn diff(old: &Work, new: &Work) -> Delta {
 
 fn diff_slide(before: &Slide, after: &Slide) -> Option<SlideDelta> {
     let (base_before, base_after) = (base_of(before), base_of(after));
-    let base = (base_before != base_after)
-        .then(|| (Box::new(base_before), Box::new(base_after)));
-    let groups = (before.groups != after.groups)
-        .then(|| (before.groups.clone(), after.groups.clone()));
+    let base = (base_before != base_after).then(|| (Box::new(base_before), Box::new(base_after)));
+    let groups =
+        (before.groups != after.groups).then(|| (before.groups.clone(), after.groups.clone()));
     let old: HashMap<ShapeId, &Shape> = before
         .shapes
         .iter()
@@ -397,11 +399,7 @@ pub fn revert(work: &Work, delta: &Delta) -> Option<Work> {
     // The slides: added ones go, removed ones come back, the order is the
     // old one.
     if let Some((before, _)) = &delta.order {
-        let mut by_id: HashMap<u64, Arc<Slide>> = new
-            .slides
-            .drain(..)
-            .map(|s| (s.id, s))
-            .collect();
+        let mut by_id: HashMap<u64, Arc<Slide>> = new.slides.drain(..).map(|s| (s.id, s)).collect();
         for slide in &delta.slides {
             if let Some((Some(was), None)) = &slide.whole {
                 by_id.insert(u64::from(slide.id), was.clone());

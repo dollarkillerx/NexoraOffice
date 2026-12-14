@@ -5,8 +5,8 @@
 
 use aster_shapes::{ArrowKind, Cmd, Dash, SubPath};
 use aster_slides::{
-    Align as ModelAlign, Anchor as ModelAnchor, Caps, Fill, Geometry, LineSpacing, List,
-    Outline, Paragraph, Presentation, Role, Rgba, Shape, Slide, TextBody,
+    Align as ModelAlign, Anchor as ModelAnchor, Caps, Fill, Geometry, LineSpacing, List, Outline,
+    Paragraph, Presentation, Rgba, Role, Shape, Slide, TextBody,
 };
 
 use super::wire::*;
@@ -343,7 +343,9 @@ fn link_text(link: &aster_slides::link::Link) -> Option<String> {
 fn text_box(shape: &Shape) -> Option<BoxView> {
     let (w, h) = (px(shape.frame.width), px(shape.frame.height));
     let inset = match &shape.geometry {
-        Geometry::Custom(_) => shape.text_rect.map(|[l, t, r, b]| [l * w, t * h, (1.0 - r) * w, (1.0 - b) * h]),
+        Geometry::Custom(_) => shape
+            .text_rect
+            .map(|[l, t, r, b]| [l * w, t * h, (1.0 - r) * w, (1.0 - b) * h]),
         other => other
             .preset_name()
             .and_then(|name| aster_shapes::text_insets(name, &shape.adjust, w, h)),
@@ -443,9 +445,7 @@ pub fn shape_view(slide: &Slide, index: usize) -> ShapeView {
         id: if shape.inherited { 0 } else { shape.uid },
         kind,
         placeholder: placeholder_kind(shape),
-        group: shape
-            .group
-            .and_then(|_| slide.outermost_group(index)),
+        group: shape.group.and_then(|_| slide.outermost_group(index)),
         x: px(shape.frame.x),
         y: px(shape.frame.y),
         w,

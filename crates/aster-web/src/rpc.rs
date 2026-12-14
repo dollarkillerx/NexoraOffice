@@ -470,10 +470,7 @@ async fn doc_method(
         }
         "slides.read" => {
             let p: crate::slides::wire::SlidesReadParams = params(value)?;
-            result(
-                hub.slides_read(&p.doc, p.from, p.limit, p.version)
-                    .await?,
-            )
+            result(hub.slides_read(&p.doc, p.from, p.limit, p.version).await?)
         }
         "text.changes" => {
             let p: TextChangesParams = params(value)?;

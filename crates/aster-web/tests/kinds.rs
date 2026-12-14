@@ -231,17 +231,57 @@ async fn the_presentation_methods_are_for_presentations_only() {
         ("slides.info", json!({}), "ok", wrong),
         ("slides.read", json!({}), "ok", wrong),
         ("workbook.info", json!({}), wrong, "ok"),
-        ("sheet.cells", json!({ "sheet": 1, "range": range }), wrong, "ok"),
+        (
+            "sheet.cells",
+            json!({ "sheet": 1, "range": range }),
+            wrong,
+            "ok",
+        ),
         ("text.read", json!({}), wrong, "ok"),
         ("writer.info", json!({}), wrong, "ok"),
         ("writer.blocks", json!({}), wrong, "ok"),
-        ("op.apply", json!({ "op_id": "op-kinds-s00000001", "base_seq": 1, "op": sheet_op }), wrong, "x"),
-        ("op.apply", json!({ "op_id": "op-kinds-s00000002", "base_seq": 1, "op": text_op }), wrong, "x"),
-        ("op.apply", json!({ "op_id": "op-kinds-s00000003", "base_seq": 1, "op": word_op }), wrong, "x"),
-        ("op.apply", json!({ "op_id": "op-kinds-s00000004", "base_seq": 1, "op": word_batch }), wrong, "x"),
-        ("op.apply", json!({ "op_id": "op-kinds-s00000005", "base_seq": 1, "op": slide_op }), "ok", wrong),
-        ("op.apply", json!({ "op_id": "op-kinds-s00000006", "base_seq": 1, "op": slide_batch }), "ok", wrong),
-        ("op.undo", json!({ "op_id": "op-kinds-s00000007" }), "ok", "x"),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-s00000001", "base_seq": 1, "op": sheet_op }),
+            wrong,
+            "x",
+        ),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-s00000002", "base_seq": 1, "op": text_op }),
+            wrong,
+            "x",
+        ),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-s00000003", "base_seq": 1, "op": word_op }),
+            wrong,
+            "x",
+        ),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-s00000004", "base_seq": 1, "op": word_batch }),
+            wrong,
+            "x",
+        ),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-s00000005", "base_seq": 1, "op": slide_op }),
+            "ok",
+            wrong,
+        ),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-s00000006", "base_seq": 1, "op": slide_batch }),
+            "ok",
+            wrong,
+        ),
+        (
+            "op.undo",
+            json!({ "op_id": "op-kinds-s00000007" }),
+            "ok",
+            "x",
+        ),
         ("doc.get", json!({}), "ok", "ok"),
         ("history.list", json!({}), "ok", "ok"),
         ("version.list", json!({}), "ok", "ok"),
@@ -276,10 +316,17 @@ async fn the_presentation_methods_are_for_presentations_only() {
     b.ok("session.join", json!({ "doc": deck.wb })).await;
     a.users(2).await;
     let refused = b
-        .call("session.presence", json!({ "cursor": { "anchor": 0, "head": 0, "seq": 1 } }))
+        .call(
+            "session.presence",
+            json!({ "cursor": { "anchor": 0, "head": 0, "seq": 1 } }),
+        )
         .await;
     assert!(refused.get("error").is_some(), "{refused}");
-    b.ok("session.presence", json!({ "slide": 1_048_576, "shapes": [], "editing": null })).await;
+    b.ok(
+        "session.presence",
+        json!({ "slide": 1_048_576, "shapes": [], "editing": null }),
+    )
+    .await;
     let note = a.note("presence.changed").await;
     assert_eq!(note["params"]["presence"]["slide"], 1_048_576);
 }

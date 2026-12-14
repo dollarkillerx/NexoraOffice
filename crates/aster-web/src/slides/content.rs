@@ -328,13 +328,7 @@ impl Content for SlidesContent {
                 let answer = async {
                     let title = Self::title(env).await?;
                     let (work, seq) = self.reading(env, version.as_deref()).await?;
-                    Ok::<SlidesInfo, ApiError>(info(
-                        &work.head,
-                        &work.order(),
-                        env.id,
-                        &title,
-                        seq,
-                    ))
+                    Ok::<SlidesInfo, ApiError>(info(&work.head, &work.order(), env.id, &title, seq))
                 }
                 .await;
                 let _ = reply.send(answer);

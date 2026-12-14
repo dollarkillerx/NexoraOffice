@@ -1179,7 +1179,9 @@ impl Room {
             Change::Op(DocOp::Sheet(op)) => Record::Op {
                 op: self.book.resolve(&op, base_seq)?,
             },
-            Change::Op(DocOp::Text(_)) | Change::Op(DocOp::Writer(_)) | Change::Op(DocOp::Slides(_)) => {
+            Change::Op(DocOp::Text(_))
+            | Change::Op(DocOp::Writer(_))
+            | Change::Op(DocOp::Slides(_)) => {
                 return Err(ApiError::invalid_op(
                     reason::WRONG_KIND,
                     "a sheet takes sheet changes, not text edits",

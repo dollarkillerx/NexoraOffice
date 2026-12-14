@@ -98,8 +98,14 @@ async fn a_model_deck_is_read_with_every_kind_of_shape() {
     assert_eq!(info.layouts[0].id, 1);
     let slides = all(&hub, &doc).await;
     assert_eq!(slides[0].shapes.len(), 2);
-    assert_eq!(text_of(&slides[0].shapes[0]), "Aster \u{4ea7}\u{54c1}\u{4ecb}\u{7ecd}");
-    assert_eq!(slides[0].shapes[0].placeholder, Some(PlaceholderKind::Title));
+    assert_eq!(
+        text_of(&slides[0].shapes[0]),
+        "Aster \u{4ea7}\u{54c1}\u{4ecb}\u{7ecd}"
+    );
+    assert_eq!(
+        slides[0].shapes[0].placeholder,
+        Some(PlaceholderKind::Title)
+    );
     let second = &slides[1];
     assert_eq!(second.notes, "Speaker note one\nsecond paragraph");
     assert!(slides[2].hidden == Some(true));
@@ -124,7 +130,10 @@ async fn a_model_deck_is_read_with_every_kind_of_shape() {
     ids.dedup();
     assert_eq!(ids.len(), second.shapes.len());
     // The body keeps its bullets and the emoji.
-    assert_eq!(text_of(&second.shapes[1]), "first point\nsecond point\n\u{1F600} third");
+    assert_eq!(
+        text_of(&second.shapes[1]),
+        "first point\nsecond point\n\u{1F600} third"
+    );
     // A gradient, with its alpha.
     match &second.shapes[2].fill {
         Some(FillView::Gradient { angle, stops }) => {
@@ -146,14 +155,15 @@ async fn a_model_deck_is_read_with_every_kind_of_shape() {
     let (bytes, kind) = hub.writer_media(&doc, &picture.media, None).await.unwrap();
     assert_eq!(kind, "image/png");
     assert_eq!(bytes, PNG);
-    assert!(hub.writer_media(&doc, "m_000000000000000000000000", None).await.is_err());
+    assert!(
+        hub.writer_media(&doc, "m_000000000000000000000000", None)
+            .await
+            .is_err()
+    );
     // The table and its cell.
     let table = second.shapes[5].table.as_ref().unwrap();
     assert_eq!(table.rows.len(), 2);
-    assert_eq!(
-        table.rows[1].cells[1].text.paras[0].spans[0].t,
-        "135"
-    );
+    assert_eq!(table.rows[1].cells[1].text.paras[0].spans[0].t, "135");
     // Two shapes of one group carry the same number.
     assert!(second.shapes[6].group.is_some());
     assert_eq!(second.shapes[6].group, second.shapes[7].group);
@@ -161,7 +171,10 @@ async fn a_model_deck_is_read_with_every_kind_of_shape() {
     assert!(second.inherited.iter().all(|s| s.id == 0));
     // Reading pages.
     let page = hub.slides_read(&doc, Some(1), Some(1), None).await.unwrap();
-    assert_eq!((page.total, page.slides.len(), page.slides[0].id), (3, 1, slides[1].id));
+    assert_eq!(
+        (page.total, page.slides.len(), page.slides[0].id),
+        (3, 1, slides[1].id)
+    );
 }
 
 #[tokio::test]
@@ -189,9 +202,15 @@ async fn ids_of_slides_and_shapes_are_refused_when_wrong_or_taken() {
     let me = caller(1);
     let first = all(&hub, &doc).await[0].id;
     for (n, bad) in [0u32, 1, BASE - 1].into_iter().enumerate() {
-        let e = go(&hub, &doc, &me, n as u64, json!({"type": "add_slide", "id": bad, "after": null}))
-            .await
-            .unwrap_err();
+        let e = go(
+            &hub,
+            &doc,
+            &me,
+            n as u64,
+            json!({"type": "add_slide", "id": bad, "after": null}),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(reason_of(&e), reason::BAD_ID, "{e:?}");
     }
     let e = hub
@@ -205,26 +224,59 @@ async fn ids_of_slides_and_shapes_are_refused_when_wrong_or_taken() {
         .await;
     assert!(e.is_err());
     // A number past the range is not an id.
-    let e = go(&hub, &doc, &me, 8, json!({"type": "add_slide", "id": 2_147_483_648u64, "after": null}))
-        .await
-        .unwrap_err();
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        8,
+        json!({"type": "add_slide", "id": 2_147_483_648u64, "after": null}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(reason_of(&e), reason::BAD_ID);
-    go(&hub, &doc, &me, 10, json!({"type": "add_slide", "id": 2_147_483_647u32, "after": null}))
-        .await
-        .unwrap();
-    go(&hub, &doc, &me, 11, json!({"type": "add_slide", "id": BASE, "after": 2_147_483_647u32}))
-        .await
-        .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        10,
+        json!({"type": "add_slide", "id": 2_147_483_647u32, "after": null}),
+    )
+    .await
+    .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        11,
+        json!({"type": "add_slide", "id": BASE, "after": 2_147_483_647u32}),
+    )
+    .await
+    .unwrap();
     // Taken: an id of a slide of the presentation.
     for taken in [BASE, first] {
-        let e = go(&hub, &doc, &me, 12, json!({"type": "add_slide", "id": taken, "after": null}))
-            .await
-            .unwrap_err();
-        assert!(reason_of(&e) == reason::ID_TAKEN || reason_of(&e) == reason::BAD_ID, "{e:?}");
-    }
-    let e = go(&hub, &doc, &me, 13, json!({"type": "duplicate_slide", "slide": BASE, "id": 2_147_483_647u32}))
+        let e = go(
+            &hub,
+            &doc,
+            &me,
+            12,
+            json!({"type": "add_slide", "id": taken, "after": null}),
+        )
         .await
         .unwrap_err();
+        assert!(
+            reason_of(&e) == reason::ID_TAKEN || reason_of(&e) == reason::BAD_ID,
+            "{e:?}"
+        );
+    }
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        13,
+        json!({"type": "duplicate_slide", "slide": BASE, "id": 2_147_483_647u32}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(reason_of(&e), reason::ID_TAKEN);
     // Shapes: taken among the shapes of the slide, free on another one.
     go(&hub, &doc, &me, 14, json!({"type": "add_shape", "slide": BASE, "id": BASE + 7, "shape": {"kind": "rect", "x": 0, "y": 0, "w": 10, "h": 10}}))
@@ -251,30 +303,47 @@ async fn ids_survive_saving_loading_a_restore_and_a_copy() {
     let before = all(&hub, &doc).await;
     let second = before[1].id;
     // Ids at both ends of the range, a copy of a slide and of its shapes.
-    go(&hub, &doc, &me, 1, json!({"type": "add_slide", "id": 2_147_483_647u32, "after": second, "layout": 2}))
-        .await
-        .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        1,
+        json!({"type": "add_slide", "id": 2_147_483_647u32, "after": second, "layout": 2}),
+    )
+    .await
+    .unwrap();
     go(&hub, &doc, &me, 2, json!({"type": "add_shape", "slide": 2_147_483_647u32, "id": 2_147_483_647u32, "shape": {"kind": "rect", "x": 5, "y": 6, "w": 70, "h": 80, "text": "x"}}))
         .await
         .unwrap();
-    go(&hub, &doc, &me, 3, json!({"type": "duplicate_slide", "slide": second, "id": BASE + 3}))
-        .await
-        .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        3,
+        json!({"type": "duplicate_slide", "slide": second, "id": BASE + 3}),
+    )
+    .await
+    .unwrap();
     go(&hub, &doc, &me, 4, json!({"type": "add_shape", "slide": BASE + 3, "id": BASE + 4, "shape": {"kind": "line", "x": 1, "y": 2, "w": 30, "h": 0}}))
         .await
         .unwrap();
     let want = all(&hub, &doc).await;
     // The copy kept the ids of the shapes of the original.
-    let original: Vec<u32> = shape_ids(&want.iter().find(|s| s.id == second).unwrap());
-    let copy: Vec<u32> = shape_ids(&want.iter().find(|s| s.id == BASE + 3).unwrap());
+    let original: Vec<u32> = shape_ids(want.iter().find(|s| s.id == second).unwrap());
+    let copy: Vec<u32> = shape_ids(want.iter().find(|s| s.id == BASE + 3).unwrap());
     assert_eq!(copy[..original.len()], original[..]);
     // A version stores the file and the ids; the file read with them gives
     // the same views.
-    hub.create_version(&doc, &me, "kept".into()).await.unwrap();
+    hub.create_version(&doc, &me, "kept").await.unwrap();
     let rows = hub.store.all_versions(&doc).await.unwrap();
     let row = rows.iter().find(|r| r.name == "kept").unwrap();
     assert_eq!(row.slide_ids.len(), want.len());
-    let bytes = hub.store.version_bytes(&doc, &row.id).await.unwrap().unwrap();
+    let bytes = hub
+        .store
+        .version_bytes(&doc, &row.id)
+        .await
+        .unwrap()
+        .unwrap();
     let read = aster_web::slides::file::read(bytes.clone(), Some(row)).unwrap();
     let work = aster_web::slides::work::Work::new(read);
     let views: Vec<SlideView> = work
@@ -323,57 +392,166 @@ async fn slides_are_added_copied_moved_and_deleted() {
     let ids: Vec<u32> = all(&hub, &doc).await.iter().map(|s| s.id).collect();
     // A new slide takes the layout of the slide before it (or the first),
     // with the placeholders of the layout, empty, with ids the server made.
-    go(&hub, &doc, &me, 1, json!({"type": "add_slide", "id": BASE, "after": ids[1]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        1,
+        json!({"type": "add_slide", "id": BASE, "after": ids[1]}),
+    )
+    .await
+    .unwrap();
     let added = slide(&hub, &doc, BASE).await;
     assert_eq!(added.layout, Some(2));
     assert_eq!(added.shapes.len(), 2);
     assert!(added.shapes.iter().all(|s| s.id > 0 && s.id < BASE));
     assert!(added.shapes.iter().all(|s| text_of(s).is_empty()));
-    go(&hub, &doc, &me, 2, json!({"type": "add_slide", "id": BASE + 1, "after": null})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        2,
+        json!({"type": "add_slide", "id": BASE + 1, "after": null}),
+    )
+    .await
+    .unwrap();
     let first = hub.slides_info(&doc, None).await.unwrap().slides;
     assert_eq!(first[0], BASE + 1);
     assert_eq!(slide(&hub, &doc, BASE + 1).await.layout, Some(1));
-    go(&hub, &doc, &me, 3, json!({"type": "add_slide", "id": BASE + 2, "after": ids[0], "layout": 4})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        3,
+        json!({"type": "add_slide", "id": BASE + 2, "after": ids[0], "layout": 4}),
+    )
+    .await
+    .unwrap();
     assert_eq!(slide(&hub, &doc, BASE + 2).await.layout, Some(4));
     for (n, bad) in [json!(0), json!(99)].into_iter().enumerate() {
-        let e = go(&hub, &doc, &me, 4 + n as u64, json!({"type": "add_slide", "id": BASE + 9, "after": null, "layout": bad}))
-            .await
-            .unwrap_err();
+        let e = go(
+            &hub,
+            &doc,
+            &me,
+            4 + n as u64,
+            json!({"type": "add_slide", "id": BASE + 9, "after": null, "layout": bad}),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(reason_of(&e), reason::OUT_OF_RANGE);
     }
     // After a slide that is gone: a conflict.
-    let e = go(&hub, &doc, &me, 6, json!({"type": "add_slide", "id": BASE + 9, "after": 12345}))
-        .await
-        .unwrap_err();
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        6,
+        json!({"type": "add_slide", "id": BASE + 9, "after": 12345}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, Kind::Conflict);
     // Move: in their present order, after the slide named.
-    go(&hub, &doc, &me, 7, json!({"type": "move_slides", "slides": [ids[2], ids[0]], "after": ids[1]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        7,
+        json!({"type": "move_slides", "slides": [ids[2], ids[0]], "after": ids[1]}),
+    )
+    .await
+    .unwrap();
     let order = hub.slides_info(&doc, None).await.unwrap().slides;
     let at = |id| order.iter().position(|s| *s == id).unwrap();
     assert_eq!(at(ids[0]), at(ids[1]) + 1);
     assert_eq!(at(ids[2]), at(ids[1]) + 2);
-    go(&hub, &doc, &me, 8, json!({"type": "move_slides", "slides": [ids[2]], "after": null})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        8,
+        json!({"type": "move_slides", "slides": [ids[2]], "after": null}),
+    )
+    .await
+    .unwrap();
     assert_eq!(hub.slides_info(&doc, None).await.unwrap().slides[0], ids[2]);
     // A slide that is gone is left out; with none left it is still a change.
-    let seq = go(&hub, &doc, &me, 9, json!({"type": "move_slides", "slides": [777], "after": null})).await.unwrap();
-    let seq2 = go(&hub, &doc, &me, 10, json!({"type": "delete_slides", "slides": [777, 778]})).await.unwrap();
+    let seq = go(
+        &hub,
+        &doc,
+        &me,
+        9,
+        json!({"type": "move_slides", "slides": [777], "after": null}),
+    )
+    .await
+    .unwrap();
+    let seq2 = go(
+        &hub,
+        &doc,
+        &me,
+        10,
+        json!({"type": "delete_slides", "slides": [777, 778]}),
+    )
+    .await
+    .unwrap();
     assert_eq!(seq2, seq + 1);
     // Delete, including everything.
-    go(&hub, &doc, &me, 11, json!({"type": "delete_slides", "slides": [ids[0], BASE, 999]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        11,
+        json!({"type": "delete_slides", "slides": [ids[0], BASE, 999]}),
+    )
+    .await
+    .unwrap();
     let rest = hub.slides_info(&doc, None).await.unwrap().slides;
     assert!(!rest.contains(&ids[0]) && !rest.contains(&BASE));
-    go(&hub, &doc, &me, 12, json!({"type": "delete_slides", "slides": rest.clone()})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        12,
+        json!({"type": "delete_slides", "slides": rest.clone()}),
+    )
+    .await
+    .unwrap();
     assert_eq!(hub.slides_info(&doc, None).await.unwrap().slides.len(), 0);
-    assert_eq!(hub.slides_read(&doc, None, None, None).await.unwrap().total, 0);
-    go(&hub, &doc, &me, 13, json!({"type": "add_slide", "id": BASE + 5, "after": null})).await.unwrap();
+    assert_eq!(
+        hub.slides_read(&doc, None, None, None).await.unwrap().total,
+        0
+    );
+    go(
+        &hub,
+        &doc,
+        &me,
+        13,
+        json!({"type": "add_slide", "id": BASE + 5, "after": null}),
+    )
+    .await
+    .unwrap();
     assert_eq!(slide(&hub, &doc, BASE + 5).await.layout, Some(1));
     // A copy goes right after the slide, its shapes keeping their ids.
-    go(&hub, &doc, &me, 14, json!({"type": "duplicate_slide", "slide": BASE + 5, "id": BASE + 6})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        14,
+        json!({"type": "duplicate_slide", "slide": BASE + 5, "id": BASE + 6}),
+    )
+    .await
+    .unwrap();
     let order = hub.slides_info(&doc, None).await.unwrap().slides;
     assert_eq!(order, [BASE + 5, BASE + 6]);
-    let e = go(&hub, &doc, &me, 15, json!({"type": "duplicate_slide", "slide": 4242, "id": BASE + 8}))
-        .await
-        .unwrap_err();
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        15,
+        json!({"type": "duplicate_slide", "slide": 4242, "id": BASE + 8}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, Kind::Conflict);
 }
 
@@ -388,7 +566,15 @@ async fn slide_settings_layout_and_background() {
     let now = slide(&hub, &doc, second).await;
     assert_eq!(now.hidden, Some(true));
     assert_eq!(now.notes, "new\nnotes \u{1F600}");
-    go(&hub, &doc, &me, 2, json!({"type": "set_slide", "slide": second, "hidden": false, "notes": ""})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        2,
+        json!({"type": "set_slide", "slide": second, "hidden": false, "notes": ""}),
+    )
+    .await
+    .unwrap();
     let now = slide(&hub, &doc, second).await;
     assert_eq!(now.hidden, None);
     assert_eq!(now.notes, "");
@@ -396,17 +582,37 @@ async fn slide_settings_layout_and_background() {
     go(&hub, &doc, &me, 3, json!({"type": "set_slide", "slide": second, "background": {"type": "solid", "color": "#f4f1ff"}})).await.unwrap();
     assert_eq!(
         slide(&hub, &doc, second).await.background,
-        Some(FillView::Solid { color: "#f4f1ff".into() })
+        Some(FillView::Solid {
+            color: "#f4f1ff".into()
+        })
     );
-    go(&hub, &doc, &me, 4, json!({"type": "set_slide", "slide": second, "background": null})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        4,
+        json!({"type": "set_slide", "slide": second, "background": null}),
+    )
+    .await
+    .unwrap();
     assert_ne!(
         slide(&hub, &doc, second).await.background,
-        Some(FillView::Solid { color: "#f4f1ff".into() })
+        Some(FillView::Solid {
+            color: "#f4f1ff".into()
+        })
     );
     // The layout changes the way the desktop does: placeholders are matched
     // and their text stays.
     let title_before = text_of(&slide(&hub, &doc, second).await.shapes[0]);
-    go(&hub, &doc, &me, 5, json!({"type": "set_slide", "slide": second, "layout": 4})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        5,
+        json!({"type": "set_slide", "slide": second, "layout": 4}),
+    )
+    .await
+    .unwrap();
     let now = slide(&hub, &doc, second).await;
     assert_eq!(now.layout, Some(4));
     assert_eq!(text_of(&now.shapes[0]), title_before);
@@ -414,9 +620,25 @@ async fn slide_settings_layout_and_background() {
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), now.shapes.len());
-    let e = go(&hub, &doc, &me, 6, json!({"type": "set_slide", "slide": second, "layout": 77})).await.unwrap_err();
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        6,
+        json!({"type": "set_slide", "slide": second, "layout": 77}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(reason_of(&e), reason::OUT_OF_RANGE);
-    let e = go(&hub, &doc, &me, 7, json!({"type": "set_slide", "slide": 31337, "hidden": true})).await.unwrap_err();
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        7,
+        json!({"type": "set_slide", "slide": 31337, "hidden": true}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, Kind::Conflict);
 }
 
@@ -428,7 +650,15 @@ async fn shapes_are_added_in_every_kind_and_refused_when_wrong() {
     let doc = model_deck(&hub).await;
     let me = caller(1);
     let target = all(&hub, &doc).await[2].id;
-    let kinds = ["text", "rect", "round_rect", "ellipse", "triangle", "right_arrow", "line"];
+    let kinds = [
+        "text",
+        "rect",
+        "round_rect",
+        "ellipse",
+        "triangle",
+        "right_arrow",
+        "line",
+    ];
     for (i, kind) in kinds.iter().enumerate() {
         go(&hub, &doc, &me, i as u64, json!({"type": "add_shape", "slide": target, "id": BASE + i as u32, "shape": {"kind": kind, "x": 100, "y": 50, "w": 300, "h": if *kind == "line" { 0 } else { 60 }, "text": if *kind == "line" { Value::Null } else { json!("one\ntwo \u{4e2d}") }}}))
             .await
@@ -437,7 +667,10 @@ async fn shapes_are_added_in_every_kind_and_refused_when_wrong() {
     let now = slide(&hub, &doc, target).await;
     assert_eq!(now.shapes.len(), 7);
     // On top, in the order made.
-    assert_eq!(shape_ids(&now), (0..7).map(|i| BASE + i).collect::<Vec<_>>());
+    assert_eq!(
+        shape_ids(&now),
+        (0..7).map(|i| BASE + i).collect::<Vec<_>>()
+    );
     let by = |i: usize| &now.shapes[i];
     assert_eq!(by(0).kind, ShapeKind::Shape);
     assert!(by(0).fill.is_none());
@@ -445,7 +678,10 @@ async fn shapes_are_added_in_every_kind_and_refused_when_wrong() {
     assert!(by(1).fill.is_some() && by(1).line.is_some());
     assert!(by(3).paths.is_some());
     assert_eq!(by(6).kind, ShapeKind::Line);
-    assert_eq!((by(6).x, by(6).y, by(6).w, by(6).h), (100.0, 50.0, 300.0, 0.0));
+    assert_eq!(
+        (by(6).x, by(6).y, by(6).w, by(6).h),
+        (100.0, 50.0, 300.0, 0.0)
+    );
     // Refusals.
     let add = |n: u64, shape: Value| {
         let (hub, doc, me) = (hub.clone(), doc.clone(), me.clone());
@@ -454,15 +690,37 @@ async fn shapes_are_added_in_every_kind_and_refused_when_wrong() {
                 .await
         }
     };
-    let e = add(1, json!({"kind": "rect", "x": 0, "y": 0, "w": 0.5, "h": 10})).await.unwrap_err();
+    let e = add(
+        1,
+        json!({"kind": "rect", "x": 0, "y": 0, "w": 0.5, "h": 10}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(reason_of(&e), reason::OUT_OF_RANGE);
-    let e = add(2, json!({"kind": "rect", "x": 99999, "y": 0, "w": 10, "h": 10})).await.unwrap_err();
+    let e = add(
+        2,
+        json!({"kind": "rect", "x": 99999, "y": 0, "w": 10, "h": 10}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(reason_of(&e), reason::OUT_OF_RANGE);
-    let e = add(3, json!({"kind": "rect", "x": 0, "y": 0, "w": 10, "h": 10, "text": "a\rb"})).await.unwrap_err();
+    let e = add(
+        3,
+        json!({"kind": "rect", "x": 0, "y": 0, "w": 10, "h": 10, "text": "a\rb"}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(reason_of(&e), reason::BAD_TEXT);
-    let e = add(4, json!({"kind": "rect", "x": 0, "y": 0, "w": 10, "h": 10, "text": "a\u{0}b"})).await.unwrap_err();
+    let e = add(
+        4,
+        json!({"kind": "rect", "x": 0, "y": 0, "w": 10, "h": 10, "text": "a\u{0}b"}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(reason_of(&e), reason::BAD_TEXT);
-    add(5, json!({"kind": "line", "x": 0, "y": 0, "w": 0, "h": 0})).await.unwrap();
+    add(5, json!({"kind": "line", "x": 0, "y": 0, "w": 0, "h": 0}))
+        .await
+        .unwrap();
     let e = go(&hub, &doc, &me, 200, json!({"type": "add_shape", "slide": 4321, "id": BASE + 99, "shape": {"kind": "rect", "x": 0, "y": 0, "w": 10, "h": 10}}))
         .await
         .unwrap_err();
@@ -485,13 +743,26 @@ async fn shapes_are_moved_painted_ordered_copied_and_deleted() {
     ]})).await.unwrap();
     let now = slide(&hub, &doc, second.id).await;
     let moved = now.shapes.iter().find(|s| s.id == round).unwrap();
-    assert_eq!((moved.x, moved.y, moved.w, moved.h), (720.0, 210.0, 220.0, 130.0));
+    assert_eq!(
+        (moved.x, moved.y, moved.w, moved.h),
+        (720.0, 210.0, 220.0, 130.0)
+    );
     assert_eq!(moved.rot, Some(15.0));
     assert_eq!(moved.flip_h, Some(true));
-    assert_eq!(moved.fill, Some(FillView::Solid { color: "#7c5ce0".into() }));
+    assert_eq!(
+        moved.fill,
+        Some(FillView::Solid {
+            color: "#7c5ce0".into()
+        })
+    );
     assert_eq!(moved.line.as_ref().unwrap().width, 2.0);
     go(&hub, &doc, &me, 2, json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": round, "fill": null, "line": null}]})).await.unwrap();
-    let moved = slide(&hub, &doc, second.id).await.shapes.into_iter().find(|s| s.id == round).unwrap();
+    let moved = slide(&hub, &doc, second.id)
+        .await
+        .shapes
+        .into_iter()
+        .find(|s| s.id == round)
+        .unwrap();
     assert!(moved.fill.is_none() && moved.line.is_none());
     // A picture or a table takes no fill or line.
     for (n, shape) in [picture, table].into_iter().enumerate() {
@@ -507,15 +778,47 @@ async fn shapes_are_moved_painted_ordered_copied_and_deleted() {
     // But they move.
     go(&hub, &doc, &me, 7, json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": picture, "x": 1000, "y": 20}]})).await.unwrap();
     // Order.
-    go(&hub, &doc, &me, 8, json!({"type": "order", "slide": second.id, "shapes": [round], "to": "back"})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        8,
+        json!({"type": "order", "slide": second.id, "shapes": [round], "to": "back"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(shape_ids(&slide(&hub, &doc, second.id).await)[0], round);
-    go(&hub, &doc, &me, 9, json!({"type": "order", "slide": second.id, "shapes": [round, line], "to": "front"})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        9,
+        json!({"type": "order", "slide": second.id, "shapes": [round, line], "to": "front"}),
+    )
+    .await
+    .unwrap();
     let order = shape_ids(&slide(&hub, &doc, second.id).await);
     assert_eq!(order[order.len() - 2..], [round, line]);
-    go(&hub, &doc, &me, 10, json!({"type": "order", "slide": second.id, "shapes": [line], "to": "backward"})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        10,
+        json!({"type": "order", "slide": second.id, "shapes": [line], "to": "backward"}),
+    )
+    .await
+    .unwrap();
     let order = shape_ids(&slide(&hub, &doc, second.id).await);
     assert_eq!(order[order.len() - 2..], [line, round]);
-    go(&hub, &doc, &me, 11, json!({"type": "order", "slide": second.id, "shapes": [line], "to": "forward"})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        11,
+        json!({"type": "order", "slide": second.id, "shapes": [line], "to": "forward"}),
+    )
+    .await
+    .unwrap();
     // Copies: to another slide, moved, on top; the group stays a group.
     let (g1, g2) = (ids[6], ids[7]);
     go(&hub, &doc, &me, 12, json!({"type": "duplicate_shapes", "slide": second.id, "shapes": [g1, g2, round], "ids": [BASE, BASE + 1, BASE + 2], "to": slides[2].id, "dx": 20, "dy": 10})).await.unwrap();
@@ -530,7 +833,10 @@ async fn shapes_are_moved_painted_ordered_copied_and_deleted() {
     // On the same slide; one of a group is no group.
     go(&hub, &doc, &me, 13, json!({"type": "duplicate_shapes", "slide": second.id, "shapes": [g1], "ids": [BASE + 10], "dx": 5, "dy": 5})).await.unwrap();
     let here = slide(&hub, &doc, second.id).await;
-    assert_eq!(*here.shapes.last().unwrap().clone().id.to_string(), (BASE + 10).to_string());
+    assert_eq!(
+        *here.shapes.last().unwrap().clone().id.to_string(),
+        (BASE + 10).to_string()
+    );
     // Refusals of a copy.
     let e = go(&hub, &doc, &me, 14, json!({"type": "duplicate_shapes", "slide": second.id, "shapes": [g1], "ids": [BASE + 10], "dx": 0, "dy": 0})).await.unwrap_err();
     assert_eq!(reason_of(&e), reason::ID_TAKEN);
@@ -539,12 +845,44 @@ async fn shapes_are_moved_painted_ordered_copied_and_deleted() {
     let e = go(&hub, &doc, &me, 16, json!({"type": "duplicate_shapes", "slide": second.id, "shapes": [g1], "ids": [BASE + 11, BASE + 12], "dx": 0, "dy": 0})).await.unwrap_err();
     assert_eq!(e.kind, Kind::InvalidParams);
     // Delete: shapes that are gone are left out.
-    go(&hub, &doc, &me, 17, json!({"type": "delete_shapes", "slide": second.id, "shapes": [picture, 9999, table]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        17,
+        json!({"type": "delete_shapes", "slide": second.id, "shapes": [picture, 9999, table]}),
+    )
+    .await
+    .unwrap();
     let after = shape_ids(&slide(&hub, &doc, second.id).await);
     assert!(!after.contains(&picture) && !after.contains(&table));
-    go(&hub, &doc, &me, 18, json!({"type": "delete_shapes", "slide": 8888, "shapes": [1]})).await.unwrap();
-    go(&hub, &doc, &me, 19, json!({"type": "order", "slide": 8888, "shapes": [1], "to": "front"})).await.unwrap();
-    go(&hub, &doc, &me, 20, json!({"type": "set_shapes", "slide": 8888, "shapes": [{"id": 1, "x": 1}]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        18,
+        json!({"type": "delete_shapes", "slide": 8888, "shapes": [1]}),
+    )
+    .await
+    .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        19,
+        json!({"type": "order", "slide": 8888, "shapes": [1], "to": "front"}),
+    )
+    .await
+    .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        20,
+        json!({"type": "set_shapes", "slide": 8888, "shapes": [{"id": 1, "x": 1}]}),
+    )
+    .await
+    .unwrap();
 }
 
 // --- Text ---
@@ -557,26 +895,56 @@ async fn set_text_keeps_what_stayed_and_sets_what_is_named() {
     let second = all(&hub, &doc).await[1].clone();
     let (title, body) = (second.shapes[0].id, second.shapes[1].id);
     // Bold the middle of the body, then change the end only.
-    go(&hub, &doc, &me, 1, json!({"type": "set_text", "slide": second.id, "shape": body, "paras": [
+    go(
+        &hub,
+        &doc,
+        &me,
+        1,
+        json!({"type": "set_text", "slide": second.id, "shape": body, "paras": [
         {"spans": [{"t": "first "}, {"t": "point", "b": true, "color": "#c00000"}]},
         {"spans": [{"t": "second point"}]},
-        {"spans": [{"t": "\u{1F600} third"}]}]})).await.unwrap();
+        {"spans": [{"t": "\u{1F600} third"}]}]}),
+    )
+    .await
+    .unwrap();
     let bolded = slide(&hub, &doc, second.id).await;
     let spans = &bolded.shapes[1].text.as_ref().unwrap().paras[0].spans;
     assert_eq!(spans.len(), 2);
     assert_eq!(spans[1].b, Some(true));
     assert_eq!(spans[1].color, "#c00000");
-    assert_eq!(bolded.shapes[1].text.as_ref().unwrap().paras[0].list, Some(ListType::Bullet));
+    assert_eq!(
+        bolded.shapes[1].text.as_ref().unwrap().paras[0].list,
+        Some(ListType::Bullet)
+    );
     // New text at the end: the common start stays as it is (the bold span is
     // kept), the end changes.
-    go(&hub, &doc, &me, 2, json!({"type": "set_text", "slide": second.id, "shape": body, "paras": [
+    go(
+        &hub,
+        &doc,
+        &me,
+        2,
+        json!({"type": "set_text", "slide": second.id, "shape": body, "paras": [
         {"spans": [{"t": "first point"}]},
         {"spans": [{"t": "second point"}]},
-        {"spans": [{"t": "\u{1F600} third \u{4e2d}\u{6587}"}]}]})).await.unwrap();
+        {"spans": [{"t": "\u{1F600} third \u{4e2d}\u{6587}"}]}]}),
+    )
+    .await
+    .unwrap();
     let now = slide(&hub, &doc, second.id).await;
     let paras = &now.shapes[1].text.as_ref().unwrap().paras;
-    assert_eq!(text_of(&now.shapes[1]), "first point\nsecond point\n\u{1F600} third \u{4e2d}\u{6587}");
-    assert_eq!(paras[0].spans.iter().find(|s| s.t.contains("point")).unwrap().b, Some(true));
+    assert_eq!(
+        text_of(&now.shapes[1]),
+        "first point\nsecond point\n\u{1F600} third \u{4e2d}\u{6587}"
+    );
+    assert_eq!(
+        paras[0]
+            .spans
+            .iter()
+            .find(|s| s.t.contains("point"))
+            .unwrap()
+            .b,
+        Some(true)
+    );
     assert_eq!(paras[2].list, Some(ListType::Bullet));
     // Fields present are set: level, alignment, a list, a link.
     go(&hub, &doc, &me, 3, json!({"type": "set_text", "slide": second.id, "shape": title, "paras": [
@@ -589,7 +957,10 @@ async fn set_text_keeps_what_stayed_and_sets_what_is_named() {
     assert_eq!(para.mark.as_deref(), Some("1."));
     let span = &para.spans[0];
     assert_eq!(span.link.as_deref(), Some("https://example.com/a"));
-    assert_eq!((span.size, span.u, span.va), (30.0, Some(true), Some(Va::Sup)));
+    assert_eq!(
+        (span.size, span.u, span.va),
+        (30.0, Some(true), Some(Va::Sup))
+    );
     assert_eq!(span.bg.as_deref(), Some("#ffff00"));
     assert_eq!(span.font.as_deref(), Some("Consolas"));
     // Null takes them away again.
@@ -606,7 +977,14 @@ async fn set_text_keeps_what_stayed_and_sets_what_is_named() {
     let paras = &now.shapes[0].text.as_ref().unwrap().paras;
     assert_eq!(paras.len(), 2);
     // The break is a span of its own.
-    assert_eq!(paras[0].spans.iter().map(|s| s.t.as_str()).collect::<String>(), "a\nb");
+    assert_eq!(
+        paras[0]
+            .spans
+            .iter()
+            .map(|s| s.t.as_str())
+            .collect::<String>(),
+        "a\nb"
+    );
     assert_eq!(paras[0].spans[1].t, "\n");
     assert!(paras[1].spans.is_empty());
     // A table cell, and the refusals.
@@ -630,10 +1008,20 @@ async fn set_text_keeps_what_stayed_and_sets_what_is_named() {
     }
     let bad = |text: &str| json!({"type": "set_text", "slide": second.id, "shape": title, "paras": [{"spans": [{"t": text}]}]});
     for (n, text) in ["a\rb", "\u{0}"].into_iter().enumerate() {
-        let e = go(&hub, &doc, &me, 20 + n as u64, bad(text)).await.unwrap_err();
+        let e = go(&hub, &doc, &me, 20 + n as u64, bad(text))
+            .await
+            .unwrap_err();
         assert_eq!(reason_of(&e), reason::BAD_TEXT);
     }
-    let e = go(&hub, &doc, &me, 22, json!({"type": "set_text", "slide": second.id, "shape": title, "paras": []})).await.unwrap_err();
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        22,
+        json!({"type": "set_text", "slide": second.id, "shape": title, "paras": []}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, Kind::InvalidParams);
     let too_long = "x".repeat(100_001);
     let e = go(&hub, &doc, &me, 23, bad(&too_long)).await.unwrap_err();
@@ -641,9 +1029,25 @@ async fn set_text_keeps_what_stayed_and_sets_what_is_named() {
     let e = go(&hub, &doc, &me, 24, json!({"type": "set_text", "slide": second.id, "shape": title, "paras": [{"spans": [{"t": "a", "link": "ftp://x"}]}]})).await.unwrap_err();
     assert_eq!(reason_of(&e), reason::BAD_LINK);
     // A shape or a slide that is gone is a conflict.
-    let e = go(&hub, &doc, &me, 25, json!({"type": "set_text", "slide": second.id, "shape": 31337, "paras": [{"spans": []}]})).await.unwrap_err();
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        25,
+        json!({"type": "set_text", "slide": second.id, "shape": 31337, "paras": [{"spans": []}]}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, Kind::Conflict);
-    let e = go(&hub, &doc, &me, 26, json!({"type": "set_text", "slide": 31337, "shape": 1, "paras": [{"spans": []}]})).await.unwrap_err();
+    let e = go(
+        &hub,
+        &doc,
+        &me,
+        26,
+        json!({"type": "set_text", "slide": 31337, "shape": 1, "paras": [{"spans": []}]}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, Kind::Conflict);
     // 2,000 paragraphs are the most.
     let many = |n: usize| json!({"type": "set_text", "slide": second.id, "shape": body, "paras": vec![json!({"spans": [{"t": "p"}]}); n]});
@@ -694,15 +1098,29 @@ async fn a_batch_is_one_change_and_all_or_nothing() {
         .unwrap_err();
     assert_eq!(reason_of(&e), reason::ID_TAKEN);
     assert_eq!(all(&hub, &doc).await, after);
-    let again = go(&hub, &doc, &me, 5, json!({"type": "set_slide", "slide": BASE, "hidden": true})).await.unwrap();
+    let again = go(
+        &hub,
+        &doc,
+        &me,
+        5,
+        json!({"type": "set_slide", "slide": BASE, "hidden": true}),
+    )
+    .await
+    .unwrap();
     assert_eq!(again, seq + 3);
     // No batch inside, 1 to 500.
     let e = go(&hub, &doc, &me, 6, json!({"type": "batch", "ops": [{"type": "batch", "ops": [{"type": "delete_slides", "slides": [1]}]}]})).await.unwrap_err();
     assert_eq!(e.kind, Kind::InvalidParams);
-    let e = go(&hub, &doc, &me, 7, json!({"type": "batch", "ops": []})).await.unwrap_err();
+    let e = go(&hub, &doc, &me, 7, json!({"type": "batch", "ops": []}))
+        .await
+        .unwrap_err();
     assert_eq!(e.kind, Kind::InvalidParams);
-    let many: Vec<Value> = (0..501).map(|i| json!({"type": "delete_slides", "slides": [i + 1]})).collect();
-    let e = go(&hub, &doc, &me, 8, json!({"type": "batch", "ops": many})).await.unwrap_err();
+    let many: Vec<Value> = (0..501)
+        .map(|i| json!({"type": "delete_slides", "slides": [i + 1]}))
+        .collect();
+    let e = go(&hub, &doc, &me, 8, json!({"type": "batch", "ops": many}))
+        .await
+        .unwrap_err();
     assert_eq!(e.kind, Kind::InvalidParams);
 }
 
@@ -718,11 +1136,22 @@ async fn undo_and_redo_are_per_caller_and_conflict_when_others_changed_the_shape
     let (round, line) = (ids[2], ids[3]);
     let start = slide(&hub, &doc, second.id).await;
     go(&hub, &doc, &ann, 1, json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": round, "x": 11, "y": 12}]})).await.unwrap();
-    go(&hub, &doc, &bob, 2, json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": line, "x": 21}]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &bob,
+        2,
+        json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": line, "x": 21}]}),
+    )
+    .await
+    .unwrap();
     // Bob changed another shape: Ann's undo puts hers back and keeps his.
     hub.undo(&doc, &ann, &op_id(3), true).await.unwrap();
     let now = slide(&hub, &doc, second.id).await;
-    assert_eq!((now.shapes[2].x, now.shapes[2].y), (start.shapes[2].x, start.shapes[2].y));
+    assert_eq!(
+        (now.shapes[2].x, now.shapes[2].y),
+        (start.shapes[2].x, start.shapes[2].y)
+    );
     assert_eq!(now.shapes[3].x, 21.0);
     // Ann redoes it; nothing left to redo.
     hub.undo(&doc, &ann, &op_id(4), false).await.unwrap();
@@ -730,16 +1159,35 @@ async fn undo_and_redo_are_per_caller_and_conflict_when_others_changed_the_shape
     let e = hub.undo(&doc, &ann, &op_id(5), false).await.unwrap_err();
     assert_eq!(reason_of(&e), reason::NOTHING_TO_REDO);
     // Bob changes Ann's shape: her undo is a conflict, and the step is gone.
-    go(&hub, &doc, &bob, 6, json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": round, "w": 99}]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &bob,
+        6,
+        json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": round, "w": 99}]}),
+    )
+    .await
+    .unwrap();
     let e = hub.undo(&doc, &ann, &op_id(7), true).await.unwrap_err();
     assert_eq!(e.kind, Kind::Conflict);
     let e = hub.undo(&doc, &ann, &op_id(8), true).await.unwrap_err();
     assert_eq!(reason_of(&e), reason::NOTHING_TO_UNDO);
     // Bob's own undo works: his newest step is the width.
     hub.undo(&doc, &bob, &op_id(9), true).await.unwrap();
-    assert_eq!(slide(&hub, &doc, second.id).await.shapes[2].w, start.shapes[2].w);
+    assert_eq!(
+        slide(&hub, &doc, second.id).await.shapes[2].w,
+        start.shapes[2].w
+    );
     // A new change takes away what could be redone.
-    go(&hub, &doc, &bob, 10, json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": line, "y": 30}]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &bob,
+        10,
+        json!({"type": "set_shapes", "slide": second.id, "shapes": [{"id": line, "y": 30}]}),
+    )
+    .await
+    .unwrap();
     let e = hub.undo(&doc, &bob, &op_id(11), false).await.unwrap_err();
     assert_eq!(reason_of(&e), reason::NOTHING_TO_REDO);
 }
@@ -755,13 +1203,45 @@ async fn undo_takes_away_what_a_step_made_and_puts_back_what_it_removed() {
     go(&hub, &doc, &me, 1, json!({"type": "delete_shapes", "slide": second, "shapes": [start[1].shapes[3].id, start[1].shapes[0].id]})).await.unwrap();
     hub.undo(&doc, &me, &op_id(2), true).await.unwrap();
     assert_eq!(all(&hub, &doc).await, start);
-    go(&hub, &doc, &me, 3, json!({"type": "delete_slides", "slides": [start[0].id, second]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        3,
+        json!({"type": "delete_slides", "slides": [start[0].id, second]}),
+    )
+    .await
+    .unwrap();
     hub.undo(&doc, &me, &op_id(4), true).await.unwrap();
     assert_eq!(all(&hub, &doc).await, start);
     // Added slides and shapes go; slides move back.
-    go(&hub, &doc, &me, 5, json!({"type": "add_slide", "id": BASE, "after": second})).await.unwrap();
-    go(&hub, &doc, &me, 6, json!({"type": "move_slides", "slides": [start[2].id], "after": null})).await.unwrap();
-    go(&hub, &doc, &me, 7, json!({"type": "order", "slide": second, "shapes": [start[1].shapes[0].id], "to": "front"})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        5,
+        json!({"type": "add_slide", "id": BASE, "after": second}),
+    )
+    .await
+    .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        6,
+        json!({"type": "move_slides", "slides": [start[2].id], "after": null}),
+    )
+    .await
+    .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        7,
+        json!({"type": "order", "slide": second, "shapes": [start[1].shapes[0].id], "to": "front"}),
+    )
+    .await
+    .unwrap();
     hub.undo(&doc, &me, &op_id(8), true).await.unwrap();
     hub.undo(&doc, &me, &op_id(9), true).await.unwrap();
     hub.undo(&doc, &me, &op_id(10), true).await.unwrap();
@@ -772,7 +1252,15 @@ async fn undo_takes_away_what_a_step_made_and_puts_back_what_it_removed() {
     assert_eq!(hub.slides_info(&doc, None).await.unwrap().slides.len(), 4);
     // Someone moved slides since: a step that moved slides conflicts.
     let bob = caller(2);
-    go(&hub, &doc, &bob, 30, json!({"type": "move_slides", "slides": [second], "after": null})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &bob,
+        30,
+        json!({"type": "move_slides", "slides": [second], "after": null}),
+    )
+    .await
+    .unwrap();
     // The shape order of one slide does not depend on the list of slides.
     hub.undo(&doc, &me, &op_id(31), true).await.unwrap();
     let e = hub.undo(&doc, &me, &op_id(32), true).await.unwrap_err();
@@ -780,10 +1268,21 @@ async fn undo_takes_away_what_a_step_made_and_puts_back_what_it_removed() {
     let e = hub.undo(&doc, &me, &op_id(33), true).await.unwrap_err();
     assert_eq!(e.kind, Kind::Conflict);
     // Slide settings.
-    go(&hub, &doc, &me, 40, json!({"type": "set_slide", "slide": second, "hidden": true, "notes": "n"})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        40,
+        json!({"type": "set_slide", "slide": second, "hidden": true, "notes": "n"}),
+    )
+    .await
+    .unwrap();
     hub.undo(&doc, &me, &op_id(41), true).await.unwrap();
     let now = slide(&hub, &doc, second).await;
-    assert_eq!((now.hidden, now.notes.as_str()), (None, "Speaker note one\nsecond paragraph"));
+    assert_eq!(
+        (now.hidden, now.notes.as_str()),
+        (None, "Speaker note one\nsecond paragraph")
+    );
 }
 
 #[tokio::test]
@@ -800,9 +1299,15 @@ async fn a_text_change_joins_the_step_before_it_by_the_same_caller() {
     // Another shape is a step of its own.
     go(&hub, &doc, &ann, 4, text(body, "x")).await.unwrap();
     hub.undo(&doc, &ann, &op_id(5), true).await.unwrap();
-    assert_eq!(text_of(&slide(&hub, &doc, second.id).await.shapes[1]), "first point\nsecond point\n\u{1F600} third");
+    assert_eq!(
+        text_of(&slide(&hub, &doc, second.id).await.shapes[1]),
+        "first point\nsecond point\n\u{1F600} third"
+    );
     hub.undo(&doc, &ann, &op_id(6), true).await.unwrap();
-    assert_eq!(text_of(&slide(&hub, &doc, second.id).await.shapes[0]), "Features");
+    assert_eq!(
+        text_of(&slide(&hub, &doc, second.id).await.shapes[0]),
+        "Features"
+    );
     assert!(hub.undo(&doc, &ann, &op_id(7), true).await.is_err());
     // Someone else's change to the shape between: no joining.
     go(&hub, &doc, &ann, 10, text(title, "A")).await.unwrap();
@@ -813,9 +1318,14 @@ async fn a_text_change_joins_the_step_before_it_by_the_same_caller() {
     // Waiting more than two seconds: a step of its own.
     go(&hub, &doc, &ann, 20, text(title, "one")).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
-    go(&hub, &doc, &ann, 21, text(title, "one two")).await.unwrap();
+    go(&hub, &doc, &ann, 21, text(title, "one two"))
+        .await
+        .unwrap();
     hub.undo(&doc, &ann, &op_id(22), true).await.unwrap();
-    assert_eq!(text_of(&slide(&hub, &doc, second.id).await.shapes[0]), "one");
+    assert_eq!(
+        text_of(&slide(&hub, &doc, second.id).await.shapes[0]),
+        "one"
+    );
 }
 
 // --- Versions, restore, replay ---
@@ -829,12 +1339,23 @@ async fn a_room_loaded_from_the_store_has_what_the_room_had_after_undo_redo_and_
 
 /// The presentation after every stored change, replayed from the file the
 /// document began as (a restore is the file of the version it names).
-async fn replay_from_origin(hub: &Arc<Hub>, doc: &str) -> aster_web::slides::content::SlidesContent {
+async fn replay_from_origin(
+    hub: &Arc<Hub>,
+    doc: &str,
+) -> aster_web::slides::content::SlidesContent {
     use aster_web::doc_room::Content;
     use aster_web::store::{Record, StoredKind};
     let versions = hub.store.all_versions(doc).await.unwrap();
-    let origin = versions.iter().find(|v| v.kind == StoredKind::Origin).unwrap();
-    let bytes = hub.store.version_bytes(doc, &origin.id).await.unwrap().unwrap();
+    let origin = versions
+        .iter()
+        .find(|v| v.kind == StoredKind::Origin)
+        .unwrap();
+    let bytes = hub
+        .store
+        .version_bytes(doc, &origin.id)
+        .await
+        .unwrap()
+        .unwrap();
     let mut content = aster_web::slides::content::SlidesContent::open(bytes, origin).unwrap();
     loop {
         let rows = hub.store.ops_after(doc, content.seq(), 500).await.unwrap();
@@ -843,7 +1364,12 @@ async fn replay_from_origin(hub: &Arc<Hub>, doc: &str) -> aster_web::slides::con
         }
         for row in rows {
             if let Record::Restore { version } = &row.record {
-                let bytes = hub.store.version_bytes(doc, version).await.unwrap().unwrap();
+                let bytes = hub
+                    .store
+                    .version_bytes(doc, version)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 let target = hub.store.get_version(doc, version).await.unwrap().unwrap();
                 content.restore(bytes, &target, row.seq).await.unwrap();
             } else {
@@ -858,20 +1384,57 @@ async fn replay_story(hub: &Arc<Hub>, doc: &str) {
     let start = all(hub, doc).await;
     let second = start[1].id;
     let shapes = shape_ids(&start[1]);
-    go(hub, doc, &ann, 1, json!({"type": "add_slide", "id": BASE, "after": second, "layout": 2})).await.unwrap();
+    go(
+        hub,
+        doc,
+        &ann,
+        1,
+        json!({"type": "add_slide", "id": BASE, "after": second, "layout": 2}),
+    )
+    .await
+    .unwrap();
     go(hub, doc, &ann, 2, json!({"type": "set_text", "slide": BASE, "shape": 1, "paras": [{"spans": [{"t": "\u{1F600}\u{4e2d}"}]}]})).await.unwrap();
     go(hub, doc, &bob, 3, json!({"type": "set_shapes", "slide": second, "shapes": [{"id": shapes[2], "x": 5, "y": 6}]})).await.unwrap();
-    hub.create_version(doc, &ann, "one".into()).await.unwrap();
-    go(hub, doc, &ann, 4, json!({"type": "delete_slides", "slides": [start[0].id]})).await.unwrap();
+    hub.create_version(doc, &ann, "one").await.unwrap();
+    go(
+        hub,
+        doc,
+        &ann,
+        4,
+        json!({"type": "delete_slides", "slides": [start[0].id]}),
+    )
+    .await
+    .unwrap();
     hub.undo(doc, &ann, &op_id(5), true).await.unwrap();
     hub.undo(doc, &ann, &op_id(6), true).await.unwrap();
     hub.undo(doc, &ann, &op_id(7), false).await.unwrap();
     go(hub, doc, &bob, 8, json!({"type": "duplicate_shapes", "slide": second, "shapes": [shapes[6], shapes[7]], "ids": [BASE + 40, BASE + 41], "dx": 3, "dy": 4})).await.unwrap();
-    go(hub, doc, &bob, 9, json!({"type": "order", "slide": second, "shapes": [shapes[2]], "to": "back"})).await.unwrap();
+    go(
+        hub,
+        doc,
+        &bob,
+        9,
+        json!({"type": "order", "slide": second, "shapes": [shapes[2]], "to": "back"}),
+    )
+    .await
+    .unwrap();
     let versions = hub.versions(doc).await.unwrap();
-    let one = versions.iter().find(|v| v.name == "one").unwrap().id.clone();
+    let one = versions
+        .iter()
+        .find(|v| v.name == "one")
+        .unwrap()
+        .id
+        .clone();
     hub.restore(doc, &ann, &one).await.unwrap();
-    go(hub, doc, &ann, 10, json!({"type": "set_slide", "slide": second, "hidden": true})).await.unwrap();
+    go(
+        hub,
+        doc,
+        &ann,
+        10,
+        json!({"type": "set_slide", "slide": second, "hidden": true}),
+    )
+    .await
+    .unwrap();
     hub.undo(doc, &ann, &op_id(11), true).await.unwrap();
     go(hub, doc, &ann, 12, json!({"type": "add_shape", "slide": second, "id": BASE + 50, "shape": {"kind": "ellipse", "x": 5, "y": 5, "w": 20, "h": 20}})).await.unwrap();
     let want = all(hub, doc).await;
@@ -882,12 +1445,20 @@ async fn replay_story(hub: &Arc<Hub>, doc: &str) {
     // Loaded again from the store.
     drop_the_room(hub).await;
     assert_eq!(all(hub, doc).await, want);
-    assert_eq!(hub.slides_info(doc, None).await.unwrap().slides, want_info.slides);
+    assert_eq!(
+        hub.slides_info(doc, None).await.unwrap().slides,
+        want_info.slides
+    );
     // The saved file read with its ids gives the same views.
-    hub.create_version(doc, &ann, "last".into()).await.unwrap();
+    hub.create_version(doc, &ann, "last").await.unwrap();
     let rows = hub.store.all_versions(doc).await.unwrap();
     let row = rows.iter().find(|r| r.name == "last").unwrap();
-    let bytes = hub.store.version_bytes(doc, &row.id).await.unwrap().unwrap();
+    let bytes = hub
+        .store
+        .version_bytes(doc, &row.id)
+        .await
+        .unwrap()
+        .unwrap();
     let read = aster_web::slides::file::read(bytes, Some(row)).unwrap();
     let work = aster_web::slides::work::Work::new(read);
     let views: Vec<SlideView> = work
@@ -919,7 +1490,15 @@ async fn a_version_is_taken_every_two_hundred_changes_and_when_the_room_goes_qui
     let first = all(&hub, &doc).await[0].id;
     go(&hub, &doc, &me, 0, json!({"type": "add_shape", "slide": first, "id": BASE, "shape": {"kind": "rect", "x": 1, "y": 1, "w": 10, "h": 10}})).await.unwrap();
     for n in 1..201u64 {
-        go(&hub, &doc, &me, n, json!({"type": "set_shapes", "slide": first, "shapes": [{"id": BASE, "x": n as f64}]})).await.unwrap();
+        go(
+            &hub,
+            &doc,
+            &me,
+            n,
+            json!({"type": "set_shapes", "slide": first, "shapes": [{"id": BASE, "x": n as f64}]}),
+        )
+        .await
+        .unwrap();
     }
     let versions = hub.versions(&doc).await.unwrap();
     assert!(versions.iter().any(|v| v.seq == 200), "{versions:?}");
@@ -937,23 +1516,50 @@ async fn versions_are_read_by_the_slides_methods_and_history_has_the_types() {
     let doc = new_deck(&hub, None).await;
     let me = caller(1);
     let first = all(&hub, &doc).await[0].id;
-    let v = hub.create_version(&doc, &me, "start".into()).await.unwrap();
-    go(&hub, &doc, &me, 1, json!({"type": "add_slide", "id": BASE, "after": first})).await.unwrap();
+    let v = hub.create_version(&doc, &me, "start").await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        1,
+        json!({"type": "add_slide", "id": BASE, "after": first}),
+    )
+    .await
+    .unwrap();
     assert_eq!(hub.slides_info(&doc, None).await.unwrap().slides.len(), 2);
     let old = hub.slides_info(&doc, Some(v.id.clone())).await.unwrap();
     assert_eq!(old.slides, [first]);
     assert_eq!(old.seq, 0);
-    let read = hub.slides_read(&doc, None, None, Some(v.id.clone())).await.unwrap();
+    let read = hub
+        .slides_read(&doc, None, None, Some(v.id.clone()))
+        .await
+        .unwrap();
     assert_eq!((read.total, read.seq), (1, 0));
     assert!(hub.slides_info(&doc, Some("v_nope".into())).await.is_err());
-    go(&hub, &doc, &me, 2, json!({"type": "delete_slides", "slides": [BASE]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        2,
+        json!({"type": "delete_slides", "slides": [BASE]}),
+    )
+    .await
+    .unwrap();
     hub.undo(&doc, &me, &op_id(3), true).await.unwrap();
     let history = hub.history(&doc, None, Some(50)).await.unwrap();
     assert!(!history.entries.is_empty());
-    assert!(history.entries.iter().all(|e| e.added.is_none() && e.removed.is_none()));
+    assert!(
+        history
+            .entries
+            .iter()
+            .all(|e| e.added.is_none() && e.removed.is_none())
+    );
     hub.restore(&doc, &me, &v.id).await.unwrap();
     let history = hub.history(&doc, None, Some(50)).await.unwrap();
-    assert_eq!(history.entries[0].kind, aster_web::protocol::EntryType::Restore);
+    assert_eq!(
+        history.entries[0].kind,
+        aster_web::protocol::EntryType::Restore
+    );
     assert_eq!(hub.slides_info(&doc, None).await.unwrap().slides, [first]);
 }
 
@@ -977,8 +1583,14 @@ async fn a_model_file_is_uploaded_changed_downloaded_and_read_back_with_the_rest
     assert_eq!(back.slides.len(), 3);
     let s = &back.slides[1];
     let own: Vec<&aster_slides::Shape> = s.shapes.iter().filter(|x| !x.inherited).collect();
-    assert_eq!(own[0].text.as_ref().unwrap().plain_text(), "Changed \u{1F600}");
-    assert_eq!(s.notes.as_deref(), Some("Speaker note one\nsecond paragraph"));
+    assert_eq!(
+        own[0].text.as_ref().unwrap().plain_text(),
+        "Changed \u{1F600}"
+    );
+    assert_eq!(
+        s.notes.as_deref(),
+        Some("Speaker note one\nsecond paragraph")
+    );
     assert!(back.slides[2].hidden);
     // What the web did not change is still there: the gradient, the
     // arrowheads, the picture and its crop, the table, the group.
@@ -990,10 +1602,19 @@ async fn a_model_file_is_uploaded_changed_downloaded_and_read_back_with_the_rest
     assert_eq!(&picture.image[..], PNG);
     assert_eq!(picture.crop, [0.0, 0.1, 0.0, 0.1]);
     let table = own[5].table.as_ref().unwrap();
-    assert_eq!(table.rows[0].cells[0].text.as_ref().unwrap().plain_text(), "cell");
-    assert_eq!(table.rows[1].cells[1].text.as_ref().unwrap().plain_text(), "135");
+    assert_eq!(
+        table.rows[0].cells[0].text.as_ref().unwrap().plain_text(),
+        "cell"
+    );
+    assert_eq!(
+        table.rows[1].cells[1].text.as_ref().unwrap().plain_text(),
+        "135"
+    );
     assert!(own[6].group.is_some() && own[6].group == own[7].group);
-    assert!(own.iter().any(|x| x.geometry.preset_name() == Some("rightArrow")));
+    assert!(
+        own.iter()
+            .any(|x| x.geometry.preset_name() == Some("rightArrow"))
+    );
     // Uploaded again: the same slides, shapes and text.
     let again = new_deck(&hub, Some(hub.download(&doc).await.unwrap().bytes)).await;
     let a = all(&hub, &again).await;
@@ -1028,7 +1649,10 @@ async fn a_new_presentation_is_one_title_slide() {
     let slides = all(&hub, &doc).await;
     assert_eq!(slides.len(), 1);
     assert_eq!(slides[0].shapes.len(), 2);
-    assert_eq!(slides[0].shapes[0].placeholder, Some(PlaceholderKind::Title));
+    assert_eq!(
+        slides[0].shapes[0].placeholder,
+        Some(PlaceholderKind::Title)
+    );
     assert_eq!(hub.slides_info(&doc, None).await.unwrap().layouts.len(), 5);
 }
 
@@ -1055,12 +1679,37 @@ async fn presence_names_a_slide_and_shapes_that_are_there() {
         .unwrap();
     }
     let place = |slide: Option<u32>, shapes: Vec<u32>, editing: Option<u32>| {
-        aster_web::protocol::Where::Slides(SlidesPresence { slide, shapes, editing })
+        aster_web::protocol::Where::Slides(SlidesPresence {
+            slide,
+            shapes,
+            editing,
+        })
     };
     let ids = shape_ids(&slides[1]);
-    hub.tell_open(&doc, Cmd::Presence { conn: 1, at: place(Some(slides[1].id), vec![ids[0], ids[1]], Some(ids[1])) }).await;
-    hub.tell_open(&doc, Cmd::Presence { conn: 1, at: place(Some(99999), vec![], None) }).await;
-    hub.tell_open(&doc, Cmd::Presence { conn: 1, at: place(Some(slides[1].id), vec![424242], None) }).await;
+    hub.tell_open(
+        &doc,
+        Cmd::Presence {
+            conn: 1,
+            at: place(Some(slides[1].id), vec![ids[0], ids[1]], Some(ids[1])),
+        },
+    )
+    .await;
+    hub.tell_open(
+        &doc,
+        Cmd::Presence {
+            conn: 1,
+            at: place(Some(99999), vec![], None),
+        },
+    )
+    .await;
+    hub.tell_open(
+        &doc,
+        Cmd::Presence {
+            conn: 1,
+            at: place(Some(slides[1].id), vec![424242], None),
+        },
+    )
+    .await;
     // A sheet's or text place is not for a presentation.
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     let mut seen = Vec::new();
@@ -1081,16 +1730,36 @@ async fn other_kinds_refuse_presentation_methods_and_the_reverse() {
     let hub = hub();
     let owner = account(&hub, "slides-kinds").await;
     let deck = new_deck(&hub, None).await;
-    let book = hub.create_doc(Some(&owner), DocKind::Sheet, None, None).await.unwrap().id;
-    let note = hub.create_doc(Some(&owner), DocKind::Markdown, None, None).await.unwrap().id;
-    let word = hub.create_doc(Some(&owner), DocKind::Writer, None, None).await.unwrap().id;
+    let book = hub
+        .create_doc(Some(&owner), DocKind::Sheet, None, None)
+        .await
+        .unwrap()
+        .id;
+    let note = hub
+        .create_doc(Some(&owner), DocKind::Markdown, None, None)
+        .await
+        .unwrap()
+        .id;
+    let word = hub
+        .create_doc(Some(&owner), DocKind::Writer, None, None)
+        .await
+        .unwrap()
+        .id;
     let me = caller(1);
     for other in [&book, &note, &word] {
         let e = hub.slides_info(other, None).await.unwrap_err();
         assert_eq!(reason_of(&e), reason::WRONG_KIND);
         let e = hub.slides_read(other, None, None, None).await.unwrap_err();
         assert_eq!(reason_of(&e), reason::WRONG_KIND);
-        let e = go(&hub, other, &me, 1, json!({"type": "add_slide", "id": BASE, "after": null})).await.unwrap_err();
+        let e = go(
+            &hub,
+            other,
+            &me,
+            1,
+            json!({"type": "add_slide", "id": BASE, "after": null}),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(reason_of(&e), reason::WRONG_KIND, "{e:?}");
     }
     let e = hub.writer_info(&deck, None).await.unwrap_err();
@@ -1111,7 +1780,10 @@ async fn other_kinds_refuse_presentation_methods_and_the_reverse() {
             &me,
             &op_id(2),
             0,
-            serde_json::from_value::<DocOp>(json!({"type": "batch", "ops": [{"type": "join", "block": "b1", "next": "b2"}]})).unwrap(),
+            serde_json::from_value::<DocOp>(
+                json!({"type": "batch", "ops": [{"type": "join", "block": "b1", "next": "b2"}]}),
+            )
+            .unwrap(),
         )
         .await
         .unwrap_err();
@@ -1143,7 +1815,12 @@ async fn a_presentation_is_uploaded_and_downloaded_over_http() {
         &model_pptx(),
     )
     .await;
-    assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
+    assert_eq!(
+        answer.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&answer.body)
+    );
     let body = answer.json();
     assert_eq!(body["doc"]["kind"], "slides");
     let doc = body["doc"]["id"].as_str().unwrap().to_owned();
@@ -1158,7 +1835,13 @@ async fn a_presentation_is_uploaded_and_downloaded_over_http() {
     assert_eq!(bad.status, 400, "{}", String::from_utf8_lossy(&bad.body));
     let info = rpc_as(&server, admin, "slides.info", json!({ "doc": doc })).await;
     assert_eq!(ok(&info)["info"]["slides"].as_array().unwrap().len(), 3);
-    let read = rpc_as(&server, admin, "slides.read", json!({ "doc": doc, "from": 1, "limit": 1 })).await;
+    let read = rpc_as(
+        &server,
+        admin,
+        "slides.read",
+        json!({ "doc": doc, "from": 1, "limit": 1 }),
+    )
+    .await;
     let slides = ok(&read)["slides"].as_array().unwrap().clone();
     assert_eq!(slides.len(), 1);
     assert_eq!(ok(&read)["total"], 3);
@@ -1271,10 +1954,17 @@ async fn two_connections_changing_one_slide_end_with_the_same_slide() {
     let shapes = read["slides"][0]["shapes"].as_array().unwrap();
     let moved = shapes.iter().find(|s| s["id"] == title).unwrap();
     assert_eq!(moved["x"], 40.0);
-    assert_eq!(moved["text"]["paras"][0]["spans"][0]["t"], "\u{4e2d}\u{1F600}");
+    assert_eq!(
+        moved["text"]["paras"][0]["spans"][0]["t"],
+        "\u{4e2d}\u{1F600}"
+    );
     assert!(shapes.iter().any(|s| s["id"] == 1_048_700));
     // Presence: a slide and shapes of it; the shape of another kind is not one.
-    a.ok("session.presence", json!({ "slide": first, "shapes": [title], "editing": title })).await;
+    a.ok(
+        "session.presence",
+        json!({ "slide": first, "shapes": [title], "editing": title }),
+    )
+    .await;
     let note = b.note("presence.changed").await;
     assert_eq!(note["params"]["presence"]["slide"], first);
     assert_eq!(note["params"]["presence"]["editing"], title);

@@ -530,9 +530,9 @@ const WRITER_TYPES: &[&str] = &[
 fn is_writer_type(value: &serde_json::Value) -> bool {
     !crate::slides::wire::is_slides_type(value)
         && value
-        .get("type")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|word| WRITER_TYPES.contains(&word))
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|word| WRITER_TYPES.contains(&word))
 }
 
 impl From<Op> for DocOp {

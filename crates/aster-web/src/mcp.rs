@@ -1065,14 +1065,18 @@ async fn word_tool(
 // --- Presentation tools ---
 
 /// Every slide of the presentation, and the `seq` they were read at.
-async fn slides_all(hub: &Arc<Hub>, token: &TokenRow) -> Result<Vec<crate::slides::wire::SlideView>, String> {
+async fn slides_all(
+    hub: &Arc<Hub>,
+    token: &TokenRow,
+) -> Result<Vec<crate::slides::wire::SlideView>, String> {
     let mut slides = Vec::new();
     loop {
         let part = hub
             .slides_read(&token.doc, Some(slides.len() as u64), Some(100), None)
             .await
             .map_err(api)?;
-        let done = part.slides.is_empty() || (slides.len() + part.slides.len()) as u64 >= part.total;
+        let done =
+            part.slides.is_empty() || (slides.len() + part.slides.len()) as u64 >= part.total;
         slides.extend(part.slides);
         if done {
             return Ok(slides);
@@ -1095,7 +1099,13 @@ async fn slides_tool(
                 .await
                 .map_err(api)?;
             let info = hub.slides_info(&token.doc, None).await.map_err(api)?;
-            tools::read_slides(&info, &part.slides, from as usize + 1, part.total, arguments)
+            tools::read_slides(
+                &info,
+                &part.slides,
+                from as usize + 1,
+                part.total,
+                arguments,
+            )
         }
         "get_outline" => Ok(tools::outline(&slides_all(hub, token).await?)),
         "search_document" => tools::search(&slides_all(hub, token).await?, arguments),

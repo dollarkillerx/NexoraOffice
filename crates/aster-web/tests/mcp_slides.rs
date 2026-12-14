@@ -27,7 +27,12 @@ async fn setup() -> Fixture {
         &model_pptx(),
     )
     .await;
-    assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
+    assert_eq!(
+        answer.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&answer.body)
+    );
     let doc = answer.json()["doc"]["id"].as_str().unwrap().to_owned();
     let mut secrets = Vec::new();
     for scope in ["edit", "read"] {
@@ -202,7 +207,9 @@ async fn reading_gives_numbered_slides_handles_outline_and_search() {
     let kinds: Vec<&str> = shapes.iter().map(|s| s["kind"].as_str().unwrap()).collect();
     assert_eq!(
         kinds,
-        ["title", "body", "shape", "line", "picture", "table", "shape", "shape"]
+        [
+            "title", "body", "shape", "line", "picture", "table", "shape", "shape"
+        ]
     );
     assert!(shapes[0]["handle"].as_str().unwrap().starts_with('s'));
     assert_eq!(shapes[1]["text"][2], "\u{2022} \u{1F600} third");
@@ -211,14 +218,22 @@ async fn reading_gives_numbered_slides_handles_outline_and_search() {
     assert_eq!(shapes[6]["group"], shapes[7]["group"]);
     assert_eq!(read["slides"][2]["hidden"], true);
     // Without notes; in parts.
-    let part = good(&f, "read_slides", json!({ "start_slide": 2, "max_slides": 1, "notes": false })).await;
+    let part = good(
+        &f,
+        "read_slides",
+        json!({ "start_slide": 2, "max_slides": 1, "notes": false }),
+    )
+    .await;
     assert_eq!(part["slides"].as_array().unwrap().len(), 1);
     assert_eq!(part["slides"][0]["number"], 2);
     assert!(part["slides"][0].get("notes").is_none());
     assert_eq!(part["next_start_slide"], 3);
     let (outline, error) = tool(&f, &f.edit, "get_outline", json!({})).await;
     assert!(!error);
-    assert_eq!(outline, "1. Aster \u{4ea7}\u{54c1}\u{4ecb}\u{7ecd}\n2. Features\n3. (no title) (hidden)");
+    assert_eq!(
+        outline,
+        "1. Aster \u{4ea7}\u{54c1}\u{4ecb}\u{7ecd}\n2. Features\n3. (no title) (hidden)"
+    );
     let found = good(&f, "search_document", json!({ "query": "POINT" })).await;
     assert_eq!(found["matches"], 2);
     assert_eq!(found["found"][0]["slide"], 2);
@@ -227,11 +242,19 @@ async fn reading_gives_numbered_slides_handles_outline_and_search() {
     let found = good(&f, "search_document", json!({ "query": "135" })).await;
     assert_eq!(found["found"][0]["in"]["row"], 2);
     assert!(
-        bad(&f, "search_document", json!({ "query": "x", "regex": true }))
-            .await
-            .contains("literal")
+        bad(
+            &f,
+            "search_document",
+            json!({ "query": "x", "regex": true })
+        )
+        .await
+        .contains("literal")
     );
-    assert!(bad(&f, "read_slides", json!({ "start_slide": 0 })).await.contains("from 1"));
+    assert!(
+        bad(&f, "read_slides", json!({ "start_slide": 0 }))
+            .await
+            .contains("from 1")
+    );
 }
 
 #[tokio::test]
@@ -242,7 +265,10 @@ async fn a_read_token_reads_and_is_refused_every_change() {
     for (name, args) in [
         ("add_slide", json!({})),
         ("edit_slides", json!({ "op": "hide", "slide": 1 })),
-        ("set_slide_text", json!({ "slide": 1, "target": "title", "paragraphs": ["x"] })),
+        (
+            "set_slide_text",
+            json!({ "slide": 1, "target": "title", "paragraphs": ["x"] }),
+        ),
         ("add_shape", json!({ "slide": 1, "kind": "rect" })),
     ] {
         let (text, error) = tool(&f, &f.read, name, args).await;
@@ -270,15 +296,32 @@ async fn slides_are_added_and_edited() {
     assert_eq!(text_of(&added["shapes"][1]), "one\ntwo");
     assert_eq!(added["shapes"][1]["text"]["paras"][1]["level"], 1);
     // First, last, a named layout.
-    good(&f, "add_slide", json!({ "after": 0, "layout": "Section Header" })).await;
+    good(
+        &f,
+        "add_slide",
+        json!({ "after": 0, "layout": "Section Header" }),
+    )
+    .await;
     assert_eq!(slides(&f).await[0]["layout"], 3);
     good(&f, "add_slide", json!({ "layout": 4, "title": "Last" })).await;
     let now = slides(&f).await;
     assert_eq!(now.len(), 6);
     assert_eq!(text_of(&now[5]["shapes"][0]), "Last");
-    assert!(bad(&f, "add_slide", json!({ "layout": 99 })).await.contains("layout 99"));
-    assert!(bad(&f, "add_slide", json!({ "layout": "Blank", "title": "x" })).await.contains("no title"));
-    assert!(bad(&f, "add_slide", json!({ "after": 77 })).await.contains("no slide 77"));
+    assert!(
+        bad(&f, "add_slide", json!({ "layout": 99 }))
+            .await
+            .contains("layout 99")
+    );
+    assert!(
+        bad(&f, "add_slide", json!({ "layout": "Blank", "title": "x" }))
+            .await
+            .contains("no title")
+    );
+    assert!(
+        bad(&f, "add_slide", json!({ "after": 77 }))
+            .await
+            .contains("no slide 77")
+    );
     // Hide, show, duplicate, move, layout, delete.
     good(&f, "edit_slides", json!({ "op": "hide", "slides": [1, 2] })).await;
     let now = slides(&f).await;
@@ -287,23 +330,66 @@ async fn slides_are_added_and_edited() {
     good(&f, "edit_slides", json!({ "op": "show", "slide": 1 })).await;
     assert!(slides(&f).await[0].get("hidden").is_none());
     good(&f, "edit_slides", json!({ "op": "duplicate", "slide": 3 })).await;
-    let ids: Vec<u64> = slides(&f).await.iter().map(|s| s["id"].as_u64().unwrap()).collect();
+    let ids: Vec<u64> = slides(&f)
+        .await
+        .iter()
+        .map(|s| s["id"].as_u64().unwrap())
+        .collect();
     assert_eq!(ids.len(), 7);
-    good(&f, "edit_slides", json!({ "op": "move", "slide": 6, "to": 1 })).await;
-    let moved: Vec<u64> = slides(&f).await.iter().map(|s| s["id"].as_u64().unwrap()).collect();
+    good(
+        &f,
+        "edit_slides",
+        json!({ "op": "move", "slide": 6, "to": 1 }),
+    )
+    .await;
+    let moved: Vec<u64> = slides(&f)
+        .await
+        .iter()
+        .map(|s| s["id"].as_u64().unwrap())
+        .collect();
     assert_eq!(moved[0], ids[5]);
     assert_eq!(moved[1..], [&ids[..5], &ids[6..]].concat()[..]);
-    good(&f, "edit_slides", json!({ "op": "set_layout", "slide": 4, "layout": 2 })).await;
-    good(&f, "edit_slides", json!({ "op": "delete", "slides": [1, 2] })).await;
+    good(
+        &f,
+        "edit_slides",
+        json!({ "op": "set_layout", "slide": 4, "layout": 2 }),
+    )
+    .await;
+    good(
+        &f,
+        "edit_slides",
+        json!({ "op": "delete", "slides": [1, 2] }),
+    )
+    .await;
     assert_eq!(slides(&f).await.len(), 5);
     assert!(
-        bad(&f, "edit_slides", json!({ "op": "delete", "slides": [1, 2, 3, 4, 5] }))
-            .await
-            .contains("always stays")
+        bad(
+            &f,
+            "edit_slides",
+            json!({ "op": "delete", "slides": [1, 2, 3, 4, 5] })
+        )
+        .await
+        .contains("always stays")
     );
-    assert!(bad(&f, "edit_slides", json!({ "op": "move", "slide": 1, "to": 9 })).await.contains("1 to 5"));
-    assert!(bad(&f, "edit_slides", json!({ "op": "fly", "slide": 1 })).await.contains("`op`"));
-    assert!(bad(&f, "edit_slides", json!({ "op": "hide" })).await.contains("name the slide"));
+    assert!(
+        bad(
+            &f,
+            "edit_slides",
+            json!({ "op": "move", "slide": 1, "to": 9 })
+        )
+        .await
+        .contains("1 to 5")
+    );
+    assert!(
+        bad(&f, "edit_slides", json!({ "op": "fly", "slide": 1 }))
+            .await
+            .contains("`op`")
+    );
+    assert!(
+        bad(&f, "edit_slides", json!({ "op": "hide" }))
+            .await
+            .contains("name the slide")
+    );
 }
 
 #[tokio::test]
@@ -316,29 +402,98 @@ async fn text_shapes_and_tables_are_changed_by_handle() {
         .iter()
         .map(|s| s["handle"].as_str().unwrap().to_owned())
         .collect();
-    let (title, body, round, line, picture, table) =
-        (&handles[0], &handles[1], &handles[2], &handles[3], &handles[4], &handles[5]);
+    let (title, body, round, line, picture, table) = (
+        &handles[0],
+        &handles[1],
+        &handles[2],
+        &handles[3],
+        &handles[4],
+        &handles[5],
+    );
     // Text by word, by handle, notes.
-    good(&f, "set_slide_text", json!({ "slide": 2, "target": "title", "paragraphs": ["Capabilities \u{1F600}"] })).await;
+    good(
+        &f,
+        "set_slide_text",
+        json!({ "slide": 2, "target": "title", "paragraphs": ["Capabilities \u{1F600}"] }),
+    )
+    .await;
     good(&f, "set_slide_text", json!({ "slide": 2, "target": body, "paragraphs": ["a", { "text": "b", "level": 2 }, "c"] })).await;
-    good(&f, "set_slide_text", json!({ "slide": 2, "target": "notes", "paragraphs": ["x", "y"] })).await;
+    good(
+        &f,
+        "set_slide_text",
+        json!({ "slide": 2, "target": "notes", "paragraphs": ["x", "y"] }),
+    )
+    .await;
     let now = slides(&f).await;
     assert_eq!(text_of(shape(&now[1], title)), "Capabilities \u{1F600}");
     assert_eq!(text_of(shape(&now[1], body)), "a\nb\nc");
     assert_eq!(now[1]["notes"], "x\ny");
     assert_eq!(shape(&now[1], body)["text"]["paras"][1]["level"], 1);
-    good(&f, "set_slide_text", json!({ "slide": 2, "target": "body", "paragraphs": [] })).await;
+    good(
+        &f,
+        "set_slide_text",
+        json!({ "slide": 2, "target": "body", "paragraphs": [] }),
+    )
+    .await;
     assert_eq!(text_of(shape(&slides(&f).await[1], body)), "");
-    assert!(bad(&f, "set_slide_text", json!({ "slide": 2, "target": table, "paragraphs": ["x"] })).await.contains("set_table_cells"));
-    assert!(bad(&f, "set_slide_text", json!({ "slide": 2, "target": "s999", "paragraphs": ["x"] })).await.contains("no shape"));
-    assert!(bad(&f, "set_slide_text", json!({ "slide": 2, "target": line, "paragraphs": ["x"] })).await.contains("no text"));
-    assert!(bad(&f, "set_slide_text", json!({ "slide": 9, "target": "title", "paragraphs": ["x"] })).await.contains("no slide 9"));
-    assert!(bad(&f, "set_slide_text", json!({ "slide": 2, "target": "title", "paragraphs": [{ "text": "x", "level": 12 }] })).await.contains("level"));
+    assert!(
+        bad(
+            &f,
+            "set_slide_text",
+            json!({ "slide": 2, "target": table, "paragraphs": ["x"] })
+        )
+        .await
+        .contains("set_table_cells")
+    );
+    assert!(
+        bad(
+            &f,
+            "set_slide_text",
+            json!({ "slide": 2, "target": "s999", "paragraphs": ["x"] })
+        )
+        .await
+        .contains("no shape")
+    );
+    assert!(
+        bad(
+            &f,
+            "set_slide_text",
+            json!({ "slide": 2, "target": line, "paragraphs": ["x"] })
+        )
+        .await
+        .contains("no text")
+    );
+    assert!(
+        bad(
+            &f,
+            "set_slide_text",
+            json!({ "slide": 9, "target": "title", "paragraphs": ["x"] })
+        )
+        .await
+        .contains("no slide 9")
+    );
+    assert!(
+        bad(
+            &f,
+            "set_slide_text",
+            json!({ "slide": 2, "target": "title", "paragraphs": [{ "text": "x", "level": 12 }] })
+        )
+        .await
+        .contains("level")
+    );
     // Format.
-    good(&f, "set_slide_text", json!({ "slide": 2, "target": body, "paragraphs": ["first", "second"] })).await;
+    good(
+        &f,
+        "set_slide_text",
+        json!({ "slide": 2, "target": body, "paragraphs": ["first", "second"] }),
+    )
+    .await;
     good(&f, "format_slide_text", json!({ "slide": 2, "handle": body, "bold": true, "size": 20, "color": "red", "align": "center" })).await;
     let now = slides(&f).await;
-    let paras = shape(&now[1], body)["text"]["paras"].as_array().unwrap().clone();
+    let paras = shape(&now[1], body)["text"]["paras"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert_eq!(paras.len(), 2);
     for para in &paras {
         assert_eq!(para["align"], "center");
@@ -347,61 +502,212 @@ async fn text_shapes_and_tables_are_changed_by_handle() {
         assert_eq!(para["spans"][0]["color"], "#ff0000");
     }
     assert_eq!(text_of(shape(&now[1], body)), "first\nsecond");
-    assert!(bad(&f, "format_slide_text", json!({ "slide": 2, "handle": body })).await.contains("name something"));
-    assert!(bad(&f, "format_slide_text", json!({ "slide": 2, "bold": true })).await.contains("handle"));
-    assert!(bad(&f, "format_slide_text", json!({ "slide": 2, "handle": body, "color": "none" })).await.contains("colour"));
-    assert!(bad(&f, "format_slide_text", json!({ "slide": 2, "handle": table, "bold": true })).await.contains("table"));
+    assert!(
+        bad(
+            &f,
+            "format_slide_text",
+            json!({ "slide": 2, "handle": body })
+        )
+        .await
+        .contains("name something")
+    );
+    assert!(
+        bad(&f, "format_slide_text", json!({ "slide": 2, "bold": true }))
+            .await
+            .contains("handle")
+    );
+    assert!(
+        bad(
+            &f,
+            "format_slide_text",
+            json!({ "slide": 2, "handle": body, "color": "none" })
+        )
+        .await
+        .contains("colour")
+    );
+    assert!(
+        bad(
+            &f,
+            "format_slide_text",
+            json!({ "slide": 2, "handle": table, "bold": true })
+        )
+        .await
+        .contains("table")
+    );
     // Move and resize: points.
-    good(&f, "move_shape", json!({ "slide": 2, "handle": round, "frame": { "x": 300, "y": 150, "width": 120 } })).await;
+    good(
+        &f,
+        "move_shape",
+        json!({ "slide": 2, "handle": round, "frame": { "x": 300, "y": 150, "width": 120 } }),
+    )
+    .await;
     let now = slides(&f).await;
     let moved = shape(&now[1], round);
     assert_eq!((moved["x"].as_f64().unwrap() * 0.75).round(), 300.0);
     assert_eq!((moved["w"].as_f64().unwrap() * 0.75).round(), 120.0);
-    good(&f, "move_shape", json!({ "slide": 2, "handle": table, "frame": { "x": 10 } })).await;
-    assert!(bad(&f, "move_shape", json!({ "slide": 2, "handle": table, "frame": { "width": 10 } })).await.contains("only be moved"));
-    assert!(bad(&f, "move_shape", json!({ "slide": 2, "handle": round, "frame": {} })).await.contains("at least one"));
+    good(
+        &f,
+        "move_shape",
+        json!({ "slide": 2, "handle": table, "frame": { "x": 10 } }),
+    )
+    .await;
+    assert!(
+        bad(
+            &f,
+            "move_shape",
+            json!({ "slide": 2, "handle": table, "frame": { "width": 10 } })
+        )
+        .await
+        .contains("only be moved")
+    );
+    assert!(
+        bad(
+            &f,
+            "move_shape",
+            json!({ "slide": 2, "handle": round, "frame": {} })
+        )
+        .await
+        .contains("at least one")
+    );
     // Add: every kind, with text and a frame, then the refused ones.
-    for kind in ["text", "rect", "roundRect", "ellipse", "triangle", "rightArrow", "line"] {
+    for kind in [
+        "text",
+        "rect",
+        "roundRect",
+        "ellipse",
+        "triangle",
+        "rightArrow",
+        "line",
+    ] {
         let said = good(&f, "add_shape", json!({ "slide": 3, "kind": kind, "frame": { "x": 50, "y": 60, "width": 100, "height": if kind == "line" { 0 } else { 40 } } })).await;
         assert!(said["handle"].as_str().unwrap().starts_with('s'));
     }
-    let said = good(&f, "add_shape", json!({ "slide": 3, "kind": "rect", "text": "line one\nline two" })).await;
+    let said = good(
+        &f,
+        "add_shape",
+        json!({ "slide": 3, "kind": "rect", "text": "line one\nline two" }),
+    )
+    .await;
     let handle = said["handle"].as_str().unwrap();
     let now = slides(&f).await;
     let made = shape(&now[2], handle);
     assert_eq!(text_of(made), "line one\nline two");
     // In the middle by default: 960 by 540 points.
     assert_eq!((made["x"].as_f64().unwrap() * 0.75).round(), 408.0);
-    assert!(bad(&f, "add_shape", json!({ "slide": 3, "kind": "table" })).await.contains("tables"));
-    assert!(bad(&f, "add_shape", json!({ "slide": 3, "kind": "star5" })).await.contains("star5"));
-    assert!(bad(&f, "add_shape", json!({ "slide": 3, "kind": "arrow" })).await.contains("rightArrow"));
-    assert!(bad(&f, "add_shape", json!({ "slide": 3, "kind": "line", "text": "x" })).await.contains("no text"));
-    assert!(bad(&f, "add_shape", json!({ "slide": 8, "kind": "rect" })).await.contains("no slide 8"));
+    assert!(
+        bad(&f, "add_shape", json!({ "slide": 3, "kind": "table" }))
+            .await
+            .contains("tables")
+    );
+    assert!(
+        bad(&f, "add_shape", json!({ "slide": 3, "kind": "star5" }))
+            .await
+            .contains("star5")
+    );
+    assert!(
+        bad(&f, "add_shape", json!({ "slide": 3, "kind": "arrow" }))
+            .await
+            .contains("rightArrow")
+    );
+    assert!(
+        bad(
+            &f,
+            "add_shape",
+            json!({ "slide": 3, "kind": "line", "text": "x" })
+        )
+        .await
+        .contains("no text")
+    );
+    assert!(
+        bad(&f, "add_shape", json!({ "slide": 8, "kind": "rect" }))
+            .await
+            .contains("no slide 8")
+    );
     // Delete.
     good(&f, "delete_shape", json!({ "slide": 2, "handle": picture })).await;
     let now = slides(&f).await;
-    assert!(now[1]["shapes"].as_array().unwrap().iter().all(|s| s["kind"] != "picture"));
-    assert!(bad(&f, "delete_shape", json!({ "slide": 2, "handle": picture })).await.contains("no shape"));
+    assert!(
+        now[1]["shapes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["kind"] != "picture")
+    );
+    assert!(
+        bad(&f, "delete_shape", json!({ "slide": 2, "handle": picture }))
+            .await
+            .contains("no shape")
+    );
     // Table cells.
-    good(&f, "set_table_cells", json!({ "slide": 2, "handle": table, "cells": [["a", "b"], [1, true]] })).await;
+    good(
+        &f,
+        "set_table_cells",
+        json!({ "slide": 2, "handle": table, "cells": [["a", "b"], [1, true]] }),
+    )
+    .await;
     let now = slides(&f).await;
     let grid = &shape(&now[1], table)["table"]["rows"];
-    assert_eq!(text_of(&json!({ "text": grid[0]["cells"][0]["text"] })), "a");
-    assert_eq!(text_of(&json!({ "text": grid[1]["cells"][0]["text"] })), "1");
-    assert_eq!(text_of(&json!({ "text": grid[1]["cells"][1]["text"] })), "true");
-    good(&f, "set_table_cells", json!({ "slide": 2, "handle": table, "row": 2, "column": 2, "cells": [[""]] })).await;
-    assert_eq!(text_of(&json!({ "text": shape(&slides(&f).await[1], table)["table"]["rows"][1]["cells"][1]["text"] })), "");
-    assert!(bad(&f, "set_table_cells", json!({ "slide": 2, "handle": table, "cells": [["a", "b", "c"]] })).await.contains("does not grow"));
-    assert!(bad(&f, "set_table_cells", json!({ "slide": 2, "handle": body, "cells": [["a"]] })).await.contains("not a table"));
+    assert_eq!(
+        text_of(&json!({ "text": grid[0]["cells"][0]["text"] })),
+        "a"
+    );
+    assert_eq!(
+        text_of(&json!({ "text": grid[1]["cells"][0]["text"] })),
+        "1"
+    );
+    assert_eq!(
+        text_of(&json!({ "text": grid[1]["cells"][1]["text"] })),
+        "true"
+    );
+    good(
+        &f,
+        "set_table_cells",
+        json!({ "slide": 2, "handle": table, "row": 2, "column": 2, "cells": [[""]] }),
+    )
+    .await;
+    assert_eq!(
+        text_of(
+            &json!({ "text": shape(&slides(&f).await[1], table)["table"]["rows"][1]["cells"][1]["text"] })
+        ),
+        ""
+    );
+    assert!(
+        bad(
+            &f,
+            "set_table_cells",
+            json!({ "slide": 2, "handle": table, "cells": [["a", "b", "c"]] })
+        )
+        .await
+        .contains("does not grow")
+    );
+    assert!(
+        bad(
+            &f,
+            "set_table_cells",
+            json!({ "slide": 2, "handle": body, "cells": [["a"]] })
+        )
+        .await
+        .contains("not a table")
+    );
 }
 
 #[tokio::test]
 async fn every_changing_call_is_one_change_and_one_undo_step_of_the_token() {
     let f = setup().await;
     let before = slides(&f).await;
-    good(&f, "add_slide", json!({ "title": "One", "body": ["a", "b"], "notes": "n" })).await;
+    good(
+        &f,
+        "add_slide",
+        json!({ "title": "One", "body": ["a", "b"], "notes": "n" }),
+    )
+    .await;
     good(&f, "edit_slides", json!({ "op": "hide", "slide": 1 })).await;
-    good(&f, "set_slide_text", json!({ "slide": 1, "target": "title", "paragraphs": ["T"] })).await;
+    good(
+        &f,
+        "set_slide_text",
+        json!({ "slide": 1, "target": "title", "paragraphs": ["T"] }),
+    )
+    .await;
     // The person's own undo list is empty; the token's takes the calls back
     // one by one.
     let person = rpc_as(
@@ -431,10 +737,23 @@ async fn every_changing_call_is_one_change_and_one_undo_step_of_the_token() {
     )
     .await;
     let entries = ok(&history)["entries"].as_array().unwrap().clone();
-    assert!(entries.iter().all(|e| e["by"]["kind"] == "ai"), "{entries:?}");
+    assert!(
+        entries.iter().all(|e| e["by"]["kind"] == "ai"),
+        "{entries:?}"
+    );
     // Two calls on one shape in a row do not join: two steps.
-    good(&f, "set_slide_text", json!({ "slide": 1, "target": "title", "paragraphs": ["A"] })).await;
-    good(&f, "set_slide_text", json!({ "slide": 1, "target": "title", "paragraphs": ["AB"] })).await;
+    good(
+        &f,
+        "set_slide_text",
+        json!({ "slide": 1, "target": "title", "paragraphs": ["A"] }),
+    )
+    .await;
+    good(
+        &f,
+        "set_slide_text",
+        json!({ "slide": 1, "target": "title", "paragraphs": ["AB"] }),
+    )
+    .await;
     let undone = rpc_token(
         &f.server,
         &f.edit,

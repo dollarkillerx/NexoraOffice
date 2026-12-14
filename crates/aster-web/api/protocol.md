@@ -1118,7 +1118,8 @@ type SlidesOp =
   | { type: "order"; slide: SlideId; shapes: ShapeId[];
       to: "front" | "back" | "forward" | "backward" }
   | { type: "set_text"; slide: SlideId; shape: ShapeId;
-      cell?: { row: number; col: number }; paras: ParaSet[] };
+      cell?: { row: number; col: number }; paras: ParaSet[] }
+  | { type: "batch"; ops: SlidesOp[] };   // 1 to 500, no batch inside
 
 type NewShape = {
   kind: "text" | "rect" | "round_rect" | "ellipse" | "triangle" | "right_arrow" | "line";
@@ -1185,6 +1186,9 @@ type SpanSet = {
   level); fields that are present are then set on their spans and
   paragraphs. A shape that takes no text is `wrong_shape`. No `\r`, no
   U+0000 (`bad_text`).
+- `batch` applies its members in order as one change (one `seq`, one
+  undo step); if any member fails, none is applied and the answer is that
+  member's error. A later member may name what an earlier one made.
 - A change that names a slide or shape which is gone: `set_shapes`,
   `delete_shapes`, `delete_slides`, `move_slides` and `order` leave it out
   (and are still a change when nothing is left); any other is `conflict`.

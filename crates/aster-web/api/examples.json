@@ -1023,7 +1023,8 @@
     {"type": "order", "slide": 256, "shapes": [1048999], "to": "front"},
     {"type": "order", "slide": 256, "shapes": [5, 6], "to": "backward"},
     {"type": "set_text", "slide": 256, "shape": 3, "paras": [{"align": "left", "level": 0, "list": "bullet", "spans": [{"t": "多人同时编辑，"}, {"t": "实时", "b": true, "i": false, "u": true, "s": false, "va": null, "size": 24, "color": "#c00000", "bg": null, "font": "Noto Sans SC", "link": "https://example.com"}]}, {"level": 1, "list": null, "spans": []}]},
-    {"type": "set_text", "slide": 256, "shape": 6, "cell": {"row": 1, "col": 1}, "paras": [{"spans": [{"t": "135", "va": "sub", "bg": "#ffff00", "link": null}]}]}
+    {"type": "set_text", "slide": 256, "shape": 6, "cell": {"row": 1, "col": 1}, "paras": [{"spans": [{"t": "135", "va": "sub", "bg": "#ffff00", "link": null}]}]},
+    {"type": "batch", "ops": [{"type": "add_slide", "id": 1500030, "after": null, "layout": 1}, {"type": "add_shape", "slide": 1500030, "id": 1049010, "shape": {"kind": "rect", "x": 10, "y": 10, "w": 100, "h": 50}}, {"type": "set_text", "slide": 1500030, "shape": 1049010, "paras": [{"spans": [{"t": "一次完成"}]}]}]}
   ],
   "notifications": {
     "op.applied": [

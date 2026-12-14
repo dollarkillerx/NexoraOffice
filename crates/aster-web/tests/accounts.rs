@@ -5,6 +5,7 @@ mod common;
 
 use std::time::Duration;
 
+use aster_web::protocol::DocKind;
 use aster_web::http::{Config, PublicUrl};
 use aster_web::ids::secret_hash;
 use common::*;
@@ -34,7 +35,7 @@ async fn the_first_account_is_an_administrator_and_there_is_only_one_first() {
     assert_eq!(me["result"]["account"], json!(null));
     assert_eq!(me["result"]["setup"], json!({ "code_needed": false }));
     // Nothing else works yet.
-    let early = rpc(&server, &[], "workbook.list", json!({})).await;
+    let early = rpc(&server, &[], "doc.list", json!({})).await;
     assert_eq!(error_class(&early), "unauthorized");
     // Bad input is refused before anything is made.
     for (params, class) in [
@@ -62,10 +63,10 @@ async fn the_first_account_is_an_administrator_and_there_is_only_one_first() {
         let answer = rpc(&server, &[], "auth.setup", params).await;
         assert_eq!(error_class(&answer), class, "{answer}");
     }
-    // A workbook from before the first account.
+    // A doc from before the first account.
     let old = server
         .hub
-        .create_workbook(None, Some("Old".into()), None)
+        .create_doc(None, DocKind::Sheet, Some("Old".into()), None)
         .await
         .unwrap();
     let lin = setup(&server, "LIN", "Lin", None).await;
@@ -75,11 +76,11 @@ async fn the_first_account_is_an_administrator_and_there_is_only_one_first() {
     assert_eq!(me["result"]["account"]["must_change_password"], false);
     assert_eq!(me["result"]["setup"], json!(null));
     assert_eq!(me["result"]["guest"], json!(null));
-    // It took the workbooks that had no owner.
-    let list = rpc_as(&server, &lin, "workbook.list", json!({})).await;
-    assert_eq!(list["result"]["workbooks"][0]["id"], old.id);
-    assert_eq!(list["result"]["workbooks"][0]["role"], "owner");
-    assert_eq!(list["result"]["workbooks"][0]["owner"], "Lin");
+    // It took the docs that had no owner.
+    let list = rpc_as(&server, &lin, "doc.list", json!({})).await;
+    assert_eq!(list["result"]["docs"][0]["id"], old.id);
+    assert_eq!(list["result"]["docs"][0]["role"], "owner");
+    assert_eq!(list["result"]["docs"][0]["owner"], "Lin");
     // A second setup is refused, with the right code or without.
     let again = rpc(
         &server,
@@ -240,7 +241,7 @@ async fn a_disabled_account_cannot_sign_in_and_loses_its_sessions_and_sockets() 
     .await;
     assert_eq!(answer["result"]["account"]["disabled"], true);
     assert_eq!(
-        error_class(&rpc_as(&server, &mika, "workbook.list", json!({})).await),
+        error_class(&rpc_as(&server, &mika, "doc.list", json!({})).await),
         "unauthorized"
     );
     let refused = login_answer(&server, "mika", PASSWORD).await.json();
@@ -281,7 +282,7 @@ async fn socket_closes(client: &mut Client) {
 #[tokio::test]
 async fn a_new_account_must_change_its_password_before_anything_else() {
     let server = server().await;
-    let wb = rpc_as(&server, &server.admin, "workbook.create", json!({})).await["result"]["workbook"]["id"]
+    let wb = rpc_as(&server, &server.admin, "doc.create", json!({})).await["result"]["doc"]["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -296,9 +297,9 @@ async fn a_new_account_must_change_its_password_before_anything_else() {
     let mika = sign_in(&server, "mika", TEMPORARY).await;
     // Everything but the three is turned away, a socket's hello included.
     for (method, params) in [
-        ("workbook.list", json!({})),
-        ("workbook.create", json!({})),
-        ("workbook.info", json!({ "workbook": wb })),
+        ("doc.list", json!({})),
+        ("doc.create", json!({})),
+        ("workbook.info", json!({ "doc": wb })),
         ("auth.update_profile", json!({ "display_name": "M" })),
         ("share.peek", json!({ "secret": "x" })),
     ] {
@@ -315,7 +316,7 @@ async fn a_new_account_must_change_its_password_before_anything_else() {
     let down = http(
         &server,
         "GET",
-        &format!("/api/workbooks/{wb}/download"),
+        &format!("/api/docs/{wb}/download"),
         &[("Cookie", &mika.cookie)],
         b"",
     )
@@ -351,7 +352,7 @@ async fn a_new_account_must_change_its_password_before_anything_else() {
     let me = rpc_as(&server, &mika, "auth.me", json!({})).await;
     assert_eq!(me["result"]["account"]["must_change_password"], false);
     assert!(
-        rpc_as(&server, &mika, "workbook.list", json!({}))
+        rpc_as(&server, &mika, "doc.list", json!({}))
             .await
             .get("result")
             .is_some()
@@ -379,13 +380,13 @@ async fn changing_the_password_ends_the_other_sessions_and_closes_their_sockets(
     .await;
     assert_eq!(done["result"], json!({}));
     assert_eq!(
-        error_class(&rpc_as(&server, &second, "workbook.list", json!({})).await),
+        error_class(&rpc_as(&server, &second, "doc.list", json!({})).await),
         "unauthorized"
     );
     socket_closes(&mut socket).await;
     // The one that changed it stays signed in.
     assert!(
-        rpc_as(&server, &first, "workbook.list", json!({}))
+        rpc_as(&server, &first, "doc.list", json!({}))
             .await
             .get("result")
             .is_some()
@@ -409,7 +410,7 @@ async fn signing_out_ends_the_session_and_clears_the_cookie() {
         cleared.starts_with(&format!("{}=;", server.cookie_name)) && cleared.contains("Max-Age=0")
     );
     assert_eq!(
-        error_class(&rpc_as(&server, &mika, "workbook.list", json!({})).await),
+        error_class(&rpc_as(&server, &mika, "doc.list", json!({})).await),
         "unauthorized"
     );
     // Without a session there is nothing to end.
@@ -436,7 +437,7 @@ async fn a_session_runs_out_thirty_days_after_its_last_use_and_is_renewed_at_mos
     let fresh = post_rpc(
         &server,
         &[("Cookie", &mika.cookie)],
-        "workbook.list",
+        "doc.list",
         json!({}),
     )
     .await;
@@ -458,7 +459,7 @@ async fn a_session_runs_out_thirty_days_after_its_last_use_and_is_renewed_at_mos
     let again = post_rpc(
         &server,
         &[("Cookie", &mika.cookie)],
-        "workbook.list",
+        "doc.list",
         json!({}),
     )
     .await;
@@ -487,7 +488,7 @@ async fn a_session_runs_out_thirty_days_after_its_last_use_and_is_renewed_at_mos
         .await
         .unwrap();
     assert!(
-        rpc_as(&server, &mika, "workbook.list", json!({}))
+        rpc_as(&server, &mika, "doc.list", json!({}))
             .await
             .get("result")
             .is_some()
@@ -499,7 +500,7 @@ async fn a_session_runs_out_thirty_days_after_its_last_use_and_is_renewed_at_mos
         .await
         .unwrap();
     assert_eq!(
-        error_class(&rpc_as(&server, &mika, "workbook.list", json!({})).await),
+        error_class(&rpc_as(&server, &mika, "doc.list", json!({})).await),
         "unauthorized"
     );
     assert!(
@@ -547,7 +548,7 @@ async fn a_cookie_of_the_right_shape_that_was_never_issued_is_nobody() {
     assert_eq!(me["result"]["account"], json!(null));
     assert_eq!(me["result"]["guest"], json!(null));
     assert_eq!(
-        error_class(&rpc(&server, &[("Cookie", &fake)], "workbook.list", json!({})).await),
+        error_class(&rpc(&server, &[("Cookie", &fake)], "doc.list", json!({})).await),
         "unauthorized"
     );
     let mut socket = Client::open(&server, Some(&fake)).await;
@@ -851,7 +852,7 @@ async fn accounts_are_made_updated_and_reset_by_administrators() {
     .await;
     assert_eq!(reset["result"], json!({}));
     assert_eq!(
-        error_class(&rpc_as(&server, &zed, "workbook.list", json!({})).await),
+        error_class(&rpc_as(&server, &zed, "doc.list", json!({})).await),
         "unauthorized"
     );
     let again = sign_in(&server, "zed", "handed-over-1").await;

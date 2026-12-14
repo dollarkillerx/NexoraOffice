@@ -10,16 +10,16 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-/// A workbook of the administrator's.
+/// A doc of the administrator's.
 async fn create(server: &Server) -> String {
     let created = rpc_as(
         server,
         &server.admin,
-        "workbook.create",
+        "doc.create",
         json!({ "title": "Shared" }),
     )
     .await;
-    created["result"]["workbook"]["id"]
+    created["result"]["doc"]["id"]
         .as_str()
         .unwrap()
         .to_owned()
@@ -42,7 +42,7 @@ async fn two_clients_see_each_others_changes_in_order_and_each_others_presence()
             &server,
             &server.admin,
             "share.add",
-            json!({ "workbook": wb, "username": who, "role": "edit" }),
+            json!({ "doc": wb, "username": who, "role": "edit" }),
         )
         .await;
         assert!(shared.get("error").is_none(), "{shared}");
@@ -60,12 +60,12 @@ async fn two_clients_see_each_others_changes_in_order_and_each_others_presence()
     assert_eq!(hello_a["user"]["kind"], "person");
     assert_eq!(hello_a["user"]["name"], "ann");
     assert!(hello_a["user"].get("guest").is_none());
-    let joined = a.ok("session.join", json!({ "workbook": wb })).await;
+    let joined = a.ok("session.join", json!({ "doc": wb })).await;
     assert_eq!(joined["info"]["title"], "Shared");
     assert_eq!(joined["role"], "edit");
     assert_eq!(joined["info"]["sheets"][0]["name"], "Sheet1");
     assert_eq!(joined["users"].as_array().unwrap().len(), 1);
-    let joined = b.ok("session.join", json!({ "workbook": wb })).await;
+    let joined = b.ok("session.join", json!({ "doc": wb })).await;
     assert_eq!(joined["users"].as_array().unwrap().len(), 2);
     a.users(2).await;
     // Presence goes to the other, not back.
@@ -83,7 +83,7 @@ async fn two_clients_see_each_others_changes_in_order_and_each_others_presence()
         let seq = client
             .ok(
                 "op.apply",
-                json!({ "workbook": wb, "op_id": op_id, "base_seq": i, "op": set(1, 0, 0, text) }),
+                json!({ "doc": wb, "op_id": op_id, "base_seq": i, "op": set(1, 0, 0, text) }),
             )
             .await;
         assert_eq!(seq["seq"], i as u64 + 1);
@@ -107,7 +107,7 @@ async fn two_clients_see_each_others_changes_in_order_and_each_others_presence()
     let cells = a
         .ok(
             "sheet.cells",
-            json!({ "workbook": wb, "sheet": 1, "range": {"r0":0,"c0":0,"r1":5,"c1":5} }),
+            json!({ "doc": wb, "sheet": 1, "range": {"r0":0,"c0":0,"r1":5,"c1":5} }),
         )
         .await;
     assert_eq!(cells["seq"], 3);
@@ -146,23 +146,23 @@ async fn a_client_that_reconnects_sends_its_unanswered_change_again_and_it_count
     let wb = create(&server).await;
     let mut a = Client::connect(&server, &server.admin).await;
     a.hello().await;
-    a.ok("session.join", json!({ "workbook": wb })).await;
+    a.ok("session.join", json!({ "doc": wb })).await;
     let id = "op-resend-0000000001";
     let first = a
         .ok(
             "op.apply",
-            json!({ "workbook": wb, "op_id": id, "base_seq": 0, "op": set(1, 0, 0, "x") }),
+            json!({ "doc": wb, "op_id": id, "base_seq": 0, "op": set(1, 0, 0, "x") }),
         )
         .await;
     drop(a);
     // The connection was lost before the answer was read: do it again.
     let mut a = Client::connect(&server, &server.admin).await;
     a.hello().await;
-    a.ok("session.join", json!({ "workbook": wb })).await;
+    a.ok("session.join", json!({ "doc": wb })).await;
     let again = a
         .ok(
             "op.apply",
-            json!({ "workbook": wb, "op_id": id, "base_seq": 0, "op": set(1, 0, 0, "x") }),
+            json!({ "doc": wb, "op_id": id, "base_seq": 0, "op": set(1, 0, 0, "x") }),
         )
         .await;
     assert_eq!(first, again);
@@ -170,7 +170,7 @@ async fn a_client_that_reconnects_sends_its_unanswered_change_again_and_it_count
         &server,
         &server.admin,
         "history.list",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     assert_eq!(history["result"]["entries"].as_array().unwrap().len(), 1);
@@ -196,7 +196,7 @@ async fn garbage_gets_an_error_and_the_socket_stays_open() {
         .unwrap();
     assert_eq!(a.read().await["error"]["code"], -32600);
     // Before hello everything but hello is unauthorized, and still open.
-    let answer = a.call("workbook.list", json!({})).await;
+    let answer = a.call("doc.list", json!({})).await;
     assert_eq!(answer["error"]["code"], -32007);
     assert_eq!(answer["error"]["data"]["code"], "unauthorized");
     a.hello().await;
@@ -211,7 +211,7 @@ async fn garbage_gets_an_error_and_the_socket_stays_open() {
         .await;
     assert_eq!(answer["error"]["data"]["code"], "not_joined");
     let answer = a
-        .call("session.join", json!({ "workbook": "wb_nothing" }))
+        .call("session.join", json!({ "doc": "wb_nothing" }))
         .await;
     assert_eq!(answer["error"]["data"]["code"], "not_found");
     // Signing in is not done over the socket.
@@ -232,7 +232,7 @@ async fn garbage_gets_an_error_and_the_socket_stays_open() {
     );
     a.socket.send(Message::Text(big.into())).await.unwrap();
     assert_eq!(a.read().await["error"]["data"]["code"], "too_large");
-    let still = a.call("workbook.list", json!({})).await;
+    let still = a.call("doc.list", json!({})).await;
     assert!(still.get("result").is_some(), "{still}");
 }
 
@@ -276,22 +276,22 @@ async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
     let created = rpc_as(
         &server,
         &server.admin,
-        "workbook.create",
+        "doc.create",
         json!({ "title": "Via HTTP" }),
     )
     .await;
-    let wb = created["result"]["workbook"]["id"]
+    let wb = created["result"]["doc"]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let listed = rpc_as(&server, &server.admin, "workbook.list", json!({})).await;
-    assert_eq!(listed["result"]["workbooks"][0]["title"], "Via HTTP");
-    assert_eq!(listed["result"]["workbooks"][0]["role"], "owner");
+    let listed = rpc_as(&server, &server.admin, "doc.list", json!({})).await;
+    assert_eq!(listed["result"]["docs"][0]["title"], "Via HTTP");
+    assert_eq!(listed["result"]["docs"][0]["role"], "owner");
     let answer = rpc_as(
         &server,
         &server.admin,
         "session.join",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     assert_eq!(answer["error"]["data"]["code"], "not_joined");
@@ -302,36 +302,36 @@ async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
         &server,
         &server.admin,
         "share.add",
-        json!({ "workbook": wb, "username": "ann", "role": "edit" }),
+        json!({ "doc": wb, "username": "ann", "role": "edit" }),
     )
     .await;
-    rpc_as(&server, &server.admin, "op.apply", json!({ "workbook": wb, "op_id": "op-http-00000000001", "base_seq": 0, "op": set(1, 0, 0, "a") })).await;
+    rpc_as(&server, &server.admin, "op.apply", json!({ "doc": wb, "op_id": "op-http-00000000001", "base_seq": 0, "op": set(1, 0, 0, "a") })).await;
     let who = [
         ("Cookie", ann.cookie.as_str()),
         ("X-Aster-Client", "client-number-00000009"),
         ("X-Aster-Name", "J%C3%BCrgen"),
     ];
-    let applied = rpc(&server, &who, "op.apply", json!({ "workbook": wb, "op_id": "op-http-00000000002", "base_seq": 1, "op": set(1, 1, 0, "b") })).await;
+    let applied = rpc(&server, &who, "op.apply", json!({ "doc": wb, "op_id": "op-http-00000000002", "base_seq": 1, "op": set(1, 1, 0, "b") })).await;
     assert_eq!(applied["result"]["seq"], 2);
     let history = rpc_as(
         &server,
         &server.admin,
         "history.list",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     let entries = history["result"]["entries"].as_array().unwrap();
     assert_eq!(entries[0]["by"]["name"], "ann");
     assert_eq!(entries[1]["by"]["name"], "Lin");
     // Errors keep their shapes over HTTP too.
-    let answer = rpc_as(&server, &server.admin, "op.apply", json!({ "workbook": wb, "op_id": "op-http-00000000003", "base_seq": 2, "op": { "type": "delete_sheet", "sheet": 1 } })).await;
+    let answer = rpc_as(&server, &server.admin, "op.apply", json!({ "doc": wb, "op_id": "op-http-00000000003", "base_seq": 2, "op": { "type": "delete_sheet", "sheet": 1 } })).await;
     assert_eq!(answer["error"]["code"], -32005);
     assert_eq!(answer["error"]["data"]["reason"], "last_sheet");
     let answer = rpc_as(
         &server,
         &server.admin,
         "op.apply",
-        json!({ "workbook": wb, "op_id": "bad id", "base_seq": 2, "op": set(1, 0, 0, "a") }),
+        json!({ "doc": wb, "op_id": "bad id", "base_seq": 2, "op": set(1, 0, 0, "a") }),
     )
     .await;
     assert_eq!(answer["error"]["code"], -32602);
@@ -348,12 +348,12 @@ async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
     let answer = rpc(
         &server,
         &[("Authorization", "Bearer ast_nope")],
-        "workbook.list",
+        "doc.list",
         json!({}),
     )
     .await;
     assert_eq!(answer["error"]["data"]["code"], "unauthorized");
-    let answer = rpc(&server, &[], "workbook.list", json!({})).await;
+    let answer = rpc(&server, &[], "doc.list", json!({})).await;
     assert_eq!(answer["error"]["data"]["code"], "unauthorized");
     let answer = http(
         &server,
@@ -363,7 +363,7 @@ async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
             ("Content-Type", "application/json; charset=utf-8"),
             ("Cookie", &server.admin.cookie),
         ],
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"workbook.list\"}",
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"doc.list\"}",
     )
     .await;
     assert_eq!(answer.status, 200);
@@ -378,7 +378,7 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
         &server,
         &server.admin,
         "token.create",
-        json!({ "workbook": wb, "name": "Claude", "scope": "edit" }),
+        json!({ "doc": wb, "name": "Claude", "scope": "edit" }),
     )
     .await;
     let secret = edit["result"]["secret"].as_str().unwrap().to_owned();
@@ -388,29 +388,29 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
         &server,
         &server.admin,
         "token.create",
-        json!({ "workbook": wb, "name": "Reader", "scope": "read" }),
+        json!({ "doc": wb, "name": "Reader", "scope": "read" }),
     )
     .await;
     let read_secret = read["result"]["secret"].as_str().unwrap().to_owned();
     let auth = format!("Bearer {secret}");
     let headers = [("Authorization", auth.as_str())];
-    let applied = rpc(&server, &headers, "op.apply", json!({ "workbook": wb, "op_id": "op-token-0000000001", "base_seq": 0, "op": set(1, 0, 0, "ai") })).await;
+    let applied = rpc(&server, &headers, "op.apply", json!({ "doc": wb, "op_id": "op-token-0000000001", "base_seq": 0, "op": set(1, 0, 0, "ai") })).await;
     assert_eq!(applied["result"]["seq"], 1);
     let history = rpc_as(
         &server,
         &server.admin,
         "history.list",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     assert_eq!(history["result"]["entries"][0]["by"]["kind"], "ai");
     assert_eq!(history["result"]["entries"][0]["by"]["name"], "Claude");
-    // Another workbook is as good as not there.
+    // Another doc is as good as not there.
     for (method, params) in [
-        ("workbook.info", json!({ "workbook": other })),
+        ("workbook.info", json!({ "doc": other })),
         (
             "op.apply",
-            json!({ "workbook": other, "op_id": "op-token-0000000002", "base_seq": 0, "op": set(1, 0, 0, "x") }),
+            json!({ "doc": other, "op_id": "op-token-0000000002", "base_seq": 0, "op": set(1, 0, 0, "x") }),
         ),
     ] {
         let answer = rpc(&server, &headers, method, params).await;
@@ -421,17 +421,17 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
     }
     // And the people's methods are not for it.
     for (method, params) in [
-        ("workbook.list", json!({})),
-        ("workbook.create", json!({})),
-        ("token.list", json!({ "workbook": wb })),
+        ("doc.list", json!({})),
+        ("doc.create", json!({})),
+        ("token.list", json!({ "doc": wb })),
         (
             "token.create",
-            json!({ "workbook": wb, "name": "x", "scope": "edit" }),
+            json!({ "doc": wb, "name": "x", "scope": "edit" }),
         ),
-        ("token.revoke", json!({ "workbook": wb, "token": "t_1" })),
+        ("token.revoke", json!({ "doc": wb, "token": "t_1" })),
         (
             "version.restore",
-            json!({ "workbook": wb, "version": "v_1" }),
+            json!({ "doc": wb, "version": "v_1" }),
         ),
     ] {
         let answer = rpc(&server, &headers, method, params).await;
@@ -447,11 +447,11 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
         &server,
         &read_headers,
         "workbook.info",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     assert_eq!(info["result"]["info"]["seq"], 1);
-    let answer = rpc(&server, &read_headers, "op.apply", json!({ "workbook": wb, "op_id": "op-token-0000000003", "base_seq": 1, "op": set(1, 0, 0, "x") })).await;
+    let answer = rpc(&server, &read_headers, "op.apply", json!({ "doc": wb, "op_id": "op-token-0000000003", "base_seq": 1, "op": set(1, 0, 0, "x") })).await;
     assert_eq!(answer["error"]["data"]["code"], "forbidden");
     assert!(
         answer["error"]["message"]
@@ -464,7 +464,7 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
         &server,
         &server.admin,
         "token.list",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     let id = listed["result"]["tokens"]
@@ -491,14 +491,14 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
         &server,
         &server.admin,
         "token.revoke",
-        json!({ "workbook": wb, "token": id }),
+        json!({ "doc": wb, "token": id }),
     )
     .await;
     let answer = rpc(
         &server,
         &headers,
         "workbook.info",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     assert_eq!(answer["error"]["data"]["code"], "unauthorized");
@@ -513,7 +513,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
     let answer = http(
         &server,
         "POST",
-        "/api/workbooks",
+        "/api/docs",
         &[
             ("X-Aster-Title", "Quarter%20%E4%BA%88%E7%AE%97"),
             ("Cookie", &cookie),
@@ -527,7 +527,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         "{}",
         String::from_utf8_lossy(&answer.body)
     );
-    let summary = &answer.json()["workbook"];
+    let summary = &answer.json()["doc"];
     assert_eq!(summary["title"], "Quarter 予算");
     assert_eq!(summary["seq"], 0);
     let wb = summary["id"].as_str().unwrap().to_owned();
@@ -535,7 +535,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         &server,
         &server.admin,
         "workbook.info",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     assert_eq!(info["result"]["info"]["sheets"][0]["name"], "Sheet1");
@@ -543,15 +543,15 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         &server,
         &server.admin,
         "sheet.cells",
-        json!({ "workbook": wb, "sheet": 1, "range": {"r0":0,"c0":0,"r1":3,"c1":1} }),
+        json!({ "doc": wb, "sheet": 1, "range": {"r0":0,"c0":0,"r1":3,"c1":1} }),
     )
     .await;
     assert_eq!(cells["result"]["cells"].as_array().unwrap().len(), 8);
-    rpc_as(&server, &server.admin, "op.apply", json!({ "workbook": wb, "op_id": "op-upload-000000001", "base_seq": 0, "op": set(1, 1, 1, "99") })).await;
+    rpc_as(&server, &server.admin, "op.apply", json!({ "doc": wb, "op_id": "op-upload-000000001", "base_seq": 0, "op": set(1, 1, 1, "99") })).await;
     let down = http(
         &server,
         "GET",
-        &format!("/api/workbooks/{wb}/download"),
+        &format!("/api/docs/{wb}/download"),
         &me,
         b"",
     )
@@ -589,14 +589,14 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         &server,
         &server.admin,
         "version.create",
-        json!({ "workbook": wb, "name": "Kept" }),
+        json!({ "doc": wb, "name": "Kept" }),
     )
     .await;
     let vid = version["result"]["version"]["id"].as_str().unwrap();
     let down = http(
         &server,
         "GET",
-        &format!("/api/workbooks/{wb}/versions/{vid}/download"),
+        &format!("/api/docs/{wb}/versions/{vid}/download"),
         &me,
         b"",
     )
@@ -614,7 +614,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         http(
             &server,
             "GET",
-            "/api/workbooks/wb_missing/download",
+            "/api/docs/wb_missing/download",
             &me,
             b""
         )
@@ -626,7 +626,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         http(
             &server,
             "GET",
-            &format!("/api/workbooks/{wb}/versions/v_missing/download"),
+            &format!("/api/docs/{wb}/versions/v_missing/download"),
             &me,
             b""
         )
@@ -637,7 +637,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
     let bad = http(
         &server,
         "POST",
-        "/api/workbooks",
+        "/api/docs",
         &me,
         b"this is not a zip file",
     )
@@ -645,14 +645,14 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
     assert_eq!(bad.status, 400);
     assert_eq!(bad.json()["error"]["data"]["code"], "bad_file");
     assert_eq!(
-        http(&server, "POST", "/api/workbooks", &me, b"")
+        http(&server, "POST", "/api/docs", &me, b"")
             .await
             .status,
         400
     );
     // Over 32 MiB is refused before it is read.
     let big = vec![0u8; 33 * 1024 * 1024];
-    let too_big = http(&server, "POST", "/api/workbooks", &me, &big).await;
+    let too_big = http(&server, "POST", "/api/docs", &me, &big).await;
     assert_eq!(too_big.status, 413);
     assert_eq!(too_big.json()["error"]["data"]["code"], "too_large");
 }
@@ -661,7 +661,7 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
 async fn pages_of_other_sites_are_not_answered() {
     let server = server().await;
     let own = format!("http://{}", server.addr);
-    for path in ["/rpc", "/mcp", "/api/workbooks"] {
+    for path in ["/rpc", "/mcp", "/api/docs"] {
         let answer = http(
             &server,
             "POST",
@@ -699,7 +699,7 @@ async fn pages_of_other_sites_are_not_answered() {
         "POST",
         "/rpc",
         &[("Origin", &own), ("Content-Type", "application/json")],
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"workbook.list\"}",
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"doc.list\"}",
     )
     .await;
     assert_eq!(ok.status, 200);
@@ -718,7 +718,7 @@ async fn pages_of_other_sites_are_not_answered() {
             ("Origin", "http://localhost:5173"),
             ("Content-Type", "application/json"),
         ],
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"workbook.list\"}",
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"doc.list\"}",
     )
     .await;
     assert_eq!(ok.status, 200);
@@ -839,7 +839,7 @@ async fn a_foreign_host_name_is_refused_everywhere() {
     let port = server.addr.port();
     let evil = format!("evil.example:{port}");
     let origin = format!("http://evil.example:{port}");
-    let call = br#"{"jsonrpc":"2.0","id":1,"method":"workbook.list","params":{}}"#;
+    let call = br#"{"jsonrpc":"2.0","id":1,"method":"doc.list","params":{}}"#;
     let json = [
         ("Content-Type", "application/json"),
         ("Origin", origin.as_str()),

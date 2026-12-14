@@ -1,8 +1,12 @@
-//! What every caller may do with a workbook, method by method.
+//! What every caller may do with a document, method by method, for a sheet
+//! and for a Markdown document.
 //!
 //! The table below is written by hand from `api/protocol.md` (section 4,
 //! "Sharing"); it is the main thing to review in this batch. A method that
-//! takes a workbook and is missing from it fails the test.
+//! takes a document and is missing from it fails the test. A method that is
+//! not for the document's kind answers `wrong_kind` once the caller is let
+//! through, which counts as passing here: that is the gate this table is
+//! about, and `tests/kinds.rs` checks the kinds.
 
 mod common;
 
@@ -35,21 +39,24 @@ const WHO: [&str; 11] = [
 
 /// Read the table like this: one line per method, one column per caller.
 ///
-///   owner: the account that made the workbook
+///   owner: the account that made the doc
 ///   editor / viewer: accounts added by name with `edit` / `view`
 ///   via link: an account that came through an `edit` link
 ///   guest edit / guest view: guests that came through an `edit` / `view` link
 ///   guest closed: a guest whose link was closed to guests afterwards
-///   stranger: signed in, no part in the workbook
+///   stranger: signed in, no part in the doc
 ///   nobody: no session, no token
-///   read token / edit token: AI tokens of this workbook
+///   read token / edit token: AI tokens of this doc
 #[rustfmt::skip]
 const TABLE: &[(&str, [&str; 11])] = &[
     //                       owner editor viewer link  g.ed  g.vw  g.cl  strng nobdy r.tok e.tok
     // Any role is enough.
     ("session.join",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   UN,   UN ]),
+    ("doc.get",             [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("workbook.info",       [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("sheet.cells",         [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
+    ("text.read",           [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
+    ("text.changes",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("version.list",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("history.list",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("GET download",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
@@ -60,7 +67,7 @@ const TABLE: &[(&str, [&str; 11])] = &[
     ("op.redo",             [OK,   OK,    RO,    OK,   OK,   RO,   NF,   NF,   UN,   RO,   OK ]),
     ("version.create",      [OK,   OK,    RO,    OK,   OK,   RO,   NF,   NF,   UN,   RO,   OK ]),
     // `edit` or `owner`, and not an AI token (it cannot take back what people did).
-    ("workbook.rename",     [OK,   OK,    RO,    OK,   OK,   RO,   NF,   NF,   UN,   AO,   AO ]),
+    ("doc.rename",     [OK,   OK,    RO,    OK,   OK,   RO,   NF,   NF,   UN,   AO,   AO ]),
     ("version.restore",     [OK,   OK,    RO,    OK,   OK,   RO,   NF,   NF,   UN,   AO,   AO ]),
     // `edit` or `owner`, and an account. Editors see and revoke only the
     // tokens they made themselves (the one tried here is the owner's).
@@ -115,29 +122,33 @@ fn passed(class: String) -> String {
 fn params_of(world: &World, method: &str) -> Value {
     let wb = &world.wb;
     match method {
-        "workbook.info" | "version.list" | "share.list" | "token.list" | "session.join" => {
-            json!({ "workbook": wb })
+        "doc.get" | "workbook.info" | "text.read" | "version.list" | "share.list"
+        | "token.list" | "session.join" => {
+            json!({ "doc": wb })
         }
+        "text.changes" => json!({ "doc": wb, "after_seq": 0 }),
         "sheet.cells" => {
-            json!({ "workbook": wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 3, "c1": 3 } })
+            json!({ "doc": wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 3, "c1": 3 } })
         }
-        "history.list" => json!({ "workbook": wb }),
-        "op.apply" => json!({ "workbook": wb, "op_id": "op-table-0000000001", "base_seq": 1,
+        "history.list" => json!({ "doc": wb }),
+        "op.apply" if world.kind == "markdown" => json!({ "doc": wb, "op_id": "op-table-0000000001",
+            "base_seq": 1, "op": { "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "x" }] } }),
+        "op.apply" => json!({ "doc": wb, "op_id": "op-table-0000000001", "base_seq": 1,
             "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 5, "c": 5, "input": "x" }] } }),
-        "op.undo" => json!({ "workbook": wb, "op_id": "op-table-undo-00001" }),
-        "op.redo" => json!({ "workbook": wb, "op_id": "op-table-redo-00001" }),
-        "version.create" => json!({ "workbook": wb, "name": "Table" }),
-        "version.restore" => json!({ "workbook": wb, "version": world.version }),
-        "workbook.rename" => json!({ "workbook": wb, "title": "Renamed" }),
-        "token.create" => json!({ "workbook": wb, "name": "Made", "scope": "read" }),
-        "token.revoke" => json!({ "workbook": wb, "token": world.spare_token }),
-        "share.add" => json!({ "workbook": wb, "username": "sam", "role": "view" }),
-        "share.remove" => json!({ "workbook": wb, "account": world.spare.account }),
-        "share.link_create" => json!({ "workbook": wb, "role": "view", "guests": false }),
+        "op.undo" => json!({ "doc": wb, "op_id": "op-table-undo-00001" }),
+        "op.redo" => json!({ "doc": wb, "op_id": "op-table-redo-00001" }),
+        "version.create" => json!({ "doc": wb, "name": "Table" }),
+        "version.restore" => json!({ "doc": wb, "version": world.version }),
+        "doc.rename" => json!({ "doc": wb, "title": "Renamed" }),
+        "token.create" => json!({ "doc": wb, "name": "Made", "scope": "read" }),
+        "token.revoke" => json!({ "doc": wb, "token": world.spare_token }),
+        "share.add" => json!({ "doc": wb, "username": "sam", "role": "view" }),
+        "share.remove" => json!({ "doc": wb, "account": world.spare.account }),
+        "share.link_create" => json!({ "doc": wb, "role": "view", "guests": false }),
         "share.link_update" => {
-            json!({ "workbook": wb, "link": world.link_spare.0, "role": "edit" })
+            json!({ "doc": wb, "link": world.link_spare.0, "role": "edit" })
         }
-        "share.link_revoke" => json!({ "workbook": wb, "link": world.link_spare.0 }),
+        "share.link_revoke" => json!({ "doc": wb, "link": world.link_spare.0 }),
         other => panic!("no parameters for {other}"),
     }
 }
@@ -162,7 +173,7 @@ async fn call(world: &World, who: usize, method: &str) -> String {
                 http(
                     server,
                     "GET",
-                    &format!("/api/workbooks/{}/download", world.wb),
+                    &format!("/api/docs/{}/download", world.wb),
                     &pairs,
                     b"",
                 )
@@ -172,7 +183,7 @@ async fn call(world: &World, who: usize, method: &str) -> String {
         }
         "GET version download" => {
             let url = format!(
-                "/api/workbooks/{}/versions/{}/download",
+                "/api/docs/{}/versions/{}/download",
                 world.wb, world.version
             );
             http_class(http(server, "GET", &url, &pairs, b"").await).await
@@ -182,7 +193,7 @@ async fn call(world: &World, who: usize, method: &str) -> String {
                 http(
                     server,
                     "POST",
-                    "/api/workbooks",
+                    "/api/docs",
                     &pairs,
                     &fixture::workbook(),
                 )
@@ -208,12 +219,21 @@ async fn call(world: &World, who: usize, method: &str) -> String {
 }
 
 #[tokio::test]
-async fn every_method_that_takes_a_workbook_is_in_the_table_and_the_table_holds() {
+async fn every_method_that_takes_a_document_is_in_the_table_and_the_table_holds_for_a_sheet() {
+    table_holds(world().await).await;
+}
+
+#[tokio::test]
+async fn the_same_table_holds_for_a_markdown_document() {
+    table_holds(world_of("markdown").await).await;
+}
+
+async fn table_holds(world: World) {
     // The table covers exactly the methods the dispatcher says take a
-    // workbook, and the file routes.
+    // doc, and the file routes.
     let mut wanted: Vec<&str> = METHODS
         .iter()
-        .filter(|(_, needs)| matches!(needs, Needs::Workbook(_)))
+        .filter(|(_, needs)| matches!(needs, Needs::Doc(_)))
         .map(|(name, _)| *name)
         .collect();
     wanted.extend(["GET download", "GET version download", "POST upload"]);
@@ -222,7 +242,6 @@ async fn every_method_that_takes_a_workbook_is_in_the_table_and_the_table_holds(
     have.sort_unstable();
     assert_eq!(have, wanted, "the table and the dispatcher disagree");
 
-    let world = world().await;
     let mut wrong = Vec::new();
     for (method, expected) in TABLE {
         for (who, want) in expected.iter().enumerate() {
@@ -239,19 +258,19 @@ async fn every_method_that_takes_a_workbook_is_in_the_table_and_the_table_holds(
 }
 
 #[tokio::test]
-async fn the_methods_that_need_no_workbook_are_held_to_their_callers_too() {
+async fn the_methods_that_need_no_document_are_held_to_their_callers_too() {
     let world = world().await;
     let s = &world.server;
     let headers_for = |who: usize| headers_of(&world, who);
     // (method, params, expected for each of the 11 callers)
     let table: [(&str, Value, [&str; 11]); 3] = [
         (
-            "workbook.list",
+            "doc.list",
             json!({}),
             [OK, OK, OK, OK, OK, OK, OK, OK, UN, AO, AO],
         ),
         (
-            "workbook.create",
+            "doc.create",
             json!({}),
             [OK, OK, OK, OK, AO, AO, AO, OK, UN, AO, AO],
         ),

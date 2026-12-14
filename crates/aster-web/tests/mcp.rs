@@ -11,11 +11,11 @@ async fn setup() -> (Server, String, String, String) {
     let created = rpc_as(
         &server,
         &server.admin,
-        "workbook.create",
+        "doc.create",
         json!({ "title": "For AI" }),
     )
     .await;
-    let wb = created["result"]["workbook"]["id"]
+    let wb = created["result"]["doc"]["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -23,14 +23,14 @@ async fn setup() -> (Server, String, String, String) {
         &server,
         &server.admin,
         "token.create",
-        json!({ "workbook": wb, "name": "Claude Code", "scope": "edit" }),
+        json!({ "doc": wb, "name": "Claude Code", "scope": "edit" }),
     )
     .await;
     let read = rpc_as(
         &server,
         &server.admin,
         "token.create",
-        json!({ "workbook": wb, "name": "Reader", "scope": "read" }),
+        json!({ "doc": wb, "name": "Reader", "scope": "read" }),
     )
     .await;
     (
@@ -214,7 +214,7 @@ async fn without_a_good_token_the_answer_is_401_and_get_is_405() {
         &server,
         &server.admin,
         "token.list",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     let id = listed["result"]["tokens"]
@@ -240,7 +240,7 @@ async fn without_a_good_token_the_answer_is_401_and_get_is_405() {
         &server,
         &server.admin,
         "token.revoke",
-        json!({ "workbook": wb, "token": id }),
+        json!({ "doc": wb, "token": id }),
     )
     .await;
     let revoked = mcp(
@@ -356,7 +356,7 @@ async fn every_tool_reads_and_changes_the_workbook_as_the_token() {
         &server,
         &server.admin,
         "history.list",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     let entries = history["result"]["entries"].as_array().unwrap();
@@ -372,7 +372,7 @@ async fn every_tool_reads_and_changes_the_workbook_as_the_token() {
         &server,
         &server.admin,
         "token.list",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     let mine = tokens["result"]["tokens"]
@@ -389,7 +389,7 @@ async fn every_tool_reads_and_changes_the_workbook_as_the_token() {
         &server,
         &server.admin,
         "sheet.cells",
-        json!({ "workbook": wb, "sheet": 1, "range": {"r0":1,"c0":1,"r1":1,"c1":2} }),
+        json!({ "doc": wb, "sheet": 1, "range": {"r0":1,"c0":1,"r1":1,"c1":2} }),
     )
     .await;
     let first = &cells["result"]["cells"][0];
@@ -495,7 +495,7 @@ async fn failures_are_results_the_model_can_read() {
     assert_eq!(list["isError"], false);
     // Nothing was changed by any of it.
     let wb =
-        rpc_as(&server, &server.admin, "workbook.list", json!({})).await["result"]["workbooks"][0]
+        rpc_as(&server, &server.admin, "doc.list", json!({})).await["result"]["docs"][0]
             ["id"]
             .as_str()
             .unwrap()
@@ -504,7 +504,7 @@ async fn failures_are_results_the_model_can_read() {
         &server,
         &server.admin,
         "workbook.info",
-        json!({ "workbook": wb }),
+        json!({ "doc": wb }),
     )
     .await;
     assert_eq!(info["result"]["info"]["seq"], 0);

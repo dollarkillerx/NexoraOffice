@@ -64,10 +64,10 @@ pub async fn account(hub: &Arc<Hub>, username: &str) -> String {
     row.id
 }
 
-/// The owner of a workbook.
-pub async fn owner_of(hub: &Arc<Hub>, workbook: &str) -> String {
+/// The owner of a doc.
+pub async fn owner_of(hub: &Arc<Hub>, doc: &str) -> String {
     hub.store
-        .get_workbook(workbook)
+        .get_doc(doc)
         .await
         .unwrap()
         .unwrap()
@@ -580,19 +580,21 @@ impl Client {
     }
 }
 
-// --- A workbook with everyone around it ---
+// --- A doc with everyone around it ---
 
-/// A workbook of `olive` shared in every way there is, and the people who
+/// A doc of `olive` shared in every way there is, and the people who
 /// have it that way.
 pub struct World {
     pub server: Server,
     pub wb: String,
+    /// `sheet` or `markdown`.
+    pub kind: String,
     pub owner: Login,
     pub editor: Login,
     pub viewer: Login,
     /// A member who came through the `edit` link.
     pub linker: Login,
-    /// Signed in, with no part in the workbook.
+    /// Signed in, with no part in the doc.
     pub stranger: Login,
     /// An account the owner can add and remove.
     pub spare: Login,
@@ -636,7 +638,14 @@ pub async fn become_guest(server: &Server, name: &str, secret: &str) -> Login {
     }
 }
 
+/// The same world over a sheet.
 pub async fn world() -> World {
+    world_of("sheet").await
+}
+
+/// A world whose document is of `kind` (`sheet` or `markdown`), with one
+/// change made and one version saved.
+pub async fn world_of(kind: &str) -> World {
     let server = server().await;
     let owner = make_user(&server, "olive").await;
     let editor = make_user(&server, "eddie").await;
@@ -647,24 +656,28 @@ pub async fn world() -> World {
     let created = rpc_as(
         &server,
         &owner,
-        "workbook.create",
-        json!({ "title": "World" }),
+        "doc.create",
+        json!({ "title": "World", "kind": kind }),
     )
     .await;
-    let wb = ok(&created)["workbook"]["id"].as_str().unwrap().to_owned();
+    let wb = ok(&created)["doc"]["id"].as_str().unwrap().to_owned();
+    let first = if kind == "markdown" {
+        json!({ "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "first" }] })
+    } else {
+        json!({ "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "1" }] })
+    };
     ok(&rpc_as(
         &server,
         &owner,
         "op.apply",
-        json!({ "workbook": wb, "op_id": "op-world-0000000001", "base_seq": 0,
-        "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "1" }] } }),
+        json!({ "doc": wb, "op_id": "op-world-0000000001", "base_seq": 0, "op": first }),
     )
     .await);
     let version = rpc_as(
         &server,
         &owner,
         "version.create",
-        json!({ "workbook": wb, "name": "Kept" }),
+        json!({ "doc": wb, "name": "Kept" }),
     )
     .await;
     let version = ok(&version)["version"]["id"].as_str().unwrap().to_owned();
@@ -673,7 +686,7 @@ pub async fn world() -> World {
             &server,
             &owner,
             "share.add",
-            json!({ "workbook": wb, "username": who, "role": role }),
+            json!({ "doc": wb, "username": who, "role": role }),
         )
         .await);
     }
@@ -688,7 +701,7 @@ pub async fn world() -> World {
             &server,
             &owner,
             "share.link_create",
-            json!({ "workbook": wb, "role": role, "guests": guests }),
+            json!({ "doc": wb, "role": role, "guests": guests }),
         )
         .await;
         let link = &ok(&made)["link"];
@@ -715,14 +728,14 @@ pub async fn world() -> World {
         &server,
         &owner,
         "share.link_update",
-        json!({ "workbook": wb, "link": link_closing.0, "guests": false }),
+        json!({ "doc": wb, "link": link_closing.0, "guests": false }),
     )
     .await);
     let spare_made = rpc_as(
         &server,
         &owner,
         "token.create",
-        json!({ "workbook": wb, "name": "spare", "scope": "read" }),
+        json!({ "doc": wb, "name": "spare", "scope": "read" }),
     )
     .await;
     let spare_token = ok(&spare_made)["token"]["id"].as_str().unwrap().to_owned();
@@ -732,7 +745,7 @@ pub async fn world() -> World {
             &server,
             &owner,
             "token.create",
-            json!({ "workbook": wb, "name": scope, "scope": scope }),
+            json!({ "doc": wb, "name": scope, "scope": scope }),
         )
         .await;
         secrets.push(ok(&made)["secret"].as_str().unwrap().to_owned());
@@ -740,6 +753,7 @@ pub async fn world() -> World {
     World {
         server,
         wb,
+        kind: kind.to_owned(),
         owner,
         editor,
         viewer,

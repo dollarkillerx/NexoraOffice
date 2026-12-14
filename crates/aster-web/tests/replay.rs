@@ -1,4 +1,4 @@
-//! A workbook loaded again is the workbook the room had: a long seeded run
+//! A doc loaded again is the doc the room had: a long seeded run
 //! of every kind of change, then the room is dropped and read back from the
 //! stored file and changes, and compared cell by cell, style by style, size
 //! by size. The same state is also saved to .xlsx and read again.
@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use aster_web::book::Book;
 use aster_web::protocol::{Align, Axis, CellView, ClearWhat, Op, SheetMeta, Style, StylePatch};
+use aster_web::protocol::DocKind;
 use aster_web::room::{Caller, Hub};
 use common::*;
 
@@ -149,7 +150,7 @@ fn matters(cell: &CellView, style: &Option<Style>) -> bool {
             .is_some_and(|s| s.fill.is_some() || s.border.is_some())
 }
 
-/// Everything a client could see of a workbook: the sheets and, for every
+/// Everything a client could see of a doc: the sheets and, for every
 /// cell in the corner that gets used, what it shows with its style spelled
 /// out (style ids are not comparable between a room and a loaded one).
 #[derive(Debug, PartialEq)]
@@ -238,7 +239,7 @@ fn same_sheets(a: &[SheetMeta], b: &[SheetMeta], what: &str) {
 async fn run(hub: Arc<Hub>, seed: u64, count: u64) {
     let owner = account(&hub, "replay-owner").await;
     let wb = hub
-        .create_workbook(Some(&owner), Some("Replay".into()), None)
+        .create_doc(Some(&owner), DocKind::Sheet, Some("Replay".into()), None)
         .await
         .unwrap()
         .id;
@@ -277,7 +278,7 @@ async fn run(hub: Arc<Hub>, seed: u64, count: u64) {
     let live_look = look(&hub, &wb).await;
     assert_eq!(format!("{live_look:?}"), live);
     // Save it, and read the file: the same cells.
-    let (_, bytes) = hub.download(&wb).await.unwrap();
+    let bytes = hub.download(&wb).await.unwrap().bytes;
     let ids = hub
         .inspect(&wb, |book, _| {
             let (ids, next) = book.sheet_ids();

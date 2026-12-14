@@ -6,11 +6,11 @@ mod common;
 use std::sync::Arc;
 
 use aster_web::book::{Note, Record};
-use aster_web::protocol::{Author, EntryType, Op, Scope, User, UserKind};
+use aster_web::protocol::{Author, DocKind, EntryType, Op, Scope, User, UserKind};
 use aster_web::protocol::{Grant, Role};
 use aster_web::store::{
     AccountPatch, AccountRow, Appended, LinkRow, MemberRow, MemoryStore, OpRow, SessionRow,
-    Storage, StoredKind, TokenRow, VersionRow, WorkbookRow,
+    Storage, StoredKind, TokenRow, VersionRow, DocRow,
 };
 
 fn user() -> User {
@@ -25,7 +25,7 @@ fn user() -> User {
 
 fn op(wb: &str, seq: u64, record: Record) -> OpRow {
     OpRow {
-        workbook: wb.into(),
+        doc: wb.into(),
         seq,
         op_id: format!("op-{seq:016}"),
         user: user(),
@@ -52,7 +52,7 @@ fn set() -> Record {
 fn version(wb: &str, id: &str, seq: u64, kind: StoredKind) -> VersionRow {
     VersionRow {
         id: id.into(),
-        workbook: wb.into(),
+        doc: wb.into(),
         seq,
         name: if kind == StoredKind::Named {
             "Named".into()
@@ -73,8 +73,9 @@ fn version(wb: &str, id: &str, seq: u64, kind: StoredKind) -> VersionRow {
 
 async fn exercise(store: Arc<dyn Storage>) {
     let wb = "wb_store_test";
-    let row = WorkbookRow {
+    let row = DocRow {
         id: wb.into(),
+        kind: DocKind::Sheet,
         title: "Títle".into(),
         seq: 0,
         created_at: 10,
@@ -82,17 +83,18 @@ async fn exercise(store: Arc<dyn Storage>) {
         owner: None,
     };
     store
-        .create_workbook(
+        .create_doc(
             &row,
             &version(wb, "v_origin", 0, StoredKind::Origin),
             b"zip",
         )
         .await
         .unwrap();
-    assert_eq!(store.get_workbook(wb).await.unwrap(), Some(row.clone()));
-    assert_eq!(store.get_workbook("other").await.unwrap(), None);
-    let other = WorkbookRow {
+    assert_eq!(store.get_doc(wb).await.unwrap(), Some(row.clone()));
+    assert_eq!(store.get_doc("other").await.unwrap(), None);
+    let other = DocRow {
         id: "wb_other".into(),
+        kind: DocKind::Sheet,
         title: "Other".into(),
         seq: 0,
         created_at: 20,
@@ -100,20 +102,20 @@ async fn exercise(store: Arc<dyn Storage>) {
         owner: None,
     };
     store
-        .create_workbook(
+        .create_doc(
             &other,
             &version("wb_other", "v_o2", 0, StoredKind::Origin),
             b"x",
         )
         .await
         .unwrap();
-    let listed = store.list_workbooks().await.unwrap();
+    let listed = store.list_docs().await.unwrap();
     assert_eq!(
         listed.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
         vec!["wb_other", wb]
     );
-    store.rename_workbook(wb, "Renamed", 99).await.unwrap();
-    assert_eq!(store.list_workbooks().await.unwrap()[0].title, "Renamed");
+    store.rename_doc(wb, "Renamed", 99).await.unwrap();
+    assert_eq!(store.list_docs().await.unwrap()[0].title, "Renamed");
 
     // Changes: stored with their record, noted, in order; a repeated op_id
     // is reported, not stored.
@@ -146,7 +148,7 @@ async fn exercise(store: Arc<dyn Storage>) {
         Some(3)
     );
     assert_eq!(store.op_seq_by_id(wb, "nope").await.unwrap(), None);
-    assert_eq!(store.get_workbook(wb).await.unwrap().unwrap().seq, 9);
+    assert_eq!(store.get_doc(wb).await.unwrap().unwrap().seq, 9);
     let after = store.ops_after(wb, 2, 3).await.unwrap();
     assert_eq!(
         after.iter().map(|o| o.seq).collect::<Vec<_>>(),
@@ -236,7 +238,7 @@ async fn exercise(store: Arc<dyn Storage>) {
     // Tokens.
     let token = TokenRow {
         id: "t_1".into(),
-        workbook: wb.into(),
+        doc: wb.into(),
         name: "Claude".into(),
         scope: Scope::Edit,
         maker: None,
@@ -281,9 +283,10 @@ fn account_row(id: &str, username: &str) -> AccountRow {
     }
 }
 
-fn workbook_row(id: &str, owner: Option<&str>, updated: i64) -> WorkbookRow {
-    WorkbookRow {
+fn doc_row(id: &str, owner: Option<&str>, updated: i64) -> DocRow {
+    DocRow {
         id: id.into(),
+        kind: DocKind::Sheet,
         title: id.into(),
         seq: 0,
         created_at: 1,
@@ -305,8 +308,8 @@ fn session_row(id: &str, hash: &str, account: Option<&str>, last_seen: i64) -> S
 
 async fn put_workbook(store: &Arc<dyn Storage>, id: &str, owner: Option<&str>, updated: i64) {
     store
-        .create_workbook(
-            &workbook_row(id, owner, updated),
+        .create_doc(
+            &doc_row(id, owner, updated),
             &version(id, &format!("v_{id}"), 0, StoredKind::Origin),
             b"zip",
         )
@@ -316,11 +319,11 @@ async fn put_workbook(store: &Arc<dyn Storage>, id: &str, owner: Option<&str>, u
 
 /// Accounts, sessions, members and links.
 async fn exercise_accounts(store: Arc<dyn Storage>) {
-    // An old workbook and an old token, from before accounts.
+    // An old doc and an old token, from before accounts.
     put_workbook(&store, "wb_old", None, 5).await;
     let old_token = TokenRow {
         id: "t_old".into(),
-        workbook: "wb_old".into(),
+        doc: "wb_old".into(),
         name: "Old".into(),
         scope: Scope::Read,
         maker: None,
@@ -332,7 +335,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
     };
     store.create_token(&old_token).await.unwrap();
     assert_eq!(store.count_accounts().await.unwrap(), 0);
-    // The first account takes the ownerless workbooks, once.
+    // The first account takes the ownerless docs, once.
     let mut first = account_row("a_1", "lin");
     first.admin = true;
     assert!(store.create_first_account(&first, "hash-1").await.unwrap());
@@ -345,7 +348,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
     assert_eq!(store.count_accounts().await.unwrap(), 1);
     assert_eq!(
         store
-            .get_workbook("wb_old")
+            .get_doc("wb_old")
             .await
             .unwrap()
             .unwrap()
@@ -485,7 +488,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
     put_workbook(&store, "wb_b", Some("a_1"), 400).await;
     let link = LinkRow {
         id: "l_1".into(),
-        workbook: "wb_b".into(),
+        doc: "wb_b".into(),
         secret: "secret-one".into(),
         role: Grant::Edit,
         guests: true,
@@ -529,7 +532,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
         2
     );
     let named = MemberRow {
-        workbook: "wb_b".into(),
+        doc: "wb_b".into(),
         account: "a_2".into(),
         role: Grant::View,
         via_link: None,
@@ -537,7 +540,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
     };
     store.upsert_member(&named).await.unwrap();
     let by_link = MemberRow {
-        workbook: "wb_b".into(),
+        doc: "wb_b".into(),
         account: "a_4".into(),
         role: Grant::Edit,
         via_link: Some("l_1".into()),
@@ -576,7 +579,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
         [("mika", Grant::Edit, 11), ("zoe", Grant::Edit, 12)]
     );
     // Listing is the caller's own, newest change first.
-    let listed = store.list_workbooks_of("a_2").await.unwrap();
+    let listed = store.list_docs_of("a_2").await.unwrap();
     assert_eq!(
         listed
             .iter()
@@ -585,7 +588,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
         [("wb_b", Role::Edit), ("wb_a", Role::Owner)]
     );
     assert_eq!(listed[0].owner_name, "lin D");
-    assert!(store.list_workbooks_of("a_3").await.unwrap().is_empty());
+    assert!(store.list_docs_of("a_3").await.unwrap().is_empty());
     // Changing the link changes those who came through it.
     let updated = store
         .update_link("wb_b", "l_1", Some(Grant::View), None)
@@ -608,7 +611,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
             .await
             .unwrap()
             .is_none(),
-        "another workbook's link"
+        "another doc's link"
     );
     // Guests.
     store
@@ -622,7 +625,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
         Some(Grant::View)
     );
     assert_eq!(store.guest_role("wb_a", "s_g").await.unwrap(), None);
-    assert_eq!(store.list_workbooks_of_guest("s_g").await.unwrap().len(), 1);
+    assert_eq!(store.list_docs_of_guest("s_g").await.unwrap().len(), 1);
     store
         .update_link("wb_b", "l_1", None, Some(false))
         .await
@@ -634,7 +637,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
     );
     assert!(
         store
-            .list_workbooks_of_guest("s_g")
+            .list_docs_of_guest("s_g")
             .await
             .unwrap()
             .is_empty()
@@ -730,7 +733,7 @@ async fn the_accounts_migration_applies_on_top_of_a_database_that_has_rows() {
     };
     let schema = aster_web::ids::new_id("aster_test").unwrap();
     // A database as the first version left it: migration 1 only, with a
-    // workbook and a token in it.
+    // doc and a token in it.
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&url)
@@ -764,7 +767,7 @@ async fn the_accounts_migration_applies_on_top_of_a_database_that_has_rows() {
     let store = aster_web::pg::PgStore::connect(&url, Some(&schema))
         .await
         .unwrap();
-    let kept = store.get_workbook("wb_before").await.unwrap().unwrap();
+    let kept = store.get_doc("wb_before").await.unwrap().unwrap();
     assert_eq!((kept.title.as_str(), kept.owner), ("Before", None));
     assert_eq!(
         store.token_by_hash("aa").await.unwrap().unwrap().maker,
@@ -780,7 +783,7 @@ async fn the_accounts_migration_applies_on_top_of_a_database_that_has_rows() {
     );
     assert_eq!(
         store
-            .get_workbook("wb_before")
+            .get_doc("wb_before")
             .await
             .unwrap()
             .unwrap()
@@ -806,7 +809,7 @@ async fn postgres_migrations_run_once_and_a_second_server_starting_is_fine() {
     let second = aster_web::pg::PgStore::connect(&url, Some(&schema))
         .await
         .unwrap();
-    assert!(second.list_workbooks().await.unwrap().is_empty());
+    assert!(second.list_docs().await.unwrap().is_empty());
     pg.finish().await;
 }
 

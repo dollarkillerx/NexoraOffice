@@ -1,4 +1,4 @@
-//! A change of sharing reaches the people who are in the workbook right now.
+//! A change of sharing reaches the people who are in the doc right now.
 
 mod common;
 
@@ -6,20 +6,20 @@ use common::*;
 use serde_json::{Value, json};
 
 fn put(id: &str, base: u64) -> Value {
-    json!({ "workbook": "", "op_id": id, "base_seq": base,
+    json!({ "doc": "", "op_id": id, "base_seq": base,
         "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 7, "c": 7, "input": "z" }] } })
 }
 
 async fn apply(client: &mut Client, wb: &str, id: &str, base: u64) -> Value {
     let mut params = put(id, base);
-    params["workbook"] = json!(wb);
+    params["doc"] = json!(wb);
     client.call("op.apply", params).await
 }
 
 async fn join(server: &Server, who: &Login, wb: &str) -> (Client, Value) {
     let mut client = Client::connect(server, who).await;
     client.hello().await;
-    let joined = client.ok("session.join", json!({ "workbook": wb })).await;
+    let joined = client.ok("session.join", json!({ "doc": wb })).await;
     (client, joined)
 }
 
@@ -35,24 +35,24 @@ async fn lowering_a_role_to_view_tells_the_member_and_stops_their_writes() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "eddie", "role": "view" }),
+        json!({ "doc": w.wb, "username": "eddie", "role": "view" }),
     )
     .await);
     let note = editor.note("access.changed").await;
-    assert_eq!(note["params"], json!({ "workbook": w.wb, "role": "view" }));
+    assert_eq!(note["params"], json!({ "doc": w.wb, "role": "view" }));
     // The change had been made when the share call answered: the very next
     // write is held to it.
     let late = apply(&mut editor, &w.wb, "op-live-00000000002", 2).await;
     assert_eq!(error_class(&late), "forbidden/read_only");
     // Reading goes on, and so does presence.
-    let seen = editor.ok("sheet.cells", json!({ "workbook": w.wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 2, "c1": 2 } })).await;
+    let seen = editor.ok("sheet.cells", json!({ "doc": w.wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 2, "c1": 2 } })).await;
     assert!(seen.get("cells").is_some());
     // Raised again, the writes work again.
     ok(&rpc_as(
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "eddie", "role": "edit" }),
+        json!({ "doc": w.wb, "username": "eddie", "role": "edit" }),
     )
     .await);
     assert_eq!(
@@ -74,11 +74,11 @@ async fn being_removed_ends_the_part_in_the_room() {
         s,
         &w.owner,
         "share.remove",
-        json!({ "workbook": w.wb, "account": w.editor.account }),
+        json!({ "doc": w.wb, "account": w.editor.account }),
     )
     .await);
     let note = editor.note("access.changed").await;
-    assert_eq!(note["params"], json!({ "workbook": w.wb, "role": null }));
+    assert_eq!(note["params"], json!({ "doc": w.wb, "role": null }));
     // The others see them go.
     owner.users(1).await;
     // They are out of the room: no writes, no more of what happens in it.
@@ -109,7 +109,7 @@ async fn closing_a_link_to_guests_or_revoking_it_reaches_the_guests_in_the_room(
         s,
         &w.owner,
         "share.link_update",
-        json!({ "workbook": w.wb, "link": w.link_edit.0, "role": "view" }),
+        json!({ "doc": w.wb, "link": w.link_edit.0, "role": "view" }),
     )
     .await);
     assert_eq!(guest.note("access.changed").await["params"]["role"], "view");
@@ -120,7 +120,7 @@ async fn closing_a_link_to_guests_or_revoking_it_reaches_the_guests_in_the_room(
         s,
         &w.owner,
         "share.link_update",
-        json!({ "workbook": w.wb, "link": w.link_edit.0, "guests": false }),
+        json!({ "doc": w.wb, "link": w.link_edit.0, "guests": false }),
     )
     .await);
     assert_eq!(
@@ -132,7 +132,7 @@ async fn closing_a_link_to_guests_or_revoking_it_reaches_the_guests_in_the_room(
         s,
         &w.owner,
         "share.link_revoke",
-        json!({ "workbook": w.wb, "link": w.link_view.0 }),
+        json!({ "doc": w.wb, "link": w.link_view.0 }),
     )
     .await);
     assert_eq!(

@@ -2,6 +2,7 @@
 
 mod common;
 
+use aster_web::protocol::DocKind;
 use common::*;
 use serde_json::json;
 
@@ -11,7 +12,7 @@ async fn reads(w: &World, secret: &str) -> String {
             &w.server,
             secret,
             "workbook.info",
-            json!({ "workbook": w.wb }),
+            json!({ "doc": w.wb }),
         )
         .await,
     )
@@ -22,7 +23,7 @@ async fn make(w: &World, who: &Login, scope: &str) -> String {
         &w.server,
         who,
         "token.create",
-        json!({ "workbook": w.wb, "name": "Mine", "scope": scope }),
+        json!({ "doc": w.wb, "name": "Mine", "scope": scope }),
     )
     .await;
     ok(&made)["secret"].as_str().unwrap().to_owned()
@@ -37,7 +38,7 @@ async fn a_token_stops_when_its_maker_loses_the_role_it_needs() {
     let write = |id: &'static str| {
         let (s, wb, secret) = (&w.server, w.wb.clone(), secret.clone());
         async move {
-            error_class(&rpc_token(s, &secret, "op.apply", json!({ "workbook": wb, "op_id": id, "base_seq": 0,
+            error_class(&rpc_token(s, &secret, "op.apply", json!({ "doc": wb, "op_id": id, "base_seq": 0,
                 "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 8, "c": 8, "input": "t" }] } })).await)
         }
     };
@@ -52,7 +53,7 @@ async fn a_token_stops_when_its_maker_loses_the_role_it_needs() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "eddie", "role": "view" }),
+        json!({ "doc": w.wb, "username": "eddie", "role": "view" }),
     )
     .await);
     assert_eq!(reads(&w, &secret).await, "unauthorized");
@@ -63,7 +64,7 @@ async fn a_token_stops_when_its_maker_loses_the_role_it_needs() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "eddie", "role": "edit" }),
+        json!({ "doc": w.wb, "username": "eddie", "role": "edit" }),
     )
     .await);
     assert!(matches!(
@@ -75,7 +76,7 @@ async fn a_token_stops_when_its_maker_loses_the_role_it_needs() {
         s,
         &w.owner,
         "share.remove",
-        json!({ "workbook": w.wb, "account": w.editor.account }),
+        json!({ "doc": w.wb, "account": w.editor.account }),
     )
     .await);
     assert_eq!(reads(&w, &secret).await, "unauthorized");
@@ -84,7 +85,7 @@ async fn a_token_stops_when_its_maker_loses_the_role_it_needs() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "eddie", "role": "edit" }),
+        json!({ "doc": w.wb, "username": "eddie", "role": "edit" }),
     )
     .await);
     assert_eq!(reads(&w, &secret).await, "ok");
@@ -104,11 +105,11 @@ async fn editors_manage_only_their_own_tokens_and_the_owner_all() {
     let w = world().await;
     let s = &w.server;
     make(&w, &w.editor, "read").await;
-    let mine = rpc_as(s, &w.editor, "token.list", json!({ "workbook": w.wb })).await;
+    let mine = rpc_as(s, &w.editor, "token.list", json!({ "doc": w.wb })).await;
     let tokens = ok(&mine)["tokens"].as_array().unwrap().clone();
     assert_eq!(tokens.len(), 1);
     assert_eq!(tokens[0]["by"], "eddie");
-    let all = rpc_as(s, &w.owner, "token.list", json!({ "workbook": w.wb })).await;
+    let all = rpc_as(s, &w.owner, "token.list", json!({ "doc": w.wb })).await;
     assert_eq!(ok(&all)["tokens"].as_array().unwrap().len(), 4);
     let id = tokens[0]["id"].as_str().unwrap();
     // Someone else's is not theirs to revoke.
@@ -116,7 +117,7 @@ async fn editors_manage_only_their_own_tokens_and_the_owner_all() {
         s,
         &w.editor,
         "token.revoke",
-        json!({ "workbook": w.wb, "token": w.spare_token }),
+        json!({ "doc": w.wb, "token": w.spare_token }),
     )
     .await;
     assert_eq!(error_class(&other), "not_found");
@@ -124,14 +125,14 @@ async fn editors_manage_only_their_own_tokens_and_the_owner_all() {
         s,
         &w.editor,
         "token.revoke",
-        json!({ "workbook": w.wb, "token": id }),
+        json!({ "doc": w.wb, "token": id }),
     )
     .await);
     ok(&rpc_as(
         s,
         &w.owner,
         "token.revoke",
-        json!({ "workbook": w.wb, "token": w.spare_token }),
+        json!({ "doc": w.wb, "token": w.spare_token }),
     )
     .await);
 }
@@ -143,7 +144,7 @@ async fn a_token_that_has_no_maker_follows_the_owner_of_the_workbook() {
     let secret = "ast_oldtokenwithoutamaker0123456789";
     let row = aster_web::store::TokenRow {
         id: "t_old".into(),
-        workbook: w.wb.clone(),
+        doc: w.wb.clone(),
         name: "Old".into(),
         scope: aster_web::protocol::Scope::Read,
         maker: None,
@@ -163,16 +164,16 @@ async fn a_token_that_has_no_maker_follows_the_owner_of_the_workbook() {
     )
     .await);
     assert_eq!(reads(&w, secret).await, "unauthorized");
-    // And on a workbook nobody owns it is not honoured at all.
+    // And on a doc nobody owns it is not honoured at all.
     let ownerless = w
         .server
         .hub
-        .create_workbook(None, Some("Nobody".into()), None)
+        .create_doc(None, DocKind::Sheet, Some("Nobody".into()), None)
         .await
         .unwrap();
     let row = aster_web::store::TokenRow {
         id: "t_old2".into(),
-        workbook: ownerless.id.clone(),
+        doc: ownerless.id.clone(),
         hash: aster_web::ids::secret_hash("ast_ownerlessold0123456789abcdef"),
         ..row
     };
@@ -181,7 +182,7 @@ async fn a_token_that_has_no_maker_follows_the_owner_of_the_workbook() {
         &w.server,
         "ast_ownerlessold0123456789abcdef",
         "workbook.info",
-        json!({ "workbook": ownerless.id }),
+        json!({ "doc": ownerless.id }),
     )
     .await;
     assert_eq!(error_class(&answer), "unauthorized");

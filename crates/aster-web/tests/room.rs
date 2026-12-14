@@ -7,12 +7,13 @@ use aster_web::error::{Kind, reason};
 use aster_web::protocol::{
     Axis, ClearWhat, EntryType, Op, Scope, StylePatch, UserKind, VersionKind,
 };
+use aster_web::protocol::DocKind;
 use aster_web::room::{Caller, Cmd, Hub, Outbox};
 use common::*;
 
 async fn new_book(hub: &std::sync::Arc<aster_web::room::Hub>) -> String {
     let owner = account(hub, "owner").await;
-    hub.create_workbook(Some(&owner), Some("Test".into()), None)
+    hub.create_doc(Some(&owner), DocKind::Sheet, Some("Test".into()), None)
         .await
         .unwrap()
         .id
@@ -349,7 +350,7 @@ async fn named_automatic_and_before_restore_versions() {
         methods.push(v["method"].as_str().unwrap().to_owned());
     }
     assert!(
-        methods.contains(&"workbook.reset".to_owned()),
+        methods.contains(&"doc.reset".to_owned()),
         "{methods:?}"
     );
     assert!(methods.contains(&"versions.changed".to_owned()));
@@ -515,7 +516,7 @@ async fn tokens_have_a_scope_a_counter_and_can_be_revoked() {
     assert_eq!(info.calls, 0);
     assert!(secret.starts_with("ast_") && secret.len() == 47);
     let row = hub.authenticate(&secret).await.unwrap();
-    assert_eq!(row.workbook, wb);
+    assert_eq!(row.doc, wb);
     assert_eq!(row.scope, Scope::Edit);
     hub.authenticate(&secret).await.unwrap();
     let listed = hub.tokens(&wb, None).await.unwrap();
@@ -591,7 +592,7 @@ async fn limits_and_missing_things() {
     );
     assert_eq!(hub.history(&wb, None, None).await.unwrap().entries.len(), 0);
     let error = hub
-        .create_workbook(None, None, Some(b"not a zip".to_vec()))
+        .create_doc(None, DocKind::Sheet, None, Some(b"not a zip".to_vec()))
         .await
         .unwrap_err();
     assert_eq!(error.kind, Kind::BadFile);

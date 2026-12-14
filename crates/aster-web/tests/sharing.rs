@@ -11,7 +11,7 @@ async fn list(w: &World) -> Value {
         &w.server,
         &w.owner,
         "share.list",
-        json!({ "workbook": w.wb }),
+        json!({ "doc": w.wb }),
     )
     .await)
     .clone()
@@ -35,7 +35,7 @@ fn link<'a>(list: &'a Value, id: &str) -> &'a Value {
 }
 
 async fn can_read(w: &World, who: &Login) -> bool {
-    rpc_as(&w.server, who, "workbook.info", json!({ "workbook": w.wb }))
+    rpc_as(&w.server, who, "workbook.info", json!({ "doc": w.wb }))
         .await
         .get("result")
         .is_some()
@@ -46,7 +46,7 @@ async fn can_write(w: &World, who: &Login, id: &str) -> String {
         &w.server,
         who,
         "op.apply",
-        json!({ "workbook": w.wb, "op_id": id, "base_seq": 0,
+        json!({ "doc": w.wb, "op_id": id, "base_seq": 0,
         "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 9, "c": 9, "input": "w" }] } }),
     )
     .await;
@@ -73,7 +73,7 @@ async fn the_owner_shares_by_name_and_changes_or_ends_it() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "VERA", "role": "edit" }),
+        json!({ "doc": w.wb, "username": "VERA", "role": "edit" }),
     )
     .await;
     assert_eq!(ok(&up)["member"]["role"], "edit");
@@ -82,7 +82,7 @@ async fn the_owner_shares_by_name_and_changes_or_ends_it() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "vera", "role": "view" }),
+        json!({ "doc": w.wb, "username": "vera", "role": "view" }),
     )
     .await;
     assert_eq!(ok(&down)["member"]["role"], "view");
@@ -95,7 +95,7 @@ async fn the_owner_shares_by_name_and_changes_or_ends_it() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "nobody", "role": "view" }),
+        json!({ "doc": w.wb, "username": "nobody", "role": "view" }),
     )
     .await;
     assert_eq!(error_class(&missing), "not_found/no_such_account");
@@ -103,7 +103,7 @@ async fn the_owner_shares_by_name_and_changes_or_ends_it() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "olive", "role": "view" }),
+        json!({ "doc": w.wb, "username": "olive", "role": "view" }),
     )
     .await;
     assert_eq!(error_class(&itself), "invalid_op/is_owner");
@@ -111,7 +111,7 @@ async fn the_owner_shares_by_name_and_changes_or_ends_it() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "sam", "role": "owner" }),
+        json!({ "doc": w.wb, "username": "sam", "role": "owner" }),
     )
     .await;
     assert_eq!(bad["error"]["code"], -32602);
@@ -126,7 +126,7 @@ async fn the_owner_shares_by_name_and_changes_or_ends_it() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "sam", "role": "view" }),
+        json!({ "doc": w.wb, "username": "sam", "role": "view" }),
     )
     .await;
     assert_eq!(error_class(&off), "not_found/no_such_account");
@@ -136,7 +136,7 @@ async fn the_owner_shares_by_name_and_changes_or_ends_it() {
         s,
         &w.owner,
         "share.remove",
-        json!({ "workbook": w.wb, "account": w.editor.account }),
+        json!({ "doc": w.wb, "account": w.editor.account }),
     )
     .await);
     assert!(!can_read(&w, &w.editor).await);
@@ -144,7 +144,7 @@ async fn the_owner_shares_by_name_and_changes_or_ends_it() {
         s,
         &w.owner,
         "share.remove",
-        json!({ "workbook": w.wb, "account": w.editor.account }),
+        json!({ "doc": w.wb, "account": w.editor.account }),
     )
     .await;
     assert_eq!(error_class(&again), "not_found");
@@ -175,7 +175,7 @@ async fn links_are_made_changed_and_revoked_by_the_owner() {
         s,
         &w.owner,
         "share.link_update",
-        json!({ "workbook": w.wb, "link": w.link_edit.0, "role": "view" }),
+        json!({ "doc": w.wb, "link": w.link_edit.0, "role": "view" }),
     )
     .await;
     assert_eq!(ok(&lowered)["link"]["role"], "view");
@@ -188,16 +188,16 @@ async fn links_are_made_changed_and_revoked_by_the_owner() {
         "forbidden/read_only"
     );
     assert_eq!(can_write(&w, &w.editor, "op-link-00000000005").await, "ok");
-    // Nothing to change is refused; so is a link of another workbook.
+    // Nothing to change is refused; so is a link of another doc.
     let unknown = rpc_as(
         s,
         &w.owner,
         "share.link_update",
-        json!({ "workbook": w.wb, "link": "l_unknown", "role": "view" }),
+        json!({ "doc": w.wb, "link": "l_unknown", "role": "view" }),
     )
     .await;
     assert_eq!(error_class(&unknown), "not_found");
-    let other = ok(&rpc_as(s, &w.stranger, "workbook.create", json!({})).await)["workbook"]["id"]
+    let other = ok(&rpc_as(s, &w.stranger, "doc.create", json!({})).await)["doc"]["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -205,7 +205,7 @@ async fn links_are_made_changed_and_revoked_by_the_owner() {
         s,
         &w.stranger,
         "share.link_update",
-        json!({ "workbook": other, "link": w.link_edit.0, "role": "edit" }),
+        json!({ "doc": other, "link": w.link_edit.0, "role": "edit" }),
     )
     .await;
     assert_eq!(error_class(&cross), "not_found");
@@ -213,7 +213,7 @@ async fn links_are_made_changed_and_revoked_by_the_owner() {
         s,
         &w.stranger,
         "share.link_revoke",
-        json!({ "workbook": other, "link": w.link_edit.0 }),
+        json!({ "doc": other, "link": w.link_edit.0 }),
     )
     .await;
     assert_eq!(error_class(&cross), "not_found");
@@ -223,7 +223,7 @@ async fn links_are_made_changed_and_revoked_by_the_owner() {
         s,
         &w.owner,
         "share.link_revoke",
-        json!({ "workbook": w.wb, "link": w.link_view.0 }),
+        json!({ "doc": w.wb, "link": w.link_view.0 }),
     )
     .await);
     assert!(!can_read(&w, &w.guest_view).await);
@@ -241,7 +241,7 @@ async fn links_are_made_changed_and_revoked_by_the_owner() {
         s,
         &w.owner,
         "share.link_revoke",
-        json!({ "workbook": w.wb, "link": w.link_edit.0 }),
+        json!({ "doc": w.wb, "link": w.link_edit.0 }),
     )
     .await);
     assert!(!can_read(&w, &w.linker).await);
@@ -258,7 +258,7 @@ async fn a_member_promoted_by_name_keeps_the_workbook_when_the_link_goes() {
         s,
         &w.owner,
         "share.add",
-        json!({ "workbook": w.wb, "username": "lena", "role": "edit" }),
+        json!({ "doc": w.wb, "username": "lena", "role": "edit" }),
     )
     .await);
     assert_eq!(
@@ -269,7 +269,7 @@ async fn a_member_promoted_by_name_keeps_the_workbook_when_the_link_goes() {
         s,
         &w.owner,
         "share.link_revoke",
-        json!({ "workbook": w.wb, "link": w.link_edit.0 }),
+        json!({ "doc": w.wb, "link": w.link_edit.0 }),
     )
     .await);
     assert!(can_read(&w, &w.linker).await);
@@ -295,7 +295,7 @@ async fn opening_a_link_never_lowers_a_role_and_counts_arrivals_only() {
         json!({ "secret": w.link_view.1 }),
     )
     .await;
-    assert_eq!(ok(&opened)["workbook"]["role"], "edit");
+    assert_eq!(ok(&opened)["doc"]["role"], "edit");
     assert_eq!(member(&list(&w).await, "eddie").unwrap()["role"], "edit");
     assert_eq!(count(&w, &w.link_view.0).await, 1);
     // The viewer was added by name: no link changes that, and nothing is
@@ -307,7 +307,7 @@ async fn opening_a_link_never_lowers_a_role_and_counts_arrivals_only() {
         json!({ "secret": w.link_edit.1 }),
     )
     .await;
-    assert_eq!(ok(&opened)["workbook"]["role"], "view");
+    assert_eq!(ok(&opened)["doc"]["role"], "view");
     assert_eq!(count(&w, &w.link_edit.0).await, 2);
     // Someone with no role takes the link, counted once.
     let opened = rpc_as(
@@ -317,7 +317,7 @@ async fn opening_a_link_never_lowers_a_role_and_counts_arrivals_only() {
         json!({ "secret": w.link_edit.1 }),
     )
     .await;
-    assert_eq!(ok(&opened)["workbook"]["role"], "edit");
+    assert_eq!(ok(&opened)["doc"]["role"], "edit");
     assert_eq!(count(&w, &w.link_edit.0).await, 3);
     let again = rpc_as(
         s,
@@ -326,7 +326,7 @@ async fn opening_a_link_never_lowers_a_role_and_counts_arrivals_only() {
         json!({ "secret": w.link_edit.1 }),
     )
     .await;
-    assert_eq!(ok(&again)["workbook"]["role"], "edit");
+    assert_eq!(ok(&again)["doc"]["role"], "edit");
     assert_eq!(count(&w, &w.link_edit.0).await, 3);
     // The owner opening any link stays the owner.
     let own = rpc_as(
@@ -336,8 +336,8 @@ async fn opening_a_link_never_lowers_a_role_and_counts_arrivals_only() {
         json!({ "secret": w.link_view.1 }),
     )
     .await;
-    assert_eq!(ok(&own)["workbook"]["role"], "owner");
-    // A guest that has the link: `share.open` answers the workbook and
+    assert_eq!(ok(&own)["doc"]["role"], "owner");
+    // A guest that has the link: `share.open` answers the doc and
     // changes and counts nothing, over HTTP as well.
     let guest = rpc_as(
         s,
@@ -346,14 +346,14 @@ async fn opening_a_link_never_lowers_a_role_and_counts_arrivals_only() {
         json!({ "secret": w.link_view.1 }),
     )
     .await;
-    assert_eq!(ok(&guest)["workbook"]["id"], w.wb);
-    assert_eq!(ok(&guest)["workbook"]["role"], "view");
+    assert_eq!(ok(&guest)["doc"]["id"], w.wb);
+    assert_eq!(ok(&guest)["doc"]["role"], "view");
     assert_eq!(count(&w, &w.link_view.0).await, 1);
     // A new guest: `auth.guest` counts, the `share.open` after it does not.
     let fresh = become_guest(s, "Fresh", &w.link_view.1).await;
     assert_eq!(count(&w, &w.link_view.0).await, 2);
     let after = rpc_as(s, &fresh, "share.open", json!({ "secret": w.link_view.1 })).await;
-    assert_eq!(ok(&after)["workbook"]["role"], "view");
+    assert_eq!(ok(&after)["doc"]["role"], "view");
     assert_eq!(count(&w, &w.link_view.0).await, 2);
     // A guest takes a second link by `auth.guest` with a secret.
     let more = rpc_as(
@@ -378,7 +378,7 @@ async fn guests_need_a_link_that_takes_them_and_a_name() {
         s,
         &w.owner,
         "share.link_create",
-        json!({ "workbook": w.wb, "role": "view", "guests": false }),
+        json!({ "doc": w.wb, "role": "view", "guests": false }),
     )
     .await)["link"]
         .clone();
@@ -406,7 +406,7 @@ async fn guests_need_a_link_that_takes_them_and_a_name() {
     assert_eq!(error_class(&unknown), "not_found");
     // An account may open the closed link.
     let opened = rpc_as(s, &w.stranger, "share.open", json!({ "secret": secret })).await;
-    assert_eq!(ok(&opened)["workbook"]["role"], "view");
+    assert_eq!(ok(&opened)["doc"]["role"], "view");
     // No secret and no session: invalid parameters. A bad name too.
     let none = rpc(s, &[], "auth.guest", json!({ "name": "G" })).await;
     assert_eq!(none["error"]["code"], -32602);
@@ -434,12 +434,12 @@ async fn guests_need_a_link_that_takes_them_and_a_name() {
     assert_eq!(ok(&me)["guest"]["name"], "Guest V");
     let renamed = rpc_as(s, &w.guest_view, "auth.guest", json!({ "name": "Gert" })).await;
     assert_eq!(ok(&renamed)["guest"]["name"], "Gert");
-    // A guest is not an account: no list of workbooks beyond its own, none
+    // A guest is not an account: no list of docs beyond its own, none
     // of the account methods.
-    let listed = rpc_as(s, &w.guest_view, "workbook.list", json!({})).await;
+    let listed = rpc_as(s, &w.guest_view, "doc.list", json!({})).await;
     assert_eq!(error_class(&listed), "ok");
-    assert_eq!(ok(&listed)["workbooks"].as_array().unwrap().len(), 1);
-    assert_eq!(ok(&listed)["workbooks"][0]["role"], "view");
+    assert_eq!(ok(&listed)["docs"].as_array().unwrap().len(), 1);
+    assert_eq!(ok(&listed)["docs"][0]["role"], "view");
     for method in ["account.list", "auth.change_password"] {
         let answer = rpc_as(
             s,
@@ -459,7 +459,7 @@ async fn the_list_of_workbooks_is_each_callers_own() {
     let w = world().await;
     let s = &w.server;
     let ids = |answer: &Value| -> Vec<(String, String)> {
-        ok(answer)["workbooks"]
+        ok(answer)["docs"]
             .as_array()
             .unwrap()
             .iter()
@@ -473,38 +473,38 @@ async fn the_list_of_workbooks_is_each_callers_own() {
     };
     let mine = |role: &str| vec![(w.wb.clone(), role.to_owned())];
     assert_eq!(
-        ids(&rpc_as(s, &w.owner, "workbook.list", json!({})).await),
+        ids(&rpc_as(s, &w.owner, "doc.list", json!({})).await),
         mine("owner")
     );
     assert_eq!(
-        ids(&rpc_as(s, &w.editor, "workbook.list", json!({})).await),
+        ids(&rpc_as(s, &w.editor, "doc.list", json!({})).await),
         mine("edit")
     );
     assert_eq!(
-        ids(&rpc_as(s, &w.viewer, "workbook.list", json!({})).await),
+        ids(&rpc_as(s, &w.viewer, "doc.list", json!({})).await),
         mine("view")
     );
     assert_eq!(
-        ids(&rpc_as(s, &w.linker, "workbook.list", json!({})).await),
+        ids(&rpc_as(s, &w.linker, "doc.list", json!({})).await),
         mine("edit")
     );
     assert_eq!(
-        ids(&rpc_as(s, &w.guest_edit, "workbook.list", json!({})).await),
+        ids(&rpc_as(s, &w.guest_edit, "doc.list", json!({})).await),
         mine("edit")
     );
     assert_eq!(
-        ids(&rpc_as(s, &w.guest_view, "workbook.list", json!({})).await),
+        ids(&rpc_as(s, &w.guest_view, "doc.list", json!({})).await),
         mine("view")
     );
-    assert!(ids(&rpc_as(s, &w.guest_closed, "workbook.list", json!({})).await).is_empty());
-    assert!(ids(&rpc_as(s, &w.stranger, "workbook.list", json!({})).await).is_empty());
-    // The owner's name is shown to those who have the workbook.
-    let editor = rpc_as(s, &w.editor, "workbook.list", json!({})).await;
-    assert_eq!(ok(&editor)["workbooks"][0]["owner"], "olive");
-    // An administrator is not given other people's workbooks.
-    assert!(ids(&rpc_as(s, &s.admin, "workbook.list", json!({})).await).is_empty());
+    assert!(ids(&rpc_as(s, &w.guest_closed, "doc.list", json!({})).await).is_empty());
+    assert!(ids(&rpc_as(s, &w.stranger, "doc.list", json!({})).await).is_empty());
+    // The owner's name is shown to those who have the doc.
+    let editor = rpc_as(s, &w.editor, "doc.list", json!({})).await;
+    assert_eq!(ok(&editor)["docs"][0]["owner"], "olive");
+    // An administrator is not given other people's docs.
+    assert!(ids(&rpc_as(s, &s.admin, "doc.list", json!({})).await).is_empty());
     assert_eq!(
-        error_class(&rpc_as(s, &s.admin, "workbook.info", json!({ "workbook": w.wb })).await),
+        error_class(&rpc_as(s, &s.admin, "workbook.info", json!({ "doc": w.wb })).await),
         "not_found"
     );
 }
@@ -534,7 +534,7 @@ async fn a_member_by_name_is_left_alone_by_links_and_one_by_link_takes_a_higher_
     let w = world().await;
     let s = &w.server;
     // A viewer by name opening an edit link stays a viewer by name, and
-    // keeps the workbook when the link is revoked.
+    // keeps the doc when the link is revoked.
     let opened = rpc_as(
         s,
         &w.viewer,
@@ -542,14 +542,14 @@ async fn a_member_by_name_is_left_alone_by_links_and_one_by_link_takes_a_higher_
         json!({ "secret": w.link_edit.1 }),
     )
     .await;
-    assert_eq!(ok(&opened)["workbook"]["role"], "view");
+    assert_eq!(ok(&opened)["doc"]["role"], "view");
     let shown = list(&w).await;
     assert_eq!(member(&shown, "vera").unwrap()["via_link"], json!(null));
     ok(&rpc_as(
         s,
         &w.owner,
         "share.link_revoke",
-        json!({ "workbook": w.wb, "link": w.link_edit.0 }),
+        json!({ "doc": w.wb, "link": w.link_edit.0 }),
     )
     .await);
     assert!(can_read(&w, &w.viewer).await);
@@ -563,7 +563,7 @@ async fn a_member_by_name_is_left_alone_by_links_and_one_by_link_takes_a_higher_
         s,
         &w.owner,
         "share.link_create",
-        json!({ "workbook": w.wb, "role": "view", "guests": true }),
+        json!({ "doc": w.wb, "role": "view", "guests": true }),
     )
     .await)["link"]
         .clone();
@@ -571,7 +571,7 @@ async fn a_member_by_name_is_left_alone_by_links_and_one_by_link_takes_a_higher_
         s,
         &w.owner,
         "share.link_create",
-        json!({ "workbook": w.wb, "role": "edit", "guests": true }),
+        json!({ "doc": w.wb, "role": "edit", "guests": true }),
     )
     .await)["link"]
         .clone();
@@ -593,7 +593,7 @@ async fn a_member_by_name_is_left_alone_by_links_and_one_by_link_takes_a_higher_
         json!({ "secret": edit["secret"] }),
     )
     .await;
-    assert_eq!(ok(&up)["workbook"]["role"], "edit");
+    assert_eq!(ok(&up)["doc"]["role"], "edit");
     assert_eq!(
         member(&list(&w).await, "stan").unwrap()["via_link"],
         edit["id"]
@@ -602,7 +602,7 @@ async fn a_member_by_name_is_left_alone_by_links_and_one_by_link_takes_a_higher_
         s,
         &w.owner,
         "share.link_revoke",
-        json!({ "workbook": w.wb, "link": edit["id"] }),
+        json!({ "doc": w.wb, "link": edit["id"] }),
     )
     .await);
     assert!(!can_read(&w, &w.stranger).await);

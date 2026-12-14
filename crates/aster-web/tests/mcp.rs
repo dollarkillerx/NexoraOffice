@@ -15,10 +15,7 @@ async fn setup() -> (Server, String, String, String) {
         json!({ "title": "For AI" }),
     )
     .await;
-    let wb = created["result"]["doc"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let wb = created["result"]["doc"]["id"].as_str().unwrap().to_owned();
     let edit = rpc_as(
         &server,
         &server.admin,
@@ -210,13 +207,7 @@ async fn without_a_good_token_the_answer_is_401_and_get_is_405() {
     .await;
     assert_eq!(basic.status, 401);
     // Revoked.
-    let listed = rpc_as(
-        &server,
-        &server.admin,
-        "token.list",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let listed = rpc_as(&server, &server.admin, "token.list", json!({ "doc": wb })).await;
     let id = listed["result"]["tokens"]
         .as_array()
         .unwrap()
@@ -352,13 +343,7 @@ async fn every_tool_reads_and_changes_the_workbook_as_the_token() {
     assert_eq!(listed["versions"][0]["kind"], "named");
     assert_eq!(listed["versions"][0]["by"], "Claude Code");
     // Everything is in the history as the token, and counted on it.
-    let history = rpc_as(
-        &server,
-        &server.admin,
-        "history.list",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let history = rpc_as(&server, &server.admin, "history.list", json!({ "doc": wb })).await;
     let entries = history["result"]["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 3);
     assert!(
@@ -368,13 +353,7 @@ async fn every_tool_reads_and_changes_the_workbook_as_the_token() {
     );
     assert_eq!(entries[2]["type"], "set_cells");
     assert_eq!(entries[2]["cells"], 10);
-    let tokens = rpc_as(
-        &server,
-        &server.admin,
-        "token.list",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let tokens = rpc_as(&server, &server.admin, "token.list", json!({ "doc": wb })).await;
     let mine = tokens["result"]["tokens"]
         .as_array()
         .unwrap()
@@ -494,12 +473,10 @@ async fn failures_are_results_the_model_can_read() {
     let list = tool(&server, &read_secret, "list_versions", json!({})).await;
     assert_eq!(list["isError"], false);
     // Nothing was changed by any of it.
-    let wb =
-        rpc_as(&server, &server.admin, "doc.list", json!({})).await["result"]["docs"][0]
-            ["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+    let wb = rpc_as(&server, &server.admin, "doc.list", json!({})).await["result"]["docs"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let info = rpc_as(
         &server,
         &server.admin,

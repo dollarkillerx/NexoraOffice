@@ -4,10 +4,10 @@
 mod common;
 
 use aster_web::error::{Kind, reason};
+use aster_web::protocol::DocKind;
 use aster_web::protocol::{
     Axis, ClearWhat, EntryType, Op, Scope, StylePatch, UserKind, VersionKind,
 };
-use aster_web::protocol::DocKind;
 use aster_web::room::{Caller, Cmd, Hub, Outbox};
 use common::*;
 
@@ -349,10 +349,7 @@ async fn named_automatic_and_before_restore_versions() {
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         methods.push(v["method"].as_str().unwrap().to_owned());
     }
-    assert!(
-        methods.contains(&"doc.reset".to_owned()),
-        "{methods:?}"
-    );
+    assert!(methods.contains(&"doc.reset".to_owned()), "{methods:?}");
     assert!(methods.contains(&"versions.changed".to_owned()));
     let versions = hub.versions(&wb).await.unwrap();
     let kinds: Vec<VersionKind> = versions.iter().map(|v| v.kind).collect();

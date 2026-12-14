@@ -15,9 +15,9 @@ use crate::error::{ApiError, ApiResult, Kind, NO_SUCH_ACCOUNT, forbidden, reason
 use crate::ids::{base64url, new_id, random_bytes};
 use crate::now_ms;
 use crate::protocol::{
-    Empty, LinkCreateParams, LinkResult, LinkRevokeParams, LinkUpdateParams, Member, MemberResult,
-    DocResult, OwnerInfo, PeekResult, SecretParams, ShareAddParams, ShareLink, ShareListResult,
-    ShareRemoveParams, DocParam,
+    DocParam, DocResult, Empty, LinkCreateParams, LinkResult, LinkRevokeParams, LinkUpdateParams,
+    Member, MemberResult, OwnerInfo, PeekResult, SecretParams, ShareAddParams, ShareLink,
+    ShareListResult, ShareRemoveParams,
 };
 use crate::room::{Hub, store_error};
 use crate::rpc::{Session, parse_params, result};
@@ -168,11 +168,7 @@ async fn list(hub: &Arc<Hub>, doc: &str) -> ApiResult<Value> {
         None => None,
     }
     .ok_or_else(|| ApiError::internal("a doc with an owner role has no owner"))?;
-    let members = hub
-        .store
-        .list_members(doc)
-        .await
-        .map_err(store_error)?;
+    let members = hub.store.list_members(doc).await.map_err(store_error)?;
     let links = hub.store.list_links(doc).await.map_err(store_error)?;
     result(ShareListResult {
         owner: OwnerInfo {
@@ -223,11 +219,7 @@ async fn add(hub: &Arc<Hub>, p: ShareAddParams) -> ApiResult<Value> {
         .await
         .map_err(store_error)?;
     hub.recheck(&p.doc).await;
-    let members = hub
-        .store
-        .list_members(&p.doc)
-        .await
-        .map_err(store_error)?;
+    let members = hub.store.list_members(&p.doc).await.map_err(store_error)?;
     let (member, account) = members
         .iter()
         .find(|(m, _)| m.account == account.id)

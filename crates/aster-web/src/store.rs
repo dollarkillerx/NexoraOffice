@@ -564,9 +564,9 @@ impl Storage for MemoryStore {
 
     fn has_undo_into<'a>(&'a self, doc: &'a str, seq: u64) -> Fut<'a, bool> {
         ready(self.with(|m| {
-            m.ops.iter().any(|o| {
-                o.doc == doc && o.seq > seq && o.target_seq().is_some_and(|t| t <= seq)
-            })
+            m.ops
+                .iter()
+                .any(|o| o.doc == doc && o.seq > seq && o.target_seq().is_some_and(|t| t <= seq))
         }))
     }
 
@@ -651,13 +651,8 @@ impl Storage for MemoryStore {
     }
 
     fn list_tokens<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<TokenRow>> {
-        let mut rows: Vec<TokenRow> = self.with(|m| {
-            m.tokens
-                .iter()
-                .filter(|t| t.doc == doc)
-                .cloned()
-                .collect()
-        });
+        let mut rows: Vec<TokenRow> =
+            self.with(|m| m.tokens.iter().filter(|t| t.doc == doc).cloned().collect());
         rows.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
         ready(rows)
     }
@@ -667,19 +662,15 @@ impl Storage for MemoryStore {
     }
 
     fn revoke_token<'a>(&'a self, doc: &'a str, id: &'a str) -> Fut<'a, bool> {
-        ready(self.with(|m| {
-            match m
-                .tokens
-                .iter_mut()
-                .find(|t| t.doc == doc && t.id == id)
-            {
+        ready(self.with(
+            |m| match m.tokens.iter_mut().find(|t| t.doc == doc && t.id == id) {
                 Some(t) => {
                     t.revoked = true;
                     true
                 }
                 None => false,
-            }
-        }))
+            },
+        ))
     }
 
     fn touch_token<'a>(&'a self, id: &'a str, at: i64) -> Fut<'a, ()> {
@@ -980,13 +971,8 @@ impl Storage for MemoryStore {
     }
 
     fn list_links<'a>(&'a self, doc: &'a str) -> Fut<'a, Vec<LinkRow>> {
-        let mut rows: Vec<LinkRow> = self.with(|m| {
-            m.links
-                .iter()
-                .filter(|l| l.doc == doc)
-                .cloned()
-                .collect()
-        });
+        let mut rows: Vec<LinkRow> =
+            self.with(|m| m.links.iter().filter(|l| l.doc == doc).cloned().collect());
         rows.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
         ready(rows)
     }
@@ -1003,10 +989,7 @@ impl Storage for MemoryStore {
         guests: Option<bool>,
     ) -> Fut<'a, Option<LinkRow>> {
         ready(self.with(|m| {
-            let link = m
-                .links
-                .iter_mut()
-                .find(|l| l.doc == doc && l.id == id)?;
+            let link = m.links.iter_mut().find(|l| l.doc == doc && l.id == id)?;
             if let Some(role) = role {
                 link.role = role;
             }

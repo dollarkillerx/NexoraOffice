@@ -23,11 +23,11 @@ use crate::http::{AppState, body_bytes, error_response, is_json};
 use crate::ids::new_id;
 use crate::protocol::{DocKind, DocOp, Op, Range, Scope, StylePatch};
 use crate::room::{Hub, Plan, Planner, token_caller};
+use crate::rpc::MAX_MESSAGE;
+use crate::store::TokenRow;
 use crate::text::tools::{
     outline, plan_find_and_replace, plan_insert, plan_replace_lines, read, search,
 };
-use crate::rpc::MAX_MESSAGE;
-use crate::store::TokenRow;
 
 /// The protocol versions spoken, newest first.
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -153,7 +153,11 @@ pub async fn handle(hub: &Arc<Hub>, token: &TokenRow, bytes: &[u8]) -> Option<Va
         Ok(Some(row)) => row,
         Ok(None) => return Some(rpc_error(id, -32603, "the document is gone")),
         Err(error) => {
-            return Some(rpc_error(id, -32603, &crate::room::store_error(error).message));
+            return Some(rpc_error(
+                id,
+                -32603,
+                &crate::room::store_error(error).message,
+            ));
         }
     };
     let reply = |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
@@ -429,9 +433,13 @@ const TOOLS: &[Tool] = &[
 ];
 
 fn tool_list(kind: DocKind) -> Value {
-    let tools: Vec<Value> = TOOLS
+    // The tools of the kind first, then the ones every kind has.
+    let own = TOOLS.iter().filter(|tool| tool.kinds == [kind]);
+    let shared = TOOLS
         .iter()
-        .filter(|tool| tool.kinds.contains(&kind))
+        .filter(|tool| tool.kinds.len() > 1 && tool.kinds.contains(&kind));
+    let tools: Vec<Value> = own
+        .chain(shared)
         .map(|tool| {
             json!({
                 "name": tool.name,
@@ -674,9 +682,15 @@ fn typed(value: &Value) -> Result<Option<String>, String> {
 
 async fn run_op(hub: &Arc<Hub>, token: &TokenRow, base_seq: u64, op: Op) -> Result<u64, String> {
     let id = new_id("op").map_err(|e| e.to_string())?;
-    hub.apply(&token.doc, &token_caller(token), &id, base_seq, DocOp::Sheet(op))
-        .await
-        .map_err(api)
+    hub.apply(
+        &token.doc,
+        &token_caller(token),
+        &id,
+        base_seq,
+        DocOp::Sheet(op),
+    )
+    .await
+    .map_err(api)
 }
 
 async fn write_cells(
@@ -865,7 +879,11 @@ async fn text_outline(hub: &Arc<Hub>, token: &TokenRow) -> Result<String, String
     Ok(outline(&text_now(hub, token).await?))
 }
 
-async fn text_search(hub: &Arc<Hub>, token: &TokenRow, arguments: &Value) -> Result<String, String> {
+async fn text_search(
+    hub: &Arc<Hub>,
+    token: &TokenRow,
+    arguments: &Value,
+) -> Result<String, String> {
     search(&text_now(hub, token).await?, arguments)
 }
 

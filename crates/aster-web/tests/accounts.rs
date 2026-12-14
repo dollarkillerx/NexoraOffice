@@ -5,9 +5,9 @@ mod common;
 
 use std::time::Duration;
 
-use aster_web::protocol::DocKind;
 use aster_web::http::{Config, PublicUrl};
 use aster_web::ids::secret_hash;
+use aster_web::protocol::DocKind;
 use common::*;
 use serde_json::json;
 
@@ -434,13 +434,7 @@ async fn a_session_runs_out_thirty_days_after_its_last_use_and_is_renewed_at_mos
         .unwrap();
     let day = 24 * 3600 * 1000;
     // Used a moment ago: no write, no new cookie.
-    let fresh = post_rpc(
-        &server,
-        &[("Cookie", &mika.cookie)],
-        "doc.list",
-        json!({}),
-    )
-    .await;
+    let fresh = post_rpc(&server, &[("Cookie", &mika.cookie)], "doc.list", json!({})).await;
     assert!(fresh.set_cookie(&server.cookie_name).is_none());
     assert_eq!(
         server
@@ -456,13 +450,7 @@ async fn a_session_runs_out_thirty_days_after_its_last_use_and_is_renewed_at_mos
     // Last used two hours ago: written, and the cookie sent again.
     let old = aster_web::now_ms() - 2 * 3600 * 1000;
     server.hub.store.touch_session(&row.id, old).await.unwrap();
-    let again = post_rpc(
-        &server,
-        &[("Cookie", &mika.cookie)],
-        "doc.list",
-        json!({}),
-    )
-    .await;
+    let again = post_rpc(&server, &[("Cookie", &mika.cookie)], "doc.list", json!({})).await;
     assert!(
         again
             .set_cookie(&server.cookie_name)

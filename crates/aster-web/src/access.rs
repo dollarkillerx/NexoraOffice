@@ -226,12 +226,10 @@ impl Hub {
     /// file route is held to. `None` means no role at all.
     pub async fn role_on(&self, who: &Identity, doc: &str) -> ApiResult<Option<Role>> {
         match who {
-            Identity::Token(token) => {
-                Ok((token.doc == doc).then_some(match token.scope {
-                    Scope::Read => Role::View,
-                    Scope::Edit => Role::Edit,
-                }))
-            }
+            Identity::Token(token) => Ok((token.doc == doc).then_some(match token.scope {
+                Scope::Read => Role::View,
+                Scope::Edit => Role::Edit,
+            })),
             other => match other.subject() {
                 Some(subject) => self.role_for(&subject, doc).await,
                 None => Ok(None),

@@ -131,8 +131,10 @@ fn params_of(world: &World, method: &str) -> Value {
             json!({ "doc": wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 3, "c1": 3 } })
         }
         "history.list" => json!({ "doc": wb }),
-        "op.apply" if world.kind == "markdown" => json!({ "doc": wb, "op_id": "op-table-0000000001",
-            "base_seq": 1, "op": { "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "x" }] } }),
+        "op.apply" if world.kind == "markdown" => {
+            json!({ "doc": wb, "op_id": "op-table-0000000001",
+            "base_seq": 1, "op": { "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "x" }] } })
+        }
         "op.apply" => json!({ "doc": wb, "op_id": "op-table-0000000001", "base_seq": 1,
             "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 5, "c": 5, "input": "x" }] } }),
         "op.undo" => json!({ "doc": wb, "op_id": "op-table-undo-00001" }),
@@ -182,24 +184,11 @@ async fn call(world: &World, who: usize, method: &str) -> String {
             .await
         }
         "GET version download" => {
-            let url = format!(
-                "/api/docs/{}/versions/{}/download",
-                world.wb, world.version
-            );
+            let url = format!("/api/docs/{}/versions/{}/download", world.wb, world.version);
             http_class(http(server, "GET", &url, &pairs, b"").await).await
         }
         "POST upload" => {
-            http_class(
-                http(
-                    server,
-                    "POST",
-                    "/api/docs",
-                    &pairs,
-                    &fixture::workbook(),
-                )
-                .await,
-            )
-            .await
+            http_class(http(server, "POST", "/api/docs", &pairs, &fixture::workbook()).await).await
         }
         "session.join" => {
             // Over a socket, which has the cookie and never a token.

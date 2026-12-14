@@ -19,14 +19,14 @@ use crate::error::{ApiError, ApiResult, reason};
 use crate::ids::new_id;
 use crate::now_ms;
 use crate::protocol::{
-    AppliedOp, Author, DocKind, DocRenamed, DocReset, EntryType, HistoryResult, JoinResult, OpApplied,
-    User, Version, WorkbookInfo, Where,
+    AppliedOp, Author, DocKind, DocRenamed, DocReset, EntryType, HistoryResult, JoinResult,
+    OpApplied, User, Version, Where, WorkbookInfo,
 };
 use crate::room::{
     Caller, Change, Cmd, FileOut, Hub, KEEP_AUTO, RoomHandle, clean_title, message, remember_op,
     store_error, wire_version,
 };
-use crate::roster::Roster;
+use crate::roster::{Entrant, Roster};
 use crate::store::{Appended, DocRow, Note, OpRow, Record, Storage, StoredKind, VersionRow};
 
 /// Computes the bytes of a document's file, off the room's task.
@@ -53,15 +53,19 @@ pub enum Outcome {
     /// Answered.
     Done,
     /// Not a command of this kind: the room turns it away.
-    Foreign(Cmd),
+    Foreign(Box<Cmd>),
     /// The command made a change. The room stores it, announces it, and then
     /// hands the `seq` it got (or why it failed) to `reply`.
-    Change {
-        caller: Caller,
-        op_id: String,
-        applied: Applied,
-        reply: Box<dyn FnOnce(ApiResult<u64>) + Send>,
-    },
+    Change(Box<Committed>),
+}
+
+/// A change a command made, to be stored and announced (see
+/// [`Outcome::Change`]).
+pub struct Committed {
+    pub caller: Caller,
+    pub op_id: String,
+    pub applied: Applied,
+    pub reply: Box<dyn FnOnce(ApiResult<u64>) + Send>,
 }
 
 /// The state of one open document of some kind, and everything about it
@@ -170,7 +174,9 @@ impl<C: Content> DocRoom<C> {
         // A document changed since its last version is saved before the
         // room goes (AI changes can come with nobody connected).
         if !self.broken && self.roster.is_empty() && self.content.seq() > self.last_version_seq {
-            let _ = self.make_version(StoredKind::Auto, String::new(), None).await;
+            let _ = self
+                .make_version(StoredKind::Auto, String::new(), None)
+                .await;
         }
         self.hub.forget(&self.id, &RoomHandle { tx });
         self.roster.kick_all();
@@ -198,7 +204,9 @@ impl<C: Content> DocRoom<C> {
                     && self.roster.is_empty()
                     && self.content.seq() > self.last_version_seq
                 {
-                    let _ = self.make_version(StoredKind::Auto, String::new(), None).await;
+                    let _ = self
+                        .make_version(StoredKind::Auto, String::new(), None)
+                        .await;
                 }
             }
             Cmd::Presence { conn, at } => {
@@ -289,12 +297,13 @@ impl<C: Content> DocRoom<C> {
             Outcome::Foreign(cmd) => {
                 cmd.refuse(C::WHAT);
             }
-            Outcome::Change {
-                caller,
-                op_id,
-                applied,
-                reply,
-            } => {
+            Outcome::Change(done) => {
+                let Committed {
+                    caller,
+                    op_id,
+                    applied,
+                    reply,
+                } = *done;
                 let seq = self.commit(&caller.user, &op_id, applied).await;
                 reply(seq);
             }
@@ -311,7 +320,17 @@ impl<C: Content> DocRoom<C> {
     ) -> ApiResult<JoinResult> {
         let role = self
             .roster
-            .join(&self.hub, conn, user, subject, cell, out, C::nowhere())
+            .join(
+                &self.hub,
+                Entrant {
+                    conn,
+                    user,
+                    subject,
+                    cell,
+                    out,
+                },
+                C::nowhere(),
+            )
             .await?;
         Ok(JoinResult {
             doc: self.hub.summary_of(&self.id, role).await?,
@@ -441,7 +460,9 @@ impl<C: Content> DocRoom<C> {
             None,
         );
         if self.content.seq() - self.last_version_seq >= C::AUTO_EVERY {
-            let _ = self.make_version(StoredKind::Auto, String::new(), None).await;
+            let _ = self
+                .make_version(StoredKind::Auto, String::new(), None)
+                .await;
         }
         Ok(seq)
     }

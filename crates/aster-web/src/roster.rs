@@ -37,6 +37,16 @@ fn free_color(usual: &str, taken: &[&str]) -> String {
         .to_owned()
 }
 
+/// A connection that is joining a room.
+pub struct Entrant {
+    pub conn: u64,
+    pub user: User,
+    pub subject: Subject,
+    /// Where the connection reads its role without asking the room.
+    pub cell: RoleCell,
+    pub out: Outbox,
+}
+
 pub struct Roster {
     doc: String,
     members: BTreeMap<u64, Member>,
@@ -58,16 +68,14 @@ impl Roster {
     /// order, so that a change of sharing cannot slip in between the lookup
     /// and the joining: its `Recheck` comes after this. `nowhere` is the
     /// place of someone who has not reported one.
-    pub async fn join(
-        &mut self,
-        hub: &Hub,
-        conn: u64,
-        user: User,
-        subject: Subject,
-        cell: RoleCell,
-        out: Outbox,
-        nowhere: Where,
-    ) -> ApiResult<Role> {
+    pub async fn join(&mut self, hub: &Hub, entrant: Entrant, nowhere: Where) -> ApiResult<Role> {
+        let Entrant {
+            conn,
+            user,
+            subject,
+            cell,
+            out,
+        } = entrant;
         let role = hub
             .role_for(&subject, &self.doc)
             .await?
@@ -137,7 +145,10 @@ impl Roster {
     pub async fn recheck(&mut self, hub: &Hub) {
         let mut changes = Vec::new();
         for (conn, member) in &self.members {
-            let now = hub.role_for(&member.subject, &self.doc).await.unwrap_or(None);
+            let now = hub
+                .role_for(&member.subject, &self.doc)
+                .await
+                .unwrap_or(None);
             if now != Some(member.role) {
                 changes.push((*conn, now));
             }

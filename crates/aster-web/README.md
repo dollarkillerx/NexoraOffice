@@ -1,6 +1,6 @@
 # aster-web：网页版的服务器
 
-Aster Office 网页版的服务器：让多人同时编辑同一份表格。客户端通过 WebSocket 上的 JSON-RPC 与它通信，AI 客户端走 MCP 端点，数据存在 PostgreSQL 里，构建好的浏览器客户端也由同一个可执行文件提供。它复用桌面版的模型 crate（`aster-sheets`、`aster-calc`、`aster-ooxml`），所以一个工作簿的读取、计算和保存与桌面版完全一致。
+Aster Office 网页版的服务器：让多人同时编辑同一份文档，文档有两种：表格（`sheet`）和 Markdown 文档（`markdown`）。客户端通过 WebSocket 上的 JSON-RPC 与它通信，AI 客户端走 MCP 端点，数据存在 PostgreSQL 里，构建好的浏览器客户端也由同一个可执行文件提供。它复用桌面版的模型 crate（`aster-sheets`、`aster-calc`、`aster-ooxml`），所以一个工作簿的读取、计算和保存与桌面版完全一致；Markdown 文档的文件读取、搜索、大纲和导出网页则用 `aster-markdown`。
 
 与客户端的约定写在 `api/protocol.md`（以及 `api/examples.json`，测试会拿 Rust 类型去对照它）。本文只讲服务器。
 
@@ -98,14 +98,35 @@ cargo run --release -p aster-web -- \
 
 ## 接入 AI 客户端
 
-先以账号登录，为一个工作簿创建令牌（客户端的工作簿菜单可以做，或者直接调用 `token.create`），然后：
+先以账号登录，为一份文档创建令牌（客户端的文档菜单可以做，或者直接调用 `token.create`），然后：
 
 ```sh
 claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
   --header "Authorization: Bearer ast_<令牌>"
 ```
 
-令牌只显示一次，服务器只保存它的 SHA-256。一个令牌属于一个工作簿，权限是 `read` 或 `edit`。它能用的工具有 `workbook_info`、`read_sheet`、`write_cells`、`format_cells`、`add_sheet`、`list_versions` 和 `save_version`。它做的修改和人做的一样有编号、被存下、被所有人看到，署名是令牌的名字，`kind` 为 `"ai"`；人可以恢复到更早的版本来撤销它们。可能伸到工作簿之外的公式（`WEBSERVICE`、外部链接）会被拒绝，只对令牌拒绝，对人不拒绝。每次调用都记在令牌上。
+令牌只显示一次，服务器只保存它的 SHA-256。一个令牌属于一份文档，权限是 `read` 或 `edit`，`tools/list` 给出的是这份文档那一种的工具，`initialize` 的 `instructions` 里写明种类和标题：
+
+- 表格：`workbook_info`、`read_sheet`、`write_cells`、`format_cells`、`add_sheet`、`list_versions`、`save_version`。
+- Markdown：`read_document`、`get_outline`、`search_document`、`insert_text`、`replace_lines`、`find_and_replace`、`list_versions`、`save_version`。名字、参数、上限和回答的格式照桌面版（`crates/aster-shell/src/assistant.rs`），没有桌面版里依赖选区的那几个；`insert_text` 的位置只有 `start`、`end`、`line`。`find_and_replace` 默认 `all` 为 false，这时必须恰好有一处匹配，否则什么也不改并说明有几处。`replace_lines` 的文本为空时删掉这些行和一个换行（桌面版会留下一个空行，这里不留）。一次改动在房间里“读文本、算出差别、写入”是同一时刻完成的，存下的是只含差别的一次 `edit`，所以别人正在打的字不会丢。
+
+下面说到修改时都是这样：它做的修改和人做的一样有编号、被存下、被所有人看到，署名是令牌的名字，`kind` 为 `"ai"`；人可以恢复到更早的版本来撤销它们。可能伸到工作簿之外的公式（`WEBSERVICE`、外部链接）会被拒绝，只对令牌拒绝，对人不拒绝。每次调用都记在令牌上。
+
+## 文档的种类
+
+每份文档有一个种类，创建时定下，之后不变：`doc.create` 的 `kind`（默认 `sheet`），上传时的请求头 `X-Aster-Kind`（`sheet` 或 `markdown`，没有这个头就是表格）。不属于这个种类的调用得到 `invalid_op`，原因 `wrong_kind`（例如对 Markdown 文档调 `workbook.info`，或对表格调 `text.read`）。`doc.get` 返回一份文档的摘要（含 `kind`）。数据库里的表名和列名没有改（`workbooks` 表加了一列 `kind`，迁移 `0003`，已有的行都是表格）。
+
+**Markdown 文档**是一段文本，位置按 UTF-16 单位计（和浏览器一致），服务器里存成 UTF-8；每个位置在一遍扫描里换算，不会把代理对劈开。一次修改是一组按位置排列、互不相碰的 `{at, del, ins}`（1 到 1000 个）；规则、变换（把一个操作移到另一个之后）、合并和求逆都在 `src/text/`，用 `api/text-vectors.json` 里的用例和一个确定性的随机收敛测试（几个模拟的客户端按协议第 6 节的步骤编辑）检验。
+
+- 错误：`bad_edits`（不是规范形式）、`bad_text`（插入的文字含 `\r` 或 U+0000）、`out_of_range`（越过文本、劈开代理对、`base_seq` 比当前 `seq` 还大）、`too_large`（超过 2,000,000 个单位）、`conflict`（`base_seq` 在一次恢复之前）。
+- 一个晚到的修改要从 `base_seq` 之后的每一次修改旁边移过去。内存里留最近 1000 次修改（且插入的文字总量不超过 4 MiB，最新的一次总是留着），更早的从存储里读。
+- 存下的是“已应用的那一份”（`ops.record` 里的 `edit`）。房间的状态是**最新一个存下的 .md 版本，加上它之后的各次修改**；恢复也是一次独立的修改，指向被恢复的版本。`tests/markdown.rs` 检查活着的房间、丢掉再从存储加载、存成 .md 读回，三者的文本相同（内存和 PostgreSQL 各跑一遍）。
+- 版本就是 .md 文件（UTF-8）。每 400 次修改自动存一个，最后一个人离开且有改动时也存一个。`text.read` 可以带 `version` 读一个版本的文本；`text.changes` 给出某个 `seq` 之后的修改。
+- `history.list`：同一个人、前后相隔不到一分钟、中间没有别人的修改，并成一条（`seq` 是最新的一次，`from_seq` 是最老的一次，`added`/`removed` 是放进去和拿掉的 UTF-16 单位数）；恢复各占一条。
+- 在线状态里的位置是 `{cursor: {anchor, head, seq} | null}`；`seq` 比房间当前的还新的会被丢掉。形状不属于这个种类的会被忽略。
+- 撤销和重做是客户端的事：`op.undo`、`op.redo` 对 Markdown 文档答 `wrong_kind`。
+
+**文件。** 上传 Markdown 用 `aster_markdown::file::decode`（UTF-8，BOM 会去掉，带 BOM 的 UTF-16），读不了就按桌面版的 `guess_encodings` 依次试（例如 GB18030），都不行是 `bad_file`；换行统一成 `\n`；内容里有 NUL 是 `bad_file`；超过 2,000,000 个单位是 `too_large`。空文件是一份空文档。下载 `GET /api/docs/{id}/download` 给 `.md`（UTF-8，`text/markdown`），加 `?format=html` 给用 `aster_markdown::export::page` 生成的网页（源码里的原始 HTML 当文字显示，不会执行）；别的格式、或对表格要 `html` 是 400。版本的下载 `/api/docs/{id}/versions/{version}/download` 同样按种类给文件。
 
 ## 它是怎么工作的
 
@@ -114,6 +135,8 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 每个打开的工作簿对应一个 tokio 任务。有人第一次用到它时才加载，最后一个连接离开且没有未完成的计算后，再过 120 秒释放。所有改动工作簿的操作，无论来自人还是 AI 令牌，都走房间唯一的一条队列，因此只有一种顺序：`seq` 的顺序。
 
 一次修改先被应用（`Book::apply`），然后**写入 `ops` 表**，之后才向房间广播（`op.applied`）并回复调用者。写入失败时，这个房间会被丢弃并从数据库重新加载，所以房间不会跑到已存数据的前面。
+
+上面说的是表格的房间。别的种类（现在只有 Markdown）用另一个房间（`src/doc_room.rs`）：房间里有谁、颜色、在线状态的转发、角色重查和 `access.changed`、改名、版本和恢复的流程、历史翻页、自动版本、空闲退出、记住 `op_id`、“先存后答”和写入失败就丢掉房间，这些与种类无关，写在一处；每种文档自己的状态和操作由一个 `Content` 实现（Markdown 是 `src/text/content.rs`），以后要加种类只需再写一个。两种房间走同一条命令队列，收到不属于自己种类的命令就答 `wrong_kind`。
 
 公式在房间自己的线程上计算：房间把改动发给它，它把结果以 `cells.updated` 送回。属于旧一代的结果（期间插入了行）会被丢弃。计算引擎读不懂的公式，或者引用自己所在单元格的公式（引擎会因此放弃整个工作簿的计算），在输入时就被拒绝，错误是 `invalid_op`，原因 `bad_formula`。从存储加载出来的房间，在第一次计算完成之前不应答任何人，等待期间到达的请求排队；否则读者会看到空白的公式结果。
 
@@ -141,7 +164,7 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 
 ### 版本与历史
 
-每 200 次修改自动存一个版本；最后一个人离开且有未存的修改时（或房间在上次版本之后有修改就被释放时）也存一个。自动版本保留最新的 20 个，外加被某次 `restore` 引用的那些；命名版本和恢复之前存下的版本永远保留。一个版本就是一份普通 .xlsx，不管当时代码长什么样，任何时候都能加载。恢复时先把当前状态存为 `before_restore`，再把工作簿变成所选版本，这本身是一次独立的修改；历史和所有版本都留着。
+表格每 200 次修改自动存一个版本（Markdown 是 400 次，见上）；最后一个人离开且有未存的修改时（或房间在上次版本之后有修改就被释放时）也存一个。自动版本保留最新的 20 个，外加被某次 `restore` 引用的那些；命名版本和恢复之前存下的版本永远保留。一个版本就是一份普通 .xlsx，不管当时代码长什么样，任何时候都能加载。恢复时先把当前状态存为 `before_restore`，再把工作簿变成所选版本，这本身是一次独立的修改；历史和所有版本都留着。
 
 ### 撤销与重做
 
@@ -151,7 +174,7 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 
 只在内存里。用户的 id 是账号 id（访客是访客会话 id）的哈希（别人看到的 id 不能用来冒充他说话）；名字是账号的显示名，访客是自己起的名字。每个人有一个“惯用颜色”，由 id 从 12 种固定颜色里选出，`session.hello` 返回的就是它。
 
-**在同一个工作簿里，只要调色板还够，每个在场的成员都有自己独占的颜色**：惯用颜色在这个房间里空着就用它，否则取调色板里第一个空闲的颜色，直到离开都不变；离开后这个颜色就空出来了，之后重新加入，惯用颜色空着就仍然用惯用颜色。调色板 12 色已经用完时，才退回惯用颜色。修改工作簿的令牌和 HTTP 调用者也遵守同一条规则，所以 `session.join` 的 `users`、`users.changed`、`presence.changed`、`op.applied.by`、`workbook.reset.by` 和存下的历史行里，`color` 都是房间里的颜色。调色板按色相错开排列，相邻的两个颜色不会相近，在白底和 `#1e1e1d` 上都看得清；这是凭眼睛挑的，没有量过对比度。
+**在同一个工作簿里，只要调色板还够，每个在场的成员都有自己独占的颜色**：惯用颜色在这个房间里空着就用它，否则取调色板里第一个空闲的颜色，直到离开都不变；离开后这个颜色就空出来了，之后重新加入，惯用颜色空着就仍然用惯用颜色。调色板 12 色已经用完时，才退回惯用颜色。修改工作簿的令牌和 HTTP 调用者也遵守同一条规则，所以 `session.join` 的 `users`、`users.changed`、`presence.changed`、`op.applied.by`、`doc.reset.by` 和存下的历史行里，`color` 都是房间里的颜色。调色板按色相错开排列，相邻的两个颜色不会相近，在白底和 `#1e1e1d` 上都看得清；这是凭眼睛挑的，没有量过对比度。
 
 ## 故意没有的东西
 
@@ -166,6 +189,8 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 - **对 AI 修改的审批。** 有 `edit` 权限的令牌直接写入；撤销靠人恢复到某个版本。
 - **重启后仍然能撤销。**
 - 单元格批注、筛选、表格、图表和图片：文件里保留，但不显示也不能编辑。
+- Markdown 文档：服务器不记每个人的撤销（客户端自己做），没有 Word、幻灯片等别的种类，也没有把 Markdown 换成别的格式的导出（只有 .md 和网页）。
+- JSON 里单独一个代理对的一半（`\ud800`）在解析时就被拒绝，到不了文本规则那一层，所以 `bad_text` 在线上只会因为 `\r` 或 U+0000 出现。
 
 ## 这一版已知的局限
 
@@ -174,6 +199,7 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 - 整行、整列的格式客户端看不到（文件里保留，也会存下）。
 - 访客会话和登录限制的计数在内存里：重启服务器后，被拦住的名字会立刻放开。
 - 会话过期的写入有粒度：最多每小时记一次“最后使用”，所以会话可能比 30 天早不到一小时过期。
+- 晚到的 Markdown 修改如果 `base_seq` 落在内存窗口之外，要从存储里读那一段修改，一次最多读很多条时会慢一点，但结果一样。
 - `/ws` 上 4 MiB 到 8 MiB 之间的请求会得到 `too_large`；超过 8 MiB 传输层直接关连接。
 - 计算的 `Cancel` 没有接上：计算不会在中途取消，只是过期的结果被丢弃。
 

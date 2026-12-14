@@ -45,7 +45,12 @@ async fn lowering_a_role_to_view_tells_the_member_and_stops_their_writes() {
     let late = apply(&mut editor, &w.wb, "op-live-00000000002", 2).await;
     assert_eq!(error_class(&late), "forbidden/read_only");
     // Reading goes on, and so does presence.
-    let seen = editor.ok("sheet.cells", json!({ "doc": w.wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 2, "c1": 2 } })).await;
+    let seen = editor
+        .ok(
+            "sheet.cells",
+            json!({ "doc": w.wb, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 2, "c1": 2 } }),
+        )
+        .await;
     assert!(seen.get("cells").is_some());
     // Raised again, the writes work again.
     ok(&rpc_as(

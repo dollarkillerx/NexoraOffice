@@ -9,8 +9,8 @@ use aster_web::book::{Note, Record};
 use aster_web::protocol::{Author, DocKind, EntryType, Op, Scope, User, UserKind};
 use aster_web::protocol::{Grant, Role};
 use aster_web::store::{
-    AccountPatch, AccountRow, Appended, LinkRow, MemberRow, MemoryStore, OpRow, SessionRow,
-    Storage, StoredKind, TokenRow, VersionRow, DocRow,
+    AccountPatch, AccountRow, Appended, DocRow, LinkRow, MemberRow, MemoryStore, OpRow, SessionRow,
+    Storage, StoredKind, TokenRow, VersionRow,
 };
 
 fn user() -> User {
@@ -635,13 +635,7 @@ async fn exercise_accounts(store: Arc<dyn Storage>) {
         None,
         "closed to guests"
     );
-    assert!(
-        store
-            .list_docs_of_guest("s_g")
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store.list_docs_of_guest("s_g").await.unwrap().is_empty());
     // A guest session that ends takes its links; a link that is revoked
     // takes its members.
     assert!(store.delete_link("wb_b", "l_1").await.unwrap());

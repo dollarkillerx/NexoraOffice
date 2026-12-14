@@ -60,7 +60,10 @@ mod tests {
     #[test]
     fn offsets_come_from_one_pass_and_refuse_a_cut_pair() {
         let text = "a😀中b";
-        assert_eq!(byte_offsets(text, &[0, 1, 3, 4, 5]), Ok(vec![0, 1, 5, 8, 9]));
+        assert_eq!(
+            byte_offsets(text, &[0, 1, 3, 4, 5]),
+            Ok(vec![0, 1, 5, 8, 9])
+        );
         assert_eq!(byte_offsets(text, &[2]), Err(0));
         assert_eq!(byte_offsets(text, &[1, 6]), Err(1));
         assert_eq!(byte_offsets("", &[0]), Ok(vec![0]));

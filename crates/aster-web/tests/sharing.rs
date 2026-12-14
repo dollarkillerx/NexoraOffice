@@ -7,14 +7,7 @@ use common::*;
 use serde_json::{Value, json};
 
 async fn list(w: &World) -> Value {
-    ok(&rpc_as(
-        &w.server,
-        &w.owner,
-        "share.list",
-        json!({ "doc": w.wb }),
-    )
-    .await)
-    .clone()
+    ok(&rpc_as(&w.server, &w.owner, "share.list", json!({ "doc": w.wb })).await).clone()
 }
 
 fn member<'a>(list: &'a Value, username: &str) -> Option<&'a Value> {

@@ -93,10 +93,7 @@ pub fn check_edits(edits: &[TextEdit]) -> Result<(), TextError> {
         }
         end = Some(u128::from(edit.at) + u128::from(edit.del));
     }
-    if edits
-        .iter()
-        .any(|edit| edit.ins.contains(['\r', '\0']))
-    {
+    if edits.iter().any(|edit| edit.ins.contains(['\r', '\0'])) {
         return Err(TextError::BadText);
     }
     Ok(())

@@ -13,9 +13,8 @@ use sqlx::{PgPool, Row};
 
 use crate::protocol::{Author, DocKind, Grant, Role, Scope, User, UserKind};
 use crate::store::{
-    Note, Record,
-    AccountPatch, AccountRow, Appended, Fut, LinkRow, Listed, MemberRow, OpRow, SessionRow,
-    Storage, StoreError, StoreResult, StoredKind, TokenRow, VersionRow, DocRow,
+    AccountPatch, AccountRow, Appended, DocRow, Fut, LinkRow, Listed, MemberRow, Note, OpRow,
+    Record, SessionRow, Storage, StoreError, StoreResult, StoredKind, TokenRow, VersionRow,
 };
 
 /// SQL built from constants and a checked schema name, never from input.
@@ -411,16 +410,12 @@ impl Storage for PgStore {
 
     fn get_doc<'a>(&'a self, id: &'a str) -> Fut<'a, Option<DocRow>> {
         Box::pin(async move {
-            let row = sqlx::query(sql!(
-                "select {DOC_COLUMNS} from workbooks where id = $1"
-            ))
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(fail)?;
-            row.as_ref()
-                .map(|r| doc_row(r).map_err(fail))
-                .transpose()
+            let row = sqlx::query(sql!("select {DOC_COLUMNS} from workbooks where id = $1"))
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(fail)?;
+            row.as_ref().map(|r| doc_row(r).map_err(fail)).transpose()
         })
     }
 

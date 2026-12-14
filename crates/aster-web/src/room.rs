@@ -24,21 +24,19 @@ use crate::access::{Identity, RoleCell, Subject, token_user};
 use crate::auth::Auth;
 use crate::book::{Applied, Book, Calc, Note, Record, Who};
 use crate::calc::{self, CalcThread, Work};
+use crate::doc_room::Content;
 use crate::error::{ApiError, ApiResult, reason};
 use crate::ids::new_id;
 use crate::now_ms;
 use crate::protocol::{
     Author, CellsResult, DocKind, DocOp, DocRenamed, DocReset, DocSummary, EntryType, HistoryEntry,
     HistoryResult, OpApplied, Range, Role, SheetPresence, TextChangesResult, TextEdit,
-    TextReadResult, UserKind, WorkbookInfo, Where,
+    TextReadResult, UserKind, Where, WorkbookInfo,
 };
 use crate::protocol::{CellsUpdated, JoinResult, User, Version};
-use crate::doc_room::Content;
-use crate::roster::Roster;
+use crate::roster::{Entrant, Roster};
+use crate::store::{Appended, DocRow, Listed, OpRow, Storage, StoreError, StoredKind, VersionRow};
 use crate::text::TextContent;
-use crate::store::{
-    Appended, Listed, OpRow, Storage, StoreError, StoredKind, VersionRow, DocRow,
-};
 
 /// A version is taken automatically after this many changes.
 pub const AUTO_EVERY: u64 = 200;
@@ -773,15 +771,29 @@ impl Room {
                 });
                 let joined = self
                     .roster
-                    .join(&self.hub, conn, user, subject, cell, out, nowhere)
+                    .join(
+                        &self.hub,
+                        Entrant {
+                            conn,
+                            user,
+                            subject,
+                            cell,
+                            out,
+                        },
+                        nowhere,
+                    )
                     .await;
                 let _ = reply.send(match joined {
-                    Ok(role) => self.hub.summary_of(&self.id, role).await.map(|doc| JoinResult {
-                        doc,
-                        users: self.roster.users(),
-                        role,
-                        info: Some(self.book.info(&self.id, &self.title)),
-                    }),
+                    Ok(role) => self
+                        .hub
+                        .summary_of(&self.id, role)
+                        .await
+                        .map(|doc| JoinResult {
+                            doc,
+                            users: self.roster.users(),
+                            role,
+                            info: Some(self.book.info(&self.id, &self.title)),
+                        }),
                     Err(error) => Err(error),
                 });
             }
@@ -1340,10 +1352,8 @@ impl Hub {
         op: impl Into<DocOp>,
     ) -> ApiResult<u64> {
         let op = op.into();
-        self.change(doc, caller, op_id, base_seq, move || {
-            Change::Op(op.clone())
-        })
-        .await
+        self.change(doc, caller, op_id, base_seq, move || Change::Op(op.clone()))
+            .await
     }
 
     pub async fn undo(
@@ -1491,11 +1501,7 @@ impl Hub {
                 .map_err(store_error)?,
             Identity::Token(token) => {
                 let role = self.role_on(who, &token.doc).await?;
-                let row = self
-                    .store
-                    .get_doc(&token.doc)
-                    .await
-                    .map_err(store_error)?;
+                let row = self.store.get_doc(&token.doc).await.map_err(store_error)?;
                 match (row, role) {
                     (Some(row), Some(role)) => vec![Listed {
                         owner_name: self.owner_name(&row).await?,
@@ -1664,11 +1670,7 @@ impl Hub {
         doc: &str,
         only_by: Option<&str>,
     ) -> ApiResult<Vec<crate::protocol::TokenInfo>> {
-        let rows = self
-            .store
-            .list_tokens(doc)
-            .await
-            .map_err(store_error)?;
+        let rows = self.store.list_tokens(doc).await.map_err(store_error)?;
         let owner = self
             .store
             .get_doc(doc)

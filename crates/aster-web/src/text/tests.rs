@@ -78,8 +78,16 @@ fn transform_vectors() {
         let first = walk(&case.first, &case.text);
         let second = walk(&case.second, &case.text);
         let (first_moved, second_moved) = transform(&first, &second);
-        assert_eq!(first_moved.to_edits(), case.first_moved, "case {n}: first_moved");
-        assert_eq!(second_moved.to_edits(), case.second_moved, "case {n}: second_moved");
+        assert_eq!(
+            first_moved.to_edits(),
+            case.first_moved,
+            "case {n}: first_moved"
+        );
+        assert_eq!(
+            second_moved.to_edits(),
+            case.second_moved,
+            "case {n}: second_moved"
+        );
         // Both orders end in the same text.
         let one = apply(&apply(&case.text, &case.first).unwrap(), &case.second_moved).unwrap();
         let two = apply(&apply(&case.text, &case.second).unwrap(), &case.first_moved).unwrap();
@@ -98,8 +106,16 @@ fn compose_vectors() {
         let b = walk(&case.b, &mid);
         let joined = compose(&a, &b).unwrap();
         assert_eq!(joined.to_edits(), case.joined, "case {n}");
-        assert_eq!(apply(&case.text, &case.joined).unwrap(), case.result, "case {n}: result");
-        assert_eq!(apply(&mid, &case.b).unwrap(), case.result, "case {n}: two steps");
+        assert_eq!(
+            apply(&case.text, &case.joined).unwrap(),
+            case.result,
+            "case {n}: result"
+        );
+        assert_eq!(
+            apply(&mid, &case.b).unwrap(),
+            case.result,
+            "case {n}: two steps"
+        );
     }
 }
 
@@ -111,8 +127,16 @@ fn invert_vectors() {
         let op = walk(&case.op, &case.text);
         let inverse = invert(&op, &case.text).unwrap();
         assert_eq!(inverse.to_edits(), case.inverse, "case {n}");
-        assert_eq!(apply(&case.text, &case.op).unwrap(), case.result, "case {n}: forward");
-        assert_eq!(apply(&case.result, &case.inverse).unwrap(), case.text, "case {n}: back");
+        assert_eq!(
+            apply(&case.text, &case.op).unwrap(),
+            case.result,
+            "case {n}: forward"
+        );
+        assert_eq!(
+            apply(&case.result, &case.inverse).unwrap(),
+            case.text,
+            "case {n}: back"
+        );
     }
 }
 
@@ -134,7 +158,16 @@ impl Rng {
     }
 }
 
-const PIECES: &[&str] = &["a", "b", "\n", " ", "\u{4E2D}", "\u{1F600}", "e\u{301}", "xy"];
+const PIECES: &[&str] = &[
+    "a",
+    "b",
+    "\n",
+    " ",
+    "\u{4E2D}",
+    "\u{1F600}",
+    "e\u{301}",
+    "xy",
+];
 
 fn piece_text(rng: &mut Rng, most: usize) -> String {
     (0..rng.below(most + 1))
@@ -296,9 +329,9 @@ fn run_convergence(seed: u64, clients: usize, steps: usize) {
     // Everything settles: send, answer and read until nothing is left.
     loop {
         let mut busy = false;
-        for who in 0..clients {
-            crowd[who].read();
-            if let Some((op_id, base, edits)) = crowd[who].send(who, &mut counter) {
+        for (who, client) in crowd.iter_mut().enumerate() {
+            client.read();
+            if let Some((op_id, base, edits)) = client.send(who, &mut counter) {
                 to_server.push((who, op_id, base, edits));
             }
         }
@@ -312,13 +345,25 @@ fn run_convergence(seed: u64, clients: usize, steps: usize) {
                 client.inbox.push((seq, op_id.clone(), applied.clone()));
             }
         }
-        if !busy && crowd.iter().all(|c| c.inbox.is_empty() && c.inflight.is_none() && c.waiting.is_none()) {
+        if !busy
+            && crowd
+                .iter()
+                .all(|c| c.inbox.is_empty() && c.inflight.is_none() && c.waiting.is_none())
+        {
             break;
         }
     }
     for (n, client) in crowd.iter().enumerate() {
-        assert_eq!(client.screen, server.text(), "seed {seed}: client {n} screen");
-        assert_eq!(client.confirmed, server.text(), "seed {seed}: client {n} confirmed");
+        assert_eq!(
+            client.screen,
+            server.text(),
+            "seed {seed}: client {n} screen"
+        );
+        assert_eq!(
+            client.confirmed,
+            server.text(),
+            "seed {seed}: client {n} confirmed"
+        );
     }
 }
 
@@ -342,18 +387,36 @@ fn resolve(doc: &TextDoc, base: u64, edits: &[TextEdit]) -> Result<Vec<TextEdit>
 #[test]
 fn an_edit_may_not_cut_a_surrogate_pair() {
     let d = doc("\u{1F600}a");
-    assert_eq!(resolve(&d, 0, &[edit(1, 0, "x")]), Err(TextError::OutOfRange));
-    assert_eq!(resolve(&d, 0, &[edit(0, 1, "")]), Err(TextError::OutOfRange));
-    assert_eq!(resolve(&d, 0, &[edit(2, 0, "x")]), Ok(vec![edit(2, 0, "x")]));
+    assert_eq!(
+        resolve(&d, 0, &[edit(1, 0, "x")]),
+        Err(TextError::OutOfRange)
+    );
+    assert_eq!(
+        resolve(&d, 0, &[edit(0, 1, "")]),
+        Err(TextError::OutOfRange)
+    );
+    assert_eq!(
+        resolve(&d, 0, &[edit(2, 0, "x")]),
+        Ok(vec![edit(2, 0, "x")])
+    );
     assert_eq!(resolve(&d, 0, &[edit(0, 2, "")]), Ok(vec![edit(0, 2, "")]));
 }
 
 #[test]
 fn an_edit_may_not_pass_the_text() {
     let d = doc("\u{4E2D}\u{6587}");
-    assert_eq!(resolve(&d, 0, &[edit(3, 0, "x")]), Err(TextError::OutOfRange));
-    assert_eq!(resolve(&d, 0, &[edit(1, 2, "")]), Err(TextError::OutOfRange));
-    assert_eq!(resolve(&d, 0, &[edit(2, 0, "x")]), Ok(vec![edit(2, 0, "x")]));
+    assert_eq!(
+        resolve(&d, 0, &[edit(3, 0, "x")]),
+        Err(TextError::OutOfRange)
+    );
+    assert_eq!(
+        resolve(&d, 0, &[edit(1, 2, "")]),
+        Err(TextError::OutOfRange)
+    );
+    assert_eq!(
+        resolve(&d, 0, &[edit(2, 0, "x")]),
+        Ok(vec![edit(2, 0, "x")])
+    );
 }
 
 #[test]
@@ -377,8 +440,14 @@ fn edits_are_in_normal_form() {
 #[test]
 fn inserted_text_has_no_carriage_return_or_nul() {
     let d = doc("abc");
-    assert_eq!(resolve(&d, 0, &[edit(0, 0, "a\r\nb")]), Err(TextError::BadText));
-    assert_eq!(resolve(&d, 0, &[edit(0, 0, "\u{0}")]), Err(TextError::BadText));
+    assert_eq!(
+        resolve(&d, 0, &[edit(0, 0, "a\r\nb")]),
+        Err(TextError::BadText)
+    );
+    assert_eq!(
+        resolve(&d, 0, &[edit(0, 0, "\u{0}")]),
+        Err(TextError::BadText)
+    );
     assert_eq!(
         resolve(&d, 0, &[edit(0, 0, "\u{1F600}\n")]),
         Ok(vec![edit(0, 0, "\u{1F600}\n")])
@@ -392,14 +461,20 @@ fn the_text_is_at_most_two_million_units() {
     assert!(resolve(&d, 0, &[edit(0, 1, "x")]).is_ok());
     // An emoji is two units.
     let d = doc(&"a".repeat(MAX_UNITS - 1));
-    assert_eq!(resolve(&d, 0, &[edit(0, 0, "\u{1F600}")]), Err(TextError::TooLarge));
+    assert_eq!(
+        resolve(&d, 0, &[edit(0, 0, "\u{1F600}")]),
+        Err(TextError::TooLarge)
+    );
     assert!(TextDoc::open("a".repeat(MAX_UNITS + 1), 0).is_err());
 }
 
 #[test]
 fn a_base_seq_the_document_has_not_reached_is_out_of_range() {
     let d = doc("abc");
-    assert_eq!(resolve(&d, 1, &[edit(0, 0, "x")]), Err(TextError::OutOfRange));
+    assert_eq!(
+        resolve(&d, 1, &[edit(0, 0, "x")]),
+        Err(TextError::OutOfRange)
+    );
 }
 
 #[test]
@@ -410,7 +485,10 @@ fn a_change_made_before_a_restore_is_a_conflict() {
     d.reset("zzz".to_owned(), 2).unwrap();
     assert_eq!(resolve(&d, 1, &[edit(0, 0, "x")]), Err(TextError::Conflict));
     assert_eq!(resolve(&d, 0, &[edit(0, 0, "x")]), Err(TextError::Conflict));
-    assert_eq!(resolve(&d, 2, &[edit(0, 0, "x")]), Ok(vec![edit(0, 0, "x")]));
+    assert_eq!(
+        resolve(&d, 2, &[edit(0, 0, "x")]),
+        Ok(vec![edit(0, 0, "x")])
+    );
 }
 
 #[test]

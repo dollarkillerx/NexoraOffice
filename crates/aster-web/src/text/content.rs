@@ -1,9 +1,9 @@
 //! A Markdown document as a room's content: one shared text.
 
+use super::TextError;
 use super::doc::{TextDoc, change_of};
 use super::history;
-use super::TextError;
-use crate::doc_room::{Applied, Content, Env, FileJob, Outcome, wrong_kind};
+use crate::doc_room::{Applied, Committed, Content, Env, FileJob, Outcome, wrong_kind};
 use crate::error::{ApiError, ApiResult};
 use crate::protocol::{
     AppliedOp, DocKind, DocOp, EntryType, HistoryResult, TextChange, TextChangesResult, TextOp,
@@ -241,7 +241,7 @@ impl Content for TextContent {
                             .doc
                             .commit(resolved, op_id.clone(), caller.user.clone());
                         let said = plan.said;
-                        Outcome::Change {
+                        Outcome::Change(Box::new(Committed {
                             caller,
                             op_id,
                             applied: Self::applied(seq, edits),
@@ -251,7 +251,7 @@ impl Content for TextContent {
                                     said,
                                 }));
                             }),
-                        }
+                        }))
                     }
                     Err(error) => {
                         let _ = reply.send(Err(error.into_api()));
@@ -259,7 +259,7 @@ impl Content for TextContent {
                     }
                 }
             }
-            other => Outcome::Foreign(other),
+            other => Outcome::Foreign(Box::new(other)),
         }
     }
 }

@@ -19,10 +19,7 @@ async fn create(server: &Server) -> String {
         json!({ "title": "Shared" }),
     )
     .await;
-    created["result"]["doc"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    created["result"]["doc"]["id"].as_str().unwrap().to_owned()
 }
 
 fn set(sheet: u32, r: u32, c: u32, input: &str) -> Value {
@@ -166,13 +163,7 @@ async fn a_client_that_reconnects_sends_its_unanswered_change_again_and_it_count
         )
         .await;
     assert_eq!(first, again);
-    let history = rpc_as(
-        &server,
-        &server.admin,
-        "history.list",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let history = rpc_as(&server, &server.admin, "history.list", json!({ "doc": wb })).await;
     assert_eq!(history["result"]["entries"].as_array().unwrap().len(), 1);
 }
 
@@ -210,9 +201,7 @@ async fn garbage_gets_an_error_and_the_socket_stays_open() {
         )
         .await;
     assert_eq!(answer["error"]["data"]["code"], "not_joined");
-    let answer = a
-        .call("session.join", json!({ "doc": "wb_nothing" }))
-        .await;
+    let answer = a.call("session.join", json!({ "doc": "wb_nothing" })).await;
     assert_eq!(answer["error"]["data"]["code"], "not_found");
     // Signing in is not done over the socket.
     let answer = a
@@ -280,20 +269,11 @@ async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
         json!({ "title": "Via HTTP" }),
     )
     .await;
-    let wb = created["result"]["doc"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let wb = created["result"]["doc"]["id"].as_str().unwrap().to_owned();
     let listed = rpc_as(&server, &server.admin, "doc.list", json!({})).await;
     assert_eq!(listed["result"]["docs"][0]["title"], "Via HTTP");
     assert_eq!(listed["result"]["docs"][0]["role"], "owner");
-    let answer = rpc_as(
-        &server,
-        &server.admin,
-        "session.join",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let answer = rpc_as(&server, &server.admin, "session.join", json!({ "doc": wb })).await;
     assert_eq!(answer["error"]["data"]["code"], "not_joined");
     // The caller is whoever the cookie says; there is no way to name
     // another person in the call.
@@ -313,13 +293,7 @@ async fn http_rpc_has_callers_and_session_methods_are_for_sockets() {
     ];
     let applied = rpc(&server, &who, "op.apply", json!({ "doc": wb, "op_id": "op-http-00000000002", "base_seq": 1, "op": set(1, 1, 0, "b") })).await;
     assert_eq!(applied["result"]["seq"], 2);
-    let history = rpc_as(
-        &server,
-        &server.admin,
-        "history.list",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let history = rpc_as(&server, &server.admin, "history.list", json!({ "doc": wb })).await;
     let entries = history["result"]["entries"].as_array().unwrap();
     assert_eq!(entries[0]["by"]["name"], "ann");
     assert_eq!(entries[1]["by"]["name"], "Lin");
@@ -396,13 +370,7 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
     let headers = [("Authorization", auth.as_str())];
     let applied = rpc(&server, &headers, "op.apply", json!({ "doc": wb, "op_id": "op-token-0000000001", "base_seq": 0, "op": set(1, 0, 0, "ai") })).await;
     assert_eq!(applied["result"]["seq"], 1);
-    let history = rpc_as(
-        &server,
-        &server.admin,
-        "history.list",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let history = rpc_as(&server, &server.admin, "history.list", json!({ "doc": wb })).await;
     assert_eq!(history["result"]["entries"][0]["by"]["kind"], "ai");
     assert_eq!(history["result"]["entries"][0]["by"]["name"], "Claude");
     // Another doc is as good as not there.
@@ -429,10 +397,7 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
             json!({ "doc": wb, "name": "x", "scope": "edit" }),
         ),
         ("token.revoke", json!({ "doc": wb, "token": "t_1" })),
-        (
-            "version.restore",
-            json!({ "doc": wb, "version": "v_1" }),
-        ),
+        ("version.restore", json!({ "doc": wb, "version": "v_1" })),
     ] {
         let answer = rpc(&server, &headers, method, params).await;
         assert_eq!(
@@ -460,13 +425,7 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
             .contains("read-only")
     );
     // Revoked: no more.
-    let listed = rpc_as(
-        &server,
-        &server.admin,
-        "token.list",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let listed = rpc_as(&server, &server.admin, "token.list", json!({ "doc": wb })).await;
     let id = listed["result"]["tokens"]
         .as_array()
         .unwrap()
@@ -494,13 +453,7 @@ async fn a_token_over_rpc_is_held_to_its_workbook_and_scope() {
         json!({ "doc": wb, "token": id }),
     )
     .await;
-    let answer = rpc(
-        &server,
-        &headers,
-        "workbook.info",
-        json!({ "doc": wb }),
-    )
-    .await;
+    let answer = rpc(&server, &headers, "workbook.info", json!({ "doc": wb })).await;
     assert_eq!(answer["error"]["data"]["code"], "unauthorized");
 }
 
@@ -611,15 +564,9 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
     );
     // Refusals.
     assert_eq!(
-        http(
-            &server,
-            "GET",
-            "/api/docs/wb_missing/download",
-            &me,
-            b""
-        )
-        .await
-        .status,
+        http(&server, "GET", "/api/docs/wb_missing/download", &me, b"")
+            .await
+            .status,
         404
     );
     assert_eq!(
@@ -634,20 +581,11 @@ async fn an_upload_is_stored_and_downloads_with_what_it_had_and_what_was_changed
         .status,
         404
     );
-    let bad = http(
-        &server,
-        "POST",
-        "/api/docs",
-        &me,
-        b"this is not a zip file",
-    )
-    .await;
+    let bad = http(&server, "POST", "/api/docs", &me, b"this is not a zip file").await;
     assert_eq!(bad.status, 400);
     assert_eq!(bad.json()["error"]["data"]["code"], "bad_file");
     assert_eq!(
-        http(&server, "POST", "/api/docs", &me, b"")
-            .await
-            .status,
+        http(&server, "POST", "/api/docs", &me, b"").await.status,
         400
     );
     // Over 32 MiB is refused before it is read.

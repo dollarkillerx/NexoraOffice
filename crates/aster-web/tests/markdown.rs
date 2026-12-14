@@ -135,7 +135,10 @@ async fn two_connections_typing_at_once_end_with_the_same_text() {
         }
         seen.push(seqs);
     }
-    assert_eq!(seen[0], seen[1], "everyone hears the same changes in the same order");
+    assert_eq!(
+        seen[0], seen[1],
+        "everyone hears the same changes in the same order"
+    );
     let text = a.ok("text.read", json!({ "doc": doc })).await;
     let other = b.ok("text.read", json!({ "doc": doc })).await;
     assert_eq!(text, other);
@@ -251,7 +254,10 @@ async fn replay_equality(hub: Arc<Hub>) {
         let result = hub.apply(&doc, who, &op_id(n), base, op).await;
         // A change made on an old text may point outside the new one.
         if let Err(error) = result {
-            assert!(error.message.contains("range") || error.message.contains("reaches"), "{error:?}");
+            assert!(
+                error.message.contains("range") || error.message.contains("reaches"),
+                "{error:?}"
+            );
         }
     }
     let live = text_of(&hub, &doc).await;
@@ -270,9 +276,15 @@ async fn replay_equality(hub: Arc<Hub>) {
     hub.create_version(&doc, &people[0], "kept").await.unwrap();
     let r = hub.text_read(&doc, None).await.unwrap();
     let op = aster_web::protocol::TextOp::Edit {
-        edits: vec![aster_web::protocol::TextEdit { at: 0, del: 0, ins: "# ".into() }],
+        edits: vec![aster_web::protocol::TextEdit {
+            at: 0,
+            del: 0,
+            ins: "# ".into(),
+        }],
     };
-    hub.apply(&doc, &people[0], &op_id(9_000), r.seq, op).await.unwrap();
+    hub.apply(&doc, &people[0], &op_id(9_000), r.seq, op)
+        .await
+        .unwrap();
     let live = text_of(&hub, &doc).await;
     drop_the_room(&hub).await;
     assert_eq!(text_of(&hub, &doc).await, live);
@@ -295,9 +307,19 @@ async fn versions_restore_and_changes_after_a_restore() {
     let version = hub.create_version(&doc, &me, "after one").await.unwrap();
     assert_eq!(version.seq, 1);
     let second = hub
-        .apply(&doc, &me, &op_id(2), 1, aster_web::protocol::TextOp::Edit {
-            edits: vec![aster_web::protocol::TextEdit { at: 5, del: 0, ins: " two".into() }],
-        })
+        .apply(
+            &doc,
+            &me,
+            &op_id(2),
+            1,
+            aster_web::protocol::TextOp::Edit {
+                edits: vec![aster_web::protocol::TextEdit {
+                    at: 5,
+                    del: 0,
+                    ins: " two".into(),
+                }],
+            },
+        )
         .await
         .unwrap();
     assert_eq!(second, 2);
@@ -321,19 +343,43 @@ async fn versions_restore_and_changes_after_a_restore() {
     assert_eq!(text_of(&hub, &doc).await, "one 1");
     // A version of what was there before the restore was kept.
     let versions = hub.versions(&doc).await.unwrap();
-    assert!(versions.iter().any(|v| matches!(v.kind, aster_web::protocol::VersionKind::BeforeRestore) && v.seq == 2));
+    assert!(
+        versions.iter().any(
+            |v| matches!(v.kind, aster_web::protocol::VersionKind::BeforeRestore) && v.seq == 2
+        )
+    );
     // A change made before the restore is a conflict, one made after is not.
     let stale = hub
-        .apply(&doc, &me, &op_id(3), 1, aster_web::protocol::TextOp::Edit {
-            edits: vec![aster_web::protocol::TextEdit { at: 0, del: 0, ins: "x".into() }],
-        })
+        .apply(
+            &doc,
+            &me,
+            &op_id(3),
+            1,
+            aster_web::protocol::TextOp::Edit {
+                edits: vec![aster_web::protocol::TextEdit {
+                    at: 0,
+                    del: 0,
+                    ins: "x".into(),
+                }],
+            },
+        )
         .await
         .unwrap_err();
     assert_eq!(stale.kind, aster_web::error::Kind::Conflict);
     let fresh = hub
-        .apply(&doc, &me, &op_id(4), 3, aster_web::protocol::TextOp::Edit {
-            edits: vec![aster_web::protocol::TextEdit { at: 0, del: 0, ins: "x".into() }],
-        })
+        .apply(
+            &doc,
+            &me,
+            &op_id(4),
+            3,
+            aster_web::protocol::TextOp::Edit {
+                edits: vec![aster_web::protocol::TextEdit {
+                    at: 0,
+                    del: 0,
+                    ins: "x".into(),
+                }],
+            },
+        )
         .await
         .unwrap();
     assert_eq!(fresh, 4);
@@ -354,14 +400,28 @@ async fn a_version_is_taken_when_the_last_person_leaves_a_changed_document() {
     let doc = new_doc(&hub, "x").await;
     let me = caller(1);
     // Nobody is in the room: it goes quiet, and takes a version on the way.
-    hub.apply(&doc, &me, &op_id(1), 0, aster_web::protocol::TextOp::Edit {
-        edits: vec![aster_web::protocol::TextEdit { at: 1, del: 0, ins: "y".into() }],
-    })
+    hub.apply(
+        &doc,
+        &me,
+        &op_id(1),
+        0,
+        aster_web::protocol::TextOp::Edit {
+            edits: vec![aster_web::protocol::TextEdit {
+                at: 1,
+                del: 0,
+                ins: "y".into(),
+            }],
+        },
+    )
     .await
     .unwrap();
     drop_the_room(&hub).await;
     let versions = hub.versions(&doc).await.unwrap();
-    assert!(versions.iter().any(|v| v.seq == 1 && matches!(v.kind, aster_web::protocol::VersionKind::Auto)));
+    assert!(
+        versions
+            .iter()
+            .any(|v| v.seq == 1 && matches!(v.kind, aster_web::protocol::VersionKind::Auto))
+    );
     let v = &versions[0];
     let old = hub.text_read(&doc, Some(v.id.clone())).await.unwrap();
     assert_eq!(old.text, "xy");
@@ -373,9 +433,19 @@ async fn a_version_is_taken_every_four_hundred_changes() {
     let doc = new_doc(&hub, "").await;
     let me = caller(1);
     for n in 0..401u64 {
-        hub.apply(&doc, &me, &op_id(n), n, aster_web::protocol::TextOp::Edit {
-            edits: vec![aster_web::protocol::TextEdit { at: n, del: 0, ins: "a".into() }],
-        })
+        hub.apply(
+            &doc,
+            &me,
+            &op_id(n),
+            n,
+            aster_web::protocol::TextOp::Edit {
+                edits: vec![aster_web::protocol::TextEdit {
+                    at: n,
+                    del: 0,
+                    ins: "a".into(),
+                }],
+            },
+        )
         .await
         .unwrap();
     }
@@ -441,10 +511,19 @@ async fn the_history_groups_one_persons_edits_a_minute_apart_and_pages() {
     let small = hub.history(&doc, None, Some(2)).await.unwrap();
     assert_eq!(small.entries.len(), 2);
     assert!(small.more);
-    let rest = hub.history(&doc, Some(small.entries[1].seq), Some(2)).await.unwrap();
-    assert_eq!(rest.entries.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![4, 3]);
+    let rest = hub
+        .history(&doc, Some(small.entries[1].seq), Some(2))
+        .await
+        .unwrap();
+    assert_eq!(
+        rest.entries.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        vec![4, 3]
+    );
     assert!(!rest.more);
-    let last = hub.history(&doc, Some(rest.entries[1].from_seq.unwrap()), Some(2)).await.unwrap();
+    let last = hub
+        .history(&doc, Some(rest.entries[1].from_seq.unwrap()), Some(2))
+        .await
+        .unwrap();
     assert!(last.entries.is_empty());
     // The room was loaded from those rows.
     assert_eq!(text_of(&hub, &doc).await, "q\u{4E2D}za\u{1F600}b");
@@ -470,26 +549,124 @@ async fn limits_and_errors_with_pairs_and_cjk() {
     };
     let class = |a: &Value| error_class(a);
     // Inside a pair.
-    assert_eq!(class(&apply("op-lim-0000000000001", 1, json!([{ "at": 1, "del": 0, "ins": "x" }])).await), "invalid_op/out_of_range");
-    assert_eq!(class(&apply("op-lim-0000000000002", 1, json!([{ "at": 0, "del": 1, "ins": "" }])).await), "invalid_op/out_of_range");
+    assert_eq!(
+        class(
+            &apply(
+                "op-lim-0000000000001",
+                1,
+                json!([{ "at": 1, "del": 0, "ins": "x" }])
+            )
+            .await
+        ),
+        "invalid_op/out_of_range"
+    );
+    assert_eq!(
+        class(
+            &apply(
+                "op-lim-0000000000002",
+                1,
+                json!([{ "at": 0, "del": 1, "ins": "" }])
+            )
+            .await
+        ),
+        "invalid_op/out_of_range"
+    );
     // Past the end.
-    assert_eq!(class(&apply("op-lim-0000000000003", 1, json!([{ "at": 4, "del": 0, "ins": "x" }])).await), "invalid_op/out_of_range");
+    assert_eq!(
+        class(
+            &apply(
+                "op-lim-0000000000003",
+                1,
+                json!([{ "at": 4, "del": 0, "ins": "x" }])
+            )
+            .await
+        ),
+        "invalid_op/out_of_range"
+    );
     // A base_seq ahead.
-    assert_eq!(class(&apply("op-lim-0000000000004", 9, json!([{ "at": 0, "del": 0, "ins": "x" }])).await), "invalid_op/out_of_range");
+    assert_eq!(
+        class(
+            &apply(
+                "op-lim-0000000000004",
+                9,
+                json!([{ "at": 0, "del": 0, "ins": "x" }])
+            )
+            .await
+        ),
+        "invalid_op/out_of_range"
+    );
     // Not in normal form.
-    assert_eq!(class(&apply("op-lim-0000000000005", 1, json!([])).await), "invalid_op/bad_edits");
-    assert_eq!(class(&apply("op-lim-0000000000006", 1, json!([{ "at": 0, "del": 0, "ins": "" }])).await), "invalid_op/bad_edits");
-    assert_eq!(class(&apply("op-lim-0000000000007", 1, json!([{ "at": 0, "del": 2, "ins": "a" }, { "at": 2, "del": 0, "ins": "b" }])).await), "invalid_op/bad_edits");
-    let many: Vec<Value> = (0..1001).map(|i| json!({ "at": i, "del": 0, "ins": "x" })).collect();
-    assert_eq!(class(&apply("op-lim-0000000000008", 1, json!(many)).await), "invalid_op/bad_edits");
+    assert_eq!(
+        class(&apply("op-lim-0000000000005", 1, json!([])).await),
+        "invalid_op/bad_edits"
+    );
+    assert_eq!(
+        class(
+            &apply(
+                "op-lim-0000000000006",
+                1,
+                json!([{ "at": 0, "del": 0, "ins": "" }])
+            )
+            .await
+        ),
+        "invalid_op/bad_edits"
+    );
+    assert_eq!(
+        class(
+            &apply(
+                "op-lim-0000000000007",
+                1,
+                json!([{ "at": 0, "del": 2, "ins": "a" }, { "at": 2, "del": 0, "ins": "b" }])
+            )
+            .await
+        ),
+        "invalid_op/bad_edits"
+    );
+    let many: Vec<Value> = (0..1001)
+        .map(|i| json!({ "at": i, "del": 0, "ins": "x" }))
+        .collect();
+    assert_eq!(
+        class(&apply("op-lim-0000000000008", 1, json!(many)).await),
+        "invalid_op/bad_edits"
+    );
     // Text a document may not hold.
-    assert_eq!(class(&apply("op-lim-0000000000009", 1, json!([{ "at": 0, "del": 0, "ins": "a\r" }])).await), "invalid_op/bad_text");
-    assert_eq!(class(&apply("op-lim-0000000000010", 1, json!([{ "at": 0, "del": 0, "ins": "a\u{0}" }])).await), "invalid_op/bad_text");
+    assert_eq!(
+        class(
+            &apply(
+                "op-lim-0000000000009",
+                1,
+                json!([{ "at": 0, "del": 0, "ins": "a\r" }])
+            )
+            .await
+        ),
+        "invalid_op/bad_text"
+    );
+    assert_eq!(
+        class(
+            &apply(
+                "op-lim-0000000000010",
+                1,
+                json!([{ "at": 0, "del": 0, "ins": "a\u{0}" }])
+            )
+            .await
+        ),
+        "invalid_op/bad_text"
+    );
     // Too large: a text of two million units, then one unit more.
     let big = "a".repeat(1_999_990);
-    let ok_edit = apply("op-lim-0000000000011", 1, json!([{ "at": 3, "del": 0, "ins": big }])).await;
+    let ok_edit = apply(
+        "op-lim-0000000000011",
+        1,
+        json!([{ "at": 3, "del": 0, "ins": big }]),
+    )
+    .await;
     assert!(ok_edit.get("error").is_none(), "{ok_edit}");
-    let over = apply("op-lim-0000000000012", 2, json!([{ "at": 3, "del": 0, "ins": "a".repeat(20) }])).await;
+    let over = apply(
+        "op-lim-0000000000012",
+        2,
+        json!([{ "at": 3, "del": 0, "ins": "a".repeat(20) }]),
+    )
+    .await;
     assert_eq!(class(&over), "too_large");
     // Nothing of those was applied.
     let read = rpc_as(&server, &server.admin, "text.read", json!({ "doc": doc })).await;
@@ -497,13 +674,29 @@ async fn limits_and_errors_with_pairs_and_cjk() {
     // Wrong kind.
     for (method, params) in [
         ("workbook.info", json!({ "doc": doc })),
-        ("sheet.cells", json!({ "doc": doc, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 1, "c1": 1 } })),
-        ("op.undo", json!({ "doc": doc, "op_id": "op-lim-0000000000020" })),
-        ("op.redo", json!({ "doc": doc, "op_id": "op-lim-0000000000021" })),
-        ("op.apply", json!({ "doc": doc, "op_id": "op-lim-0000000000022", "base_seq": 2, "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "x" }] } })),
+        (
+            "sheet.cells",
+            json!({ "doc": doc, "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 1, "c1": 1 } }),
+        ),
+        (
+            "op.undo",
+            json!({ "doc": doc, "op_id": "op-lim-0000000000020" }),
+        ),
+        (
+            "op.redo",
+            json!({ "doc": doc, "op_id": "op-lim-0000000000021" }),
+        ),
+        (
+            "op.apply",
+            json!({ "doc": doc, "op_id": "op-lim-0000000000022", "base_seq": 2, "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "x" }] } }),
+        ),
     ] {
         let answer = rpc_as(&server, &server.admin, method, params).await;
-        assert_eq!(error_class(&answer), "invalid_op/wrong_kind", "{method}: {answer}");
+        assert_eq!(
+            error_class(&answer),
+            "invalid_op/wrong_kind",
+            "{method}: {answer}"
+        );
     }
 }
 
@@ -533,11 +726,19 @@ async fn uploads_in_every_encoding_and_downloads_as_md_and_html() {
     let mut utf8 = vec![0xEF, 0xBB, 0xBF];
     utf8.extend_from_slice("# T\u{ed}tulo \u{1F600}\r\nline\r\n".as_bytes());
     let answer = upload(utf8, Some("markdown")).await;
-    assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
+    assert_eq!(
+        answer.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&answer.body)
+    );
     let body = answer.json();
     assert_eq!(body["doc"]["kind"], "markdown");
     assert_eq!(body["doc"]["title"], "Imported");
-    assert_eq!(read(body["doc"]["id"].as_str().unwrap().to_owned()).await, "# T\u{ed}tulo \u{1F600}\nline\n");
+    assert_eq!(
+        read(body["doc"]["id"].as_str().unwrap().to_owned()).await,
+        "# T\u{ed}tulo \u{1F600}\nline\n"
+    );
     // UTF-16 with a byte-order mark.
     let mut utf16 = vec![0xFF, 0xFE];
     for unit in "\u{4E2D}\u{6587} \u{1F600}".encode_utf16() {
@@ -545,12 +746,23 @@ async fn uploads_in_every_encoding_and_downloads_as_md_and_html() {
     }
     let answer = upload(utf16, Some("markdown")).await;
     assert_eq!(answer.status, 200);
-    assert_eq!(read(answer.json()["doc"]["id"].as_str().unwrap().to_owned()).await, "\u{4E2D}\u{6587} \u{1F600}");
+    assert_eq!(
+        read(answer.json()["doc"]["id"].as_str().unwrap().to_owned()).await,
+        "\u{4E2D}\u{6587} \u{1F600}"
+    );
     // GB18030 (not valid as UTF-8).
     let gb = vec![0xD6, 0xD0, 0xCE, 0xC4, 0x0A];
     let answer = upload(gb, Some("markdown")).await;
-    assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
-    assert_eq!(read(answer.json()["doc"]["id"].as_str().unwrap().to_owned()).await, "\u{4E2D}\u{6587}\n");
+    assert_eq!(
+        answer.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&answer.body)
+    );
+    assert_eq!(
+        read(answer.json()["doc"]["id"].as_str().unwrap().to_owned()).await,
+        "\u{4E2D}\u{6587}\n"
+    );
     // An empty file is an empty document; a file of NULs is not text.
     let answer = upload(Vec::new(), Some("markdown")).await;
     assert_eq!(answer.status, 200);
@@ -568,36 +780,109 @@ async fn uploads_in_every_encoding_and_downloads_as_md_and_html() {
     assert_eq!(error_class(&answer.json()), "bad_file");
 
     // Download.
-    let made = upload("# Title\n\n<script>alert(1)</script>\n\n\u{4E2D}\u{6587}\n".as_bytes().to_vec(), Some("markdown")).await;
+    let made = upload(
+        "# Title\n\n<script>alert(1)</script>\n\n\u{4E2D}\u{6587}\n"
+            .as_bytes()
+            .to_vec(),
+        Some("markdown"),
+    )
+    .await;
     let doc = made.json()["doc"]["id"].as_str().unwrap().to_owned();
     let cookie = admin.cookie.clone();
-    let md = http(&server, "GET", &format!("/api/docs/{doc}/download"), &[("Cookie", &cookie)], b"").await;
+    let md = http(
+        &server,
+        "GET",
+        &format!("/api/docs/{doc}/download"),
+        &[("Cookie", &cookie)],
+        b"",
+    )
+    .await;
     assert_eq!(md.status, 200);
-    assert!(md.header("content-type").unwrap().starts_with("text/markdown"));
-    assert!(md.header("content-disposition").unwrap().contains("Imported.md"));
-    assert_eq!(String::from_utf8(md.body).unwrap(), "# Title\n\n<script>alert(1)</script>\n\n\u{4E2D}\u{6587}\n");
-    let html = http(&server, "GET", &format!("/api/docs/{doc}/download?format=html"), &[("Cookie", &cookie)], b"").await;
+    assert!(
+        md.header("content-type")
+            .unwrap()
+            .starts_with("text/markdown")
+    );
+    assert!(
+        md.header("content-disposition")
+            .unwrap()
+            .contains("Imported.md")
+    );
+    assert_eq!(
+        String::from_utf8(md.body).unwrap(),
+        "# Title\n\n<script>alert(1)</script>\n\n\u{4E2D}\u{6587}\n"
+    );
+    let html = http(
+        &server,
+        "GET",
+        &format!("/api/docs/{doc}/download?format=html"),
+        &[("Cookie", &cookie)],
+        b"",
+    )
+    .await;
     assert_eq!(html.status, 200);
-    assert!(html.header("content-type").unwrap().starts_with("text/html"));
-    assert!(html.header("content-disposition").unwrap().contains(".html"));
+    assert!(
+        html.header("content-type")
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert!(
+        html.header("content-disposition")
+            .unwrap()
+            .contains(".html")
+    );
     let page = String::from_utf8(html.body).unwrap();
     assert!(page.contains("<h1"), "{page}");
     assert!(page.contains("\u{4E2D}\u{6587}"));
-    assert!(!page.contains("<script>alert(1)</script>"), "raw HTML is shown as text, not run");
+    assert!(
+        !page.contains("<script>alert(1)</script>"),
+        "raw HTML is shown as text, not run"
+    );
     assert!(page.contains("&lt;script&gt;"));
     // Another format, and a sheet as a page, are refused.
-    let bad = http(&server, "GET", &format!("/api/docs/{doc}/download?format=pdf"), &[("Cookie", &cookie)], b"").await;
+    let bad = http(
+        &server,
+        "GET",
+        &format!("/api/docs/{doc}/download?format=pdf"),
+        &[("Cookie", &cookie)],
+        b"",
+    )
+    .await;
     assert_eq!(bad.status, 400);
     let sheet = rpc_as(&server, admin, "doc.create", json!({ "title": "S" })).await;
     let sheet = ok(&sheet)["doc"]["id"].as_str().unwrap().to_owned();
-    let bad = http(&server, "GET", &format!("/api/docs/{sheet}/download?format=html"), &[("Cookie", &cookie)], b"").await;
+    let bad = http(
+        &server,
+        "GET",
+        &format!("/api/docs/{sheet}/download?format=html"),
+        &[("Cookie", &cookie)],
+        b"",
+    )
+    .await;
     assert_eq!(bad.status, 400);
     // A version downloads as .md too.
-    let v = rpc_as(&server, admin, "version.create", json!({ "doc": doc, "name": "v" })).await;
+    let v = rpc_as(
+        &server,
+        admin,
+        "version.create",
+        json!({ "doc": doc, "name": "v" }),
+    )
+    .await;
     let v = ok(&v)["version"]["id"].as_str().unwrap().to_owned();
-    let file = http(&server, "GET", &format!("/api/docs/{doc}/versions/{v}/download"), &[("Cookie", &cookie)], b"").await;
+    let file = http(
+        &server,
+        "GET",
+        &format!("/api/docs/{doc}/versions/{v}/download"),
+        &[("Cookie", &cookie)],
+        b"",
+    )
+    .await;
     assert_eq!(file.status, 200);
-    assert!(file.header("content-type").unwrap().starts_with("text/markdown"));
+    assert!(
+        file.header("content-type")
+            .unwrap()
+            .starts_with("text/markdown")
+    );
 }
 
 #[tokio::test]
@@ -608,16 +893,37 @@ async fn doc_get_list_and_rename_for_a_markdown_document() {
     assert_eq!(ok(&got)["doc"]["kind"], "markdown");
     assert_eq!(ok(&got)["doc"]["role"], "owner");
     let (mut a, _) = join(&server, &server.admin, &doc).await;
-    ok(&rpc_as(&server, &server.admin, "doc.rename", json!({ "doc": doc, "title": "Renamed" })).await);
+    ok(&rpc_as(
+        &server,
+        &server.admin,
+        "doc.rename",
+        json!({ "doc": doc, "title": "Renamed" }),
+    )
+    .await);
     let note = a.note("doc.renamed").await;
     assert_eq!(note["params"], json!({ "doc": doc, "title": "Renamed" }));
     let list = rpc_as(&server, &server.admin, "doc.list", json!({})).await;
     let docs = ok(&list)["docs"].as_array().unwrap().clone();
-    assert!(docs.iter().any(|d| d["id"] == doc && d["kind"] == "markdown" && d["title"] == "Renamed"));
+    assert!(
+        docs.iter()
+            .any(|d| d["id"] == doc && d["kind"] == "markdown" && d["title"] == "Renamed")
+    );
     // Restoring sends doc.reset without info.
-    let v = rpc_as(&server, &server.admin, "version.create", json!({ "doc": doc, "name": "k" })).await;
+    let v = rpc_as(
+        &server,
+        &server.admin,
+        "version.create",
+        json!({ "doc": doc, "name": "k" }),
+    )
+    .await;
     let v = ok(&v)["version"]["id"].as_str().unwrap().to_owned();
-    ok(&rpc_as(&server, &server.admin, "version.restore", json!({ "doc": doc, "version": v })).await);
+    ok(&rpc_as(
+        &server,
+        &server.admin,
+        "version.restore",
+        json!({ "doc": doc, "version": v }),
+    )
+    .await);
     let reset = a.note("doc.reset").await;
     assert!(reset["params"].get("info").is_none(), "{reset}");
     assert_eq!(reset["params"]["seq"], 2);

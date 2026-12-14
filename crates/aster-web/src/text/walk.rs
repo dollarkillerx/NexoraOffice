@@ -173,14 +173,14 @@ impl Walk {
 }
 
 /// The unread rest of a walk: the step in hand, possibly part of one.
-struct Feed {
-    rest: std::vec::IntoIter<Step>,
+struct Feed<'a> {
+    rest: std::iter::Cloned<std::slice::Iter<'a, Step>>,
     head: Option<Step>,
 }
 
-impl Feed {
-    fn new(steps: &[Step]) -> Self {
-        let mut rest = steps.to_vec().into_iter();
+impl<'a> Feed<'a> {
+    fn new(steps: &'a [Step]) -> Self {
+        let mut rest = steps.iter().cloned();
         let head = rest.next();
         Self { rest, head }
     }

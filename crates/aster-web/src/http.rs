@@ -589,7 +589,12 @@ fn document_response(kind: DocKind, title: &str, bytes: Vec<u8>) -> Response {
     attachment(title, extension, content_type, bytes)
 }
 
-fn attachment(title: &str, extension: &str, content_type: &'static str, bytes: Vec<u8>) -> Response {
+fn attachment(
+    title: &str,
+    extension: &str,
+    content_type: &'static str,
+    bytes: Vec<u8>,
+) -> Response {
     let stem: String = title.chars().filter(|c| !bad_name_char(*c)).collect();
     let stem = stem.trim();
     let stem = if stem.is_empty() { "document" } else { stem };
@@ -665,9 +670,7 @@ async fn upload(State(state): State<AppState>, request: Request) -> Response {
         Some(text) => match DocKind::parse(&text) {
             Some(kind) => kind,
             None => {
-                return error_response(&ApiError::params(
-                    "X-Aster-Kind is sheet or markdown",
-                ));
+                return error_response(&ApiError::params("X-Aster-Kind is sheet or markdown"));
             }
         },
     };
@@ -695,7 +698,9 @@ async fn upload(State(state): State<AppState>, request: Request) -> Response {
 
 /// The value of `format` in a query string, if there is one.
 fn format_of(query: Option<&str>) -> Option<&str> {
-    query?.split('&').find_map(|pair| pair.strip_prefix("format="))
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("format="))
 }
 
 async fn download(
@@ -728,7 +733,12 @@ async fn download(
     // page is made the way the desktop application exports one.
     let source = String::from_utf8_lossy(&file.bytes);
     let page = aster_markdown::export::page(&source, &file.title);
-    attachment(&file.title, "html", "text/html; charset=utf-8", page.into_bytes())
+    attachment(
+        &file.title,
+        "html",
+        "text/html; charset=utf-8",
+        page.into_bytes(),
+    )
 }
 
 async fn download_version(

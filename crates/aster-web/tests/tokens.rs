@@ -7,15 +7,7 @@ use common::*;
 use serde_json::json;
 
 async fn reads(w: &World, secret: &str) -> String {
-    error_class(
-        &rpc_token(
-            &w.server,
-            secret,
-            "workbook.info",
-            json!({ "doc": w.wb }),
-        )
-        .await,
-    )
+    error_class(&rpc_token(&w.server, secret, "workbook.info", json!({ "doc": w.wb })).await)
 }
 
 async fn make(w: &World, who: &Login, scope: &str) -> String {

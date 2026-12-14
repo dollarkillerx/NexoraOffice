@@ -403,10 +403,7 @@ mod tests {
     #[test]
     fn touching_edits_become_one_and_positions_count_utf16() {
         let text = "\u{1F600}a\u{4E2D}b";
-        let edits = edits_for(
-            text,
-            vec![(4..5, "x".to_owned()), (5..8, "y".to_owned())],
-        );
+        let edits = edits_for(text, vec![(4..5, "x".to_owned()), (5..8, "y".to_owned())]);
         assert_eq!(
             edits,
             vec![TextEdit {
@@ -421,7 +418,9 @@ mod tests {
     #[test]
     fn many_edits_become_one() {
         let text = "a-".repeat(2_000);
-        let changes: Vec<_> = (0..2_000).map(|i| (i * 2..i * 2 + 1, "b".to_owned())).collect();
+        let changes: Vec<_> = (0..2_000)
+            .map(|i| (i * 2..i * 2 + 1, "b".to_owned()))
+            .collect();
         let edits = edits_for(&text, changes);
         assert_eq!(edits.len(), 1);
         assert_eq!(run(&text, &edits), "b-".repeat(2_000));
@@ -441,11 +440,15 @@ mod tests {
         let text = "a\nb\nc";
         let plan = plan_replace_lines(&json!({"start_line": 2, "end_line": 2, "text": ""}))
             .map(|f| f(text));
-        let Ok(Ok(plan)) = plan else { panic!("no plan") };
+        let Ok(Ok(plan)) = plan else {
+            panic!("no plan")
+        };
         assert_eq!(run(text, &plan.edits), "a\nc");
         let plan = plan_replace_lines(&json!({"start_line": 3, "end_line": 3, "text": ""}))
             .map(|f| f(text));
-        let Ok(Ok(plan)) = plan else { panic!("no plan") };
+        let Ok(Ok(plan)) = plan else {
+            panic!("no plan")
+        };
         assert_eq!(run(text, &plan.edits), "a\nb");
     }
 }

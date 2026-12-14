@@ -465,9 +465,7 @@ async fn doc_method(
         }
         "version.create" => {
             let p: VersionCreateParams = params(value)?;
-            let version = hub
-                .create_version(&p.doc, &who.caller(), &p.name)
-                .await?;
+            let version = hub.create_version(&p.doc, &who.caller(), &p.name).await?;
             result(VersionCreateResult { version })
         }
         "version.restore" => {

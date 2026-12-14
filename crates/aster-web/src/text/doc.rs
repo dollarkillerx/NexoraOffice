@@ -150,10 +150,12 @@ impl TextDoc {
             return Err(TextError::Conflict);
         }
         let passed: i64 = unseen.iter().map(|c| delta(edits_of(c))).sum();
-        let mut len = usize::try_from(self.units as i64 - passed).map_err(|_| TextError::Conflict)?;
+        let mut len =
+            usize::try_from(self.units as i64 - passed).map_err(|_| TextError::Conflict)?;
         let mut mine = Walk::from_edits(edits, len)?;
         for change in unseen {
-            let theirs = Walk::from_edits(edits_of(change), len).map_err(|_| TextError::Conflict)?;
+            let theirs =
+                Walk::from_edits(edits_of(change), len).map_err(|_| TextError::Conflict)?;
             mine = transform(&theirs, &mine).1;
             len = theirs.after();
         }
@@ -190,10 +192,7 @@ impl TextDoc {
     pub fn replay(&mut self, row: &OpRow) -> Result<(), String> {
         let change = change_of(row).ok_or("a stored change is not an edit")?;
         if change.seq != self.seq + 1 {
-            return Err(format!(
-                "change {} follows change {}",
-                change.seq, self.seq
-            ));
+            return Err(format!("change {} follows change {}", change.seq, self.seq));
         }
         let text = apply(&self.text, edits_of(&change))
             .map_err(|_| format!("change {} does not replay", change.seq))?;

@@ -8,8 +8,8 @@ mod common;
 use std::sync::Arc;
 
 use aster_web::book::Book;
-use aster_web::protocol::{Align, Axis, CellView, ClearWhat, Op, SheetMeta, Style, StylePatch};
 use aster_web::protocol::DocKind;
+use aster_web::protocol::{Align, Axis, CellView, ClearWhat, Op, SheetMeta, Style, StylePatch};
 use aster_web::room::{Caller, Hub};
 use common::*;
 

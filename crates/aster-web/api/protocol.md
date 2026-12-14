@@ -583,7 +583,9 @@ type TextChange = { seq: number; op_id: string; by: User; op: TextOp };
   `\r` and no U+0000 (`bad_text`). An edit does not reach past the end of
   the text and cuts no surrogate pair in two: neither `at` nor `at + del`
   falls inside one (`out_of_range`). The text after the change is at most
-  2,000,000 units (`too_large`).
+  2,000,000 units (`too_large`, which is an error code of its own, not a
+  reason of `invalid_op`). A message whose JSON holds half a surrogate pair
+  may be turned away as malformed (`-32700`) before `bad_text` can be said.
 - **Moving an edit through earlier changes.** When changes were applied
   after `base_seq`, the server moves the incoming op through them one by
   one, in `seq` order, and applies what comes out. With `B` the change
@@ -617,7 +619,10 @@ type TextChange = { seq: number; op_id: string; by: User; op: TextOp };
 - `text.read` answers the whole text and the `seq` it belongs to. With
   `version` the `seq` is the version's.
 - An edit whose `base_seq` lies before a `version.restore` is `conflict`:
-  the text it was made on is gone.
+  the text it was made on is gone. So is one whose `base_seq` is more than
+  10,000 changes behind: the server does not move an edit that far. A
+  `base_seq` above the document's `seq` is `out_of_range`, in an edit and
+  in `text.changes` (`after_seq`) alike.
 - `text.changes` answers the edits with `seq` above `after_seq`, at most
   `limit` of them (default 500, at most 1,000). A client that fell behind
   (a gap in `seq`, a lost connection) catches up with it. When a version

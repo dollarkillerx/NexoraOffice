@@ -179,6 +179,10 @@ impl Content for TextContent {
                 "a text document takes text edits; undo and redo are the client's",
             ));
         };
+        // Before anything is read from the store for it.
+        if self.doc.too_far_behind(base_seq) {
+            return Err(TextError::Conflict.into_api());
+        }
         let older = self.older(env, base_seq).await?;
         let resolved = self
             .doc

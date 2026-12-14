@@ -15,6 +15,9 @@ pub const WINDOW_CHANGES: usize = 1_000;
 /// The most inserted text, in bytes, that stays in memory with them (the
 /// newest change always stays).
 pub const WINDOW_BYTES: usize = 4 * 1024 * 1024;
+/// An edit made on a text more than this many changes old is not moved
+/// through them (`conflict`): its sender reads the text again.
+pub const MAX_BEHIND: u64 = 10_000;
 
 /// A change checked and moved, ready to be stored and then committed.
 #[derive(Debug)]
@@ -103,6 +106,11 @@ impl TextDoc {
     /// that old needs them from the store.
     pub fn floor(&self) -> u64 {
         self.floor
+    }
+
+    /// Is an edit made at `base_seq` too old to be moved to the text of now?
+    pub fn too_far_behind(&self, base_seq: u64) -> bool {
+        self.seq.saturating_sub(base_seq) > MAX_BEHIND
     }
 
     /// Make the document equal to `text`, which is what change `seq` (a

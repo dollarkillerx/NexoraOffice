@@ -533,3 +533,14 @@ fn changes_older_than_the_window_come_from_the_caller() {
     assert_eq!(some.len(), 10);
     assert!(more);
 }
+
+#[test]
+fn an_edit_far_behind_is_not_moved() {
+    use super::doc::MAX_BEHIND;
+    let doc = TextDoc::open("abc".to_owned(), MAX_BEHIND + 5).unwrap();
+    assert!(doc.too_far_behind(4));
+    assert!(!doc.too_far_behind(5));
+    assert!(!doc.too_far_behind(MAX_BEHIND + 5));
+    // Above `seq` is another error (`out_of_range`), not this one.
+    assert!(!doc.too_far_behind(MAX_BEHIND + 6));
+}

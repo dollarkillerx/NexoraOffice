@@ -10,7 +10,7 @@ import { hasLoneSurrogate } from "../text/ot";
 import { WriterDoc, emptyParagraph, idsIn } from "./doc";
 import { OBJ, applyLookPatch, applyTextEdits, lengthOf, normalizeSpans, rebaseSpans, sliceSpans, textOf } from "./spans";
 
-export type StyleInfo = { id: string; name: string; heading?: number };
+export type StyleInfo = { id: string; name: string; heading?: number; default?: true };
 
 export type Rules = {
   styles: readonly StyleInfo[];

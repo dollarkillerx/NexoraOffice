@@ -3,7 +3,8 @@ import { defineConfig } from "vitest/config";
 
 // The server listens here in development; the Vite dev server forwards the
 // four paths the client talks to, so the page and the API share one origin.
-const SERVER = "http://127.0.0.1:8787";
+// `ASTER_WEB_DEV_SERVER` points the proxy somewhere else (a test server).
+const SERVER = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env.ASTER_WEB_DEV_SERVER ?? "http://127.0.0.1:8787";
 
 export default defineConfig({
   plugins: [react()],

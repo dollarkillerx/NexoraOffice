@@ -16,7 +16,7 @@ import { Moving, MovingConflict, effectOf, isEmpty, lengthBefore, type Effect as
 import { paraLength } from "../writer/spans";
 
 export const WRITER_STYLES: StyleInfo[] = [
-  { id: "Normal", name: "Normal" },
+  { id: "Normal", name: "Normal", default: true },
   { id: "Heading1", name: "Heading 1", heading: 1 },
   { id: "Heading2", name: "Heading 2", heading: 2 },
   { id: "Heading3", name: "Heading 3", heading: 3 },

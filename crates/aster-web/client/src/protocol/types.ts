@@ -237,7 +237,7 @@ export type WriterInfo = {
   blocks: number;
   /** The first section, CSS pixels. */
   page: { width: number; height: number; margin: { top: number; right: number; bottom: number; left: number } };
-  styles: { id: string; name: string; heading?: number }[];
+  styles: { id: string; name: string; heading?: number; default?: true }[];
   /** In the file and kept, but not shown by this client. */
   kept: { headers_footers: boolean; footnotes: number; comments: number; tracked_changes: boolean; drawings: number };
 };

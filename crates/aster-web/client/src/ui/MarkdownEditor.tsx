@@ -108,7 +108,7 @@ function EditorBody({ store, session, onRetry }: { store: TextStore; session: Te
   const formatting = !readOnly && showSource;
   return (
     <div className={`editor md-editor ${layout.phone ? "phone" : "desktop"}`}>
-      <TopBar store={store} session={session} panel={panel} setPanel={setPanel} phone={layout.phone} downloads={downloads} />
+      <TopBar store={store} session={session} panel={panel} setPanel={setPanel} phone={layout.phone} downloads={downloads} downloadLabel={t("md.download")} />
       {!layout.phone && formatting && <MarkdownBar store={store} session={session} format={(c) => api.current?.format(c)} phone={false} />}
       <ViewRow view={view} setView={setChosen} phone={layout.phone} allPictures={allPictures} setAllPictures={setAllPictures} showPictures={showPreview} />
       <PreviewBanner store={store} session={session} />

@@ -2,10 +2,12 @@
 // them; nothing here sets HTML). Pictures stay placeholders until asked for,
 // one by one or all at once; a click on a task box changes the source.
 
-import { forwardRef, useMemo } from "react";
+import { forwardRef, useDeferredValue, useMemo } from "react";
 import { renderMarkdown, toggleTaskEdit } from "../md/render";
 import type { TextSession } from "../store/textSession";
 import type { TextStore } from "../store/textStore";
+import { valueDiff } from "../text/diff";
+import { mapPosition } from "../text/ot";
 import { useT } from "./ctx";
 import { useSelector } from "./hooks";
 
@@ -22,7 +24,9 @@ type Props = {
 
 export const MarkdownPreview = forwardRef<HTMLDivElement, Props>(function MarkdownPreview({ store, session, allPictures, loaded, loadPicture, onScroll }, ref) {
   const t = useT();
-  const shown = useSelector(store, (s) => s.shown);
+  const now = useSelector(store, (s) => s.shown);
+  // The preview may lag behind the keystrokes in a long document; what it shows once it catches up is the same.
+  const shown = useDeferredValue(now);
   const editable = useSelector(store, (s) => !s.readOnly);
   const words = useMemo(() => ({ loadPicture: t("md.loadPicture"), picture: t("md.picture"), task: t("md.task") }), [t]);
   const content = useMemo(
@@ -32,7 +36,10 @@ export const MarkdownPreview = forwardRef<HTMLDivElement, Props>(function Markdo
         loadImage: loadPicture,
         toggleTask: editable
           ? (offset) => {
-              const edit = toggleTaskEdit(store.text, offset);
+              // The box was drawn from `shown`, which may be older than the text: find it in the text as it is now.
+              const moved = valueDiff(shown, store.text);
+              const at = moved ? mapPosition(offset, [moved]) : offset;
+              const edit = toggleTaskEdit(store.text, at);
               if (edit) session.edit([edit], undefined, "command");
             }
           : undefined,

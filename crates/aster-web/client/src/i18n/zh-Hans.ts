@@ -386,6 +386,7 @@ export const zhHans: Dict = {
   "md.fmt.link": "链接",
   "md.fmt.table": "表格",
   "md.fmt.rule": "分隔线",
+  "md.download": "下载 Markdown 文档",
   "md.downloadMd": "Markdown（.md）",
   "md.downloadHtml": "网页（.html）",
   "md.stats": "{chars} 字符 · {words} 词 · {lines} 行",

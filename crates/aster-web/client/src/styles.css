@@ -481,7 +481,8 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .md-editor.phone .md-mirror-layer { font-size: 16px; padding: 12px 14px; }
 .md-caret { position: relative; display: inline-block; width: 0; height: 1.2em; vertical-align: text-bottom; }
 .md-caret::before { content: ""; position: absolute; left: -1px; top: 0; bottom: 0; width: 2px; background: var(--caret); }
-.md-caret-name { position: absolute; left: -1px; bottom: 100%; padding: 0 5px; border-radius: 4px 4px 4px 0; background: var(--caret); color: #fff; font: 600 11px/16px var(--font); white-space: nowrap; }
+.md-caret-name { position: absolute; left: -1px; bottom: 100%; padding: 0 5px; border-radius: 4px 4px 4px 0; background: var(--caret); color: #fff; font: 600 11px/16px var(--font); white-space: nowrap; transition: opacity 0.4s; }
+.md-caret-name.faded { opacity: 0; }
 .md-sel { background: color-mix(in srgb, var(--caret) 30%, transparent); }
 
 .md-preview { flex: 1; min-width: 0; overflow: auto; padding: 18px 24px 40px; background: var(--surface); }

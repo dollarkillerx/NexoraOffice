@@ -386,6 +386,7 @@ const dict = {
   "md.fmt.link": "Link",
   "md.fmt.table": "Table",
   "md.fmt.rule": "Horizontal rule",
+  "md.download": "Download Markdown document",
   "md.downloadMd": "Markdown (.md)",
   "md.downloadHtml": "Web page (.html)",
   "md.stats": "{chars} characters · {words} words · {lines} lines",

@@ -26,6 +26,8 @@ type Props = {
   phone: boolean;
   /** The files offered by the download button; more than one makes it a menu. */
   downloads: Download[];
+  /** The download button's name, by the document's kind; the workbook's when absent. */
+  downloadLabel?: string;
   /** Called before leaving for the list: a sheet finishes the cell being edited. */
   beforeLeave?: () => void;
 };
@@ -98,7 +100,7 @@ function People({ store, onClick }: { store: DocShell; onClick: () => void }) {
   );
 }
 
-export function TopBar({ store, session, panel, setPanel, phone, downloads, beforeLeave }: Props) {
+export function TopBar({ store, session, panel, setPanel, phone, downloads, downloadLabel, beforeLeave }: Props) {
   const t = useT();
   const { navigate } = useApp();
   const offers = useOffers(store);
@@ -123,7 +125,7 @@ export function TopBar({ store, session, panel, setPanel, phone, downloads, befo
           <IconPeople /> {users}
         </button>
         <IconButton label={t("menu.title")} onClick={() => setPanel("menu")} className="big"><IconMenu /></IconButton>
-        {panel === "menu" && <MenuSheet downloads={downloads} setPanel={setPanel} offers={offers} />}
+        {panel === "menu" && <MenuSheet downloads={downloads} downloadLabel={downloadLabel} setPanel={setPanel} offers={offers} />}
       </header>
     );
   }
@@ -138,7 +140,7 @@ export function TopBar({ store, session, panel, setPanel, phone, downloads, befo
       <IconButton label={t("panel.history")} pressed={panel === "history"} onClick={() => toggle("history")}><IconHistory /></IconButton>
       {offers.ai && <IconButton label={t("panel.access")} pressed={panel === "access"} onClick={() => toggle("access")}><IconAi /></IconButton>}
       {offers.share && <IconButton label={t("panel.share")} pressed={panel === "share"} onClick={() => toggle("share")}><IconShare /></IconButton>}
-      <DownloadButton downloads={downloads} />
+      <DownloadButton downloads={downloads} label={downloadLabel} />
       <IconButton label={t("menu.title")} buttonRef={menuBtn} expanded={menu !== null} onClick={() => setMenu(menu ? null : menuBtn.current!.getBoundingClientRect())}><IconMenu /></IconButton>
       {menu && (
         <Popover anchor={menu} align="end" onClose={() => setMenu(null)}>
@@ -171,7 +173,7 @@ export function AppMenuItems({ onClose, accountItems }: { onClose: () => void; a
 }
 
 /** The phone's menu: the panels and the download, then language and the account entries. */
-function MenuSheet({ downloads, setPanel, offers }: { downloads: Download[]; setPanel: (p: PanelKind | null) => void; offers: { share: boolean; ai: boolean } }) {
+function MenuSheet({ downloads, downloadLabel, setPanel, offers }: { downloads: Download[]; downloadLabel?: string; setPanel: (p: PanelKind | null) => void; offers: { share: boolean; ai: boolean } }) {
   const t = useT();
   const { fake, toast, lang, setLang } = useApp();
   const account = useAccountMenu();
@@ -185,7 +187,7 @@ function MenuSheet({ downloads, setPanel, offers }: { downloads: Download[]; set
         {offers.ai && <button type="button" className="big-row" onClick={() => go("access")}><IconAi /> {t("panel.access")}</button>}
         {downloads.map((d) => (
           <a key={d.label} className="big-row" href={d.href} download onClick={(e) => { if (fake) { e.preventDefault(); toast(t("fake.noDownload")); } }}>
-            <IconDownload /> {downloads.length > 1 ? d.label : t("top.download")}
+            <IconDownload /> {downloads.length > 1 ? d.label : downloadLabel ?? t("top.download")}
           </a>
         ))}
         <h3 className="group-title"><IconGlobe /> {t("menu.language")}</h3>
@@ -208,8 +210,9 @@ function MenuSheet({ downloads, setPanel, offers }: { downloads: Download[]; set
 }
 
 /** One file: a link that downloads it. Several: a button that opens a menu of them. */
-function DownloadButton({ downloads }: { downloads: Download[] }) {
+function DownloadButton({ downloads, label }: { downloads: Download[]; label?: string }) {
   const t = useT();
+  const name = label ?? t("top.download");
   const { fake, toast } = useApp();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -221,14 +224,14 @@ function DownloadButton({ downloads }: { downloads: Download[] }) {
   };
   if (downloads.length === 1) {
     return (
-      <a className="icon-btn" href={downloads[0]!.href} download aria-label={t("top.download")} title={t("top.download")} onClick={onFake}>
+      <a className="icon-btn" href={downloads[0]!.href} download aria-label={name} title={name} onClick={onFake}>
         <IconDownload />
       </a>
     );
   }
   return (
     <>
-      <IconButton label={t("top.download")} buttonRef={button} expanded={anchor !== null} onClick={() => setAnchor(anchor ? null : button.current!.getBoundingClientRect())}>
+      <IconButton label={name} buttonRef={button} expanded={anchor !== null} onClick={() => setAnchor(anchor ? null : button.current!.getBoundingClientRect())}>
         <IconDownload />
       </IconButton>
       {anchor && (

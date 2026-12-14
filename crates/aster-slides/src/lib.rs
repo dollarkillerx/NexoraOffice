@@ -1287,6 +1287,9 @@ pub struct ParaSource {
     pub end: String,
     /// As read, without sources.
     pub original: Paragraph,
+    /// The sources of the runs of `original`, in order (the paragraph's end
+    /// mark not among them): which of their looks they set themselves.
+    pub runs: Vec<Arc<RunSource>>,
     /// It sets its own alignment, list, margin and indent.
     pub own_align: bool,
     pub own_list: bool,

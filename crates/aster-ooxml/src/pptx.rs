@@ -3225,8 +3225,9 @@ fn resolve_body(
             source: None,
         };
         let original = paragraph.clone();
+        let mut run_sources = Vec::new();
         for (run, (_, raw_run)) in paragraph.runs.iter_mut().zip(&runs) {
-            run.source = Some(Arc::new(RunSource {
+            let source = Arc::new(RunSource {
                 xml: raw_run.xml.clone(),
                 props: raw_run.props_xml.clone(),
                 original: run.clone(),
@@ -3234,7 +3235,9 @@ fn resolve_body(
                 own_bold: raw_run.bold.is_some(),
                 own_italic: raw_run.italic.is_some(),
                 own_color: raw_run.color.is_some(),
-            }));
+            });
+            run_sources.push(source.clone());
+            run.source = Some(source);
         }
         paragraph.end.source = Some(aster_slides::edit::end_source(&raw.end_xml, &end));
         paragraph.source = Some(Arc::new(ParaSource {
@@ -3242,6 +3245,7 @@ fn resolve_body(
             props: raw.props_xml.clone(),
             end: raw.end_xml.clone(),
             original,
+            runs: run_sources,
             own_align: own.align.is_some(),
             own_list: own.bullet.is_some(),
             own_margin: own.margin.is_some(),

@@ -39,6 +39,7 @@ pub(crate) fn base_row(seq: u64, ids: Vec<String>, next: u32) -> VersionRow {
         by: None,
         sheet_ids: Vec::new(),
         block_ids: ids,
+        slide_ids: Vec::new(),
         next_id: next,
         size: 0,
     }

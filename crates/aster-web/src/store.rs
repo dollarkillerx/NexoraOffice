@@ -56,6 +56,12 @@ pub enum Record {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         join: Option<u64>,
     },
+    /// A presentation's change as it was applied. `join` as for `Writer`.
+    Slides {
+        op: crate::slides::wire::SlidesOp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        join: Option<u64>,
+    },
     /// The document was made equal to a saved version.
     Restore {
         version: String,
@@ -238,6 +244,9 @@ pub struct VersionRow {
     pub sheet_ids: Vec<u32>,
     /// A Word document's block ids in document order (see `crate::word`).
     pub block_ids: Vec<String>,
+    /// A presentation's ids: for each slide in order, its id and then the
+    /// ids of its own shapes in drawing order (see `crate::slides`).
+    pub slide_ids: Vec<Vec<u32>>,
     /// The next sheet id, or the number the next block id is made from.
     pub next_id: u32,
     pub size: u64,

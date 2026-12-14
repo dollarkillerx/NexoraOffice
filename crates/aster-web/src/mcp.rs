@@ -46,6 +46,7 @@ fn instructions(kind: DocKind, title: &str) -> String {
         DocKind::Sheet => ("a spreadsheet", SHEET_INSTRUCTIONS),
         DocKind::Markdown => ("a Markdown document", MARKDOWN_INSTRUCTIONS),
         DocKind::Writer => ("a Word document", crate::word::tools::INSTRUCTIONS),
+        DocKind::Slides => ("a presentation", crate::slides::tools::INSTRUCTIONS),
     };
     format!("This token is for {what} titled {title:?}. {text}")
 }

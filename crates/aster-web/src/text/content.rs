@@ -168,7 +168,7 @@ impl Content for TextContent {
     fn accepts(&self, at: &Where) -> bool {
         match at {
             Where::Text(TextPresence { cursor }) => cursor.is_none_or(|c| c.seq <= self.doc.seq()),
-            Where::Sheet(_) | Where::Writer(_) => false,
+            Where::Sheet(_) | Where::Writer(_) | Where::Slides(_) => false,
         }
     }
 

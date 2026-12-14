@@ -5,54 +5,14 @@ mod common;
 
 use std::sync::Arc;
 
-use aster_ooxml::{docx, docx_save};
+use aster_ooxml::docx;
+use aster_web::protocol::TextEdit;
 use aster_web::protocol::{DocKind, DocOp};
 use aster_web::room::Hub;
 use aster_web::word::wire::{BlockView, LookPatch, NewBlock, ParaPatch, Place, WriterOp};
-use aster_web::protocol::TextEdit;
-use aster_writer::edit;
-use aster_writer::{Path, Pos};
+use aster_writer::Path;
 use common::*;
 use serde_json::{Value, json};
-
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\xff\xff?\0\x05\xfe\x02\xfe\xa7\x9a\xa1\xb2\0\0\0\0IEND\xaeB`\x82";
-
-/// A .docx made by the editor's own functions: a heading, a paragraph with a
-/// footnote, a comment, a list, a picture and a table with a joined cell.
-fn model_docx() -> Vec<u8> {
-    let blank = docx_save::blank();
-    let mut doc = docx::read(blank.clone()).unwrap();
-    let at = |block: usize, offset: usize| Pos::new(Path::body(block), offset);
-    edit::insert_text(
-        &mut doc,
-        &at(0, 0),
-        "Report\nBody text here\nitem one\nitem two\nlast one",
-        None,
-    );
-    edit::set_style(&mut doc, &at(0, 0), &at(0, 0), "Heading1");
-    edit::set_list(&mut doc, &at(2, 0), &at(3, 0), Some(edit::ListKind::Bullet));
-    let end = doc.paragraph(&Path::body(1)).unwrap().len();
-    edit::insert_footnote(&mut doc, &at(1, end)).unwrap();
-    edit::add_comment(&mut doc, &at(0, 0), &at(0, 6), "Ann", "A", None, "check").unwrap();
-    edit::insert_picture(
-        &mut doc,
-        &at(4, 0),
-        Arc::from(PNG),
-        (952_500, 476_250),
-        Some("a dot".into()),
-    )
-    .unwrap();
-    let last = doc.body.blocks.len() - 1;
-    let len = doc.paragraph(&Path::body(last)).unwrap().len();
-    edit::insert_table(&mut doc, &at(last, len), 2, 3, 9000);
-    let table = Path::body(last + 1);
-    edit::merge_cells(
-        &mut doc,
-        &Pos::new(table.cell_block(0, 0, 0), 0),
-        &Pos::new(table.cell_block(0, 1, 0), 0),
-    );
-    docx_save::save(blank, &doc).unwrap()
-}
 
 async fn new_doc(hub: &Arc<Hub>, bytes: Option<Vec<u8>>) -> String {
     let owner = account(hub, "word-owner").await;
@@ -63,7 +23,10 @@ async fn new_doc(hub: &Arc<Hub>, bytes: Option<Vec<u8>>) -> String {
 }
 
 async fn blocks(hub: &Arc<Hub>, doc: &str) -> Vec<BlockView> {
-    hub.writer_blocks(doc, None, Some(2000), None).await.unwrap().blocks
+    hub.writer_blocks(doc, None, Some(2000), None)
+        .await
+        .unwrap()
+        .blocks
 }
 
 fn texts(blocks: &[BlockView]) -> Vec<String> {
@@ -89,7 +52,11 @@ async fn drop_the_room(hub: &Arc<Hub>) {
 fn type_at(block: &str, at: u64, del: u64, ins: &str) -> WriterOp {
     WriterOp::Text {
         block: block.to_owned(),
-        edits: vec![TextEdit { at, del, ins: ins.to_owned() }],
+        edits: vec![TextEdit {
+            at,
+            del,
+            ins: ins.to_owned(),
+        }],
     }
 }
 
@@ -124,7 +91,10 @@ fn paragraphs(blocks: &[BlockView], out: &mut Vec<(String, u64)>) {
         match block {
             BlockView::Para(p) => out.push((
                 p.id.clone(),
-                p.spans.iter().map(|s| s.t.encode_utf16().count() as u64).sum(),
+                p.spans
+                    .iter()
+                    .map(|s| s.t.encode_utf16().count() as u64)
+                    .sum(),
             )),
             BlockView::Table(t) => {
                 for cell in t.rows.iter().flat_map(|r| &r.cells) {
@@ -143,7 +113,11 @@ async fn replay_equality(hub: Arc<Hub>) {
     let mut made = 0u64;
     let mut checkpoint = None;
     for n in 0..260u64 {
-        let seq = hub.writer_blocks(&doc, Some(0), Some(1), None).await.unwrap().seq;
+        let seq = hub
+            .writer_blocks(&doc, Some(0), Some(1), None)
+            .await
+            .unwrap()
+            .seq;
         let view = blocks(&hub, &doc).await;
         let mut paras = Vec::new();
         paragraphs(&view, &mut paras);
@@ -153,30 +127,50 @@ async fn replay_equality(hub: Arc<Hub>) {
             0..=4 => {
                 let at = if len == 0 { 0 } else { rng.below(len + 1) };
                 // Stay on a character boundary by only inserting at ends and 0.
-                let at = if rng.below(2) == 0 { 0 } else { len.min(at).max(len) };
+                let at = if rng.below(2) == 0 {
+                    0
+                } else {
+                    len.min(at).max(len)
+                };
                 type_at(&id, at, 0, pieces[rng.below(5) as usize]).into()
             }
             5 => WriterOp::Look {
                 block: id,
                 from: 0,
                 to: len,
-                set: LookPatch { b: Some(rng.below(2) == 0), ..LookPatch::default() },
+                set: LookPatch {
+                    b: Some(rng.below(2) == 0),
+                    ..LookPatch::default()
+                },
             }
             .into(),
             6 => WriterOp::Para {
                 blocks: vec![id],
-                set: ParaPatch { list: Some(Some(aster_web::word::wire::ListChoice::Number)), ..ParaPatch::default() },
+                set: ParaPatch {
+                    list: Some(Some(aster_web::word::wire::ListChoice::Number)),
+                    ..ParaPatch::default()
+                },
             }
             .into(),
             7 => {
                 made += 1;
-                WriterOp::Split { block: id, at: len, id: nid(made) }.into()
+                WriterOp::Split {
+                    block: id,
+                    at: len,
+                    id: nid(made),
+                }
+                .into()
             }
             8 => {
                 made += 1;
                 WriterOp::Add {
                     at: Place::After(id),
-                    blocks: vec![NewBlock::Para { id: nid(made), text: Some("new".into()), style: None, look: None }],
+                    blocks: vec![NewBlock::Para {
+                        id: nid(made),
+                        text: Some("new".into()),
+                        style: None,
+                        look: None,
+                    }],
                 }
                 .into()
             }
@@ -223,21 +217,51 @@ async fn replay_equality(hub: Arc<Hub>) {
     let mut again_ids = Vec::new();
     id_list(&again, &mut again_ids);
     assert_eq!(again_ids, live_ids);
-    // Undo and redo go on after the reload.
-    let before = texts(&again);
+    // Undo and redo go on after the reload (the lists are in memory, so a
+    // room that was just loaded has none: the new changes make them).
+    let before = blocks(&hub, &doc).await;
     let who = &people[0];
-    for n in 0..3 {
-        let _ = hub.undo(&doc, who, &op_id(20_000 + n), true).await;
+    let mut paras = Vec::new();
+    paragraphs(&before, &mut paras);
+    let mut seq = hub
+        .writer_blocks(&doc, None, Some(1), None)
+        .await
+        .unwrap()
+        .seq;
+    // Three paragraphs, so that they are not one typing run (and no waiting:
+    // a room with nobody in it is let go after a moment).
+    for (n, (id, len)) in paras.iter().take(3).enumerate() {
+        hub.apply(
+            &doc,
+            who,
+            &op_id(19_000 + n as u64),
+            seq,
+            type_at(id, *len, 0, "u"),
+        )
+        .await
+        .unwrap();
+        seq += 1;
     }
+    let typed = blocks(&hub, &doc).await;
+    assert_ne!(typed, before);
     for n in 0..3 {
-        let _ = hub.undo(&doc, who, &op_id(21_000 + n), false).await;
+        hub.undo(&doc, who, &op_id(20_000 + n), true).await.unwrap();
     }
+    assert_eq!(blocks(&hub, &doc).await, before);
+    for n in 0..3 {
+        hub.undo(&doc, who, &op_id(21_000 + n), false)
+            .await
+            .unwrap();
+    }
+    assert_eq!(blocks(&hub, &doc).await, typed);
     drop_the_room(&hub).await;
-    assert_eq!(texts(&blocks(&hub, &doc).await).len() >= 1, true);
-    let _ = before;
+    assert_eq!(blocks(&hub, &doc).await, typed);
     // Restore the version of the middle, then reload: the same as live.
     let version = checkpoint.expect("a version");
-    let old = hub.writer_blocks(&doc, None, None, Some(version.id.clone())).await.unwrap();
+    let old = hub
+        .writer_blocks(&doc, None, None, Some(version.id.clone()))
+        .await
+        .unwrap();
     hub.restore(&doc, &people[1], &version.id).await.unwrap();
     assert_eq!(blocks(&hub, &doc).await, old.blocks);
     let restored = blocks(&hub, &doc).await;
@@ -255,8 +279,14 @@ async fn replay_equality(hub: Arc<Hub>) {
         paragraphs(&after, &mut p);
         p[0].clone()
     };
-    let seq = hub.writer_blocks(&doc, None, Some(1), None).await.unwrap().seq;
-    hub.apply(&doc, who, &op_id(30_000), seq, type_at(&id, len, 0, "!")).await.unwrap();
+    let seq = hub
+        .writer_blocks(&doc, None, Some(1), None)
+        .await
+        .unwrap()
+        .seq;
+    hub.apply(&doc, who, &op_id(30_000), seq, type_at(&id, len, 0, "!"))
+        .await
+        .unwrap();
     let live = blocks(&hub, &doc).await;
     drop_the_room(&hub).await;
     assert_eq!(blocks(&hub, &doc).await, live);
@@ -293,7 +323,12 @@ async fn a_new_document_has_one_empty_paragraph_and_counted_ids() {
     // Garbage is not a document.
     let owner = account(&hub, "word-garbage").await;
     let bad = hub
-        .create_doc(Some(&owner), DocKind::Writer, None, Some(b"not a zip".to_vec()))
+        .create_doc(
+            Some(&owner),
+            DocKind::Writer,
+            None,
+            Some(b"not a zip".to_vec()),
+        )
         .await
         .unwrap_err();
     assert_eq!(bad.kind, aster_web::error::Kind::BadFile);
@@ -307,11 +342,20 @@ async fn upload_edit_download_keeps_what_the_web_does_not_show() {
         &server,
         "POST",
         "/api/docs",
-        &[("Cookie", &admin.cookie), ("X-Aster-Kind", "writer"), ("X-Aster-Title", "Imported")],
+        &[
+            ("Cookie", &admin.cookie),
+            ("X-Aster-Kind", "writer"),
+            ("X-Aster-Title", "Imported"),
+        ],
         &model_docx(),
     )
     .await;
-    assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
+    assert_eq!(
+        answer.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&answer.body)
+    );
     let body = answer.json();
     assert_eq!(body["doc"]["kind"], "writer");
     let doc = body["doc"]["id"].as_str().unwrap().to_owned();
@@ -376,7 +420,10 @@ async fn upload_edit_download_keeps_what_the_web_does_not_show() {
     .await;
     assert_eq!(file.status, 200, "{}", String::from_utf8_lossy(&file.body));
     let doc_back = docx::read(file.body.clone()).unwrap();
-    assert_eq!(doc_back.paragraph(&Path::body(0)).unwrap().text(), "\u{1F600}New Report");
+    assert_eq!(
+        doc_back.paragraph(&Path::body(0)).unwrap().text(),
+        "\u{1F600}New Report"
+    );
     assert_eq!(doc_back.comments.len(), 1);
     assert!(doc_back.body.blocks.iter().any(|b| b.as_table().is_some()));
     // The wrong kind of op is refused.
@@ -396,9 +443,21 @@ async fn two_connections_typing_in_one_paragraph_end_with_the_same_text() {
     let server = server().await;
     let owner = &server.admin;
     let friend = make_user(&server, "wfriend").await;
-    let made = rpc_as(&server, owner, "doc.create", json!({ "title": "Shared", "kind": "writer" })).await;
+    let made = rpc_as(
+        &server,
+        owner,
+        "doc.create",
+        json!({ "title": "Shared", "kind": "writer" }),
+    )
+    .await;
     let doc = ok(&made)["doc"]["id"].as_str().unwrap().to_owned();
-    ok(&rpc_as(&server, owner, "share.add", json!({ "doc": doc, "username": "wfriend", "role": "edit" })).await);
+    ok(&rpc_as(
+        &server,
+        owner,
+        "share.add",
+        json!({ "doc": doc, "username": "wfriend", "role": "edit" }),
+    )
+    .await);
     let first = rpc_as(
         &server,
         owner,
@@ -445,7 +504,11 @@ async fn two_connections_typing_in_one_paragraph_end_with_the_same_text() {
         for _ in 0..2 {
             let note = client.note("op.applied").await;
             assert!(note["params"]["patch"]["blocks"].is_array(), "{note}");
-            one.push((note["params"]["seq"].clone(), note["params"]["op"].clone(), note["params"]["patch"].clone()));
+            one.push((
+                note["params"]["seq"].clone(),
+                note["params"]["op"].clone(),
+                note["params"]["patch"].clone(),
+            ));
         }
         seen.push(one);
     }
@@ -457,11 +520,17 @@ async fn two_connections_typing_in_one_paragraph_end_with_the_same_text() {
         .iter()
         .map(|s| s["t"].as_str().unwrap())
         .collect();
-    assert!(text == "hello\u{1F600}\u{4E2D} world" || text == "hello\u{4E2D}\u{1F600} world", "{text}");
+    assert!(
+        text == "hello\u{1F600}\u{4E2D} world" || text == "hello\u{4E2D}\u{1F600} world",
+        "{text}"
+    );
     // Presence in the shape of the kind.
     a.ok("session.presence", json!({ "cursor": { "anchor": { "block": "b1", "at": 1 }, "head": { "block": "b1", "at": 3 }, "seq": 3 } })).await;
     let note = b.note("presence.changed").await;
-    assert_eq!(note["params"]["presence"]["cursor"]["anchor"], json!({ "block": "b1", "at": 1 }));
+    assert_eq!(
+        note["params"]["presence"]["cursor"]["anchor"],
+        json!({ "block": "b1", "at": 1 })
+    );
     let bad: Value = a
         .call("session.presence", json!({ "cursor": { "anchor": { "block": "nope", "at": 1 }, "head": { "block": "b1", "at": 3 }, "seq": 3 } }))
         .await;
@@ -475,7 +544,9 @@ async fn a_version_is_taken_every_three_hundred_changes_and_when_the_room_goes_q
     let doc = new_doc(&hub, None).await;
     let me = caller(1);
     for n in 0..301u64 {
-        hub.apply(&doc, &me, &op_id(n), n, type_at("b1", n, 0, "a")).await.unwrap();
+        hub.apply(&doc, &me, &op_id(n), n, type_at("b1", n, 0, "a"))
+            .await
+            .unwrap();
     }
     let versions = hub.versions(&doc).await.unwrap();
     assert!(versions.iter().any(|v| v.seq == 300), "{versions:?}");

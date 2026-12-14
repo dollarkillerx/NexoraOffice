@@ -1287,6 +1287,9 @@ pub struct ParaSource {
     pub end: String,
     /// As read, without sources.
     pub original: Paragraph,
+    /// The sources of the runs of `original`, in order (the paragraph's end
+    /// mark not among them): which of their looks they set themselves.
+    pub runs: Vec<Arc<RunSource>>,
     /// It sets its own alignment, list, margin and indent.
     pub own_align: bool,
     pub own_list: bool,
@@ -1383,6 +1386,16 @@ impl Paragraph {
         let look = &levels[usize::from(level)];
         let own = self.source.clone();
         let own = own.as_deref();
+        // The faces the runs had from the level they leave go with it.
+        let was = &levels[usize::from(self.level.min(8))];
+        for run in self.runs.iter_mut().chain(std::iter::once(&mut self.end)) {
+            if run.font == was.font {
+                run.font = look.font.clone();
+            }
+            if run.east_asian_font == was.east_asian_font {
+                run.east_asian_font = look.east_asian_font.clone();
+            }
+        }
         self.level = level;
         if !own.is_some_and(|s| s.own_align) {
             self.align = look.align;

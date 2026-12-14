@@ -595,3 +595,30 @@ fn a_row_shorter_than_the_grid_is_kept_as_it_is() {
     assert_eq!(before.len(), after.len());
     assert_eq!(before[2..], after[2..]);
 }
+
+/// A look the user gives a run whose look follows the table style (turning
+/// the header's bold off, or bold on in a body cell) is written; only the
+/// look the style gives by position goes back to what was read.
+#[test]
+fn a_look_set_on_a_run_that_followed_the_style_is_saved() {
+    use aster_slides::edit::TextPos;
+    let source = deck();
+    let mut presentation = read(&source);
+    let bold_of = |p: &Presentation, r: usize, c: usize| {
+        let body = table_of(p).rows[r].cells[c].text.as_ref().unwrap();
+        body.paragraphs[0].runs[0].bold
+    };
+    let (header, body) = (bold_of(&presentation, 0, 0), bold_of(&presentation, 2, 0));
+    for (r, c) in [(0, 0), (2, 0)] {
+        let text = table_mut(&mut presentation).rows[r].cells[c]
+            .text
+            .as_mut()
+            .unwrap();
+        let end = text.end();
+        text.format(TextPos::new(0, 0), end, |run| run.bold = !run.bold);
+    }
+    let saved = save(source, &presentation).unwrap();
+    let again = read(&saved);
+    assert_eq!(bold_of(&again, 0, 0), !header);
+    assert_eq!(bold_of(&again, 2, 0), !body);
+}

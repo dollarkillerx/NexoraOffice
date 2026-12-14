@@ -84,6 +84,7 @@ fn deck(effects: Vec<Effect>, text: bool) -> SlideView {
                     props: String::new(),
                     end: String::new(),
                     original: p.clone(),
+                    runs: Vec::new(),
                     own_align: false,
                     own_list: false,
                     own_margin: false,

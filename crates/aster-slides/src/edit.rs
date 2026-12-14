@@ -763,6 +763,25 @@ mod tests {
         assert_eq!(crate::number_mark("alphaLcParenR", 28), "ab)");
     }
 
+    /// The faces a run had from the level it leaves go with it; a face of
+    /// its own stays.
+    #[test]
+    fn a_new_level_gives_the_faces_of_the_old_one() {
+        let mut levels = default_levels();
+        levels[0].font = Some("Major".into());
+        levels[1].font = Some("Minor".into());
+        let mut b = body(&[&[("a", false)], &[("b", false)]]);
+        b.levels = Some(Arc::new(levels.clone()));
+        for p in &mut b.paragraphs {
+            p.runs[0].font = Some("Major".into());
+        }
+        b.paragraphs[1].runs[0].font = Some("Own".into());
+        b.paragraphs[0].set_level(1, &levels);
+        b.paragraphs[1].set_level(1, &levels);
+        assert_eq!(b.paragraphs[0].runs[0].font.as_deref(), Some("Minor"));
+        assert_eq!(b.paragraphs[1].runs[0].font.as_deref(), Some("Own"));
+    }
+
     #[test]
     fn moving_by_characters_crosses_paragraphs() {
         let b = body(&[&[("a東", false)], &[("", false)], &[("z", false)]]);

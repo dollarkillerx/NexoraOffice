@@ -254,11 +254,15 @@ fn paragraph_view(paragraph: &Paragraph, body: &TextBody) -> SlidePara {
             {
                 color = link_color;
             }
-            let east = run.text.chars().any(|c| c >= '\u{2E80}');
-            let font = if east {
-                run.east_asian_font.clone().or_else(|| run.font.clone())
-            } else {
-                run.font.clone()
+            // The face of a piece of text: the East Asian one when it has
+            // East Asian characters. Judged by the piece between line breaks,
+            // so that it does not depend on how the text is cut into runs.
+            let face = |piece: &str| {
+                if piece.chars().any(|c| c >= '\u{2E80}') {
+                    run.east_asian_font.clone().or_else(|| run.font.clone())
+                } else {
+                    run.font.clone()
+                }
             };
             let text = match run.caps {
                 Caps::All => run.text.to_uppercase(),
@@ -280,7 +284,7 @@ fn paragraph_view(paragraph: &Paragraph, body: &TextBody) -> SlidePara {
                 },
                 color: hex(color),
                 bg: run.highlight.map(hex),
-                font,
+                font: None,
                 link: linked,
             };
             // A line break is a span of its own, whether the file had it
@@ -295,6 +299,7 @@ fn paragraph_view(paragraph: &Paragraph, body: &TextBody) -> SlidePara {
                 };
                 pieces.push(SlideSpan {
                     t: rest[..end].to_owned(),
+                    font: face(&rest[..end]),
                     ..whole.clone()
                 });
                 rest = &rest[end..];

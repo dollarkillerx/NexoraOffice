@@ -53,6 +53,8 @@ function withShapes(slide: SlideView, shapes: ShapeView[]): SlideView {
 
 function setShapeFields(s: ShapeView, set: ShapeSet, o: ApplyOptions): ShapeView {
   if (o.strict && (s.kind === "picture" || s.kind === "table") && ("fill" in set || "line" in set)) throw new OpFail("invalid_op", "wrong_shape");
+  // A table is a frame in the file: it has no turn or flip.
+  if (o.strict && s.kind === "table" && ((set.rot !== undefined && set.rot % 360 !== 0) || set.flip_h === true || set.flip_v === true)) throw new OpFail("invalid_op", "wrong_shape");
   const out: LocalShape = { ...s };
   const w = set.w ?? s.w;
   const h = set.h ?? s.h;

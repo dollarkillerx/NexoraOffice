@@ -34,6 +34,9 @@
 .stage-slide .ed-shape .sh-text { pointer-events: auto; }
 /* 16px on the editing host: iOS Safari zooms the page when what takes the focus has smaller text; paragraphs carry their own sizes. */
 .ed { outline: none; cursor: text; user-select: text; -webkit-user-select: text; white-space: inherit; min-height: 1em; width: 100%; caret-color: currentColor; font-size: 16px; }
+/* In a table cell the editor is the cell's own content: it adds no height (paragraphs bring their own minimum) and the cell gets the dashed frame. */
+.ed.ed-cell { min-height: 0; }
+.stage-slide .sh-table td.td-editing { outline: calc(var(--hs) / 5) dashed var(--accent); outline-offset: calc(var(--hs) / -5); }
 .ed-shape { outline: calc(var(--hs) / 5) dashed var(--accent); outline-offset: calc(var(--hs) / 5); }
 
 .s-frame { position: absolute; box-sizing: border-box; border: 0 solid; border-width: calc(var(--hs) / 5); pointer-events: none; }

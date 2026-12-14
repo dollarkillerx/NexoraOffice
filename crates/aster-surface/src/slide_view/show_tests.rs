@@ -409,6 +409,7 @@ fn paragraph_effects_fade_only_their_paragraphs() {
                 props: String::new(),
                 end: String::new(),
                 original: p.clone(),
+                runs: Vec::new(),
                 own_align: false,
                 own_list: false,
                 own_margin: false,

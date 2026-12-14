@@ -6,8 +6,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use aster_slides::clip::{as_new_shape, can_write_as_new};
 use aster_slides::group::Object;
-use aster_slides::layout::set_layout;
+use aster_slides::layout::set_layout_as;
 use aster_slides::link::{drop_links_to, links_of};
 use aster_slides::{Fill, Frame, Geometry, Outline, Role, Shape, Slide, SlideSource, TextBody};
 
@@ -452,7 +453,7 @@ fn set_slide(
     }
     if let Some(new) = new_layout {
         let old = slide.layout.and_then(|l| head.layouts.get(l));
-        if set_layout(slide, old, &head.layouts[new], new) {
+        if set_layout_as(slide, old, &head.layouts[new], new, true) {
             // Placeholders the layout made are shapes without an id yet.
             count_shapes(slide);
             let before = slide.clone();
@@ -627,6 +628,20 @@ fn duplicate_shapes(
             });
         }
     }
+    // A copy on the slide it comes from is written as a copy of its
+    // element. On another slide that element is not there to copy (and the
+    // slide may inherit another look): the copy is a new shape with the look
+    // it has, as a paste in another place is.
+    if target_at != from {
+        if copies.iter().any(|c| !can_write_as_new(c)) {
+            return Err(wrong_shape(
+                "a chart or a diagram cannot be copied to another slide",
+            ));
+        }
+        for copy in &mut copies {
+            *copy = as_new_shape(copy);
+        }
+    }
     let target = Arc::make_mut(&mut work.slides[target_at]);
     let before_target = target.clone();
     // Groups take ids that are free on the target.
@@ -673,6 +688,14 @@ fn set_shapes(slide: &mut Slide, sets: &[ShapeSet]) -> ApiResult<()> {
         }
         if set.fill.is_some() && shape.geometry.is_line() {
             return Err(wrong_shape("a line takes no fill"));
+        }
+        // A table is a frame in the file: it has no turn or flip to write.
+        if shape.role == Role::Table
+            && (set.rot.is_some_and(|r| r % 360.0 != 0.0)
+                || set.flip_h == Some(true)
+                || set.flip_v == Some(true))
+        {
+            return Err(wrong_shape("a table cannot be turned or flipped"));
         }
         let frame = &mut shape.frame;
         if let Some(x) = set.x {

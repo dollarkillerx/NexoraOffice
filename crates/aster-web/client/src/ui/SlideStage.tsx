@@ -2,15 +2,18 @@
 // person does on it. Pointer events carry everything (mouse, pen, touch):
 // a press selects, a drag moves, a handle resizes or turns; arrows nudge;
 // a double click, Enter, or a second tap on the selected shape types in it.
+// A table is typed in cell by cell: the editor is drawn inside the cell, so it
+// sits exactly where the cell's text was; Tab and Shift+Tab move between cells.
 // While a gesture is on, the shapes drawn are stand-ins held here; the one
 // change is sent when the pointer goes up.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ShapeId, ShapeView, SlideView } from "../protocol";
+import type { ShapeId, ShapeView, SlideView, TextBody } from "../protocol";
 import type { SlidesCommands, EditorHandle } from "../slides/commands";
 import {
   centreOf, fitScale, HANDLES, resizeMany, resizeOne, rotate, selectionBox, turnTo, withGroups, type Box, type Handle, type Pt,
 } from "../slides/geometry";
+import { cellAtPoint, coveringCell, readingOrder, stepCell, type CellPos } from "../slides/cells";
 import type { LocalShape } from "../slides/model";
 import { pointAt, positionOf, readParas } from "../slides/readback";
 import { applySetText, bodyPlain, toParaSets, type TextRange } from "../slides/text";
@@ -19,10 +22,10 @@ import type { SlidesStore, TextTarget } from "../store/slidesStore";
 import { useT } from "./ctx";
 import { useConfirm } from "./confirm";
 import { useSelector } from "./hooks";
-import { SlideCanvas, TextParas, type MediaUrl } from "./SlideDraw";
+import { SlideCanvas, TextParas, type CellEdit, type MediaUrl } from "./SlideDraw";
 
 type Gesture =
-  | { kind: "move"; start: Pt; cx: number; cy: number; shapes: ShapeView[]; moved: boolean; tapToEdit: ShapeId | null }
+  | { kind: "move"; start: Pt; cx: number; cy: number; shapes: ShapeView[]; moved: boolean; tapToEdit: ShapeId | null; tapCell: CellPos | null }
   | { kind: "resize"; handle: Handle; shapes: ShapeView[]; cx: number; cy: number; moved: boolean }
   | { kind: "turn"; shape: ShapeView; cx: number; cy: number; moved: boolean };
 
@@ -109,15 +112,36 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
 
   const selected = useMemo(() => (slide ? slide.shapes.filter((s) => selection.includes(s.id)) : []), [slide, selection]);
   const editingShape = editing && slide && editing.slide === slideId ? slide.shapes.find((s) => s.id === editing.shape) : undefined;
+  const editingCell = editing?.cell && editingShape?.table ? editingShape.table.rows[editing.cell.row]?.cells[editing.cell.col] : undefined;
+  // The cell being typed in is gone (or covered): stop.
+  useEffect(() => {
+    if (editing?.cell && editingShape && (!editingCell || editingCell.covered)) session.stopTyping();
+  }, [editing, editingShape, editingCell, session]);
 
-  const beginEdit = useCallback(async (shape: ShapeView) => {
-    if (!shape.text || !commands.canEdit || slideId === null) return;
+  /** The cell of `shape`'s table under the press: the drawn cell first (a row may be drawn taller than stored), else by the stored sizes; a covered position gives the merged cell over it. */
+  const cellAt = (shape: ShapeView, target: HTMLElement, p: Pt): CellPos | null => {
+    const grid = shape.table;
+    if (!grid) return null;
+    const td = target.closest<HTMLElement>("td[data-cell]");
+    if (td && td.closest<HTMLElement>("[data-shape]")?.dataset.shape === String(shape.id)) {
+      const [r, c] = td.dataset.cell!.split(":").map(Number);
+      return coveringCell(grid, r!, c!);
+    }
+    const q = rotate(p, centreOf(shape), -(shape.rot ?? 0));
+    return cellAtPoint(grid, shape.w, shape.h, q.x - shape.x, q.y - shape.y);
+  };
+
+  const beginEdit = useCallback(async (shape: ShapeView, cell?: CellPos) => {
+    if (!commands.canEdit || slideId === null) return;
+    if (shape.table ? !cell : !shape.text) return;
+    const now = store.editing;
+    if (now && now.slide === slideId && now.shape === shape.id && now.cell?.row === cell?.row && now.cell?.col === cell?.col) return;
     const other = store.typingIn(slideId, shape.id);
     if (other) {
       const ok = await confirm({ title: t("s.typingTitle"), message: t("s.typingNotice", { name: other.name }), confirm: t("s.typeAnyway") });
       if (!ok) return;
     }
-    session.startTyping({ slide: slideId, shape: shape.id });
+    session.startTyping({ slide: slideId, shape: shape.id, ...(cell ? { cell } : {}) });
   }, [commands, confirm, session, slideId, store, t]);
 
   const cancelGesture = useCallback(() => {
@@ -186,6 +210,16 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
       if (!e.shiftKey) session.setSelection([]);
       return;
     }
+    if (hit.table && canEdit && !e.shiftKey && editing && editing.slide === slideId && editing.shape === hit.id) {
+      // Typing in this table: a press on a cell types there (the press on the cell being typed in never gets here: it is the editor's).
+      const cell = cellAt(hit, target, p);
+      if (cell) {
+        e.preventDefault();
+        if (editing.cell?.row !== cell.row || editing.cell?.col !== cell.col) session.startTyping({ slide: slide!.id, shape: hit.id, cell });
+        refocusEditor();
+        return;
+      }
+    }
     e.preventDefault();
     const ids = withGroups(slide!.shapes, [hit.id]);
     const was = selection.includes(hit.id);
@@ -200,7 +234,8 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
     slideEl.current?.setPointerCapture(e.pointerId);
     gesture.current = {
       kind: "move", start: p, cx: e.clientX, cy: e.clientY, shapes, moved: false,
-      tapToEdit: was && e.pointerType !== "mouse" && now.length === 1 && hit.text ? hit.id : null,
+      tapToEdit: was && e.pointerType !== "mouse" && now.length === 1 && (hit.text || hit.table) ? hit.id : null,
+      tapCell: hit.table ? cellAt(hit, target, p) : null,
     };
   };
 
@@ -222,14 +257,31 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
       setOverride(null);
     } else if (g.kind === "move" && g.tapToEdit !== null) {
       const s = slide?.shapes.find((x) => x.id === g.tapToEdit);
-      if (s) void beginEdit(s);
+      if (s) void beginEdit(s, g.tapCell ?? undefined);
     }
+  };
+
+  /** After a press moved the typing to a cell the browser may have taken the focus to the stage: give it back to the editor, caret at the end. */
+  const refocusEditor = () => {
+    requestAnimationFrame(() => {
+      const el = slideEl.current?.querySelector<HTMLElement>(".ed");
+      if (!el || el.contains(document.activeElement)) return;
+      el.focus({ preventScroll: true });
+      const sel = window.getSelection();
+      sel?.selectAllChildren(el);
+      sel?.collapseToEnd();
+    });
   };
 
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest(".ed")) return;
-    const hit = topShapeAt(slide, toSlide(e), 4 / k);
-    if (hit) void beginEdit(hit);
+    const p = toSlide(e);
+    const hit = topShapeAt(slide, p, 4 / k);
+    if (!hit) return;
+    if (hit.table) {
+      const cell = cellAt(hit, e.target as HTMLElement, p);
+      if (cell) void beginEdit(hit, cell);
+    } else void beginEdit(hit);
   };
 
   // Keys ----------------------------------------------------------------------------------------------------
@@ -262,6 +314,10 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
     } else if (e.key === "Enter" && selected.length === 1 && selected[0]!.text) {
       e.preventDefault();
       void beginEdit(selected[0]!);
+    } else if (e.key === "Enter" && selected.length === 1 && selected[0]!.table) {
+      e.preventDefault();
+      const first = readingOrder(selected[0]!.table!)[0];
+      if (first) void beginEdit(selected[0]!, first);
     } else if (e.key.startsWith("Arrow") && commands.nudgeBy(e.key, e.shiftKey)) {
       e.preventDefault();
     }
@@ -279,9 +335,30 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
     return () => document.removeEventListener("pointerdown", h, true);
   }, [editing, session]);
 
+  // The typing ended and took the focus with it (the editor is gone): the stage takes it, so that Delete, the arrows and undo go on working. A focus the person put elsewhere (the notes, a field of a panel) stays.
+  const typing = editing !== null;
+  const wasTyping = useRef(false);
+  useEffect(() => {
+    if (wasTyping.current && !typing && (document.activeElement === document.body || document.activeElement === null)) wrap.current?.focus({ preventScroll: true });
+    wasTyping.current = typing;
+  }, [typing]);
+
   useEffect(() => cancelGesture, [cancelGesture, slideId]);
 
   // Overlay -------------------------------------------------------------------------------------------------
+
+  const stepTyping = (dir: 1 | -1) => {
+    if (!editing?.cell || !editingShape?.table) return;
+    const next = stepCell(editingShape.table, editing.cell, dir);
+    // The ends stop: the client cannot add rows.
+    if (next) session.startTyping({ slide: editing.slide, shape: editing.shape, cell: next });
+  };
+  const cellEdit: CellEdit | null = editing?.cell && editingShape?.table && editingCell && !editingCell.covered
+    ? {
+      shape: editingShape.id, row: editing.cell.row, col: editing.cell.col,
+      node: <TextEditor key={`${editingShape.id}:${editing.cell.row}:${editing.cell.col}`} body={editingCell.text} shape={editingShape} target={editing} session={session} commands={commands} onTab={stepTyping} />,
+    }
+    : null;
 
   const shownSelected = selected.map((s) => override?.get(s.id) ?? s);
   const showHandles = !readOnly && editing === null && shownSelected.length > 0 && commands.canEdit;
@@ -296,7 +373,7 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
           ref={slideEl} className="stage-slide" style={{ width: size.width, height: size.height, transform: `scale(${k})`, ...style }}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={cancelGesture} onDoubleClick={onDoubleClick}
         >
-          <SlideCanvas slide={slide} width={size.width} height={size.height} media={media} override={override ?? undefined} hideTextOf={editingShape ? editingShape.id : null} />
+          <SlideCanvas slide={slide} width={size.width} height={size.height} media={media} override={override ?? undefined} hideTextOf={editingShape && !editing?.cell ? editingShape.id : null} cellEdit={cellEdit} />
           {others.map((o) =>
             o.shapes.map((id) => {
               const s = slide?.shapes.find((x) => x.id === id);
@@ -305,9 +382,9 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
           )}
           {shownSelected.map((s) => <Frame key={s.id} shape={s} color="var(--accent)" mine />)}
           {union && <Frame box={union} color="var(--accent)" mine />}
-          {showHandles && (multi ? <Handles box={union!} rot={0} turn={false} /> : <Handles box={shownSelected[0]!} rot={shownSelected[0]!.rot ?? 0} turn />)}
-          {editingShape && editing && (
-            <TextEditor key={editingShape.id} shape={editingShape} target={editing} session={session} commands={commands} />
+          {showHandles && (multi ? <Handles box={union!} rot={0} turn={false} /> : <Handles box={shownSelected[0]!} rot={shownSelected[0]!.rot ?? 0} turn={shownSelected[0]!.kind !== "table"} />)}
+          {editingShape?.text && editing && !editing.cell && (
+            <TextEditor key={editingShape.id} body={editingShape.text} shape={editingShape} target={editing} session={session} commands={commands} />
           )}
         </div>
       </div>
@@ -349,12 +426,12 @@ function Handles({ box, rot, turn }: { box: Box; rot: number; turn: boolean }) {
  * generation) and never again while the person types, so the browser, and
  * the input method, own the DOM; every input is read back into paragraphs.
  */
-function TextEditor({ shape, target, session, commands }: { shape: ShapeView; target: TextTarget; session: SlidesSession; commands: SlidesCommands }) {
+function TextEditor({ body: text, shape, target, session, commands, onTab }: { body: TextBody; shape: ShapeView; target: TextTarget; session: SlidesSession; commands: SlidesCommands; onTab?: (dir: 1 | -1) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [gen, setGen] = useState(0);
-  const base = useRef(shape.text!);
-  const cache = useRef(shape.text!);
-  const lastPlain = useRef(bodyPlain(shape.text!));
+  const base = useRef(text);
+  const cache = useRef(text);
+  const lastPlain = useRef(bodyPlain(text));
   const pending = useRef<{ range: TextRange | null } | null>({ range: null });
   const composing = useRef(false);
   const content = useMemo(() => <TextParas body={base.current} editable />, [gen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -419,15 +496,15 @@ function TextEditor({ shape, target, session, commands }: { shape: ShapeView; ta
   }, [gen, commands, currentRange]);
 
   // Somebody else (an undo, another person) changed the text under the typing: draw it again.
-  const plain = bodyPlain(shape.text!);
+  const plain = bodyPlain(text);
   useLayoutEffect(() => {
     if (plain === lastPlain.current || composing.current) return;
-    base.current = shape.text!;
-    cache.current = shape.text!;
+    base.current = text;
+    cache.current = text;
     lastPlain.current = plain;
     pending.current = { range: null };
     setGen((g) => g + 1);
-  }, [plain, shape.text]);
+  }, [plain, text]);
 
   useEffect(() => {
     const h = () => {
@@ -438,22 +515,14 @@ function TextEditor({ shape, target, session, commands }: { shape: ShapeView; ta
     return () => document.removeEventListener("selectionchange", h);
   }, [commands, currentRange]);
 
+  const inCell = target.cell !== undefined;
   const rot = shape.rot ?? 0;
-  const body = shape.text!;
+  const body = text;
   const [l, tp, r, b] = body.insets;
   const box = body.box ?? { x: 0, y: 0, w: shape.w, h: shape.h };
-  return (
-    <div className="sh ed-shape" style={{ left: shape.x, top: shape.y, width: shape.w, height: shape.h, transform: rot ? `rotate(${rot}deg)` : undefined }}>
-      <div
-        className="sh-text"
-        style={{
-          left: box.x, top: box.y, width: box.w, height: box.h, padding: `${tp}px ${r}px ${b}px ${l}px`,
-          justifyContent: body.anchor === "middle" ? "center" : body.anchor === "bottom" ? "flex-end" : "flex-start",
-          whiteSpace: body.wrap ? "pre-wrap" : "pre", writingMode: body.vertical ? "vertical-rl" : undefined,
-        }}
-      >
+  const host = (
         <div
-          key={gen} ref={root} className="ed" contentEditable suppressContentEditableWarning spellCheck={false} role="textbox" aria-multiline="true"
+          key={gen} ref={root} className={inCell ? "ed ed-cell" : "ed"} contentEditable suppressContentEditableWarning spellCheck={false} role="textbox" aria-multiline="true"
           onInput={commit}
           onCompositionStart={() => { composing.current = true; }}
           onCompositionEnd={() => { composing.current = false; commit(); }}
@@ -470,6 +539,9 @@ function TextEditor({ shape, target, session, commands }: { shape: ShapeView; ta
             if (e.key === "Escape") {
               e.preventDefault();
               session.stopTyping();
+            } else if (inCell && e.key === "Tab" && !mod && !e.altKey) {
+              e.preventDefault();
+              if (!composing.current && !e.nativeEvent.isComposing) onTab?.(e.shiftKey ? -1 : 1);
             } else if (mod && key === "z") {
               e.preventDefault();
               void (e.shiftKey ? commands.redo() : commands.undo());
@@ -484,6 +556,20 @@ function TextEditor({ shape, target, session, commands }: { shape: ShapeView; ta
         >
           {content}
         </div>
+  );
+  // In a cell the editor is a child of the cell, so the cell's own box, insets and anchor apply as they did to its text.
+  if (inCell) return host;
+  return (
+    <div className="sh ed-shape" style={{ left: shape.x, top: shape.y, width: shape.w, height: shape.h, transform: rot ? `rotate(${rot}deg)` : undefined }}>
+      <div
+        className="sh-text"
+        style={{
+          left: box.x, top: box.y, width: box.w, height: box.h, padding: `${tp}px ${r}px ${b}px ${l}px`,
+          justifyContent: body.anchor === "middle" ? "center" : body.anchor === "bottom" ? "flex-end" : "flex-start",
+          whiteSpace: body.wrap ? "pre-wrap" : "pre", writingMode: body.vertical ? "vertical-rl" : undefined,
+        }}
+      >
+        {host}
       </div>
     </div>
   );

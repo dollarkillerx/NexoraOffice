@@ -1180,8 +1180,11 @@ type SpanSet = {
 - `duplicate_shapes` copies shapes, to the same slide or to `to`, moved by
   `dx`, `dy`, on top of the others; `ids` are the copies' ids, one for
   each of `shapes`. Shapes of one group that are all named stay a group.
+  Copies to another slide are new shapes there, with the look they had
+  (a chart or a diagram cannot be copied that way: `wrong_shape`).
 - `set_shapes` moves, resizes, turns and paints shapes (1 to 500). A
-  picture or table takes no `fill` or `line` (`wrong_shape`). A client
+  picture or table takes no `fill` or `line`, and a table no turn or flip
+  (`wrong_shape`). A client
   moves and resizes the shapes of a group together.
 - `order` moves the shapes named within the drawing order of the slide's
   own shapes.

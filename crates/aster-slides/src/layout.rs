@@ -19,13 +19,17 @@
 //!
 //! What the saver sees: text that only inherits a different look is *not*
 //! a changed text. The paragraph and run sources are rebased onto the new
-//! inheritance, so their XML is written back as it was.
+//! inheritance (what was read gets the same change the text gets), so their
+//! XML is written back as it was; text the user had edited before still
+//! differs from what was read and is written.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::clip::{as_new_shape, can_write_as_new};
 use crate::{
-    Layout, Levels, ParaSource, Paragraph, Placeholder, Run, RunSource, Shape, ShapeSource, Slide,
-    TextBody,
+    Layout, LevelLook, Levels, ParaSource, Paragraph, Placeholder, Run, RunSource, Shape,
+    ShapeSource, Slide, TextBody,
 };
 
 /// The family a placeholder type belongs to.
@@ -103,6 +107,22 @@ pub fn match_placeholders(slide: &[Placeholder], new: &[Placeholder]) -> Vec<Opt
 /// was on, when known). Returns whether anything changed. Shape indexes
 /// change: the inherited shapes come first.
 pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_index: usize) -> bool {
+    set_layout_as(slide, old, new, new_index, false)
+}
+
+/// [`set_layout`], and with `detach` the text placeholders that keep their
+/// text without a counterpart in the new layout become text boxes with the
+/// look they had on screen. As placeholders they stay what they were, but a
+/// saved file gives them the look of their kind in the new layout (or the
+/// master), not the one shown; a program that wants the file to show what
+/// the slide showed (the web server, which saves every version) detaches.
+pub fn set_layout_as(
+    slide: &mut Slide,
+    old: Option<&Layout>,
+    new: &Layout,
+    new_index: usize,
+    detach: bool,
+) -> bool {
     if slide.layout == Some(new_index) {
         return false;
     }
@@ -192,9 +212,8 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
         {
             let old_body = old_match.and_then(|o| o.text.as_ref());
             let anchor_was = body.anchor;
-            take_look(body, old_body, new_body);
+            take_look(body, old_body, new_body, shape.source.as_mut());
             if let Some(source) = shape.source.as_mut() {
-                rebase(body, source);
                 // An anchor the text did not set itself follows the layout.
                 if let Some(read) = source.body.as_mut()
                     && read.anchor == anchor_was
@@ -202,6 +221,22 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
                     read.anchor = body.anchor;
                 }
             }
+        }
+    }
+    // Text placeholders that keep their text without a counterpart in the
+    // new layout stop inheriting (see `set_layout_as`).
+    for (&i, found) in own.iter().zip(&matched).filter(|_| detach) {
+        let shape = &slide.shapes[i];
+        let text_kind = shape
+            .placeholder
+            .as_ref()
+            .is_some_and(|p| matches!(family(p), Family::Title | Family::Body));
+        if found.is_none()
+            && text_kind
+            && !removable_when_unmatched(shape)
+            && can_write_as_new(shape)
+        {
+            slide.shapes[i] = as_new_shape(shape);
         }
     }
     // Empty placeholders without a counterpart in the new layout go.
@@ -218,7 +253,12 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
     // Placeholders the slide lacks.
     for (shape, taken) in new_placeholders.iter().zip(&taken) {
         if !taken {
-            slide.shapes.push((*shape).clone());
+            // The layout's own element is not one of the slide's: the new
+            // placeholder is written as a new shape, whatever index the
+            // layout's shape had in its part.
+            let mut added = (*shape).clone();
+            added.source = None;
+            slide.shapes.push(added);
         }
     }
     // The date, footer and slide number follow the new layout's: the same
@@ -289,7 +329,18 @@ fn removable_when_unmatched(shape: &Shape) -> bool {
 }
 
 /// A text that inherited its look from `old_body` takes `new_body`'s.
-fn take_look(body: &mut TextBody, old_body: Option<&TextBody>, new_body: &TextBody) {
+///
+/// What the text was set to (or edited to) stays: only a look the text
+/// does not set itself, and that is still the one it was read with or the
+/// old level's, follows. What was read (`source`) follows the same way, so
+/// that the saver compares the text with what the file says under the new
+/// layout: an edit made before the layout changed is still an edit.
+fn take_look(
+    body: &mut TextBody,
+    old_body: Option<&TextBody>,
+    new_body: &TextBody,
+    source: Option<&mut ShapeSource>,
+) {
     let new_levels: Arc<Levels> = new_body.level_looks();
     let old_levels: Option<Arc<Levels>> = old_body.map(TextBody::level_looks);
     if let Some(old) = old_body {
@@ -305,60 +356,195 @@ fn take_look(body: &mut TextBody, old_body: Option<&TextBody>, new_body: &TextBo
     }
     for paragraph in &mut body.paragraphs {
         let level = usize::from(paragraph.level.min(8));
-        // Faces the text did not set itself: those the old levels gave.
         let from = old_levels.as_ref().map(|l| &l[level]);
         let to = &new_levels[level];
+        let own = paragraph.source.clone();
+        follow_paragraph(
+            paragraph,
+            own.as_deref(),
+            own.as_deref().map(|s| &s.original),
+            from,
+            to,
+        );
         for run in paragraph.runs.iter_mut().chain([&mut paragraph.end]) {
-            if from.is_some_and(|f| run.font == f.font) {
-                run.font = to.font.clone();
-            }
-            if from.is_some_and(|f| run.east_asian_font == f.east_asian_font) {
-                run.east_asian_font = to.east_asian_font.clone();
-            }
+            let own = run.source.clone();
+            follow_run(
+                run,
+                own.as_deref(),
+                own.as_deref().map(|s| &s.original),
+                from,
+                to,
+            );
         }
-        paragraph.set_level(paragraph.level, &new_levels);
+        paragraph.end_size = paragraph.end.size;
+    }
+    if let Some(source) = source {
+        let mut rebaser = Rebaser {
+            old: old_levels,
+            new: new_levels.clone(),
+            paragraphs: HashMap::new(),
+            runs: HashMap::new(),
+        };
+        rebaser.shape(body, source);
     }
     body.levels = Some(new_levels);
     body.renumber();
 }
 
-/// Take what the paragraphs and runs look like now as what was read: they
-/// changed only because what they inherit did.
-fn rebase(body: &mut TextBody, source: &mut ShapeSource) {
-    fn plain(run: &Run) -> Run {
-        Run {
-            source: None,
-            ..run.clone()
-        }
-    }
-    for paragraph in &mut body.paragraphs {
-        let Some(old) = paragraph.source.clone() else {
-            continue;
+/// Whether a look moves to the new level's: the text does not set it
+/// itself, and it is the one it was read with (`read`, when known) or the
+/// old level's (`inherited`, when known).
+fn takes<T: PartialEq>(own: bool, value: &T, read: Option<&T>, inherited: Option<&T>) -> bool {
+    !own && (read.is_none_or(|r| r == value) || inherited.is_none_or(|i| i == value))
+}
+
+/// A paragraph's looks that it does not set itself follow the new level.
+/// `read` is the paragraph as read, when there is one.
+fn follow_paragraph(
+    paragraph: &mut Paragraph,
+    own: Option<&ParaSource>,
+    read: Option<&Paragraph>,
+    from: Option<&LevelLook>,
+    to: &LevelLook,
+) {
+    macro_rules! take {
+        ($field:ident, $own:ident, $look:ident) => {
+            if takes(
+                own.is_some_and(|s| s.$own),
+                &paragraph.$field,
+                read.map(|r| &r.$field),
+                from.map(|f| &f.$look),
+            ) {
+                paragraph.$field = to.$look.clone();
+            }
         };
-        for run in paragraph.runs.iter_mut().chain([&mut paragraph.end]) {
-            if let Some(old_run) = run.source.clone() {
-                run.source = Some(Arc::new(RunSource {
-                    original: plain(run),
-                    ..(*old_run).clone()
-                }));
+    }
+    take!(align, own_align, align);
+    take!(list, own_list, list);
+    take!(bullet_look, own_list, bullet);
+    take!(margin, own_margin, margin);
+    take!(indent, own_indent, indent);
+    take!(line_spacing, own_line, line_spacing);
+    take!(space_before, own_before, space_before);
+    take!(space_after, own_after, space_after);
+}
+
+/// A run's looks that it does not set itself follow the new level; its
+/// faces follow when they were the old level's.
+fn follow_run(
+    run: &mut Run,
+    own: Option<&RunSource>,
+    read: Option<&Run>,
+    from: Option<&LevelLook>,
+    to: &LevelLook,
+) {
+    macro_rules! take {
+        ($field:ident, $own:ident) => {
+            if takes(
+                own.is_some_and(|s| s.$own),
+                &run.$field,
+                read.map(|r| &r.$field),
+                from.map(|f| &f.$field),
+            ) {
+                run.$field = to.$field.clone();
+            }
+        };
+    }
+    take!(size, own_size);
+    take!(bold, own_bold);
+    take!(italic, own_italic);
+    take!(color, own_color);
+    if from.is_some_and(|f| run.font == f.font) {
+        run.font = to.font.clone();
+    }
+    if from.is_some_and(|f| run.east_asian_font == f.east_asian_font) {
+        run.east_asian_font = to.east_asian_font.clone();
+    }
+}
+
+/// What was read, moved onto the new inheritance: each original gets the
+/// change the layout makes to a text that sets nothing itself, as far as
+/// what it set itself allows.
+struct Rebaser {
+    old: Option<Arc<Levels>>,
+    new: Arc<Levels>,
+    paragraphs: HashMap<*const ParaSource, Arc<ParaSource>>,
+    runs: HashMap<*const RunSource, Arc<RunSource>>,
+}
+
+impl Rebaser {
+    fn looks(&self, level: u8) -> (Option<&LevelLook>, &LevelLook) {
+        let level = usize::from(level.min(8));
+        (self.old.as_ref().map(|l| &l[level]), &self.new[level])
+    }
+
+    fn run(&mut self, source: &Arc<RunSource>, level: u8) -> Arc<RunSource> {
+        if let Some(done) = self.runs.get(&Arc::as_ptr(source)) {
+            return done.clone();
+        }
+        let mut original = source.original.clone();
+        let (from, to) = self.looks(level);
+        follow_run(&mut original, Some(source), None, from, to);
+        let made = Arc::new(RunSource {
+            original,
+            ..(**source).clone()
+        });
+        self.runs.insert(Arc::as_ptr(source), made.clone());
+        made
+    }
+
+    fn paragraph(&mut self, source: &Arc<ParaSource>) -> Arc<ParaSource> {
+        if let Some(done) = self.paragraphs.get(&Arc::as_ptr(source)) {
+            return done.clone();
+        }
+        let level = source.original.level;
+        let runs: Vec<Arc<RunSource>> = source.runs.iter().map(|r| self.run(r, level)).collect();
+        let mut original = source.original.clone();
+        let (from, to) = self.looks(level);
+        follow_paragraph(&mut original, Some(source), None, from, to);
+        for (i, run) in original.runs.iter_mut().enumerate() {
+            match runs.get(i) {
+                Some(made) => {
+                    *run = Run {
+                        source: None,
+                        ..made.original.clone()
+                    }
+                }
+                None => follow_run(run, None, None, from, to),
             }
         }
-        let original = Paragraph {
-            runs: paragraph.runs.iter().map(plain).collect(),
-            end: plain(&paragraph.end),
-            source: None,
-            ..paragraph.clone()
-        };
-        paragraph.source = Some(Arc::new(ParaSource {
+        follow_run(&mut original.end, None, None, from, to);
+        original.end_size = original.end.size;
+        let made = Arc::new(ParaSource {
             original,
-            ..(*old).clone()
-        }));
+            runs,
+            ..(**source).clone()
+        });
+        self.paragraphs.insert(Arc::as_ptr(source), made.clone());
+        made
     }
-    source.paragraphs = body
-        .paragraphs
-        .iter()
-        .filter_map(|p| p.source.clone())
-        .collect();
+
+    fn shape(&mut self, body: &mut TextBody, source: &mut ShapeSource) {
+        source.paragraphs = source
+            .paragraphs
+            .iter()
+            .map(|p| self.paragraph(p))
+            .collect();
+        for paragraph in &mut body.paragraphs {
+            let level = paragraph
+                .source
+                .as_ref()
+                .map_or(paragraph.level, |s| s.original.level);
+            if let Some(old) = paragraph.source.clone() {
+                paragraph.source = Some(self.paragraph(&old));
+            }
+            for run in paragraph.runs.iter_mut().chain([&mut paragraph.end]) {
+                if let Some(old) = run.source.clone() {
+                    run.source = Some(self.run(&old, level));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

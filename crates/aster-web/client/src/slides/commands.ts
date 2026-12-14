@@ -34,12 +34,16 @@ export type LookState = {
   line: string | null;
   lineWidth: number | null;
   hasShape: boolean;
+  /** One of them can have a fill and an outline (not a picture, not a table). */
+  hasLook: boolean;
 };
 
 const SIZES_OF: Record<InsertKind, { w: number; h: number }> = {
   text: { w: 360, h: 72 }, rect: { w: 240, h: 150 }, round_rect: { w: 240, h: 150 }, ellipse: { w: 200, h: 150 },
   triangle: { w: 200, h: 170 }, right_arrow: { w: 240, h: 120 }, line: { w: 300, h: 0 },
 };
+
+const takesLook = (s: ShapeView): boolean => s.kind !== "picture" && s.kind !== "table";
 
 export class SlidesCommands {
   /** Raised whenever what the buttons show may have changed. */
@@ -99,7 +103,7 @@ export class SlidesCommands {
   state(): LookState {
     const body = this.textNow();
     const sel = this.selected();
-    const first = sel[0];
+    const first = sel.find(takesLook);
     const caret = this.range && !this.sameSpot(this.range) ? this.range : null;
     const pick = <K extends "b" | "i" | "u" | "size" | "color">(k: K) => (body ? sharedLook(body, k, caret) : undefined);
     const para = body ? body.paras[Math.min(this.range?.from.p ?? 0, body.paras.length - 1)] : undefined;
@@ -114,6 +118,7 @@ export class SlidesCommands {
       line: first?.line?.color ?? null,
       lineWidth: first?.line?.width ?? null,
       hasShape: sel.length > 0,
+      hasLook: sel.some(takesLook),
     };
   }
 
@@ -167,9 +172,10 @@ export class SlidesCommands {
 
   // Looks of the shape ----------------------------------------------------------------------------------
 
+  /** A fill or an outline for the selected shapes that can have one: the server refuses them for a picture and a table, and one refusal would take the others' change with it. */
   private setShapes(set: (s: ShapeView) => ShapeSet): void {
     const slide = this.store.currentSlide;
-    const sel = this.selected();
+    const sel = this.selected().filter(takesLook);
     if (slide === null || sel.length === 0) return;
     this.session.change({ type: "set_shapes", slide, shapes: sel.map(set) });
   }

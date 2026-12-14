@@ -205,7 +205,10 @@ function borderCss(s: Stroke | null | undefined): string {
   return s ? `${Math.max(0.5, s.width)}px ${s.dash ? "dashed" : "solid"} ${s.color}` : "none";
 }
 
-function Table({ grid, links }: { grid: TableGrid; links?: boolean }) {
+/** A cell whose text the editor draws in place of the paragraphs (the editor is a child of the cell, so it sits exactly where the text was). */
+export type CellEdit = { shape: number; row: number; col: number; node: React.ReactNode };
+
+function Table({ grid, links, edit }: { grid: TableGrid; links?: boolean; edit?: CellEdit }) {
   return (
     <table className="sh-table">
       <colgroup>{grid.cols.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
@@ -218,13 +221,13 @@ function Table({ grid, links }: { grid: TableGrid; links?: boolean }) {
               const [l, t, r, b] = c.text.insets;
               return (
                 <td
-                  key={ci} colSpan={c.span} rowSpan={c.row_span}
+                  key={ci} colSpan={c.span} rowSpan={c.row_span} data-cell={`${ri}:${ci}`} className={edit && edit.row === ri && edit.col === ci ? "td-editing" : undefined}
                   style={{
-                    background: cssFill(c.fill), borderTop: borderCss(bt), borderRight: borderCss(br), borderBottom: borderCss(bb), borderLeft: borderCss(bl),
+                    whiteSpace: "pre-wrap", background: cssFill(c.fill), borderTop: borderCss(bt), borderRight: borderCss(br), borderBottom: borderCss(bb), borderLeft: borderCss(bl),
                     padding: `${t}px ${r}px ${b}px ${l}px`, verticalAlign: c.text.anchor === "middle" ? "middle" : c.text.anchor === "bottom" ? "bottom" : "top",
                   }}
                 >
-                  <TextParas body={c.text} links={links} />
+                  {edit && edit.row === ri && edit.col === ci ? edit.node : <TextParas body={c.text} links={links} />}
                 </td>
               );
             })}
@@ -241,12 +244,14 @@ export type ShapeElProps = {
   /** The text is drawn by the editor over the shape: draw none here. */
   hideText?: boolean;
   links?: boolean;
+  /** The cell of this table that is being typed in. */
+  cellEdit?: CellEdit;
   /** Marks a shape drawn behind the slide's own, which is not selectable. */
   inherited?: boolean;
 };
 
 /** One shape; redrawn only when its object (or the props) changed. */
-export const ShapeEl = memo(function ShapeEl({ shape, media, hideText, links, inherited }: ShapeElProps) {
+export const ShapeEl = memo(function ShapeEl({ shape, media, hideText, links, inherited, cellEdit }: ShapeElProps) {
   const uid = `sh${useId().replace(/:/g, "")}`;
   const rot = shape.rot ?? 0;
   const label = shape.kind === "chart" || shape.kind === "other" ? shape.label ?? shape.kind : null;
@@ -257,7 +262,7 @@ export const ShapeEl = memo(function ShapeEl({ shape, media, hideText, links, in
     <div className={`sh sh-${shape.kind}${inherited ? " sh-inh" : ""}`} data-shape={inherited ? undefined : shape.id} data-empty={shape.placeholder && shape.text && bodyIsEmpty(shape.text) ? "" : undefined} style={style}>
       <Outline shape={shape} uid={uid} media={media} />
       {shape.picture && <Picture shape={shape} media={media} />}
-      {shape.table && <Table grid={shape.table} links={links} />}
+      {shape.table && <Table grid={shape.table} links={links} edit={cellEdit} />}
       {label !== null && (
         <div className="sh-label" aria-label={label}>
           <span>{label}</span>
@@ -277,11 +282,13 @@ export type SlideCanvasProps = {
   override?: ReadonlyMap<number, LocalShape>;
   /** The shape whose text the editor draws. */
   hideTextOf?: number | null;
+  /** The table cell whose text the editor draws. */
+  cellEdit?: CellEdit | null;
   links?: boolean;
 };
 
 /** The slide at its own size in CSS pixels; whoever shows it scales it. */
-export const SlideCanvas = memo(function SlideCanvas({ slide, width, height, media, override, hideTextOf, links }: SlideCanvasProps) {
+export const SlideCanvas = memo(function SlideCanvas({ slide, width, height, media, override, hideTextOf, cellEdit, links }: SlideCanvasProps) {
   const bg = useMemo(() => backgroundStyle(slide?.background ?? null, media), [slide?.background, media]);
   return (
     <div className="slide-canvas" style={{ width, height, ...bg }}>
@@ -289,7 +296,7 @@ export const SlideCanvas = memo(function SlideCanvas({ slide, width, height, med
         <Fragment>
           {slide.inherited.map((s, i) => <ShapeEl key={`i${i}`} shape={s} media={media} links={links} inherited />)}
           {slide.shapes.map((s) => (
-            <ShapeEl key={s.id} shape={override?.get(s.id) ?? s} media={media} hideText={hideTextOf === s.id} links={links} />
+            <ShapeEl key={s.id} shape={override?.get(s.id) ?? s} media={media} hideText={hideTextOf === s.id} links={links} cellEdit={cellEdit && cellEdit.shape === s.id ? cellEdit : undefined} />
           ))}
         </Fragment>
       )}

@@ -78,12 +78,14 @@ export function demoSlides(): SlideView[] {
   const head = ["季度 Quarter", "收入 Revenue", "增长 Growth"];
   const rows = [["Q1", "120", "+8%"], ["Q2", "138", "+15%"], ["Q3", "151", "+9%"]];
   const table: ShapeView = {
-    id: 2, kind: "table", x: 70, y: 110, w: 600, h: 240,
+    id: 2, kind: "table", x: 70, y: 110, w: 600, h: 280,
     table: {
       cols: [220, 190, 190],
       rows: [
         { height: 60, cells: head.map((h) => ({ fill: solid("#4472c4"), text: cellText(h, true, "#ffffff"), borders: undefined })) },
         ...rows.map((r, i) => ({ height: 60, cells: r.map((c) => ({ fill: solid(i % 2 ? "#e9edf7" : "#f6f8fc"), text: cellText(c) })) })),
+        // A merged cell (two columns wide, text centred in the middle) and a covered one: Tab skips the covered, a click on it types in the merged.
+        { height: 40, cells: [{ span: 2, fill: solid("#d9e1f2"), text: plainBody("合计 Total (merged)", { size: 20, color: "#262626", b: true } as never, { insets: [8, 6, 8, 6], anchor: "middle" } as never) }, { covered: true as const, text: cellText("") }, { fill: solid("#d9e1f2"), text: cellText("+11%") }] },
       ],
     },
   };

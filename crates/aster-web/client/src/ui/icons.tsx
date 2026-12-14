@@ -35,6 +35,11 @@ export const IconPeople = () => <Icon><circle cx="8" cy="7.5" r="2.7" /><path d=
 export const IconUpload = () => <Icon><path d="M10 13V5m-3.5 3L10 4.5 13.5 8M4 16h12" /></Icon>;
 export const IconSheet = () => <Icon><rect x="3.5" y="4" width="13" height="12" rx="2" /><path d="M3.5 8.5h13M8 8.5V16" /></Icon>;
 export const IconMarkdown = () => <Icon><rect x="2.5" y="5" width="15" height="10" rx="2" /><path d="M5 12.5v-5l2.5 3 2.5-3v5M13 7.5v5M11.5 11l1.5 1.5 1.5-1.5" /></Icon>;
+export const IconWord = () => <Icon><path d="M5.5 3.5h6l3 3v10h-9z" /><path d="M11.5 3.5v3h3" /><path d="m7 9.5 1 4 1-3 1 3 1-4" /></Icon>;
+export const IconAlignJustify = () => <Icon><path d="M4 5h12M4 9h12M4 13h12M4 17h12" /></Icon>;
+export const IconIndentIn = () => <Icon><path d="M4 5h12M9 9h7M9 13h7M4 17h12M4 8.5 7 11 4 13.5z" /></Icon>;
+export const IconIndentOut = () => <Icon><path d="M4 5h12M9 9h7M9 13h7M4 17h12M7 8.5 4 11l3 2.5z" /></Icon>;
+export const IconClearFormat = () => <Icon><path d="M4 5h9M8.5 5 7 15M5.5 15h6M12 11l4 4M16 11l-4 4" /></Icon>;
 export const IconFile = () => <Icon><path d="M5.5 3.5h6l3 3v10h-9z" /><path d="M11.5 3.5v3h3" /></Icon>;
 export const IconHeading = () => <Icon><path d="M5 4v12M13 4v12M5 10h8" /></Icon>;
 export const IconBullet = () => <Icon><path d="M8 5.5h8M8 10h8M8 14.5h8" /><circle cx="4.5" cy="5.5" r="0.9" fill="currentColor" /><circle cx="4.5" cy="10" r="0.9" fill="currentColor" /><circle cx="4.5" cy="14.5" r="0.9" fill="currentColor" /></Icon>;

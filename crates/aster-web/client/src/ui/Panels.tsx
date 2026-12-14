@@ -224,13 +224,26 @@ function describeEntry(e: HistoryEntry, t: ReturnType<typeof useT>): string {
     case "add_sheet": return t("history.add_sheet", { name: e.detail ?? sheet });
     case "rename_sheet": return t("history.rename_sheet", { name: e.detail ?? sheet });
     case "delete_sheet": return t("history.delete_sheet", { name: sheet });
-    case "undo": return t("history.undo", { range, sheet });
-    case "redo": return t("history.redo", { range, sheet });
+    case "undo": return e.sheet_name === null ? t("history.undoPlain") : t("history.undo", { range, sheet });
+    case "redo": return e.sheet_name === null ? t("history.redoPlain") : t("history.redo", { range, sheet });
     case "restore": return t("history.restore", { name: e.detail ?? "" });
     case "edit": {
       const n = e.from_seq === undefined ? 1 : e.seq - e.from_seq + 1;
       return t(n > 1 ? "history.editMany" : "history.edit", { added: e.added ?? 0, removed: e.removed ?? 0, n });
     }
+    case "text": {
+      const n = e.from_seq === undefined ? 1 : e.seq - e.from_seq + 1;
+      return t(n > 1 ? "history.editMany" : "history.edit", { added: e.added ?? 0, removed: e.removed ?? 0, n });
+    }
+    case "batch": return t("history.batch", { added: e.added ?? 0, removed: e.removed ?? 0 });
+    case "look": return t("history.look");
+    case "para": return t("history.para");
+    case "split": return t("history.split");
+    case "join": return t("history.join");
+    case "add": return t("history.add");
+    case "remove": return t("history.remove");
+    case "rows": return t("history.rows");
+    case "columns": return t("history.columns");
   }
 }
 
@@ -379,8 +392,9 @@ export function PeoplePanel({ store, session }: PanelProps) {
   );
 }
 
-function where(place: { cell: string } | { line: number } | null, t: ReturnType<typeof useT>): string {
+function where(place: { cell: string } | { line: number } | { paragraph: number } | null, t: ReturnType<typeof useT>): string {
   if (!place) return t("people.idle");
+  if ("paragraph" in place) return t("people.atParagraph", { n: place.paragraph });
   return "cell" in place ? t("people.at", { cell: place.cell }) : t("people.atLine", { line: place.line });
 }
 

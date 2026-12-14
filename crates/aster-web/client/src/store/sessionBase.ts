@@ -26,7 +26,7 @@ export abstract class SessionBase<S extends DocShell> implements DocSession {
 
   abstract openPreview(version: Version): Promise<void>;
   abstract closePreview(): void;
-  abstract placeOf(p: Presence): { cell: string } | { line: number } | null;
+  abstract placeOf(p: Presence): { cell: string } | { line: number } | { paragraph: number } | null;
   abstract dispose(): void;
 
   protected report(e: unknown): void {

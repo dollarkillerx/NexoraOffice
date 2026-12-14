@@ -221,7 +221,7 @@ export class Session extends SessionBase<DocStore> {
       void this.join();
       return;
     }
-    if (!p.patch) {
+    if (!p.patch || !("cells" in p.patch)) {
       // A sheet's change always comes with its patch: this one is not for us.
       if (mine) store.notify();
       return;

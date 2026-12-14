@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import examples from "../../../api/examples.json";
 import {
-  AUTH_FAILED_REASONS, FORBIDDEN_REASONS, HTTP_METHODS, INVALID_OP_REASONS, NOT_FOUND_REASONS, isSheetPresence, isTextPresence,
+  AUTH_FAILED_REASONS, FORBIDDEN_REASONS, HTTP_METHODS, INVALID_OP_REASONS, NOT_FOUND_REASONS, isSheetPresence, isTextPresence, isWriterPresence,
   type Methods, type Notifications, type Op, type Presence, type RpcErrorBody,
 } from "./types";
 
@@ -46,7 +46,7 @@ const methodNames: Record<keyof Methods, true> = {
   "share.list": true, "share.add": true, "share.remove": true, "share.link_create": true,
   "share.link_update": true, "share.link_revoke": true, "share.peek": true, "share.open": true,
   "doc.list": true, "doc.create": true, "doc.get": true, "doc.rename": true, "workbook.info": true,
-  "sheet.cells": true, "op.apply": true, "op.undo": true, "op.redo": true, "text.read": true, "text.changes": true,
+  "sheet.cells": true, "op.apply": true, "op.undo": true, "op.redo": true, "text.read": true, "text.changes": true, "writer.info": true, "writer.blocks": true,
   "version.list": true, "version.create": true, "version.restore": true, "history.list": true,
   "token.list": true, "token.create": true, "token.revoke": true,
 };
@@ -67,7 +67,10 @@ describe("protocol examples", () => {
   it("covers every kind of change", () => {
     const kinds = new Set(ops.map((o) => o.type));
     expect([...kinds].sort()).toEqual(
-      ["add_sheet", "clear", "delete", "delete_sheet", "edit", "format", "insert", "rename_sheet", "resize", "set_cells"],
+      [
+        "add", "add_sheet", "batch", "clear", "columns", "delete", "delete_sheet", "edit", "format", "insert", "join", "look", "para",
+        "remove", "rename_sheet", "resize", "rows", "set_cells", "split", "text",
+      ],
     );
   });
 
@@ -81,7 +84,16 @@ describe("protocol examples", () => {
     expect(joined?.doc.kind).toBe("markdown");
     expect(joined?.info).toBeUndefined();
     expect(joined?.users.every((u) => isTextPresence(u))).toBe(true);
-    expect(examples.more_methods.filter((m) => m.method === "session.presence").map((m) => "cursor" in m.params)).toEqual([true, true]);
+    expect(examples.more_methods.filter((m) => m.method === "session.presence").map((m) => "cursor" in m.params)).toEqual([true, true, true]);
+  });
+
+  it("has a Word document among the further examples, with block positions in its presences", () => {
+    const joined = examples.more_methods.filter((m) => m.method === "session.join").map((m) => m.result as Methods["session.join"]["result"]);
+    const word = joined.find((j) => j.doc.kind === "writer");
+    expect(word).toBeDefined();
+    expect(word?.users.every((u) => isWriterPresence(u))).toBe(true);
+    expect(word?.users.filter((u) => "cursor" in u && u.cursor !== null).every((u) => !isTextPresence(u))).toBe(true);
+    expect(examples.more_methods.some((m) => m.method === "writer.blocks")).toBe(true);
   });
 
   it("tells the two presences apart by their fields", () => {
@@ -103,7 +115,7 @@ describe("protocol examples", () => {
     };
     walk(examples);
     const allowed = new Set([
-      "person", "ai", "named", "auto", "before_restore", "number", "date", "error", "bool", "text", "sheet", "markdown",
+      "person", "ai", "named", "auto", "before_restore", "number", "date", "error", "bool", "text", "sheet", "markdown", "writer",
     ]);
     for (const k of kinds) expect(allowed.has(k), k).toBe(true);
   });
@@ -111,7 +123,8 @@ describe("protocol examples", () => {
   it("lists the application error codes of section 3", () => {
     expect(errors.map((e) => e.data?.code)).toEqual([
       "not_found", "not_joined", "not_found", "forbidden", "forbidden", "conflict", "invalid_op", "too_large",
-      "unauthorized", "bad_file", "auth_failed", "auth_failed", "invalid_op", "invalid_op", "invalid_op",
+      "unauthorized", "bad_file", "auth_failed", "auth_failed", "invalid_op", "invalid_op", "invalid_op", "invalid_op", "invalid_op",
+      "invalid_op", "invalid_op", "invalid_op",
     ]);
   });
 

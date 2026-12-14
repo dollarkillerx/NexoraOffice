@@ -93,11 +93,11 @@ export class WriterServer {
     return { styles: this.styles, makeId: () => `b${this.nextId++}`, textWidth: PAGE.width - PAGE.margin.left - PAGE.margin.right, strict: true, clientIds: true };
   }
 
+  /** What the file holds that no client shows; the developer page sets it to show the banner. */
+  kept: WriterInfo["kept"] = { headers_footers: false, footnotes: 0, comments: 0, tracked_changes: false, drawings: 0 };
+
   info(id: string, title: string, seq: number): WriterInfo {
-    return {
-      id, title, seq, blocks: this.doc.body.length, page: PAGE, styles: [...this.styles],
-      kept: { headers_footers: false, footnotes: 0, comments: 0, tracked_changes: false, drawings: 0 },
-    };
+    return { id, title, seq, blocks: this.doc.body.length, page: PAGE, styles: [...this.styles], kept: { ...this.kept } };
   }
 
   blocks(from: number, limit: number): { total: number; blocks: BlockView[] } {

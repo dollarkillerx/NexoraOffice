@@ -16,8 +16,8 @@ import {
   IconUnderline, IconUndo, IconWrap,
 } from "./icons";
 
-const TEXT_COLORS = ["#0b0b0b", "#5a5a58", "#c2410c", "#d9730d", "#b7791f", "#4d7c0f", "#1f9d8b", "#2563eb", "#7c5ce0", "#be185d", "#b91c1c", "#ffffff"];
-const FILL_COLORS = ["#ddd5f7", "#fde2e2", "#fde8cf", "#fdf3c4", "#dcf0d0", "#d0efe9", "#d4e4fb", "#ead9f7", "#fbd5e5", "#e6e6e4", "#c9c9c6", "#0b0b0b"];
+export const TEXT_COLORS = ["#0b0b0b", "#5a5a58", "#c2410c", "#d9730d", "#b7791f", "#4d7c0f", "#1f9d8b", "#2563eb", "#7c5ce0", "#be185d", "#b91c1c", "#ffffff"];
+export const FILL_COLORS = ["#ddd5f7", "#fde2e2", "#fde8cf", "#fdf3c4", "#dcf0d0", "#d0efe9", "#d4e4fb", "#ead9f7", "#fbd5e5", "#e6e6e4", "#c9c9c6", "#0b0b0b"];
 
 export function Toolbar({ store, session, api, phone }: { store: DocStore; session: Session; api: React.RefObject<GridApi | null>; phone: boolean }) {
   const t = useT();
@@ -82,7 +82,7 @@ export function Toolbar({ store, session, api, phone }: { store: DocStore; sessi
   );
 }
 
-function ColorButton({ label, icon, colors, current, onPick, disabled, noneLabel, phone }: {
+export function ColorButton({ label, icon, colors, current, onPick, disabled, noneLabel, phone }: {
   label: string; icon: React.ReactNode; colors: string[]; current: string; disabled: boolean; noneLabel: string; phone: boolean;
   onPick: (color: string | null) => void;
 }) {

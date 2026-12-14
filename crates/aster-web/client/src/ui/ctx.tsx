@@ -38,6 +38,8 @@ export type AppContextValue = {
   upload(file: File, kind: DocKind): Promise<DocSummary>;
   /** The URL that downloads a doc as a file of its kind (or one of its versions; or a Markdown document as one HTML page). */
   downloadUrl(doc: string, options?: { version?: string; format?: "html" }): string;
+  /** Where a picture of a Word document is fetched from (of a saved version, when `version` is given). */
+  mediaUrl(doc: string, media: string, version?: string): string;
   /** The address of this server, for the command that connects an AI client and for share links. */
   origin: string;
   /** The address share links start with: the server's public address when it has one, else `origin`. */

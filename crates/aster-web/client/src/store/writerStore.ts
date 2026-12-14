@@ -4,7 +4,7 @@
 // flight. No React and no DOM in here; WriterSession fills it from the network
 // and the editor draws it.
 
-import type { LookPatch, WriterInfo, WriterOp } from "../protocol";
+import type { LookPatch, User, WriterInfo, WriterOp } from "../protocol";
 import type { WSelection } from "../writer/position";
 import type { WriterPos } from "../protocol";
 import { WriterDoc } from "../writer/doc";
@@ -57,6 +57,21 @@ export class WriterStore extends DocShell {
 
   get readOnly(): boolean {
     return this.preview !== null || !this.canEdit;
+  }
+
+  /** Everyone else's caret and selection, in the blocks on screen. */
+  otherCarets(): { user: User; sel: WSelection }[] {
+    if (this.preview) return [];
+    const out: { user: User; sel: WSelection }[] = [];
+    const seen = new Set<string>();
+    for (const p of this.users) {
+      if (p.user.id === this.me?.id || seen.has(p.user.id)) continue;
+      const sel = this.carets.get(p.user.id);
+      if (!sel) continue;
+      seen.add(p.user.id);
+      out.push({ user: p.user, sel });
+    }
+    return out;
   }
 
   /** The document the editor draws: the saved version on show, or the live one. */

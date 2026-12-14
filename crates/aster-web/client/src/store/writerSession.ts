@@ -18,7 +18,7 @@ import { compose } from "../text/ot";
 import { OpError, applyOp, newBlockId, type Rules } from "../writer/apply";
 import { WriterDoc, emptyParagraph, idsIn } from "../writer/doc";
 import { flatten, mergeOwn, namedBlocks, onlyPlain } from "../writer/moving";
-import { mapPos, type WSelection } from "../writer/position";
+import { mapPos, sameSel, type WSelection } from "../writer/position";
 import { paraLength, paraText } from "../writer/spans";
 import { SessionBase } from "./sessionBase";
 import { WriterStore, type Inflight } from "./writerStore";
@@ -832,9 +832,11 @@ export class WriterSession extends SessionBase<WriterStore> {
   /** The caret was moved by hand: remember it and tell the others. */
   setSelection(sel: WSelection | null): void {
     const store = this.store;
+    const before = store.selection;
     store.selection = sel;
     const look = store.typingLook;
     if (look && (!sel || sel.anchor.block !== look.pos.block || sel.anchor.at !== look.pos.at || sel.head.at !== look.pos.at)) store.typingLook = null;
+    if (!before !== !sel || (before && sel && !sameSel(before, sel))) store.notify();
     this.reportPresence();
   }
 

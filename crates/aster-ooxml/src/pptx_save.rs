@@ -1806,6 +1806,8 @@ fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>, ids: &links::
     {
         return source.xml.clone();
     }
+    // Whether the language of the run is one this writer chose.
+    let mut chose_language = source.is_none();
     let base = match source.map(|s| s.props.as_str()).filter(|p| !p.is_empty()) {
         Some(props) => {
             let mut props = rename(props, "rPr");
@@ -1819,6 +1821,7 @@ fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>, ids: &links::
                 && !marked.starts_with(&wanted[..2])
             {
                 props = set_attribute(&props, "lang", &wanted);
+                chose_language = true;
             }
             props
         }
@@ -1838,6 +1841,11 @@ fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>, ids: &links::
             (look.font.as_deref(), look.east_asian_font.as_deref()),
             a,
         )
+    } else {
+        props
+    };
+    let props = if chose_language {
+        with_script_face(&props, run, ea, a)
     } else {
         props
     };
@@ -1879,6 +1887,30 @@ fn run_xml(run: &Run, look: &LevelLook, a: &str, ea: Option<&str>, ids: &links::
         }
     }
     out
+}
+
+/// A run marked with a language of a script other than the one the
+/// presentation's text faces were made for gets the East Asian face it has
+/// written down: the theme would give it another one for its language when
+/// the file is read again.
+fn with_script_face(props: &str, run: &Run, ea: Option<&str>, a: &str) -> String {
+    let Some(face) = run.east_asian_font.as_deref() else {
+        return props.to_owned();
+    };
+    let lang = attribute(props, "lang").unwrap_or_default();
+    let made_for = ea.unwrap_or("en");
+    if crate::drawingml::script_of(&lang) == crate::drawingml::script_of(made_for)
+        || children(props).iter().any(|s| s.name == "ea")
+    {
+        return props.to_owned();
+    }
+    let new = format!("<{a}ea typeface=\"{}\"/>", escape_attribute(face));
+    edit_children(
+        props,
+        &[],
+        &new,
+        &["cs", "sym", "hlinkClick", "hlinkMouseOver", "rtl", "extLst"],
+    )
 }
 
 fn end_xml(end: &Run, look: &LevelLook, a: &str, ea: Option<&str>) -> String {

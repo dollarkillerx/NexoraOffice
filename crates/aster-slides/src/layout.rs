@@ -220,7 +220,12 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
     // Placeholders the slide lacks.
     for (shape, taken) in new_placeholders.iter().zip(&taken) {
         if !taken {
-            slide.shapes.push((*shape).clone());
+            // The layout's own element is not one of the slide's: the new
+            // placeholder is written as a new shape, whatever index the
+            // layout's shape had in its part.
+            let mut added = (*shape).clone();
+            added.source = None;
+            slide.shapes.push(added);
         }
     }
     // The date, footer and slide number follow the new layout's: the same

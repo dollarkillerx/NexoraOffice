@@ -165,18 +165,24 @@ impl ThemeFonts {
     /// The East Asian face for a language tag, falling back to the theme's
     /// own East Asian face.
     pub fn east_asian_for(&self, language: &str) -> Option<&str> {
-        let script = match language {
-            l if l.starts_with("ja") => "Jpan",
-            l if l.starts_with("ko") => "Hang",
-            l if l.contains("Hant") || l.ends_with("TW") || l.ends_with("HK") => "Hant",
-            l if l.starts_with("zh") => "Hans",
-            _ => "",
-        };
+        let script = script_of(language);
         self.scripts
             .iter()
             .find(|(s, face)| s == script && !face.is_empty())
             .map(|(_, face)| face.as_str())
             .or(self.east_asian.as_deref().filter(|face| !face.is_empty()))
+    }
+}
+
+/// The script a language tag picks a theme face by (`Jpan`, `Hang`,
+/// `Hant`, `Hans`; empty for any other language).
+pub fn script_of(language: &str) -> &'static str {
+    match language {
+        l if l.starts_with("ja") => "Jpan",
+        l if l.starts_with("ko") => "Hang",
+        l if l.contains("Hant") || l.ends_with("TW") || l.ends_with("HK") => "Hant",
+        l if l.starts_with("zh") => "Hans",
+        _ => "",
     }
 }
 

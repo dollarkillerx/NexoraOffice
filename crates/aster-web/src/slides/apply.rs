@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use aster_slides::clip::{as_new_shape, can_write_as_new};
 use aster_slides::group::Object;
 use aster_slides::layout::set_layout;
 use aster_slides::link::{drop_links_to, links_of};
@@ -625,6 +626,20 @@ fn duplicate_shapes(
                 c.shape = renamed.iter().find(|(old, _)| *old == c.shape)?.1;
                 Some(c)
             });
+        }
+    }
+    // A copy on the slide it comes from is written as a copy of its
+    // element. On another slide that element is not there to copy (and the
+    // slide may inherit another look): the copy is a new shape with the look
+    // it has, as a paste in another place is.
+    if target_at != from {
+        if copies.iter().any(|c| !can_write_as_new(c)) {
+            return Err(wrong_shape(
+                "a chart or a diagram cannot be copied to another slide",
+            ));
+        }
+        for copy in &mut copies {
+            *copy = as_new_shape(copy);
         }
     }
     let target = Arc::make_mut(&mut work.slides[target_at]);

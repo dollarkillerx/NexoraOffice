@@ -173,3 +173,29 @@ fn text_only_inheriting_another_look_is_written_back_as_it_was() {
     };
     assert_eq!(body(&before), body(&after));
 }
+
+#[test]
+fn text_emptied_before_the_layout_changed_is_gone() {
+    let source = deck_with_title();
+    let (_, back) = saved_after(&source, |p| {
+        let body = title_mut(p).text.as_mut().unwrap();
+        let end = body.end();
+        body.delete(TextPos::new(0, 0), end);
+    });
+    assert_eq!(title_text(&back), [""]);
+}
+
+/// A placeholder the new layout adds is a new shape, not the file's shape
+/// that has the same number in the layout's part.
+#[test]
+fn a_placeholder_added_by_the_layout_does_not_bring_back_a_deleted_one() {
+    let source = deck_with_title();
+    let mut p = read(&source);
+    let at = p.slides[0].shapes.iter().position(is_title).unwrap();
+    p.slides[0].shapes.remove(at);
+    to_layout_1(&mut p);
+    assert!(title_text(&p).iter().all(String::is_empty));
+    let saved = save(source, &p).unwrap();
+    assert!(!slide_xml(&saved).contains("First"));
+    assert!(title_text(&read(&saved)).iter().all(String::is_empty));
+}

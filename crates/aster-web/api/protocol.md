@@ -997,7 +997,8 @@ type ShapeView = {
   id: ShapeId;           // 0 in `inherited`
   kind: "shape" | "line" | "picture" | "table" | "chart" | "other";
   placeholder?: "title" | "body" | "footer" | "other";
-  group?: number;        // shapes of one group carry the same number
+  group?: number;        // shapes of one group on a slide carry the same
+                         // number; it may be another one after a reload
   x: number; y: number; w: number; h: number;   // CSS pixels, before turning
   rot?: number;          // degrees clockwise about the centre
   flip_h?: true; flip_v?: true;
@@ -1017,6 +1018,8 @@ type ShapePath = {
   fill: boolean;         // painted with the shape's fill
   stroke: boolean;       // drawn with the shape's line
   shade?: "darken" | "darken_less" | "lighten" | "lighten_less";
+                         // a client draws it when present; this server
+                         // does not send it yet
 };
 
 type Color = string;     // "#rrggbb" or "#rrggbbaa"
@@ -1024,7 +1027,8 @@ type Fill =
   | { type: "solid"; color: Color }
   | { type: "gradient"; angle: number; stops: { at: number; color: Color }[] }
                          // angle in degrees clockwise from left-to-right;
-                         // at from 0 to 1
+                         // at from 0 to 1; a gradient of another form
+                         // comes as this one
   | { type: "picture"; media: string };
 type Stroke = {
   color: Color;
@@ -1062,7 +1066,8 @@ type SlidePara = {
 };
 
 type SlideSpan = {
-  t: string;             // "\n" is a line break inside the paragraph
+  t: string;             // a line break inside the paragraph is a span of
+                         // its own whose t is "\n"
   size: number;          // points
   b?: true; i?: true; u?: true; s?: true;
   va?: "sup" | "sub";
@@ -1159,12 +1164,15 @@ type SpanSet = {
   placeholders of its layout (default: the layout of the slide before it,
   or the first). `duplicate_slide` puts a copy right after the slide, its
   shapes keeping their ids. `move_slides` puts the slides named, in their
-  present order, after `after`. A presentation may have no slide, and at
-  most 2,000.
-- `set_slide`: `layout` changes the layout the way the desktop application
+  present order, after `after`, which is not one of them (`out_of_range`).
+  An `after` that is gone is `conflict`, in every change that has one. A
+  presentation may have no slide, and at most 2,000.
+- `set_slide`: `notes` are at most 100,000 units (`too_large`); `layout`
+  changes the layout the way the desktop application
   does (placeholders are matched, their text stays); `background` null
   gives the slide its layout's background again.
-- `add_shape`: a text box (`text`) or one of the shapes named, looking the
+- `add_shape`: a text box (kind `text`; in the views it is a `shape`) or
+  one of the shapes named, looking the
   way the desktop application makes a new one on that slide, on top of
   the others. Sizes are at least 1 pixel (a line may have a width or a
   height of 0); a shape lies within 10 slide widths of the slide
@@ -1184,7 +1192,11 @@ type SpanSet = {
   runs and paragraphs of those parts as they are, and gives new text the
   look of the text before it (in an empty shape: of its paragraph's
   level); fields that are present are then set on their spans and
-  paragraphs. A shape that takes no text is `wrong_shape`. No `\r`, no
+  paragraphs. Old and new text are compared as their characters with one
+  paragraph mark between paragraphs. A `level` that is the paragraph's own
+  changes nothing; another one gives the paragraph that level's looks
+  where it has none of its own. A shape that takes no text is
+  `wrong_shape`. No `\r`, no
   U+0000 (`bad_text`).
 - `batch` applies its members in order as one change (one `seq`, one
   undo step); if any member fails, none is applied and the answer is that
@@ -1193,6 +1205,11 @@ type SpanSet = {
   `delete_shapes`, `delete_slides`, `move_slides` and `order` leave it out
   (and are still a change when nothing is left); any other is `conflict`.
   `base_seq` is checked (not above `seq`) and otherwise not used.
+- A number that is not finite, a size or a place outside what is allowed:
+  `out_of_range`. More slides, shapes, paragraphs or units than allowed:
+  `too_large`. A list that may not be empty and is: `-32602`. A change
+  that changes nothing (a move by nothing) is still a change with a `seq`,
+  but makes no undo step.
 - New `data.reason`s: `wrong_shape`.
 
 **What was applied.** `op.applied` carries the op as applied and

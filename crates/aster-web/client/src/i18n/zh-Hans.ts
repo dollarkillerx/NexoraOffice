@@ -26,7 +26,7 @@ export const zhHans: Dict = {
   "home.emptyTitle": "还没有文档",
   "home.emptyBody": "新建一份表格、Markdown 或 Word 文档，或者上传 .xlsx、.md、.docx 文件，接着上次的内容继续。",
   "home.loadFailed": "列表加载失败。",
-  "home.dropHint": "也可以把 .xlsx 或 .md 文件拖到这个页面的任何位置。",
+  "home.dropHint": "也可以把 .xlsx、.md、.docx 或 .pptx 文件拖到这个页面的任何位置。",
   "home.drop": "松开即可上传文件",
 
   // 顶栏与菜单

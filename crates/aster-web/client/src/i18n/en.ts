@@ -26,7 +26,7 @@ const dict = {
   "home.emptyTitle": "No documents yet",
   "home.emptyBody": "Start a new spreadsheet, Markdown or Word document, or upload an .xlsx, .md or .docx file to continue where you left off.",
   "home.loadFailed": "The list could not be loaded.",
-  "home.dropHint": "You can also drop an .xlsx or .md file anywhere on this page.",
+  "home.dropHint": "You can also drop an .xlsx, .md, .docx or .pptx file anywhere on this page.",
   "home.drop": "Drop the file to upload it",
 
   // Top bar, menu

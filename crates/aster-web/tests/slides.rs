@@ -1068,6 +1068,37 @@ async fn text_goes_into_a_shape_that_has_none_yet() {
     assert_eq!(text_of(now.shapes.last().unwrap()), "hello \u{1F600}");
 }
 
+#[tokio::test]
+async fn naming_the_level_a_paragraph_has_leaves_its_look_alone() {
+    let hub = hub();
+    let doc = new_deck(&hub, None).await;
+    let me = caller(1);
+    let first = all(&hub, &doc).await[0].id;
+    go(&hub, &doc, &me, 1, json!({"type": "add_shape", "slide": first, "id": BASE, "shape": {"kind": "text", "x": 10, "y": 10, "w": 300, "h": 100, "text": "one"}})).await.unwrap();
+    go(&hub, &doc, &me, 2, json!({"type": "set_text", "slide": first, "shape": BASE, "paras": [{"align": "center", "spans": [{"t": "one", "b": true, "color": "#c00000", "size": 30}]}]})).await.unwrap();
+    // Two more paragraphs at the level the first has: they look like it.
+    go(&hub, &doc, &me, 3, json!({"type": "set_text", "slide": first, "shape": BASE, "paras": [
+        {"level": 0, "spans": [{"t": "uno"}]}, {"level": 0, "spans": [{"t": "dos"}]}, {"level": 0, "spans": [{"t": "tres"}]}]})).await.unwrap();
+    let now = slide(&hub, &doc, first).await;
+    let paras = &now.shapes.last().unwrap().text.as_ref().unwrap().paras;
+    assert_eq!(paras.len(), 3);
+    for para in paras {
+        let value = serde_json::to_value(para).unwrap();
+        assert_eq!(value["align"], "center", "{value}");
+        assert_eq!(value["level"], 0);
+        assert_eq!(value["spans"][0]["b"], true, "{value}");
+        assert_eq!(value["spans"][0]["color"], "#c00000", "{value}");
+        assert_eq!(value["spans"][0]["size"], 30.0, "{value}");
+    }
+    // Another level is set.
+    go(&hub, &doc, &me, 4, json!({"type": "set_text", "slide": first, "shape": BASE, "paras": [
+        {"spans": [{"t": "uno"}]}, {"level": 1, "spans": [{"t": "dos"}]}, {"spans": [{"t": "tres"}]}]})).await.unwrap();
+    let now = slide(&hub, &doc, first).await;
+    let paras = &now.shapes.last().unwrap().text.as_ref().unwrap().paras;
+    let levels: Vec<u64> = paras.iter().map(|p| serde_json::to_value(p).unwrap()["level"].as_u64().unwrap()).collect();
+    assert_eq!(levels, [0, 1, 0]);
+}
+
 // --- Batches ---
 
 #[tokio::test]

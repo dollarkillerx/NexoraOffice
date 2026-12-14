@@ -36,6 +36,7 @@ function EditorBody({ store, session, onRetry }: { store: SlidesStore; session: 
   const loadState = useSelector(store, (s) => s.loadState);
   const title = useSelector(store, (s) => s.title);
   const role = useSelector(store, (s) => s.role);
+  const typing = useSelector(store, (s) => s.editing !== null);
   const previewId = useSelector(store, (s) => s.previewVersion?.id ?? null);
   const [panel, setPanel] = useState<PanelKind | null>(null);
   const [show, setShow] = useState(false);
@@ -70,7 +71,7 @@ function EditorBody({ store, session, onRetry }: { store: SlidesStore; session: 
   const downloads = [{ label: t("s.downloadPptx"), href: downloadUrl(session.docId) }];
   const dockedPanel = panel && panel !== "menu";
   return (
-    <div className={`editor md-editor s-editor ${layout.phone ? "phone" : "desktop"}`}>
+    <div className={`editor md-editor s-editor ${layout.phone ? "phone" : "desktop"}${layout.phone && typing ? " s-typing" : ""}`}>
       <TopBar
         store={store} session={session} panel={panel} setPanel={setPanel} phone={layout.phone} downloads={downloads} downloadLabel={t("s.download")}
         beforeLeave={() => session.stopTyping()}

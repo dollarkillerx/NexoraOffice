@@ -127,6 +127,7 @@ export function paraStyle(p: TextBody["paras"][number], scale: number): React.CS
     marginBottom: p.after ? p.after * PT : undefined,
     minHeight: `${(p.line ?? 1.2) * p.end_size * PT * scale}px`,
     ["--mark-left" as string]: `${p.margin + p.indent}px`,
+    ["--mark-width" as string]: `${Math.max(0, -p.indent)}px`,
   };
 }
 
@@ -151,7 +152,7 @@ export function TextParas({ body, links, editable }: { body: TextBody; links?: b
   return (
     <>
       {body.paras.map((p, pi) => (
-        <div key={pi} className={`tp${p.list ? " tp-list" : ""}`} data-p={pi} data-mark={p.mark} style={{ ...paraStyle(p, scale), fontSize: p.end_size * PT * scale }}>
+        <div key={pi} className={`tp${p.list ? " tp-list" : ""}${p.list && (p.align === "center" || p.align === "right") ? " tp-flow" : ""}`} data-p={pi} data-mark={p.mark} style={{ ...paraStyle(p, scale), fontSize: p.end_size * PT * scale }}>
           {p.spans.length === 0 ? <br /> : p.spans.map((s, si) => {
             const href = links ? safeLink(s.link) : null;
             const style = spanStyle(s, scale);

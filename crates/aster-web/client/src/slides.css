@@ -12,6 +12,8 @@
 .sh-text { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; overflow: visible; overflow-wrap: anywhere; }
 .tp { position: relative; margin: 0; min-height: 1em; }
 .tp-list::before { content: attr(data-mark); position: absolute; left: var(--mark-left, 0); top: 0; white-space: pre; }
+/* Centred or right-aligned: the mark goes with the text, as wide as the hanging indent. */
+.tp-list.tp-flow::before { position: static; display: inline-block; min-width: var(--mark-width, 0); text-align: left; }
 .tp .lk { text-decoration: underline; cursor: default; }
 .s-show .tp .lk { cursor: pointer; }
 .sh-pic { position: absolute; inset: 0; overflow: hidden; }
@@ -22,11 +24,16 @@
 
 /* The stage ---------------------------------------------------------------------------------- */
 .stage-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; outline: none; position: relative; }
+.stage-wrap:focus-visible { outline: none; }
+/* Typing on a phone: the keyboard takes half the screen, so the notes and the strip of slides give their room to the slide. */
+.s-editor.phone.s-typing .s-notes, .s-editor.phone.s-typing .s-panel { display: none; }
 .stage-box { position: relative; flex: none; box-shadow: var(--shadow); background: #fff; }
-.stage-slide { position: absolute; left: 0; top: 0; transform-origin: 0 0; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; }
+/* The typing overlay sits beside the canvas, not in it: it needs the canvas's font and colour too. */
+.stage-slide { position: absolute; left: 0; top: 0; transform-origin: 0 0; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; --slide-font: var(--font); font-family: var(--font); color: #262626; text-align: left; }
 .stage-slide .sh-text { pointer-events: none; }
 .stage-slide .ed-shape .sh-text { pointer-events: auto; }
-.ed { outline: none; cursor: text; user-select: text; -webkit-user-select: text; white-space: inherit; min-height: 1em; width: 100%; caret-color: currentColor; }
+/* 16px on the editing host: iOS Safari zooms the page when what takes the focus has smaller text; paragraphs carry their own sizes. */
+.ed { outline: none; cursor: text; user-select: text; -webkit-user-select: text; white-space: inherit; min-height: 1em; width: 100%; caret-color: currentColor; font-size: 16px; }
 .ed-shape { outline: calc(var(--hs) / 5) dashed var(--accent); outline-offset: calc(var(--hs) / 5); }
 
 .s-frame { position: absolute; box-sizing: border-box; border: 0 solid; border-width: calc(var(--hs) / 5); pointer-events: none; }

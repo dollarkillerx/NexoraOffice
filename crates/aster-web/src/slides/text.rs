@@ -181,7 +181,11 @@ pub fn set_text(body: &mut TextBody, paras: &[ParaSet]) -> ApiResult<()> {
     let levels = body.level_looks();
     for (k, para) in paras.iter().enumerate() {
         let paragraph = &mut body.paragraphs[k];
-        if let Some(level) = para.level {
+        // Setting a level gives the paragraph that level's looks; the level it
+        // already has must leave what it looks like alone.
+        if let Some(level) = para.level
+            && u8::try_from(level).ok() != Some(paragraph.level)
+        {
             paragraph.set_level(level as u8, &levels);
         }
         if let Some(align) = para.align {

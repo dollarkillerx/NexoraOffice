@@ -22,6 +22,7 @@ pub mod room;
 pub mod roster;
 pub mod rpc;
 pub mod sharing;
+pub mod slides;
 pub mod store;
 pub mod text;
 pub mod view;

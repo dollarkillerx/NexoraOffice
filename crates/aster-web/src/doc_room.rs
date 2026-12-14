@@ -99,6 +99,10 @@ pub trait Content: Send + Sync + Sized + 'static {
     fn version_ids(&self) -> (Vec<String>, u32) {
         (Vec::new(), 0)
     }
+    /// What a version taken now stores of a presentation's ids.
+    fn slide_ids(&self) -> Vec<Vec<u32>> {
+        Vec::new()
+    }
     /// The file of the document as it is now.
     fn file_job(&self) -> FileJob;
     /// Where someone is who has not reported a place.
@@ -306,6 +310,17 @@ impl<C: Content> DocRoom<C> {
                 planner,
                 reply,
             },
+            Cmd::SlidesPlan {
+                caller,
+                op_id,
+                planner,
+                reply,
+            } => Cmd::SlidesPlan {
+                caller: self.roster.shown(caller),
+                op_id,
+                planner,
+                reply,
+            },
             other => other,
         };
         let store = self.hub.store.clone();
@@ -501,6 +516,7 @@ impl<C: Content> DocRoom<C> {
     ) -> ApiResult<VersionRow> {
         let bytes = self.file().await?;
         let (block_ids, next_id) = self.content.version_ids();
+        let slide_ids = self.content.slide_ids();
         let row = VersionRow {
             id: new_id("v").map_err(ApiError::internal)?,
             doc: self.id.clone(),
@@ -511,6 +527,7 @@ impl<C: Content> DocRoom<C> {
             by,
             sheet_ids: Vec::new(),
             block_ids,
+            slide_ids,
             next_id,
             size: bytes.len() as u64,
         };

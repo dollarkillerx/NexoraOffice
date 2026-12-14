@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub use crate::slides::wire::{SlidesOp, SlidesPatch, SlidesPresence};
 pub use crate::word::wire::{WriterOp, WriterPatch, WriterPresence};
 
 /// Rows and columns are zero-based, a range is inclusive at both ends.
@@ -109,6 +110,7 @@ pub enum DocKind {
     Sheet,
     Markdown,
     Writer,
+    Slides,
 }
 
 impl DocKind {
@@ -117,6 +119,7 @@ impl DocKind {
             DocKind::Sheet => "sheet",
             DocKind::Markdown => "markdown",
             DocKind::Writer => "writer",
+            DocKind::Slides => "slides",
         }
     }
 
@@ -125,6 +128,7 @@ impl DocKind {
             "sheet" => Some(DocKind::Sheet),
             "markdown" => Some(DocKind::Markdown),
             "writer" => Some(DocKind::Writer),
+            "slides" => Some(DocKind::Slides),
             _ => None,
         }
     }
@@ -314,6 +318,9 @@ pub struct TextPresence {
 #[serde(untagged)]
 pub enum Where {
     Sheet(SheetPresence),
+    /// A slide, a selection and the shape being typed in. (Before `Text`,
+    /// which would take it for a text with no cursor.)
+    Slides(SlidesPresence),
     Text(TextPresence),
     /// A cursor made of places in blocks. (A Word document that has no
     /// cursor yet is `Text` with none: the same JSON.)
@@ -508,6 +515,7 @@ pub enum DocOp {
     Sheet(Op),
     Text(TextOp),
     Writer(WriterOp),
+    Slides(SlidesOp),
 }
 
 fn is_text_type(value: &serde_json::Value) -> bool {
@@ -520,10 +528,11 @@ const WRITER_TYPES: &[&str] = &[
 ];
 
 fn is_writer_type(value: &serde_json::Value) -> bool {
-    value
-        .get("type")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|word| WRITER_TYPES.contains(&word))
+    !crate::slides::wire::is_slides_type(value)
+        && value
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|word| WRITER_TYPES.contains(&word))
 }
 
 impl From<Op> for DocOp {
@@ -535,6 +544,12 @@ impl From<Op> for DocOp {
 impl From<TextOp> for DocOp {
     fn from(op: TextOp) -> Self {
         DocOp::Text(op)
+    }
+}
+
+impl From<SlidesOp> for DocOp {
+    fn from(op: SlidesOp) -> Self {
+        DocOp::Slides(op)
     }
 }
 
@@ -550,6 +565,7 @@ impl Serialize for DocOp {
             DocOp::Sheet(op) => op.serialize(serializer),
             DocOp::Text(op) => op.serialize(serializer),
             DocOp::Writer(op) => op.serialize(serializer),
+            DocOp::Slides(op) => op.serialize(serializer),
         }
     }
 }
@@ -561,6 +577,10 @@ impl<'de> Deserialize<'de> for DocOp {
         if is_text_type(&value) {
             serde_json::from_value(value)
                 .map(DocOp::Text)
+                .map_err(D::Error::custom)
+        } else if crate::slides::wire::is_slides_type(&value) {
+            serde_json::from_value(value)
+                .map(DocOp::Slides)
                 .map_err(D::Error::custom)
         } else if is_writer_type(&value) {
             serde_json::from_value(value)
@@ -581,6 +601,7 @@ pub enum AppliedOp {
     Op(Op),
     Text(TextOp),
     Writer(WriterOp),
+    Slides(SlidesOp),
     Undo { target_seq: u64 },
     Redo { target_seq: u64 },
 }
@@ -591,6 +612,7 @@ impl Serialize for AppliedOp {
             AppliedOp::Op(op) => op.serialize(serializer),
             AppliedOp::Text(op) => op.serialize(serializer),
             AppliedOp::Writer(op) => op.serialize(serializer),
+            AppliedOp::Slides(op) => op.serialize(serializer),
             AppliedOp::Undo { target_seq } => {
                 serde_json::json!({ "type": "undo", "target_seq": target_seq })
                     .serialize(serializer)
@@ -622,6 +644,9 @@ impl<'de> Deserialize<'de> for AppliedOp {
             }),
             Some("edit") => serde_json::from_value(value)
                 .map(AppliedOp::Text)
+                .map_err(D::Error::custom),
+            _ if crate::slides::wire::is_slides_type(&value) => serde_json::from_value(value)
+                .map(AppliedOp::Slides)
                 .map_err(D::Error::custom),
             _ if is_writer_type(&value) => serde_json::from_value(value)
                 .map(AppliedOp::Writer)
@@ -700,6 +725,17 @@ pub enum EntryType {
     Rows,
     Columns,
     Batch,
+    AddSlide,
+    DuplicateSlide,
+    DeleteSlides,
+    MoveSlides,
+    SetSlide,
+    AddShape,
+    DuplicateShapes,
+    SetShapes,
+    DeleteShapes,
+    Order,
+    SetText,
     Undo,
     Redo,
     Restore,
@@ -1158,6 +1194,7 @@ pub struct OpApplied {
 pub enum PatchOut {
     Sheet(Patch),
     Writer(WriterPatch),
+    Slides(SlidesPatch),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1309,9 +1346,17 @@ mod tests {
             m,
             "writer.blocks",
         );
+        pair::<crate::slides::wire::SlidesInfoParams, crate::slides::wire::SlidesInfoResult>(
+            m,
+            "slides.info",
+        );
+        pair::<crate::slides::wire::SlidesReadParams, crate::slides::wire::SlidesReadResult>(
+            m,
+            "slides.read",
+        );
         // Nothing in the file is left without a type: a new method in the
         // examples must get a line above.
-        assert_eq!(m.as_object().map(|o| o.len()), Some(43));
+        assert_eq!(m.as_object().map(|o| o.len()), Some(45));
     }
 
     /// The examples that go by the document's kind.
@@ -1355,6 +1400,14 @@ mod tests {
                     round_trip::<crate::word::wire::WriterBlocksParams>(method, params);
                     round_trip::<crate::word::wire::WriterBlocksResult>(method, result);
                 }
+                "slides.info" => {
+                    round_trip::<crate::slides::wire::SlidesInfoParams>(method, params);
+                    round_trip::<crate::slides::wire::SlidesInfoResult>(method, result);
+                }
+                "slides.read" => {
+                    round_trip::<crate::slides::wire::SlidesReadParams>(method, params);
+                    round_trip::<crate::slides::wire::SlidesReadResult>(method, result);
+                }
                 "history.list" => {
                     round_trip::<HistoryParams>(method, params);
                     round_trip::<HistoryResult>(method, result);
@@ -1362,7 +1415,7 @@ mod tests {
                 other => panic!("{other} has no type here"),
             }
         }
-        assert_eq!(more.len(), 15);
+        assert_eq!(more.len(), 22);
     }
 
     #[test]

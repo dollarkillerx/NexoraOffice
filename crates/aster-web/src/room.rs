@@ -211,6 +211,31 @@ pub enum Cmd {
         planner: Planner,
         reply: Reply<Planned>,
     },
+    /// A Word document's information, now or as a saved version had it.
+    WriterInfo {
+        version: Option<String>,
+        reply: Reply<crate::word::wire::WriterInfo>,
+    },
+    /// A page of a Word document's blocks.
+    WriterBlocks {
+        from: u64,
+        limit: u64,
+        version: Option<String>,
+        reply: Reply<crate::word::wire::WriterBlocksResult>,
+    },
+    /// A picture of a Word document.
+    WriterMedia {
+        media: String,
+        version: Option<String>,
+        reply: Reply<(Vec<u8>, &'static str)>,
+    },
+    /// Change a Word document by reading it and writing it at one moment.
+    WriterPlan {
+        caller: Caller,
+        op_id: String,
+        planner: crate::word::tools::WordPlanner,
+        reply: Reply<Planned>,
+    },
     CalcDone(calc::Done),
 }
 
@@ -239,6 +264,10 @@ impl Cmd {
             Cmd::TextRead { reply, .. } => drop(reply.send(Err(no()))),
             Cmd::TextChanges { reply, .. } => drop(reply.send(Err(no()))),
             Cmd::TextPlan { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::WriterInfo { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::WriterBlocks { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::WriterMedia { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::WriterPlan { reply, .. } => drop(reply.send(Err(no()))),
             other => return Some(other),
         }
         None
@@ -318,7 +347,7 @@ impl Hub {
             clean_title(title.as_deref().unwrap_or("")).unwrap_or_else(|| "Untitled".to_owned());
         // Read it now: a file this server cannot open is refused here, not
         // at the first join.
-        let (bytes, ids, next_id) = match kind {
+        let (bytes, ids, block_ids, next_id) = match kind {
             DocKind::Sheet => {
                 let from_upload = bytes.is_some();
                 let bytes = bytes.unwrap_or_else(crate::book::blank);
@@ -338,14 +367,18 @@ impl Hub {
                     }
                 })?;
                 let (ids, next_id) = book.sheet_ids();
-                (bytes, ids.to_vec(), next_id)
+                (bytes, ids.to_vec(), Vec::new(), next_id)
             }
             DocKind::Markdown => {
                 let text = match bytes {
                     Some(bytes) => crate::text::file::read_upload(&bytes)?,
                     None => String::new(),
                 };
-                (text.into_bytes(), Vec::new(), 0)
+                (text.into_bytes(), Vec::new(), Vec::new(), 0)
+            }
+            DocKind::Writer => {
+                let (bytes, ids, next) = crate::word::file::first_file(bytes).await?;
+                (bytes, Vec::new(), ids, next)
             }
         };
         let now = now_ms();
@@ -368,6 +401,7 @@ impl Hub {
             created_at: now,
             by: None,
             sheet_ids: ids,
+            block_ids,
             next_id,
             size: bytes.len() as u64,
         };
@@ -404,6 +438,12 @@ impl Hub {
                     }
                     DocKind::Markdown => {
                         let content = hub.load_content::<TextContent>(&row).await?;
+                        Ok(crate::doc_room::spawn(hub, row, content))
+                    }
+                    DocKind::Writer => {
+                        let content = hub
+                            .load_content::<crate::word::content::WordContent>(&row)
+                            .await?;
                         Ok(crate::doc_room::spawn(hub, row, content))
                     }
                 }
@@ -536,7 +576,7 @@ impl Hub {
     pub async fn load_content<C: Content>(&self, row: &DocRow) -> ApiResult<C> {
         let id = &row.id;
         let (base, bytes) = self.base_file(id).await?;
-        let mut content = C::open(bytes, base.seq)?;
+        let mut content = C::open(bytes, &base)?;
         loop {
             let ops = self
                 .store
@@ -554,7 +594,13 @@ impl Hub {
                         .await
                         .map_err(store_error)?
                         .ok_or_else(|| ApiError::internal("a restore of a version that is gone"))?;
-                    content.restore(bytes, op.seq).await?;
+                    let row = self
+                        .store
+                        .get_version(id, version)
+                        .await
+                        .map_err(store_error)?
+                        .ok_or_else(|| ApiError::internal("a restore of a version that is gone"))?;
+                    content.restore(bytes, &row, op.seq).await?;
                 } else {
                     content.replay(&op).map_err(ApiError::internal)?;
                 }
@@ -877,6 +923,12 @@ impl Room {
             cmd @ (Cmd::TextRead { .. } | Cmd::TextChanges { .. } | Cmd::TextPlan { .. }) => {
                 cmd.refuse("this method is for text documents");
             }
+            cmd @ (Cmd::WriterInfo { .. }
+            | Cmd::WriterBlocks { .. }
+            | Cmd::WriterMedia { .. }
+            | Cmd::WriterPlan { .. }) => {
+                cmd.refuse("this method is for Word documents");
+            }
         }
     }
 
@@ -1091,7 +1143,7 @@ impl Room {
             Change::Op(DocOp::Sheet(op)) => Record::Op {
                 op: self.book.resolve(&op, base_seq)?,
             },
-            Change::Op(DocOp::Text(_)) => {
+            Change::Op(DocOp::Text(_)) | Change::Op(DocOp::Writer(_)) => {
                 return Err(ApiError::invalid_op(
                     reason::WRONG_KIND,
                     "a sheet takes sheet changes, not text edits",
@@ -1159,7 +1211,7 @@ impl Room {
                     op_id: op_id.to_owned(),
                     by: by.clone(),
                     op: applied.op,
-                    patch: Some(applied.patch),
+                    patch: Some(crate::protocol::PatchOut::Sheet(applied.patch)),
                 },
             ),
             None,
@@ -1189,6 +1241,7 @@ impl Room {
             created_at: now_ms(),
             by,
             sheet_ids: ids.to_vec(),
+            block_ids: Vec::new(),
             next_id,
             size: bytes.len() as u64,
         };
@@ -1579,6 +1632,66 @@ impl Hub {
         planner: Planner,
     ) -> ApiResult<Planned> {
         self.ask(doc, |reply| Cmd::TextPlan {
+            caller: caller.clone(),
+            op_id: op_id.to_owned(),
+            planner: planner.clone(),
+            reply,
+        })
+        .await
+    }
+
+    pub async fn writer_info(
+        self: &Arc<Self>,
+        doc: &str,
+        version: Option<String>,
+    ) -> ApiResult<crate::word::wire::WriterInfo> {
+        self.ask(doc, |reply| Cmd::WriterInfo {
+            version: version.clone(),
+            reply,
+        })
+        .await
+    }
+
+    pub async fn writer_blocks(
+        self: &Arc<Self>,
+        doc: &str,
+        from: Option<u64>,
+        limit: Option<u64>,
+        version: Option<String>,
+    ) -> ApiResult<crate::word::wire::WriterBlocksResult> {
+        self.ask(doc, |reply| Cmd::WriterBlocks {
+            from: from.unwrap_or(0),
+            limit: limit.unwrap_or(500).clamp(1, 2_000),
+            version: version.clone(),
+            reply,
+        })
+        .await
+    }
+
+    pub async fn writer_media(
+        self: &Arc<Self>,
+        doc: &str,
+        media: &str,
+        version: Option<String>,
+    ) -> ApiResult<(Vec<u8>, &'static str)> {
+        self.ask(doc, |reply| Cmd::WriterMedia {
+            media: media.to_owned(),
+            version: version.clone(),
+            reply,
+        })
+        .await
+    }
+
+    /// Change a Word document by reading it and writing it inside the room
+    /// at one moment (see [`crate::word::tools::WordPlanner`]).
+    pub async fn plan_word(
+        self: &Arc<Self>,
+        doc: &str,
+        caller: &Caller,
+        op_id: &str,
+        planner: crate::word::tools::WordPlanner,
+    ) -> ApiResult<Planned> {
+        self.ask(doc, |reply| Cmd::WriterPlan {
             caller: caller.clone(),
             op_id: op_id.to_owned(),
             planner: planner.clone(),

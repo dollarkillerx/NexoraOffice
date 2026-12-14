@@ -48,6 +48,14 @@ pub enum Record {
     Redo {
         target_seq: u64,
     },
+    /// A Word document's change as it was applied (already moved through
+    /// the changes that came before it). `join` is the `seq` of the first
+    /// change of the undo step this one went on, when it joined one.
+    Writer {
+        op: crate::word::wire::WriterOp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        join: Option<u64>,
+    },
     /// The document was made equal to a saved version.
     Restore {
         version: String,
@@ -228,6 +236,9 @@ pub struct VersionRow {
     pub by: Option<Author>,
     /// The id of each sheet in the file's order, and the next id to give.
     pub sheet_ids: Vec<u32>,
+    /// A Word document's block ids in document order (see `crate::word`).
+    pub block_ids: Vec<String>,
+    /// The next sheet id, or the number the next block id is made from.
     pub next_id: u32,
     pub size: u64,
 }

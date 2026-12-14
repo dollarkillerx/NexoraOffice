@@ -45,6 +45,7 @@ fn instructions(kind: DocKind, title: &str) -> String {
     let (what, text) = match kind {
         DocKind::Sheet => ("a spreadsheet", SHEET_INSTRUCTIONS),
         DocKind::Markdown => ("a Markdown document", MARKDOWN_INSTRUCTIONS),
+        DocKind::Writer => ("a Word document", crate::word::tools::INSTRUCTIONS),
     };
     format!("This token is for {what} titled {title:?}. {text}")
 }

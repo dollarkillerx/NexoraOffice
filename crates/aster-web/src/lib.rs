@@ -24,6 +24,7 @@ pub mod rpc;
 pub mod sharing;
 pub mod store;
 pub mod text;
+pub mod word;
 pub mod view;
 
 /// Milliseconds since 1970 UTC.

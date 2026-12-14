@@ -29,6 +29,11 @@ pub mod reason {
     pub const WRONG_KIND: &str = "wrong_kind";
     pub const BAD_EDITS: &str = "bad_edits";
     pub const BAD_TEXT: &str = "bad_text";
+    pub const BAD_ID: &str = "bad_id";
+    pub const ID_TAKEN: &str = "id_taken";
+    pub const WRONG_BLOCK: &str = "wrong_block";
+    pub const BAD_LINK: &str = "bad_link";
+    pub const LAST_CELL: &str = "last_cell";
 }
 
 /// The reasons a `forbidden` gives.

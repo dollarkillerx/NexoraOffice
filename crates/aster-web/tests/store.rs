@@ -66,6 +66,7 @@ fn version(wb: &str, id: &str, seq: u64, kind: StoredKind) -> VersionRow {
             kind: UserKind::Person,
         }),
         sheet_ids: vec![1, 3, 4],
+        block_ids: vec!["b1".into(), "b2".into()],
         next_id: 5,
         size: 3,
     }

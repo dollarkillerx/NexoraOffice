@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub use crate::word::wire::{WriterOp, WriterPatch, WriterPresence};
+
 /// Rows and columns are zero-based, a range is inclusive at both ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Range {
@@ -106,6 +108,7 @@ impl Grant {
 pub enum DocKind {
     Sheet,
     Markdown,
+    Writer,
 }
 
 impl DocKind {
@@ -113,6 +116,7 @@ impl DocKind {
         match self {
             DocKind::Sheet => "sheet",
             DocKind::Markdown => "markdown",
+            DocKind::Writer => "writer",
         }
     }
 
@@ -120,6 +124,7 @@ impl DocKind {
         match text {
             "sheet" => Some(DocKind::Sheet),
             "markdown" => Some(DocKind::Markdown),
+            "writer" => Some(DocKind::Writer),
             _ => None,
         }
     }
@@ -310,6 +315,9 @@ pub struct TextPresence {
 pub enum Where {
     Sheet(SheetPresence),
     Text(TextPresence),
+    /// A cursor made of places in blocks. (A Word document that has no
+    /// cursor yet is `Text` with none: the same JSON.)
+    Writer(WriterPresence),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -499,10 +507,23 @@ pub enum TextOp {
 pub enum DocOp {
     Sheet(Op),
     Text(TextOp),
+    Writer(WriterOp),
 }
 
 fn is_text_type(value: &serde_json::Value) -> bool {
     value.get("type").and_then(serde_json::Value::as_str) == Some("edit")
+}
+
+/// The `type` words of a Word document's changes.
+const WRITER_TYPES: &[&str] = &[
+    "text", "look", "para", "split", "join", "add", "remove", "rows", "columns", "batch",
+];
+
+fn is_writer_type(value: &serde_json::Value) -> bool {
+    value
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|word| WRITER_TYPES.contains(&word))
 }
 
 impl From<Op> for DocOp {
@@ -517,11 +538,18 @@ impl From<TextOp> for DocOp {
     }
 }
 
+impl From<WriterOp> for DocOp {
+    fn from(op: WriterOp) -> Self {
+        DocOp::Writer(op)
+    }
+}
+
 impl Serialize for DocOp {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             DocOp::Sheet(op) => op.serialize(serializer),
             DocOp::Text(op) => op.serialize(serializer),
+            DocOp::Writer(op) => op.serialize(serializer),
         }
     }
 }
@@ -533,6 +561,10 @@ impl<'de> Deserialize<'de> for DocOp {
         if is_text_type(&value) {
             serde_json::from_value(value)
                 .map(DocOp::Text)
+                .map_err(D::Error::custom)
+        } else if is_writer_type(&value) {
+            serde_json::from_value(value)
+                .map(DocOp::Writer)
                 .map_err(D::Error::custom)
         } else {
             serde_json::from_value(value)
@@ -548,6 +580,7 @@ impl<'de> Deserialize<'de> for DocOp {
 pub enum AppliedOp {
     Op(Op),
     Text(TextOp),
+    Writer(WriterOp),
     Undo { target_seq: u64 },
     Redo { target_seq: u64 },
 }
@@ -557,6 +590,7 @@ impl Serialize for AppliedOp {
         match self {
             AppliedOp::Op(op) => op.serialize(serializer),
             AppliedOp::Text(op) => op.serialize(serializer),
+            AppliedOp::Writer(op) => op.serialize(serializer),
             AppliedOp::Undo { target_seq } => {
                 serde_json::json!({ "type": "undo", "target_seq": target_seq })
                     .serialize(serializer)
@@ -588,6 +622,9 @@ impl<'de> Deserialize<'de> for AppliedOp {
             }),
             Some("edit") => serde_json::from_value(value)
                 .map(AppliedOp::Text)
+                .map_err(D::Error::custom),
+            _ if is_writer_type(&value) => serde_json::from_value(value)
+                .map(AppliedOp::Writer)
                 .map_err(D::Error::custom),
             _ => serde_json::from_value(value)
                 .map(AppliedOp::Op)
@@ -653,6 +690,16 @@ pub enum EntryType {
     RenameSheet,
     DeleteSheet,
     Edit,
+    Text,
+    Look,
+    Para,
+    Split,
+    Join,
+    Add,
+    Remove,
+    Rows,
+    Columns,
+    Batch,
     Undo,
     Redo,
     Restore,
@@ -1100,9 +1147,17 @@ pub struct OpApplied {
     pub op_id: String,
     pub by: User,
     pub op: AppliedOp,
-    /// A sheet's change only.
+    /// A sheet's or a Word document's change only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub patch: Option<Patch>,
+    pub patch: Option<PatchOut>,
+}
+
+/// The patch of `op.applied`: a sheet's cells or a Word document's blocks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PatchOut {
+    Sheet(Patch),
+    Writer(WriterPatch),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

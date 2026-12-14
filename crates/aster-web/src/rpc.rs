@@ -90,6 +90,8 @@ pub const METHODS: &[(&str, Needs)] = &[
     ("sheet.cells", Needs::Doc(Access::Read)),
     ("text.read", Needs::Doc(Access::Read)),
     ("text.changes", Needs::Doc(Access::Read)),
+    ("writer.info", Needs::Doc(Access::Read)),
+    ("writer.blocks", Needs::Doc(Access::Read)),
     ("op.apply", Needs::Doc(Access::Write)),
     ("op.undo", Needs::Doc(Access::Write)),
     ("op.redo", Needs::Doc(Access::Write)),
@@ -445,6 +447,16 @@ async fn doc_method(
             let p: TextReadParams = params(value)?;
             result(hub.text_read(&p.doc, p.version).await?)
         }
+        "writer.info" => {
+            let p: crate::word::wire::WriterInfoParams = params(value)?;
+            result(crate::word::wire::WriterInfoResult {
+                info: hub.writer_info(&p.doc, p.version).await?,
+            })
+        }
+        "writer.blocks" => {
+            let p: crate::word::wire::WriterBlocksParams = params(value)?;
+            result(hub.writer_blocks(&p.doc, p.from, p.limit, p.version).await?)
+        }
         "text.changes" => {
             let p: TextChangesParams = params(value)?;
             result(hub.text_changes(&p.doc, p.after_seq, p.limit).await?)
@@ -629,6 +641,10 @@ async fn session_method(
                         return Err(ApiError::params("a cursor lies inside the text"));
                     }
                     Where::Text(text)
+                }
+                DocKind::Writer => {
+                    let at: crate::word::wire::WriterPresence = params(value)?;
+                    Where::Writer(at)
                 }
             };
             hub.tell_open(

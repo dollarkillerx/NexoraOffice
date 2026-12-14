@@ -109,6 +109,7 @@ impl TextContent {
     /// What a change the text took in is, to store and announce.
     fn applied(seq: u64, edits: Vec<crate::protocol::TextEdit>) -> Applied {
         Applied {
+            patch: None,
             seq,
             op: AppliedOp::Text(TextOp::Edit {
                 edits: edits.clone(),
@@ -130,8 +131,8 @@ impl Content for TextContent {
     const KIND: DocKind = DocKind::Markdown;
     const WHAT: &'static str = "this method is for sheets";
 
-    fn open(bytes: Vec<u8>, seq: u64) -> ApiResult<Self> {
-        let doc = TextDoc::open(utf8(bytes)?, seq)
+    fn open(bytes: Vec<u8>, base: &crate::store::VersionRow) -> ApiResult<Self> {
+        let doc = TextDoc::open(utf8(bytes)?, base.seq)
             .map_err(|_| ApiError::internal("a stored text is too large"))?;
         Ok(Self { doc })
     }
@@ -144,7 +145,12 @@ impl Content for TextContent {
         self.doc.replay(row)
     }
 
-    async fn restore(&mut self, bytes: Vec<u8>, seq: u64) -> ApiResult<()> {
+    async fn restore(
+        &mut self,
+        bytes: Vec<u8>,
+        _version: &crate::store::VersionRow,
+        seq: u64,
+    ) -> ApiResult<()> {
         self.doc
             .reset(utf8(bytes)?, seq)
             .map_err(|_| ApiError::internal("a stored text is too large"))
@@ -162,7 +168,7 @@ impl Content for TextContent {
     fn accepts(&self, at: &Where) -> bool {
         match at {
             Where::Text(TextPresence { cursor }) => cursor.is_none_or(|c| c.seq <= self.doc.seq()),
-            Where::Sheet(_) => false,
+            Where::Sheet(_) | Where::Writer(_) => false,
         }
     }
 

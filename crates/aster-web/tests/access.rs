@@ -1,5 +1,5 @@
-//! What every caller may do with a document, method by method, for a sheet
-//! and for a Markdown document.
+//! What every caller may do with a document, method by method, for a sheet,
+//! a Markdown document and a Word document.
 //!
 //! The table below is written by hand from `api/protocol.md` (section 4,
 //! "Sharing"); it is the main thing to review in this batch. A method that
@@ -56,6 +56,8 @@ const TABLE: &[(&str, [&str; 11])] = &[
     ("workbook.info",       [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("sheet.cells",         [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("text.read",           [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
+    ("writer.info",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
+    ("writer.blocks",      [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("text.changes",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("version.list",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
     ("history.list",        [OK,   OK,    OK,    OK,   OK,   OK,   NF,   NF,   UN,   OK,   OK ]),
@@ -122,8 +124,8 @@ fn passed(class: String) -> String {
 fn params_of(world: &World, method: &str) -> Value {
     let wb = &world.wb;
     match method {
-        "doc.get" | "workbook.info" | "text.read" | "version.list" | "share.list"
-        | "token.list" | "session.join" => {
+        "doc.get" | "workbook.info" | "text.read" | "writer.info" | "writer.blocks"
+        | "version.list" | "share.list" | "token.list" | "session.join" => {
             json!({ "doc": wb })
         }
         "text.changes" => json!({ "doc": wb, "after_seq": 0 }),
@@ -134,6 +136,10 @@ fn params_of(world: &World, method: &str) -> Value {
         "op.apply" if world.kind == "markdown" => {
             json!({ "doc": wb, "op_id": "op-table-0000000001",
             "base_seq": 1, "op": { "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "x" }] } })
+        }
+        "op.apply" if world.kind == "writer" => {
+            json!({ "doc": wb, "op_id": "op-table-0000000001",
+            "base_seq": 1, "op": { "type": "text", "block": "b1", "edits": [{ "at": 0, "del": 0, "ins": "x" }] } })
         }
         "op.apply" => json!({ "doc": wb, "op_id": "op-table-0000000001", "base_seq": 1,
             "op": { "type": "set_cells", "sheet": 1, "cells": [{ "r": 5, "c": 5, "input": "x" }] } }),
@@ -215,6 +221,11 @@ async fn every_method_that_takes_a_document_is_in_the_table_and_the_table_holds_
 #[tokio::test]
 async fn the_same_table_holds_for_a_markdown_document() {
     table_holds(world_of("markdown").await).await;
+}
+
+#[tokio::test]
+async fn the_same_table_holds_for_a_word_document() {
+    table_holds(world_of("writer").await).await;
 }
 
 async fn table_holds(world: World) {

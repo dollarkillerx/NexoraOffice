@@ -529,3 +529,52 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .kind-tag { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--surface-3); color: var(--text-2); font-size: 11px; line-height: 16px; }
 .kind-tag.kind-markdown { background: var(--accent-fill); color: var(--accent-text); }
 .wb-card.disabled { opacity: 0.6; cursor: default; }
+
+/* Word editor ------------------------------------------------------------------------- */
+
+.w-editor { overflow-x: hidden; }
+.w-editor .editor-main { min-width: 0; }
+.w-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--surface-3); padding: 18px 12px 80px; cursor: text; -webkit-overflow-scrolling: touch; }
+.w-page {
+  /* The page is as wide as the document's own (margins included) when the screen has room; narrower screens take the margins in first, then the text column. */
+  position: relative; box-sizing: border-box; width: min(100%, calc(var(--w-pagew, 794px) + 2px)); margin: 0 auto;
+  padding: 36px clamp(14px, calc((100% - var(--w-width, 602px)) / 2), var(--w-mx, 96px)) 60px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 4px; min-height: 60vh;
+  box-shadow: 0 1px 3px rgba(11, 11, 11, 0.08);
+}
+.w-page.phone { padding: 14px 14px 48px 28px; border-radius: 0; border-left: 0; border-right: 0; width: 100%; }
+.w-scroll:has(.w-page.phone) { padding: 0 0 60px; background: var(--surface); }
+.w-root { outline: 0; min-height: 40vh; font-family: Calibri, var(--font); font-size: 11pt; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-wrap; caret-color: var(--text); }
+.w-p { position: relative; margin: 0 0 6px; min-height: 1.3em; }
+.w-p.w-h1, .w-p.w-h2, .w-p.w-h3, .w-p.w-h4, .w-p.w-h5, .w-p.w-h6 { margin-top: 12px; }
+.w-p.w-pb::before { content: ""; position: absolute; left: 0; right: 0; top: -4px; border-top: 1px dashed var(--line); }
+.w-p[data-label]::before { content: attr(data-label); position: absolute; right: calc(100% - var(--w-first, 0px) + 6px); text-indent: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.w-p[data-temp] { opacity: 0.85; }
+.w-link { color: var(--accent-text); text-decoration: underline; cursor: text; }
+.w-root span[style*="background-color"] { color: #1a1a1a; }
+.w-obj { cursor: default; user-select: all; }
+.w-pic { display: inline-block; max-width: 100%; vertical-align: bottom; }
+.w-pic img { max-width: 100%; height: auto; display: inline-block; vertical-align: bottom; border-radius: 2px; }
+.w-chip { display: inline-block; padding: 0 6px; margin: 0 1px; border-radius: 4px; background: var(--surface-3); border: 1px solid var(--line); color: var(--text-2); font: 600 0.75em/1.6 var(--font); vertical-align: baseline; }
+.w-note { font-size: 0.7em; vertical-align: super; padding: 0 4px; line-height: 1.3; }
+.w-tablebox { display: block; max-width: 100%; overflow-x: auto; margin: 6px 0 10px; }
+.w-table { border-collapse: collapse; table-layout: fixed; }
+.w-table td { border: 1px solid var(--grid-line-strong); padding: 3px 6px; vertical-align: top; min-width: 24px; outline: 0; }
+.w-table td > .w-p:last-child { margin-bottom: 0; }
+.w-page.readonly .w-root { caret-color: transparent; }
+
+.w-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: visible; }
+.w-sel { position: absolute; background: color-mix(in srgb, var(--caret) 28%, transparent); }
+.w-caret { position: absolute; width: 2px; margin-left: -1px; background: var(--caret); }
+.w-caret-name { position: absolute; left: -1px; bottom: 100%; padding: 0 5px; border-radius: 4px 4px 4px 0; background: var(--caret); color: #fff; font: 600 11px/16px var(--font); white-space: nowrap; transition: opacity 0.4s; }
+.w-caret-name.faded { opacity: 0; }
+
+.w-kept { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text-2); flex-wrap: wrap; }
+.w-kept .btn { min-height: 28px; padding: 0 10px; }
+.w-bar .w-style { max-width: 150px; }
+.w-bar .w-size { max-width: 72px; padding-right: 22px; }
+.w-link-ask { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 20; width: min(420px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+.w-link-ask label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
+.w-link-ask input { width: 100%; font-size: 16px; }
+.w-link-actions { display: flex; gap: 8px; align-items: center; }
+.w-editor.phone .w-link-ask { top: auto; bottom: 8px; }

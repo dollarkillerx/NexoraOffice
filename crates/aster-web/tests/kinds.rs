@@ -108,6 +108,108 @@ async fn a_call_that_is_not_for_the_kind_of_the_document_is_wrong_kind() {
 }
 
 #[tokio::test]
+async fn the_word_methods_are_for_word_documents_only() {
+    let word = world_of("writer").await;
+    let others = [world_of("sheet").await, world_of("markdown").await];
+    let wrong = "invalid_op/wrong_kind";
+    let sheet_op: Value = serde_json::from_str(SHEET_OP).unwrap();
+    let text_op = json!({ "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "x" }] });
+    let word_op =
+        json!({ "type": "text", "block": "b1", "edits": [{ "at": 0, "del": 0, "ins": "x" }] });
+    let batch_op = json!({ "type": "batch", "ops": [word_op] });
+    let split_op = json!({ "type": "split", "block": "b1", "at": 0, "id": "nWrongKind0001" });
+    // (method, params, wanted on a Word document, wanted elsewhere)
+    let cases: Vec<(&str, Value, &str, &str)> = vec![
+        ("writer.info", json!({}), "ok", wrong),
+        ("writer.blocks", json!({}), "ok", wrong),
+        ("workbook.info", json!({}), wrong, "ok"),
+        (
+            "sheet.cells",
+            json!({ "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 1, "c1": 1 } }),
+            wrong,
+            "ok",
+        ),
+        ("text.read", json!({}), wrong, "ok"),
+        ("text.changes", json!({ "after_seq": 0 }), wrong, "ok"),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-w00000001", "base_seq": 1, "op": text_op }),
+            wrong,
+            "x",
+        ),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-w00000002", "base_seq": 1, "op": sheet_op }),
+            wrong,
+            "x",
+        ),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-w00000003", "base_seq": 1, "op": split_op }),
+            "ok",
+            wrong,
+        ),
+        (
+            "op.apply",
+            json!({ "op_id": "op-kinds-w00000004", "base_seq": 1, "op": batch_op }),
+            "ok",
+            wrong,
+        ),
+        (
+            "op.undo",
+            json!({ "op_id": "op-kinds-w00000005" }),
+            "ok",
+            "x",
+        ),
+        ("doc.get", json!({}), "ok", "ok"),
+        ("history.list", json!({}), "ok", "ok"),
+        ("version.list", json!({}), "ok", "ok"),
+    ];
+    for (method, params, want_word, want_other) in cases {
+        let mut params = params;
+        params["doc"] = json!(word.wb);
+        let answer = rpc_as(&word.server, &word.owner, method, params.clone()).await;
+        let got = error_class(&answer);
+        assert!(
+            want_word == "x"
+                || got == want_word
+                || got == "conflict"
+                || (want_word == "ok" && got.starts_with("invalid_op/nothing_to")),
+            "{method} on Word: wanted {want_word}, got {got}: {answer}"
+        );
+        for other in &others {
+            let mut params = params.clone();
+            params["doc"] = json!(other.wb);
+            let answer = rpc_as(&other.server, &other.owner, method, params).await;
+            let got = error_class(&answer);
+            if want_other != "ok" && want_other != "x" {
+                assert_eq!(got, want_other, "{method} on a {}: {answer}", other.kind);
+            }
+        }
+    }
+    // Word presence is a place in a block; the others are refused or ignored.
+    let mut a = Client::connect(&word.server, &word.owner).await;
+    a.hello().await;
+    a.ok("session.join", json!({ "doc": word.wb })).await;
+    let mut b = Client::connect(&word.server, &word.editor).await;
+    b.hello().await;
+    b.ok("session.join", json!({ "doc": word.wb })).await;
+    a.users(2).await;
+    let _ = b
+        .call(
+            "session.presence",
+            json!({ "cursor": { "anchor": 0, "head": 0, "seq": 1 } }),
+        )
+        .await;
+    b.ok("session.presence", json!({ "cursor": { "anchor": { "block": "b1", "at": 1 }, "head": { "block": "b1", "at": 2 }, "seq": 1 } })).await;
+    let note = a.note("presence.changed").await;
+    assert_eq!(
+        note["params"]["presence"]["cursor"]["head"],
+        json!({ "block": "b1", "at": 2 })
+    );
+}
+
+#[tokio::test]
 async fn a_sheet_takes_no_text_presence_and_a_text_takes_no_sheet_presence() {
     let sheet = world_of("sheet").await;
     let text = world_of("markdown").await;

@@ -6,7 +6,8 @@
 import { Client } from "../net/client";
 import { FakeServer, type FakeBrowser } from "../net/fake";
 import { generatePassword } from "../net/password";
-import type { Account, Style, User } from "../protocol";
+import type { Account, BlockView, Look, ParaView, Span, Style, User } from "../protocol";
+import { PLAIN_LOOK } from "../net/fakeWriter";
 
 /** The states `?fake=1&as=…` can start in; the first is the default. */
 export const FAKE_STARTS = ["admin", "setup", "signedout", "viewer", "guest", "mustchange"] as const;
@@ -66,10 +67,12 @@ export function createFakeWorld(start: FakeStart): FakeWorld {
   const sales = seedSales(server, owner);
   seedBig(server, owner);
   const project = seedNotes(server, owner);
+  const report = seedWord(server, owner);
   server.createDoc("Empty spreadsheet", owner);
   if (mika && admin && viewer) {
     sales.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
     sales.members.set(viewer.id, { account: viewer.id, username: viewer.username, display_name: viewer.display_name, role: "view", via_link: null, added_at: Date.now() - 3_600_000 });
+    report.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
     project.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
     const budget = server.createDoc("Mika's budget", mika.id);
     budget.members.set(admin.id, { account: admin.id, username: admin.username, display_name: admin.display_name, role: "edit", via_link: null, added_at: Date.now() - 7_200_000 });
@@ -180,6 +183,57 @@ function seedNotes(server: FakeServer, ownerId: string | null) {
   return server.createDoc(NOTES_TITLE, ownerId, "markdown", NOTES_TEXT);
 }
 
+/** The Word document of the demo. */
+export const WORD_TITLE = "季度报告 Quarterly report";
+
+/** A picture drawn in code, for the picture of the Word demo (the developer page has no media files). */
+export function fakePictureUrl(_media: string): string {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140" viewBox="0 0 240 140"><rect width="240" height="140" rx="10" fill="#d4e4fb"/>' +
+    '<circle cx="186" cy="40" r="18" fill="#fdf3c4"/><path d="M0 140 62 62l46 46 36-28 96 60z" fill="#7c5ce0"/><path d="M0 140 40 100l40 40z" fill="#1f9d8b"/></svg>';
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function seedWord(server: FakeServer, ownerId: string | null) {
+  const heading = (id: string, text: string, level: number): ParaView => ({
+    id, type: "p", style: `Heading${level}`, heading: level,
+    look: { ...PLAIN_LOOK, size: [0, 20, 16, 13][level]!, b: true }, spans: [{ t: text }],
+  });
+  const para = (id: string, spans: Span[], extra: Partial<ParaView> = {}, look: Look = PLAIN_LOOK): ParaView => ({ id, type: "p", look: { ...look }, spans, ...extra });
+  const bullet = (id: string, text: string): ParaView => para(id, [{ t: text }], { list: { kind: "bullet", level: 0, label: "•" }, indent: { left: 28, right: 0, first: -18 } });
+  const number = (id: string, n: number, text: string): ParaView => para(id, [{ t: text }], { list: { kind: "number", level: 0, label: `${n}.` }, indent: { left: 28, right: 0, first: -18 } });
+  const cell = (id: string, text: string, b = false, bg?: string) => ({ ...(bg ? { bg } : {}), blocks: [para(id, text ? [{ t: text, ...(b ? { b: true } : {}) }] : [])] });
+  const table: BlockView = {
+    id: "b30", type: "table", cols: [200, 160, 160],
+    rows: [
+      { cells: [cell("b31", "事项 Item", true, "#ddd5f7"), cell("b32", "Owner", true, "#ddd5f7"), cell("b33", "状态 Status", true, "#ddd5f7")] },
+      { cells: [cell("b34", "表格 Sheets"), cell("b35", "Lin"), cell("b36", "完成 ✅")] },
+      { cells: [cell("b37", "文档 Docs"), cell("b38", "Mika"), cell("b39", "进行中")] },
+    ],
+  };
+  const blocks: BlockView[] = [
+    heading("b1", "季度报告 Quarterly report", 1),
+    para("b2", [{ t: "这是一份 " }, { t: "Word", b: true }, { t: " 文档：可以多人一起编辑。Several people can edit it at once, " }, { t: "in colour", color: "#c2410c" }, { t: " and " }, { t: "highlighted", bg: "#fdf3c4" }, { t: ". 😀" }]),
+    heading("b3", "要点 Highlights", 2),
+    bullet("b4", "收入增长 Revenue grew"),
+    bullet("b5", "成本持平 Costs held"),
+    bullet("b6", "新客户 New customers"),
+    heading("b7", "步骤 Steps", 2),
+    number("b8", 1, "起草 Draft"),
+    number("b9", 2, "审阅 Review"),
+    number("b10", 3, "发布 Publish"),
+    heading("b11", "进度 Progress", 2),
+    table,
+    para("b12", []),
+    para("b13", [{ t: "￼", obj: { type: "picture", media: "demo", width: 240, height: 140, alt: "Demo picture" } }, { t: " 一张用代码画的图。A picture drawn in code." }]),
+    para("b14", [{ t: "脚注是一个小标记 A footnote shows as a mark" }, { t: "￼", obj: { type: "note", label: "1" } }, { t: ", the text of it is kept in the file." }]),
+    para("b15", [{ t: "Mika: " }]),
+  ];
+  const wb = server.createDoc(WORD_TITLE, ownerId, "writer", "", blocks);
+  if (wb.writer) wb.writer.kept = { headers_footers: true, footnotes: 1, comments: 0, tracked_changes: false, drawings: 0 };
+  return wb;
+}
+
 function seedBig(server: FakeServer, ownerId: string | null): void {
   const wb = server.createDoc("Big sheet · 100,000 × 200", ownerId);
   const sheet = wb.sheets[0]!;
@@ -234,6 +288,49 @@ const total = rows.reduce((sum, r) => sum + r.q1, 0);
 
 Mika: `;
 
+/** In the Word document Mika types a word at the end of her paragraph now and then, and Claude puts a paragraph in before it. */
+function startWordSimulation(server: FakeServer, mikaAccount: Account) {
+  const doc = [...server.docs.values()].find((d) => d.title === WORD_TITLE);
+  if (!doc || !doc.writer) return { stop() {} };
+  const model = doc.writer;
+  const transport = server.connect(server.signedInBrowser(mikaAccount));
+  transport.autoReconnectMs = 1000;
+  const mika = new Client(transport);
+  let joined = false;
+  mika.onStatus((s) => s === "ready" && (joined = false, mika.request("session.join", { doc: doc.id }).then(() => (joined = true), () => {})));
+  const WORDS = ["今天 ", "把 ", "文档 ", "写好 ", "了。 ", "Next: ", "review ", "😀 "];
+  let step = 0;
+  const mikaLine = () => [...model.doc.paragraphs()].find((p) => p.spans.map((x) => x.t).join("").startsWith("Mika:"));
+  const type = () => {
+    const p = mikaLine();
+    if (!joined || !p) return;
+    const at = p.spans.reduce((n, x) => n + x.t.length, 0);
+    const ins = WORDS[step++ % WORDS.length]!;
+    mika.request("op.apply", {
+      doc: doc.id, op_id: `op_mika_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+      base_seq: doc.seq, op: { type: "text", block: p.id, edits: [{ at, del: 0, ins }] },
+    }).then((r) => mika.request("session.presence", { cursor: { anchor: { block: p.id, at: at + ins.length }, head: { block: p.id, at: at + ins.length }, seq: r.seq } })).catch(() => {});
+  };
+  const claude = server.aiUser("Claude");
+  let n = 0;
+  const insert = () => {
+    const p = mikaLine();
+    if (!p) return;
+    n++;
+    const id = `n${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36)}`.padEnd(13, "x").slice(0, 20);
+    server.applyAs(doc.id, claude, { type: "add", at: { before: p.id }, blocks: [{ id, type: "p", text: `摘要 Summary ${n}: Claude added this paragraph. ✨` }] });
+  };
+  const typing = setInterval(type, 4500);
+  const inserts = setInterval(insert, 45_000);
+  return {
+    stop() {
+      clearInterval(typing);
+      clearInterval(inserts);
+      mika.close();
+    },
+  };
+}
+
 /** The same simulated people in the Markdown document: Mika types on her own line, Claude adds a section now and then. */
 function startNotesSimulation(server: FakeServer, mikaAccount: Account) {
   const doc = [...server.docs.values()].find((d) => d.title === NOTES_TITLE);
@@ -287,6 +384,7 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
   const wb = [...server.docs.values()].find((w) => w.title.startsWith("销售统计"));
   if (!wb || !mikaAccount) return { stop() {}, mikeEdits() {}, claudeWrites() {}, mikaTypes() {}, claudeInserts() {} };
   const notes = startNotesSimulation(server, mikaAccount);
+  const word = startWordSimulation(server, mikaAccount);
   const sheetId = wb.sheets[0]!.id;
   const transport = server.connect(server.signedInBrowser(mikaAccount));
   transport.autoReconnectMs = 1000;
@@ -340,6 +438,7 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
       clearInterval(writes);
       mika.close();
       notes.stop();
+      word.stop();
     },
     mikeEdits,
     claudeWrites,

@@ -11,6 +11,7 @@ import { DOC_KINDS } from "../protocol";
 export const EXTENSIONS: Record<DocKind, readonly string[]> = {
   sheet: [".xlsx"],
   markdown: [".md", ".markdown"],
+  writer: [".docx"],
 };
 
 /** The value of the `accept` attribute of the upload input. */

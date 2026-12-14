@@ -45,6 +45,7 @@ fn instructions(kind: DocKind, title: &str) -> String {
     let (what, text) = match kind {
         DocKind::Sheet => ("a spreadsheet", SHEET_INSTRUCTIONS),
         DocKind::Markdown => ("a Markdown document", MARKDOWN_INSTRUCTIONS),
+        DocKind::Writer => ("a Word document", crate::word::tools::INSTRUCTIONS),
     };
     format!("This token is for {what} titled {title:?}. {text}")
 }
@@ -208,7 +209,7 @@ struct Tool {
 
 const SHEET: &[DocKind] = &[DocKind::Sheet];
 const MARKDOWN: &[DocKind] = &[DocKind::Markdown];
-const ANY: &[DocKind] = &[DocKind::Sheet, DocKind::Markdown];
+const ANY: &[DocKind] = &[DocKind::Sheet, DocKind::Markdown, DocKind::Writer];
 
 const TOOLS: &[Tool] = &[
     Tool {
@@ -432,8 +433,41 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
+fn tool_json(name: &str, title: &str, description: &str, schema: Value, edit: bool) -> Value {
+    json!({
+        "name": name,
+        "title": title,
+        "description": description,
+        "inputSchema": schema,
+        "annotations": {
+            "title": title,
+            "readOnlyHint": !edit,
+            "destructiveHint": false,
+            "idempotentHint": !edit,
+            "openWorldHint": false,
+        },
+    })
+}
+
 fn tool_list(kind: DocKind) -> Value {
     // The tools of the kind first, then the ones every kind has.
+    let word: Vec<Value> = if kind == DocKind::Writer {
+        crate::word::tools::NAMES
+            .iter()
+            .filter_map(|name| crate::word::tools::spec(name))
+            .map(|spec| {
+                tool_json(
+                    spec.name,
+                    spec.title,
+                    spec.description,
+                    crate::word::tools::schema(spec),
+                    crate::word::tools::changes(spec),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let own = TOOLS.iter().filter(|tool| tool.kinds == [kind]);
     let shared = TOOLS
         .iter()
@@ -456,6 +490,7 @@ fn tool_list(kind: DocKind) -> Value {
             })
         })
         .collect();
+    let tools = word.into_iter().chain(tools).collect::<Vec<_>>();
     json!({ "tools": tools })
 }
 
@@ -484,6 +519,22 @@ async fn call(
     name: &str,
     arguments: Value,
 ) -> Value {
+    if kind == DocKind::Writer
+        && let Some(spec) = crate::word::tools::spec(name)
+    {
+        if !arguments.is_object() {
+            return failure("the arguments must be an object");
+        }
+        if crate::word::tools::changes(spec) && token.scope != Scope::Edit {
+            return failure(
+                "this token is read-only: it can read the doc but not change it. Ask the person who made the token for one with edit access.",
+            );
+        }
+        return match word_tool(hub, token, name, &arguments).await {
+            Ok(text) => text_result(text, false),
+            Err(text) => failure(text),
+        };
+    }
     let Some(tool) = TOOLS
         .iter()
         .find(|t| t.name == name && t.kinds.contains(&kind))
@@ -908,4 +959,62 @@ where
         object.insert("change_number".to_owned(), json!(done.seq));
     }
     Ok(said.to_string())
+}
+
+// --- Word tools ---
+
+/// Every top-level block of the document, and the `seq` they were read at.
+async fn word_body(
+    hub: &Arc<Hub>,
+    token: &TokenRow,
+) -> Result<(Vec<crate::word::wire::BlockView>, u64), String> {
+    let mut blocks = Vec::new();
+    loop {
+        let part = hub
+            .writer_blocks(&token.doc, Some(blocks.len() as u64), Some(2_000), None)
+            .await
+            .map_err(api)?;
+        let done =
+            part.blocks.is_empty() || (blocks.len() + part.blocks.len()) as u64 >= part.total;
+        let seq = part.seq;
+        blocks.extend(part.blocks);
+        if done {
+            return Ok((blocks, seq));
+        }
+    }
+}
+
+async fn word_tool(
+    hub: &Arc<Hub>,
+    token: &TokenRow,
+    name: &str,
+    arguments: &Value,
+) -> Result<String, String> {
+    use crate::word::tools;
+    match name {
+        "read_word" => {
+            let (from, count) = tools::wanted_range(arguments)?;
+            let part = hub
+                .writer_blocks(&token.doc, Some(from), Some(count), None)
+                .await
+                .map_err(api)?;
+            let info = hub.writer_info(&token.doc, None).await.map_err(api)?;
+            tools::read_word(&part, &info, arguments)
+        }
+        "get_outline" => Ok(tools::outline(&word_body(hub, token).await?.0)),
+        "search_document" => tools::search(&word_body(hub, token).await?.0, arguments),
+        _ => {
+            let planner = tools::planner(name, arguments)?;
+            let id = new_id("op").map_err(|e| e.to_string())?;
+            let done = hub
+                .plan_word(&token.doc, &token_caller(token), &id, planner)
+                .await
+                .map_err(api)?;
+            let mut said: Value = serde_json::from_str(&done.said).map_err(|e| e.to_string())?;
+            if let Some(object) = said.as_object_mut() {
+                object.insert("change_number".to_owned(), json!(done.seq));
+            }
+            Ok(said.to_string())
+        }
+    }
 }

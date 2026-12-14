@@ -25,6 +25,7 @@ pub mod sharing;
 pub mod store;
 pub mod text;
 pub mod view;
+pub mod word;
 
 /// Milliseconds since 1970 UTC.
 pub fn now_ms() -> i64 {

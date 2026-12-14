@@ -29,6 +29,11 @@ pub mod reason {
     pub const WRONG_KIND: &str = "wrong_kind";
     pub const BAD_EDITS: &str = "bad_edits";
     pub const BAD_TEXT: &str = "bad_text";
+    pub const BAD_ID: &str = "bad_id";
+    pub const ID_TAKEN: &str = "id_taken";
+    pub const WRONG_BLOCK: &str = "wrong_block";
+    pub const BAD_LINK: &str = "bad_link";
+    pub const LAST_CELL: &str = "last_cell";
 }
 
 /// The reasons a `forbidden` gives.
@@ -229,6 +234,11 @@ mod tests {
             (Kind::InvalidOp, Some(reason::WRONG_KIND), None),
             (Kind::InvalidOp, Some(reason::BAD_EDITS), None),
             (Kind::InvalidOp, Some(reason::BAD_TEXT), None),
+            (Kind::InvalidOp, Some(reason::BAD_ID), None),
+            (Kind::InvalidOp, Some(reason::ID_TAKEN), None),
+            (Kind::InvalidOp, Some(reason::WRONG_BLOCK), None),
+            (Kind::InvalidOp, Some(reason::BAD_LINK), None),
+            (Kind::InvalidOp, Some(reason::LAST_CELL), None),
         ];
         assert_eq!(errors.len(), ours.len());
         for (example, (kind, why, retry_after)) in errors.iter().zip(ours) {

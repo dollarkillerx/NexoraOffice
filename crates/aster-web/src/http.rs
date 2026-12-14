@@ -12,7 +12,7 @@ use axum::http::header::{
     ALLOW, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, HOST, ORIGIN,
     SET_COOKIE,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
@@ -175,6 +175,7 @@ pub fn router(hub: Arc<Hub>, config: Config) -> Router {
         )
         .route("/api/docs", post(upload))
         .route("/api/docs/{id}/download", get(download))
+        .route("/api/docs/{id}/media/{media}", get(media))
         .route(
             "/api/docs/{id}/versions/{version}/download",
             get(download_version),
@@ -585,6 +586,10 @@ fn document_response(kind: DocKind, title: &str, bytes: Vec<u8>) -> Response {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         ),
         DocKind::Markdown => ("md", "text/markdown; charset=utf-8"),
+        DocKind::Writer => (
+            "docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
     };
     attachment(title, extension, content_type, bytes)
 }
@@ -670,7 +675,9 @@ async fn upload(State(state): State<AppState>, request: Request) -> Response {
         Some(text) => match DocKind::parse(&text) {
             Some(kind) => kind,
             None => {
-                return error_response(&ApiError::params("X-Aster-Kind is sheet or markdown"));
+                return error_response(&ApiError::params(
+                    "X-Aster-Kind is sheet, markdown or writer",
+                ));
             }
         },
     };
@@ -692,6 +699,42 @@ async fn upload(State(state): State<AppState>, request: Request) -> Response {
             StatusCode::OK,
             &json!({ "doc": Hub::summary(&row, Role::Owner, &account.display_name) }),
         ),
+        Err(error) => error_response(&error),
+    }
+}
+
+/// A picture of a Word document, as its fixed content type and nothing else
+/// a browser could mistake it for.
+async fn media(
+    State(state): State<AppState>,
+    UrlPath((id, media)): UrlPath<(String, String)>,
+    uri: axum::http::Uri,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = reader_of(&state, &headers, &id).await {
+        return error_response(&error);
+    }
+    let version = uri.query().and_then(|query| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("version="))
+            .map(str::to_owned)
+    });
+    match state.hub.writer_media(&id, &media, version).await {
+        Ok((bytes, kind)) => {
+            let mut response = (StatusCode::OK, bytes).into_response();
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=3600"),
+            );
+            response
+        }
         Err(error) => error_response(&error),
     }
 }

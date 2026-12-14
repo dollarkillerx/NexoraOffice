@@ -4,6 +4,7 @@ import { ACCEPT, isOpenable, kindOfFileName, titleFromFileName } from "./kinds";
 describe("kinds of file", () => {
   it("tells the kind by the extension, in any case", () => {
     expect(kindOfFileName("销售.xlsx")).toBe("sheet");
+    expect(kindOfFileName("Report.DOCX")).toBe("writer");
     expect(kindOfFileName("Report.XLSX")).toBe("sheet");
     expect(kindOfFileName("notes.md")).toBe("markdown");
     expect(kindOfFileName("README.markdown")).toBe("markdown");
@@ -11,7 +12,7 @@ describe("kinds of file", () => {
   });
 
   it("refuses everything else", () => {
-    for (const n of ["a.docx", "a.pptx", "a.xls", "a.txt", "a", "md", "a.md.exe", "xlsx", ""]) expect(kindOfFileName(n), n).toBeNull();
+    for (const n of ["a.doc", "a.pptx", "a.xls", "a.txt", "a", "md", "a.md.exe", "xlsx", ""]) expect(kindOfFileName(n), n).toBeNull();
   });
 
   it("makes a title from the name without the extension", () => {
@@ -22,7 +23,7 @@ describe("kinds of file", () => {
   });
 
   it("offers the known extensions to the file chooser", () => {
-    expect(ACCEPT.split(",")).toEqual([".xlsx", ".md", ".markdown"]);
+    expect(ACCEPT.split(",")).toEqual([".xlsx", ".md", ".markdown", ".docx"]);
   });
 
   it("lists a document of an unknown kind but does not offer to open it", () => {

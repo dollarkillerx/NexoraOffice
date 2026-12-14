@@ -6,15 +6,17 @@
 // It is not a model of the real server's limits or speed.
 
 import type {
-  Account, AppliedOp, CellView, DocKind, DocSummary, HistoryEntry, HttpMethodName, MethodName, Member, Methods, Notification,
+  Account, AppliedOp, BlockView, CellView, DocKind, DocSummary, HistoryEntry, HttpMethodName, MethodName, Member, Methods, Notification,
   Op, Patch, Presence, Range, Role, ShareLink, SheetMeta, SheetOp, Style, StylePatch, StyleTable, TextChange, TextEdit,
-  TokenInfo, User, Version, WorkbookInfo,
+  TokenInfo, User, Version, WorkbookInfo, WriterOp,
 } from "../protocol";
 import { DOC_KINDS } from "../protocol";
 import { applyEdits, hasLoneSurrogate, normalize, sizeOf, transform } from "../text/ot";
 import { MAX_CELLS_PER_OP, MAX_CELLS_PER_READ, MAX_COLS, MAX_ROWS } from "../protocol";
 import { FakeAuth, checkDisplayName, type Caller, type FakeBrowser } from "./fakeAuth";
+import { OpError } from "../writer/apply";
 import { fail } from "./fakeErrors";
+import { WriterServer, blankBlocks } from "./fakeWriter";
 import { viewCell } from "./fakeFormat";
 import type { RpcCall } from "./rpc";
 import { Emitter, OfflineError, RpcError, type ConnectionState, type Transport } from "./transport";
@@ -42,7 +44,7 @@ type FakeSheet = {
   merges: Range[];
 };
 
-type Snapshot = { sheets: FakeSheet[]; nextSheetId: number; text: string };
+type Snapshot = { sheets: FakeSheet[]; nextSheetId: number; text: string; blocks: BlockView[] | null };
 
 type CellsEntry = { kind: "cells"; seq: number; sheet: number; before: Map<number, Stored | null>; after: Map<number, Stored | null> };
 type ResizeEntry = { kind: "resize"; seq: number; sheet: number; axis: "row" | "col"; index: number; count: number; before: number[]; after: number };
@@ -80,6 +82,8 @@ type FakeDoc = {
   texts: Map<number, string>;
   changes: TextChange[];
   restoreSeq: number;
+  /** Word documents: the blocks, the log and the undo lists. */
+  writer: WriterServer | null;
 };
 
 export type FakeOptions = {
@@ -88,11 +92,23 @@ export type FakeOptions = {
   /** Send `op.applied` before the answer of `op.apply` (true) or after it (false); the client must cope with both. */
   notifyBeforeReply?: boolean;
   now?: () => number;
+  /**
+   * Replaces the timers: every delivery (a call reaching the server, an answer or a notification reaching a client) is handed to this function, with the name of its lane (one per connection and direction; a lane must stay in order). For tests that choose the order in which things happen.
+   */
+  schedule?: (run: () => void, lane: string) => void;
   /** The code `auth.setup` asks for (a server open to other machines); null (the default) asks for none. */
   setupCode?: string | null;
 };
 
 const RANK: Record<Role, number> = { view: 1, edit: 2, owner: 3 };
+
+const WRITER_OPS = new Set(["text", "look", "para", "split", "join", "add", "remove", "rows", "columns", "batch"]);
+
+/** The kind of document a change is for, by its type. */
+function opKind(op: Op): DocKind {
+  if (op.type === "edit") return "markdown";
+  return WRITER_OPS.has(op.type) ? "writer" : "sheet";
+}
 
 const PALETTE = ["#7c5ce0", "#1f9d8b", "#d9730d", "#c2410c", "#2563eb", "#be185d", "#4d7c0f", "#0e7490"];
 const AI_COLOR = "#d9730d";
@@ -126,7 +142,7 @@ function cloneSheet(s: FakeSheet): FakeSheet {
 
 export class FakeServer {
   readonly docs = new Map<string, FakeDoc>();
-  readonly options: Required<FakeOptions>;
+  readonly options: Required<Omit<FakeOptions, "schedule">> & Pick<FakeOptions, "schedule">;
   private connections = new Map<number, Connection>();
   private nextConn = 1;
   private nextDoc = 1;
@@ -203,7 +219,7 @@ export class FakeServer {
 
   // Docs -----------------------------------------------------------
 
-  createDoc(title = "Untitled", ownerId: string | null = null, kind: DocKind = "sheet", text = ""): FakeDoc {
+  createDoc(title = "Untitled", ownerId: string | null = null, kind: DocKind = "sheet", text = "", blocks?: readonly BlockView[]): FakeDoc {
     const id = `wb_${this.nextDoc++}${Math.random().toString(36).slice(2, 6)}`;
     const wb: FakeDoc = {
       id, kind, title, seq: 0, updatedAt: this.options.now(), sheets: kind === "sheet" ? [blankSheet(1, "Sheet1")] : [],
@@ -211,6 +227,7 @@ export class FakeServer {
       styles: [{}], styleIds: new Map(), opResults: new Map(), stacks: new Map(), log: [], versions: [],
       nextVersion: 1, tokens: [], tokenMakers: new Map(), ownerId, members: new Map(), links: [], nextLink: 1,
       text, texts: new Map([[0, text]]), changes: [], restoreSeq: 0,
+      writer: kind === "writer" ? new WriterServer(blocks ?? blankBlocks(), undefined, this.options.now) : null,
     };
     this.docs.set(id, wb);
     return wb;
@@ -463,8 +480,33 @@ export class FakeServer {
       case "op.redo": {
         const q = p as Methods["op.undo"]["params"];
         const { wb } = this.open(caller, q.doc, "edit");
+        if (wb.kind === "writer") return this.writerUndo(conn, user, wb, q.op_id, method === "op.redo");
         this.ofKind(wb, "sheet");
         return this.applyUndo(conn, user, q.doc, q.op_id, method === "op.undo");
+      }
+      case "writer.info": {
+        const q = p as Methods["writer.info"]["params"];
+        const { wb } = this.open(caller, q.doc, "view");
+        this.ofKind(wb, "writer");
+        if (q.version) {
+          const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
+          const tmp = new WriterServer(v.snapshot.blocks ?? [], wb.writer!.styles);
+          return { result: { info: tmp.info(wb.id, wb.title, v.info.seq) } };
+        }
+        return { result: { info: wb.writer!.info(wb.id, wb.title, wb.seq) } };
+      }
+      case "writer.blocks": {
+        const q = p as Methods["writer.blocks"]["params"];
+        const { wb } = this.open(caller, q.doc, "view");
+        this.ofKind(wb, "writer");
+        const from = Math.max(0, q.from ?? 0);
+        const limit = Math.min(2000, Math.max(1, q.limit ?? 500));
+        if (q.version) {
+          const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
+          const tmp = new WriterServer(v.snapshot.blocks ?? [], wb.writer!.styles);
+          return { result: { seq: v.info.seq, ...tmp.blocks(from, limit) } };
+        }
+        return { result: { seq: wb.seq, ...wb.writer!.blocks(from, limit) } };
       }
       case "text.read": {
         const q = p as Methods["text.read"]["params"];
@@ -511,6 +553,7 @@ export class FakeServer {
           wb.texts.set(wb.seq, wb.text);
           wb.restoreSeq = wb.seq;
         }
+        if (wb.writer && v.snapshot.blocks) wb.writer.restore(v.snapshot.blocks, wb.seq);
         wb.log.push({ seq: wb.seq, at: wb.updatedAt, by: user, type: "restore", sheet_name: null, range: null, cells: 0, detail: v.info.name || null });
         const seq = wb.seq;
         return {
@@ -789,9 +832,10 @@ export class FakeServer {
     const info: Version = {
       id: `v_${wb.nextVersion++}`, seq: wb.seq, name, kind, created_at: this.options.now(),
       by: kind === "auto" ? null : { name: by.name, kind: by.kind },
-      size: wb.kind === "markdown" ? new TextEncoder().encode(wb.text).length : 8000 + wb.sheets.reduce((n, s) => n + s.cells.size * 12, 0),
+      size: wb.kind === "markdown" ? new TextEncoder().encode(wb.text).length
+        : wb.writer ? 6000 + JSON.stringify(wb.writer.doc.body).length : 8000 + wb.sheets.reduce((n, s) => n + s.cells.size * 12, 0),
     };
-    wb.versions.push({ info, snapshot: { sheets: wb.sheets.map(cloneSheet), nextSheetId: wb.nextSheetId, text: wb.text } });
+    wb.versions.push({ info, snapshot: { sheets: wb.sheets.map(cloneSheet), nextSheetId: wb.nextSheetId, text: wb.text, blocks: wb.writer ? wb.writer.snapshot() : null } });
     return info;
   }
 
@@ -812,9 +856,10 @@ export class FakeServer {
     if (conn && conn.doc !== wbId) fail("not_joined", "join a doc first");
     const done = wb.opResults.get(opId);
     if (done !== undefined) return { result: { seq: done } };
-    if ((op.type === "edit") !== (wb.kind === "markdown")) fail("invalid_op", `this is a ${wb.kind} document`, "wrong_kind");
+    if (opKind(op) !== wb.kind) fail("invalid_op", `this is a ${wb.kind} document`, "wrong_kind");
     if (op.type === "edit") return this.applyText(user, wb, opId, baseSeq ?? wb.seq, op.edits);
-    const { patch, applied, entry, log } = this.mutate(wb, user, op satisfies SheetOp);
+    if (wb.writer) return this.applyWriter(user, wb, opId, baseSeq ?? wb.seq, structuredClone(op) as WriterOp);
+    const { patch, applied, entry, log } = this.mutate(wb, user, op as SheetOp);
     wb.seq += 1;
     wb.updatedAt = this.options.now();
     const seq = wb.seq;
@@ -874,8 +919,69 @@ export class FakeServer {
     return { result: { seq }, after: () => this.broadcast(wb.id, note) };
   }
 
-  /** Text edits by one author less than a minute apart, with no one else's change between, are one entry. */
+  /** A change of a Word document: moved through what came after its `base_seq`, applied, stored and announced. */
+  private applyWriter(user: User, wb: FakeDoc, opId: string, baseSeq: number, op: WriterOp): { result: { seq: number }; after?: () => void } {
+    if (!Number.isInteger(baseSeq) || baseSeq < 0 || baseSeq > wb.seq) fail("invalid_op", "base_seq is ahead of the document", "out_of_range");
+    const seq = wb.seq + 1;
+    let done;
+    try {
+      done = wb.writer!.apply(user, baseSeq, op, seq);
+    } catch (e) {
+      this.rethrow(e);
+    }
+    wb.seq = seq;
+    wb.updatedAt = this.options.now();
+    wb.opResults.set(opId, seq);
+    wb.log.push(WriterServer.entry(seq, wb.updatedAt, user, done.op, "target_seq" in done.op ? null : done.op));
+    const by = this.roomUser(wb.id, user);
+    const note: Notification = { method: "op.applied", params: { doc: wb.id, seq, op_id: opId, by, op: done.op, patch: done.patch } };
+    return { result: { seq }, after: () => this.broadcast(wb.id, note) };
+  }
+
+  private writerUndo(conn: Connection, user: User, wb: FakeDoc, opId: string, redo: boolean): { result: { seq: number }; after?: () => void } {
+    if (conn.doc !== wb.id) fail("not_joined", "join a doc first");
+    const done = wb.opResults.get(opId);
+    if (done !== undefined) return { result: { seq: done } };
+    const seq = wb.seq + 1;
+    let out;
+    try {
+      out = wb.writer!.undo(user, redo, seq);
+    } catch (e) {
+      this.rethrow(e);
+    }
+    wb.seq = seq;
+    wb.updatedAt = this.options.now();
+    wb.opResults.set(opId, seq);
+    wb.log.push({ seq, at: wb.updatedAt, by: user, type: redo ? "redo" : "undo", sheet_name: null, range: null, cells: 0, detail: null });
+    const note: Notification = { method: "op.applied", params: { doc: wb.id, seq, op_id: opId, by: this.roomUser(wb.id, user), op: out.op, patch: out.patch } };
+    return { result: { seq }, after: () => this.broadcast(wb.id, note) };
+  }
+
+  /** What the Word rules refuse becomes the server's answer. */
+  private rethrow(e: unknown): never {
+    if (e instanceof OpError) {
+      if (e.code === "conflict") return fail("conflict", "the change no longer fits");
+      if (e.reason === "too_large") return fail("too_large", "the paragraph is too long");
+      return fail("invalid_op", "invalid change", (e.reason === "empty_set" ? "bad_edits" : e.reason) as never);
+    }
+    throw e;
+  }
+
+  /** Changes by one author less than a minute apart, with no one else's change between, are one entry. */
   private groupHistory(wb: FakeDoc, log: HistoryEntry[]): HistoryEntry[] {
+    if (wb.kind === "writer") {
+      const out: HistoryEntry[] = [];
+      for (const e of log) {
+        const last = out[out.length - 1];
+        if (last && last.by.id === e.by.id && e.at - last.at < 60_000) {
+          out[out.length - 1] = {
+            ...e, from_seq: last.from_seq ?? last.seq,
+            added: (last.added ?? 0) + (e.added ?? 0), removed: (last.removed ?? 0) + (e.removed ?? 0),
+          };
+        } else out.push({ ...e });
+      }
+      return out;
+    }
     if (wb.kind !== "markdown") return log;
     const out: HistoryEntry[] = [];
     for (const e of log) {
@@ -1163,6 +1269,8 @@ function rangeText(r: Range): string {
 
 /** A transport that talks to a FakeServer in memory. */
 export class FakeTransport implements Transport {
+  private static count = 0;
+  private readonly lane = `c${++FakeTransport.count}`;
   state: ConnectionState = "connecting";
   private notifications = new Emitter<Notification>();
   private states = new Emitter<ConnectionState>();
@@ -1200,11 +1308,16 @@ export class FakeTransport implements Transport {
     this.states.emit(s);
   }
 
-  private later(fn: () => void): void {
+  private later(fn: () => void, dir: "up" | "down" = "down"): void {
     const life = this.chain;
     const run = () => {
       if (life === this.chain) fn();
     };
+    const schedule = this.server.options.schedule;
+    if (schedule) {
+      schedule(run, this.lane + dir);
+      return;
+    }
     const ms = this.server.options.latencyMs;
     if (ms > 0) setTimeout(run, ms);
     else queueMicrotask(run);
@@ -1238,7 +1351,7 @@ export class FakeTransport implements Transport {
           reply();
           out.after?.();
         }
-      });
+      }, "up");
     });
   }
 

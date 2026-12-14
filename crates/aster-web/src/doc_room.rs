@@ -40,7 +40,10 @@ pub struct Env<'a> {
 
 /// A change that was made to the content and now has to be stored and
 /// announced.
+#[derive(Debug)]
 pub struct Applied {
+    /// What `op.applied` carries besides the op, for kinds that have it.
+    pub patch: Option<crate::protocol::PatchOut>,
     pub seq: u64,
     /// What `op.applied` says: the change as it was applied.
     pub op: AppliedOp,
@@ -78,14 +81,24 @@ pub trait Content: Send + Sync + Sized + 'static {
     const WHAT: &'static str;
 
     /// The document as the stored file `bytes` has it, after change `seq`.
-    fn open(bytes: Vec<u8>, seq: u64) -> ApiResult<Self>;
+    fn open(bytes: Vec<u8>, base: &VersionRow) -> ApiResult<Self>;
     /// The number of the last change.
     fn seq(&self) -> u64;
     /// Take in a stored change, which must be the next one.
     fn replay(&mut self, row: &OpRow) -> Result<(), String>;
     /// Make the document equal to the stored file `bytes`, which is what
     /// change `seq` (a restore) left.
-    fn restore(&mut self, bytes: Vec<u8>, seq: u64) -> impl Future<Output = ApiResult<()>> + Send;
+    fn restore(
+        &mut self,
+        bytes: Vec<u8>,
+        version: &VersionRow,
+        seq: u64,
+    ) -> impl Future<Output = ApiResult<()>> + Send;
+    /// What a version taken now stores with its file: the ids of the
+    /// blocks in document order, and the number the next id is made from.
+    fn version_ids(&self) -> (Vec<String>, u32) {
+        (Vec::new(), 0)
+    }
     /// The file of the document as it is now.
     fn file_job(&self) -> FileJob;
     /// Where someone is who has not reported a place.
@@ -282,6 +295,17 @@ impl<C: Content> DocRoom<C> {
                 planner,
                 reply,
             },
+            Cmd::WriterPlan {
+                caller,
+                op_id,
+                planner,
+                reply,
+            } => Cmd::WriterPlan {
+                caller: self.roster.shown(caller),
+                op_id,
+                planner,
+                reply,
+            },
             other => other,
         };
         let store = self.hub.store.clone();
@@ -454,7 +478,7 @@ impl<C: Content> DocRoom<C> {
                     op_id: op_id.to_owned(),
                     by: by.clone(),
                     op: applied.op,
-                    patch: None,
+                    patch: applied.patch,
                 },
             ),
             None,
@@ -476,6 +500,7 @@ impl<C: Content> DocRoom<C> {
         by: Option<Author>,
     ) -> ApiResult<VersionRow> {
         let bytes = self.file().await?;
+        let (block_ids, next_id) = self.content.version_ids();
         let row = VersionRow {
             id: new_id("v").map_err(ApiError::internal)?,
             doc: self.id.clone(),
@@ -485,7 +510,8 @@ impl<C: Content> DocRoom<C> {
             created_at: now_ms(),
             by,
             sheet_ids: Vec::new(),
-            next_id: 0,
+            block_ids,
+            next_id,
             size: bytes.len() as u64,
         };
         self.hub
@@ -549,7 +575,7 @@ impl<C: Content> DocRoom<C> {
         self.make_version(StoredKind::BeforeRestore, String::new(), Some(by))
             .await?;
         let seq = self.content.seq() + 1;
-        self.content.restore(bytes, seq).await?;
+        self.content.restore(bytes, &target, seq).await?;
         let row = OpRow {
             doc: self.id.clone(),
             seq,

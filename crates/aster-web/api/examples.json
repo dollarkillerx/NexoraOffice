@@ -649,6 +649,244 @@
         ],
         "more": false
       }
+    },
+    "writer.info": {
+      "params": { "doc": "wb_Wr21" },
+      "result": {
+        "info": {
+          "id": "wb_Wr21",
+          "title": "项目周报",
+          "seq": 57,
+          "blocks": 4,
+          "page": {
+            "width": 794,
+            "height": 1123,
+            "margin": { "top": 96, "right": 120, "bottom": 96, "left": 120 }
+          },
+          "styles": [{ "id": "Normal", "name": "正文", "default": true }, { "id": "Heading1", "name": "标题 1", "heading": 1 }],
+          "kept": {
+            "headers_footers": true,
+            "footnotes": 1,
+            "comments": 2,
+            "tracked_changes": false,
+            "drawings": 1
+          }
+        }
+      }
+    },
+    "writer.blocks": {
+      "params": { "doc": "wb_Wr21", "from": 0, "limit": 500 },
+      "result": {
+        "seq": 57,
+        "total": 4,
+        "blocks": [
+          {
+            "id": "b1",
+            "type": "p",
+            "style": "Heading1",
+            "heading": 1,
+            "look": {
+              "font": "宋体",
+              "size": 16,
+              "b": true,
+              "i": false,
+              "u": false,
+              "s": false,
+              "va": null,
+              "color": null,
+              "bg": null
+            },
+            "spans": [{ "t": "项目周报" }]
+          },
+          {
+            "id": "b2",
+            "type": "p",
+            "align": "justify",
+            "indent": { "left": 0, "right": 0, "first": 28 },
+            "space": { "before": 0, "after": 8 },
+            "line": 1.5,
+            "look": {
+              "font": "宋体",
+              "size": 10.5,
+              "b": false,
+              "i": false,
+              "u": false,
+              "s": false,
+              "va": null,
+              "color": null,
+              "bg": null
+            },
+            "spans": [
+              { "t": "本周完成了 " },
+              { "t": "登录页", "b": true, "color": "#c0392b" },
+              { "t": "，详见 " },
+              { "t": "说明", "u": true, "link": "https://example.com/notes" },
+              { "t": "。\n第二行" },
+              {
+                "t": "￼",
+                "obj": {
+                  "type": "picture",
+                  "media": "m_3f9a1c2e",
+                  "width": 320,
+                  "height": 180,
+                  "alt": "截图"
+                }
+              },
+              { "t": "￼", "obj": { "type": "note", "label": "1" } },
+              { "t": "￼", "obj": { "type": "other", "label": "text box" } }
+            ]
+          },
+          {
+            "id": "b3",
+            "type": "p",
+            "list": { "kind": "number", "level": 0, "label": "1." },
+            "page_break": true,
+            "look": {
+              "font": "宋体",
+              "size": 10.5,
+              "b": false,
+              "i": false,
+              "u": false,
+              "s": false,
+              "va": null,
+              "color": null,
+              "bg": null
+            },
+            "spans": []
+          },
+          {
+            "id": "b4",
+            "type": "table",
+            "cols": [200, 200],
+            "rows": [
+              {
+                "height": 24,
+                "cells": [
+                  {
+                    "span": 2,
+                    "bg": "#f2f2f2",
+                    "valign": "middle",
+                    "borders": [
+                      { "width": 1, "color": "#000000" },
+                      { "width": 1, "color": "#000000" },
+                      { "width": 1, "color": "#000000" },
+                      null
+                    ],
+                    "blocks": [
+                      {
+                        "id": "b5",
+                        "type": "p",
+                        "look": {
+                          "font": "宋体",
+                          "size": 10.5,
+                          "b": false,
+                          "i": false,
+                          "u": false,
+                          "s": false,
+                          "va": null,
+                          "color": null,
+                          "bg": null
+                        },
+                        "spans": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "merge": "start",
+                    "blocks": [
+                      {
+                        "id": "b6",
+                        "type": "p",
+                        "look": {
+                          "font": "宋体",
+                          "size": 10.5,
+                          "b": false,
+                          "i": false,
+                          "u": false,
+                          "s": false,
+                          "va": null,
+                          "color": null,
+                          "bg": null
+                        },
+                        "spans": []
+                      }
+                    ]
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "id": "b7",
+                        "type": "p",
+                        "look": {
+                          "font": "宋体",
+                          "size": 10.5,
+                          "b": false,
+                          "i": false,
+                          "u": false,
+                          "s": false,
+                          "va": null,
+                          "color": null,
+                          "bg": null
+                        },
+                        "spans": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "merge": "cont",
+                    "blocks": [
+                      {
+                        "id": "b8",
+                        "type": "p",
+                        "look": {
+                          "font": "宋体",
+                          "size": 10.5,
+                          "b": false,
+                          "i": false,
+                          "u": false,
+                          "s": false,
+                          "va": null,
+                          "color": null,
+                          "bg": null
+                        },
+                        "spans": []
+                      }
+                    ]
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "id": "b9",
+                        "type": "p",
+                        "look": {
+                          "font": "宋体",
+                          "size": 10.5,
+                          "b": false,
+                          "i": false,
+                          "u": false,
+                          "s": false,
+                          "va": null,
+                          "color": null,
+                          "bg": null
+                        },
+                        "spans": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
     }
   },
   "ops": [
@@ -703,6 +941,70 @@
     {
       "type": "edit",
       "edits": [{ "at": 0, "del": 5, "ins": "" }, { "at": 9, "del": 2, "ins": "x\ny" }]
+    },
+    {
+      "type": "text",
+      "block": "b2",
+      "edits": [{ "at": 3, "del": 0, "ins": "已" }, { "at": 9, "del": 2, "ins": "\t换行\n" }]
+    },
+    {
+      "type": "look",
+      "block": "b2",
+      "from": 0,
+      "to": 4,
+      "set": {
+        "b": true,
+        "i": false,
+        "u": true,
+        "s": false,
+        "va": "sup",
+        "color": "#c0392b",
+        "bg": null,
+        "size": 12.5,
+        "font": "黑体",
+        "link": "mailto:a@example.com"
+      }
+    },
+    {
+      "type": "look",
+      "block": "b2",
+      "from": 2,
+      "to": 6,
+      "set": { "clear": true, "va": null, "color": null, "link": null }
+    },
+    {
+      "type": "para",
+      "blocks": ["b2", "b3"],
+      "set": { "style": "Heading1", "align": "center", "list": "bullet", "level": 1, "page_break": false }
+    },
+    { "type": "para", "blocks": ["b3"], "set": { "list": null, "level": -1 } },
+    { "type": "split", "block": "b2", "at": 5, "id": "nQ7x2LmA9pZk4" },
+    { "type": "join", "block": "b2", "next": "b3" },
+    {
+      "type": "add",
+      "at": { "after": "b1" },
+      "blocks": [
+        {
+          "id": "n8Hc2Vt5RwY1q",
+          "type": "p",
+          "text": "新的一段",
+          "style": "Normal",
+          "look": { "b": true }
+        },
+        { "id": "nTb5Lk9XeD3mA", "type": "table", "rows": 2, "cols": 3 }
+      ]
+    },
+    { "type": "add", "at": { "before": "b1" }, "blocks": [{ "id": "nZp4Jd7QsF6gU", "type": "p" }] },
+    { "type": "remove", "blocks": ["b3", "b4"] },
+    { "type": "rows", "table": "b4", "at": 1, "count": 2, "do": "insert" },
+    { "type": "columns", "table": "b4", "at": 0, "count": 1, "do": "delete" },
+    {
+      "type": "batch",
+      "ops": [
+        { "type": "text", "block": "b2", "edits": [{ "at": 5, "del": 0, "ins": "abc" }] },
+        { "type": "split", "block": "b2", "at": 8, "id": "nM2Kq8WvB5rTy" },
+        { "type": "text", "block": "nM2Kq8WvB5rTy", "edits": [{ "at": 0, "del": 0, "ins": "def" }] }
+      ]
     }
   ],
   "notifications": {
@@ -792,6 +1094,105 @@
         "op_id": "op_8899aabbccddeeff",
         "by": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
         "op": { "type": "edit", "edits": [] }
+      },
+      {
+        "doc": "wb_Wr21",
+        "seq": 58,
+        "op_id": "op_a1b2c3d4e5f60718",
+        "by": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
+        "op": {
+          "type": "batch",
+          "ops": [
+            { "type": "text", "block": "b2", "edits": [{ "at": 5, "del": 0, "ins": "abc" }] },
+            { "type": "split", "block": "b2", "at": 8, "id": "nM2Kq8WvB5rTy" },
+            {
+              "type": "text",
+              "block": "nM2Kq8WvB5rTy",
+              "edits": [{ "at": 0, "del": 0, "ins": "def" }]
+            }
+          ]
+        },
+        "patch": {
+          "blocks": [
+            {
+              "id": "b2",
+              "type": "p",
+              "align": "justify",
+              "indent": { "left": 0, "right": 0, "first": 28 },
+              "space": { "before": 0, "after": 8 },
+              "line": 1.5,
+              "look": {
+                "font": "宋体",
+                "size": 10.5,
+                "b": false,
+                "i": false,
+                "u": false,
+                "s": false,
+                "va": null,
+                "color": null,
+                "bg": null
+              },
+              "spans": [{ "t": "本周完成了abc" }]
+            },
+            {
+              "id": "nM2Kq8WvB5rTy",
+              "type": "p",
+              "look": {
+                "font": "宋体",
+                "size": 10.5,
+                "b": false,
+                "i": false,
+                "u": false,
+                "s": false,
+                "va": null,
+                "color": null,
+                "bg": null
+              },
+              "spans": [{ "t": "def" }]
+            }
+          ],
+          "placed": [{ "id": "nM2Kq8WvB5rTy", "after": "b2" }],
+          "removed": []
+        }
+      },
+      {
+        "doc": "wb_Wr21",
+        "seq": 59,
+        "op_id": "op_b1b2c3d4e5f60718",
+        "by": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+        "op": { "type": "remove", "blocks": ["b3"] },
+        "patch": { "blocks": [], "placed": [], "removed": ["b3"] }
+      },
+      {
+        "doc": "wb_Wr21",
+        "seq": 60,
+        "op_id": "op_c1b2c3d4e5f60718",
+        "by": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+        "op": { "type": "undo", "target_seq": 59 },
+        "patch": {
+          "blocks": [
+            {
+              "id": "b3",
+              "type": "p",
+              "list": { "kind": "number", "level": 0, "label": "1." },
+              "page_break": true,
+              "look": {
+                "font": "宋体",
+                "size": 10.5,
+                "b": false,
+                "i": false,
+                "u": false,
+                "s": false,
+                "va": null,
+                "color": null,
+                "bg": null
+              },
+              "spans": []
+            }
+          ],
+          "placed": [{ "id": "b3", "before": "b4" }],
+          "removed": []
+        }
       }
     ],
     "cells.updated": [
@@ -825,6 +1226,13 @@
         "presence": {
           "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
           "cursor": { "anchor": 12, "head": 12, "seq": 130 }
+        }
+      },
+      {
+        "doc": "wb_Wr21",
+        "presence": {
+          "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+          "cursor": { "anchor": { "block": "b2", "at": 4 }, "head": { "block": "b3", "at": 0 }, "seq": 58 }
         }
       }
     ],
@@ -926,6 +1334,31 @@
       "code": -32005,
       "message": "the text holds a carriage return",
       "data": { "code": "invalid_op", "reason": "bad_text" }
+    },
+    {
+      "code": -32005,
+      "message": "a client's block id is n and 12 or more letters and digits",
+      "data": { "code": "invalid_op", "reason": "bad_id" }
+    },
+    {
+      "code": -32005,
+      "message": "the block id is in use",
+      "data": { "code": "invalid_op", "reason": "id_taken" }
+    },
+    {
+      "code": -32005,
+      "message": "the block is a table",
+      "data": { "code": "invalid_op", "reason": "wrong_block" }
+    },
+    {
+      "code": -32005,
+      "message": "a link is an http, https or mailto address",
+      "data": { "code": "invalid_op", "reason": "bad_link" }
+    },
+    {
+      "code": -32005,
+      "message": "a table keeps one row and one column",
+      "data": { "code": "invalid_op", "reason": "last_cell" }
     }
   ],
   "more_methods": [
@@ -1036,6 +1469,167 @@
           }
         ],
         "more": true
+      }
+    },
+    {
+      "method": "session.join",
+      "params": { "doc": "wb_Wr21" },
+      "result": {
+        "doc": {
+          "id": "wb_Wr21",
+          "kind": "writer",
+          "title": "项目周报",
+          "seq": 57,
+          "updated_at": 1797065400000,
+          "role": "edit",
+          "owner": "Mika"
+        },
+        "users": [
+          {
+            "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+            "cursor": { "anchor": { "block": "b2", "at": 4 }, "head": { "block": "b2", "at": 4 }, "seq": 57 }
+          },
+          {
+            "user": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
+            "cursor": null
+          }
+        ],
+        "role": "edit"
+      }
+    },
+    {
+      "method": "session.presence",
+      "params": {
+        "cursor": { "anchor": { "block": "b2", "at": 1 }, "head": { "block": "b6", "at": 0 }, "seq": 57 }
+      },
+      "result": {}
+    },
+    {
+      "method": "doc.create",
+      "params": { "kind": "writer", "title": "会议纪要" },
+      "result": {
+        "doc": {
+          "id": "wb_Wr30",
+          "kind": "writer",
+          "title": "会议纪要",
+          "seq": 0,
+          "updated_at": 1797065400000,
+          "role": "owner",
+          "owner": "小林"
+        }
+      }
+    },
+    {
+      "method": "op.apply",
+      "params": {
+        "doc": "wb_Wr21",
+        "op_id": "op_a1b2c3d4e5f60718",
+        "base_seq": 57,
+        "op": {
+          "type": "batch",
+          "ops": [
+            { "type": "text", "block": "b2", "edits": [{ "at": 5, "del": 0, "ins": "abc" }] },
+            { "type": "split", "block": "b2", "at": 8, "id": "nM2Kq8WvB5rTy" },
+            {
+              "type": "text",
+              "block": "nM2Kq8WvB5rTy",
+              "edits": [{ "at": 0, "del": 0, "ins": "def" }]
+            }
+          ]
+        }
+      },
+      "result": { "seq": 58 }
+    },
+    {
+      "method": "op.undo",
+      "params": { "doc": "wb_Wr21", "op_id": "op_d1b2c3d4e5f60718" },
+      "result": { "seq": 60 }
+    },
+    {
+      "method": "writer.info",
+      "params": { "doc": "wb_Wr21", "version": "v_wr2" },
+      "result": {
+        "info": {
+          "id": "wb_Wr21",
+          "title": "项目周报",
+          "seq": 40,
+          "blocks": 4,
+          "page": {
+            "width": 794,
+            "height": 1123,
+            "margin": { "top": 96, "right": 120, "bottom": 96, "left": 120 }
+          },
+          "styles": [{ "id": "Normal", "name": "正文", "default": true }, { "id": "Heading1", "name": "标题 1", "heading": 1 }],
+          "kept": {
+            "headers_footers": true,
+            "footnotes": 1,
+            "comments": 2,
+            "tracked_changes": false,
+            "drawings": 1
+          }
+        }
+      }
+    },
+    {
+      "method": "writer.blocks",
+      "params": { "doc": "wb_Wr21", "version": "v_wr2" },
+      "result": {
+        "seq": 40,
+        "total": 1,
+        "blocks": [
+          {
+            "id": "b1",
+            "type": "p",
+            "style": "Heading1",
+            "heading": 1,
+            "look": {
+              "font": "宋体",
+              "size": 16,
+              "b": true,
+              "i": false,
+              "u": false,
+              "s": false,
+              "va": null,
+              "color": null,
+              "bg": null
+            },
+            "spans": [{ "t": "项目周报" }]
+          }
+        ]
+      }
+    },
+    {
+      "method": "history.list",
+      "params": { "doc": "wb_Wr21", "limit": 50 },
+      "result": {
+        "entries": [
+          {
+            "seq": 58,
+            "from_seq": 51,
+            "at": 1797065390000,
+            "by": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
+            "type": "batch",
+            "sheet_name": null,
+            "range": null,
+            "cells": 0,
+            "detail": null,
+            "added": 14,
+            "removed": 2
+          },
+          {
+            "seq": 50,
+            "at": 1797065000000,
+            "by": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+            "type": "para",
+            "sheet_name": null,
+            "range": null,
+            "cells": 0,
+            "detail": null,
+            "added": 0,
+            "removed": 0
+          }
+        ],
+        "more": false
       }
     }
   ]

@@ -14,7 +14,7 @@ import { createHttpRpc, type RpcCall } from "../net/rpc";
 import { UploadError, uploadDoc } from "../net/upload";
 import { WebSocketTransport, defaultSocketUrl } from "../net/ws";
 import type { AppError } from "../store/shell";
-import { createFakeWorld, parseFakeStart, type FakeWorld } from "../dev/fakeApp";
+import { createFakeWorld, fakePictureUrl, parseFakeStart, type FakeWorld } from "../dev/fakeApp";
 import { DevBar } from "../dev/DevBar";
 import { AccountsPage } from "./AccountsPage";
 import {
@@ -246,6 +246,8 @@ export function App({ fake }: { fake: boolean }) {
       },
       downloadUrl: (doc, options) =>
         conn.fake ? "#" : options?.version ? `/api/docs/${doc}/versions/${options.version}/download` : `/api/docs/${doc}/download${options?.format ? `?format=${options.format}` : ""}`,
+      mediaUrl: (doc, media, version) =>
+        conn.fake ? fakePictureUrl(media) : `/api/docs/${encodeURIComponent(doc)}/media/${encodeURIComponent(media)}${version ? `?version=${encodeURIComponent(version)}` : ""}`,
       origin: window.location.origin,
       shareOrigin: linkOrigin(me?.publicUrl, window.location.origin),
       fake: conn.fake,

@@ -576,7 +576,9 @@ impl Book {
             Record::Undo { target_seq } => self.step(who, *target_seq, true, want_patch),
             Record::Redo { target_seq } => self.step(who, *target_seq, false, want_patch),
             Record::Restore { .. } => Err(ApiError::internal("a restore is not applied here")),
-            Record::Edit { .. } => Err(ApiError::internal("a text change is not for a sheet")),
+            Record::Edit { .. } | Record::Writer { .. } => {
+                Err(ApiError::internal("a text change is not for a sheet"))
+            }
         }
     }
 

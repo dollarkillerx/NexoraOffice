@@ -20,8 +20,8 @@ export type User = {
 export type Role = "owner" | "edit" | "view";
 
 /** The kinds of document this client knows. A server may list others; those are shown but not opened. */
-export type DocKind = "sheet" | "markdown";
-export const DOC_KINDS: readonly DocKind[] = ["sheet", "markdown"];
+export type DocKind = "sheet" | "markdown" | "writer";
+export const DOC_KINDS: readonly DocKind[] = ["sheet", "markdown", "writer"];
 
 export type DocSummary = {
   id: string;
@@ -135,14 +135,23 @@ export type SheetPresence = {
 export type TextCursor = { anchor: number; head: number; seq: number };
 export type TextPresence = { cursor: TextCursor | null };
 
+/** A place in a paragraph of a Word document: UTF-16 units of its text. */
+export type WriterPos = { block: string; at: number };
+/** Both places are in paragraphs as they were after change `seq`; null before the first report. */
+export type WriterCursor = { anchor: WriterPos; head: WriterPos; seq: number };
+export type WriterPresence = { cursor: WriterCursor | null };
+
 /** Where someone is in a document; the second half goes by the document's kind. */
-export type Presence = { user: User } & (SheetPresence | TextPresence);
+export type Presence = { user: User } & (SheetPresence | TextPresence | WriterPresence);
 
 export function isSheetPresence(p: Presence): p is { user: User } & SheetPresence {
   return "sheet" in p;
 }
 export function isTextPresence(p: Presence): p is { user: User } & TextPresence {
-  return "cursor" in p;
+  return "cursor" in p && (p.cursor === null || typeof p.cursor.anchor === "number");
+}
+export function isWriterPresence(p: Presence): p is { user: User } & WriterPresence {
+  return "cursor" in p && (p.cursor === null || typeof p.cursor.anchor === "object");
 }
 
 export type StyleTable = { [id: string]: Style };
@@ -166,7 +175,7 @@ export const INVALID_OP_REASONS = [
   "bad_sheet_name", "name_taken", "last_sheet", "out_of_range", "too_many_cells", "formula_reaches_outside",
   "bad_formula", "structure_blocked", "sheet_held", "nothing_to_undo", "nothing_to_redo", "bad_style",
   "bad_name", "bad_username", "username_taken", "bad_password", "own_account", "is_owner", "wrong_kind",
-  "bad_edits", "bad_text",
+  "bad_edits", "bad_text", "bad_id", "id_taken", "wrong_block", "bad_link", "last_cell",
 ] as const;
 export const FORBIDDEN_REASONS = [
   "read_only", "owner_only", "admin_only", "account_only", "sign_in_required", "password_change_required",
@@ -217,7 +226,127 @@ export type SheetOp =
   | { type: "rename_sheet"; sheet: number; name: string }
   | { type: "delete_sheet"; sheet: number };
 
-export type Op = SheetOp | TextOp;
+// Word documents ---------------------------------------------------------
+
+export type BlockId = string;
+
+export type WriterInfo = {
+  id: string;
+  title: string;
+  seq: number;
+  blocks: number;
+  /** The first section, CSS pixels. */
+  page: { width: number; height: number; margin: { top: number; right: number; bottom: number; left: number } };
+  styles: { id: string; name: string; heading?: number; default?: true }[];
+  /** In the file and kept, but not shown by this client. */
+  kept: { headers_footers: boolean; footnotes: number; comments: number; tracked_changes: boolean; drawings: number };
+};
+
+/** How text looks. In a paragraph's `look` every field that applies is given; a span gives only what differs. */
+export type Look = {
+  font?: string;
+  size?: number;
+  b?: boolean;
+  i?: boolean;
+  u?: boolean;
+  s?: boolean;
+  va?: "sup" | "sub" | null;
+  color?: string | null;
+  bg?: string | null;
+};
+
+export type WriterObject =
+  | { type: "picture"; media: string; width: number; height: number; alt?: string }
+  | { type: "note"; label: string }
+  | { type: "other"; label: string };
+
+export type Span = Look & {
+  t: string;
+  link?: string;
+  /** With `t === "\uFFFC"`. */
+  obj?: WriterObject;
+};
+
+export type ParaView = {
+  id: BlockId;
+  type: "p";
+  style?: string;
+  heading?: number;
+  align?: "left" | "center" | "right" | "justify";
+  indent?: { left: number; right: number; first: number };
+  space?: { before: number; after: number };
+  line?: number;
+  list?: { kind: "bullet" | "number"; level: number; label: string };
+  page_break?: true;
+  look: Look;
+  spans: Span[];
+};
+
+export type Line = { width: number; color: string } | null;
+
+export type TableCell = {
+  span?: number;
+  merge?: "start" | "cont";
+  bg?: string;
+  valign?: "top" | "middle" | "bottom";
+  borders?: [Line, Line, Line, Line];
+  blocks: BlockView[];
+};
+
+export type TableView = {
+  id: BlockId;
+  type: "table";
+  cols: number[];
+  rows: { height?: number; cells: TableCell[] }[];
+};
+
+export type BlockView = ParaView | TableView;
+
+export type LookPatch = {
+  b?: boolean;
+  i?: boolean;
+  u?: boolean;
+  s?: boolean;
+  va?: "sup" | "sub" | null;
+  color?: string | null;
+  bg?: string | null;
+  size?: number;
+  font?: string;
+  link?: string | null;
+  clear?: true;
+};
+
+export type ParaPatch = {
+  style?: string;
+  align?: "left" | "center" | "right" | "justify";
+  list?: "bullet" | "number" | null;
+  level?: 1 | -1;
+  page_break?: boolean;
+};
+
+export type NewBlock =
+  | { id: BlockId; type: "p"; text?: string; style?: string; look?: LookPatch }
+  | { id: BlockId; type: "table"; rows: number; cols: number };
+
+export type WriterOp =
+  | { type: "text"; block: BlockId; edits: TextEdit[] }
+  | { type: "look"; block: BlockId; from: number; to: number; set: LookPatch }
+  | { type: "para"; blocks: BlockId[]; set: ParaPatch }
+  | { type: "split"; block: BlockId; at: number; id: BlockId }
+  | { type: "join"; block: BlockId; next: BlockId }
+  | { type: "add"; at: { after: BlockId } | { before: BlockId }; blocks: NewBlock[] }
+  | { type: "remove"; blocks: BlockId[] }
+  | { type: "rows"; table: BlockId; at: number; count: number; do: "insert" | "delete" }
+  | { type: "columns"; table: BlockId; at: number; count: number; do: "insert" | "delete" }
+  | { type: "batch"; ops: WriterOp[] };
+
+export type WriterPatch = {
+  blocks: BlockView[];
+  placed: ({ id: BlockId; after: BlockId } | { id: BlockId; before: BlockId })[];
+  removed: BlockId[];
+};
+
+export type Op = SheetOp | TextOp | WriterOp;
 
 export type AppliedOp = Op | { type: "undo"; target_seq: number } | { type: "redo"; target_seq: number };
 
@@ -278,7 +407,7 @@ export type Methods = {
   "session.hello": { params: Record<string, never>; result: { user: User; server: ServerInfo } };
   "session.join": { params: { doc: string }; result: { doc: DocSummary; users: Presence[]; role: Role; info?: WorkbookInfo } };
   "session.leave": { params: Record<string, never>; result: Record<string, never> };
-  "session.presence": { params: SheetPresence | TextPresence; result: Record<string, never> };
+  "session.presence": { params: SheetPresence | TextPresence | WriterPresence; result: Record<string, never> };
   "auth.me": {
     params: Record<string, never>;
     result: { account: Account | null; guest: Guest | null; setup: { code_needed: boolean } | null; server: ServerInfo };
@@ -327,6 +456,11 @@ export type Methods = {
   };
   "text.read": { params: { doc: string; version?: string }; result: { seq: number; text: string } };
   "text.changes": { params: { doc: string; after_seq: number; limit?: number }; result: { changes: TextChange[]; more: boolean } };
+  "writer.info": { params: { doc: string; version?: string }; result: { info: WriterInfo } };
+  "writer.blocks": {
+    params: { doc: string; from?: number; limit?: number; version?: string };
+    result: { seq: number; total: number; blocks: BlockView[] };
+  };
   "op.apply": { params: { doc: string; op_id: string; base_seq: number; op: Op }; result: { seq: number } };
   "op.undo": { params: { doc: string; op_id: string }; result: { seq: number } };
   "op.redo": { params: { doc: string; op_id: string }; result: { seq: number } };
@@ -359,7 +493,7 @@ export const HTTP_METHODS = [
 export type HttpMethodName = (typeof HTTP_METHODS)[number];
 
 export type Notifications = {
-  "op.applied": { doc: string; seq: number; op_id: string; by: User; op: AppliedOp; patch?: Patch };
+  "op.applied": { doc: string; seq: number; op_id: string; by: User; op: AppliedOp; patch?: Patch | WriterPatch };
   "cells.updated": { doc: string; seq: number; patch: Patch };
   "presence.changed": { doc: string; presence: Presence };
   "users.changed": { doc: string; users: Presence[] };
@@ -382,3 +516,5 @@ export const MAX_COLS = 16_384;
 /** Limits from section 3 of the protocol. */
 export const MAX_CELLS_PER_OP = 50_000;
 export const MAX_CELLS_PER_READ = 20_000;
+/** Word documents: at most this many ops in one `batch`. */
+export const MAX_BATCH = 500;

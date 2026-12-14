@@ -643,7 +643,7 @@ pub async fn world() -> World {
     world_of("sheet").await
 }
 
-/// A world whose document is of `kind` (`sheet` or `markdown`), with one
+/// A world whose document is of `kind` (`sheet`, `markdown` or `writer`), with one
 /// change made and one version saved.
 pub async fn world_of(kind: &str) -> World {
     let server = server().await;
@@ -663,6 +663,8 @@ pub async fn world_of(kind: &str) -> World {
     let wb = ok(&created)["doc"]["id"].as_str().unwrap().to_owned();
     let first = if kind == "markdown" {
         json!({ "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "first" }] })
+    } else if kind == "writer" {
+        json!({ "type": "text", "block": "b1", "edits": [{ "at": 0, "del": 0, "ins": "first" }] })
     } else {
         json!({ "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "1" }] })
     };
@@ -771,4 +773,56 @@ pub async fn world_of(kind: &str) -> World {
         spare_token,
         version,
     }
+}
+
+// --- A Word document made with the model ---
+
+pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\xff\xff?\0\x05\xfe\x02\xfe\xa7\x9a\xa1\xb2\0\0\0\0IEND\xaeB`\x82";
+
+/// A .docx made by the editor's own functions: a heading, a paragraph with a
+/// footnote, a comment, a list, a picture and a table with a joined cell.
+pub fn model_docx() -> Vec<u8> {
+    let blank = aster_ooxml::docx_save::blank();
+    let mut doc = aster_ooxml::docx::read(blank.clone()).unwrap();
+    let at = |block: usize, offset: usize| {
+        aster_writer::Pos::new(aster_writer::Path::body(block), offset)
+    };
+    aster_writer::edit::insert_text(
+        &mut doc,
+        &at(0, 0),
+        "Report\nBody text here\nitem one\nitem two\nlast one",
+        None,
+    );
+    aster_writer::edit::set_style(&mut doc, &at(0, 0), &at(0, 0), "Heading1");
+    aster_writer::edit::set_list(
+        &mut doc,
+        &at(2, 0),
+        &at(3, 0),
+        Some(aster_writer::edit::ListKind::Bullet),
+    );
+    let end = doc.paragraph(&aster_writer::Path::body(1)).unwrap().len();
+    aster_writer::edit::insert_footnote(&mut doc, &at(1, end)).unwrap();
+    aster_writer::edit::add_comment(&mut doc, &at(0, 0), &at(0, 6), "Ann", "A", None, "check")
+        .unwrap();
+    aster_writer::edit::insert_picture(
+        &mut doc,
+        &at(4, 0),
+        Arc::from(PNG),
+        (952_500, 476_250),
+        Some("a dot".into()),
+    )
+    .unwrap();
+    let last = doc.body.blocks.len() - 1;
+    let len = doc
+        .paragraph(&aster_writer::Path::body(last))
+        .unwrap()
+        .len();
+    aster_writer::edit::insert_table(&mut doc, &at(last, len), 2, 3, 9000);
+    let table = aster_writer::Path::body(last + 1);
+    aster_writer::edit::merge_cells(
+        &mut doc,
+        &aster_writer::Pos::new(table.cell_block(0, 0, 0), 0),
+        &aster_writer::Pos::new(table.cell_block(0, 1, 0), 0),
+    );
+    aster_ooxml::docx_save::save(blank, &doc).unwrap()
 }

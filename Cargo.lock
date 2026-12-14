@@ -560,6 +560,8 @@ dependencies = [
  "aster-markdown",
  "aster-ooxml",
  "aster-sheets",
+ "aster-tools",
+ "aster-writer",
  "axum",
  "futures-util",
  "ring",

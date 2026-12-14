@@ -39,7 +39,7 @@ export type FakeWorld = {
   /** What to type to sign in as the people the dev menu names, and the code the setup page asks for. */
   passwords: Record<keyof typeof FAKE_PEOPLE, string>;
   setupCode: string;
-  /** The sales workbook's share links, for the dev menu: one takes guests, one is for accounts only. */
+  /** The sales doc's share links, for the dev menu: one takes guests, one is for accounts only. */
   links: { guests: string; accountsOnly: string };
 };
 
@@ -53,7 +53,7 @@ export function createFakeWorld(start: FakeStart): FakeWorld {
   let viewer: Account | undefined;
   let newcomer: Account | undefined;
   if (start !== "setup") {
-    // With no account at all the first-run page is shown, and the first account takes over the workbooks.
+    // With no account at all the first-run page is shown, and the first account takes over the docs.
     const p = FAKE_PEOPLE;
     admin = auth.add({ username: p.admin.username, displayName: p.admin.displayName, password: passwords.admin, admin: true });
     mika = auth.add({ username: p.mika.username, displayName: p.mika.displayName, password: passwords.mika });
@@ -65,13 +65,13 @@ export function createFakeWorld(start: FakeStart): FakeWorld {
   const owner = admin?.id ?? null;
   const sales = seedSales(server, owner);
   seedBig(server, owner);
-  server.createWorkbook("Empty spreadsheet", owner);
+  server.createDoc("Empty spreadsheet", owner);
   if (mika && admin && viewer) {
     sales.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
     sales.members.set(viewer.id, { account: viewer.id, username: viewer.username, display_name: viewer.display_name, role: "view", via_link: null, added_at: Date.now() - 3_600_000 });
-    const budget = server.createWorkbook("Mika's budget", mika.id);
+    const budget = server.createDoc("Mika's budget", mika.id);
     budget.members.set(admin.id, { account: admin.id, username: admin.username, display_name: admin.display_name, role: "edit", via_link: null, added_at: Date.now() - 7_200_000 });
-    const notes = server.createWorkbook("Read-only notes", mika.id);
+    const notes = server.createDoc("Read-only notes", mika.id);
     notes.members.set(admin.id, { account: admin.id, username: admin.username, display_name: admin.display_name, role: "view", via_link: null, added_at: Date.now() - 7_200_000 });
   }
   sales.links.push(
@@ -101,7 +101,7 @@ const ROWS: [string, string, number, number, number, number][] = [
 ];
 
 function seedSales(server: FakeServer, ownerId: string | null) {
-  const wb = server.createWorkbook("销售统计 Sales", ownerId);
+  const wb = server.createDoc("销售统计 Sales", ownerId);
   const sheet = wb.sheets[0]!;
   const author = { id: "u_seed", name: "Aster", color: "#7c5ce0", kind: "person" as const };
   const sid = sheet.id;
@@ -140,7 +140,7 @@ function seedSales(server: FakeServer, ownerId: string | null) {
 }
 
 /** A sheet that shows what the painter can draw: every border style, text that runs over, ####, wrapped lines. */
-function seedShowcase(server: FakeServer, wb: ReturnType<FakeServer["createWorkbook"]>, author: User): void {
+function seedShowcase(server: FakeServer, wb: ReturnType<FakeServer["createDoc"]>, author: User): void {
   const wbId = wb.id;
   server.applyAs(wbId, author, { type: "add_sheet", name: "Style 样式" });
   const sid = wb.sheets[wb.sheets.length - 1]!.id;
@@ -175,7 +175,7 @@ function seedShowcase(server: FakeServer, wb: ReturnType<FakeServer["createWorkb
 }
 
 function seedBig(server: FakeServer, ownerId: string | null): void {
-  const wb = server.createWorkbook("Big sheet · 100,000 × 200", ownerId);
+  const wb = server.createDoc("Big sheet · 100,000 × 200", ownerId);
   const sheet = wb.sheets[0]!;
   sheet.base = {
     rows: 100_000,
@@ -193,9 +193,9 @@ function seedBig(server: FakeServer, ownerId: string | null): void {
 
 export type Simulation = { stop(): void; mikeEdits(): void; claudeWrites(): void };
 
-/** Two co-editors on the sales workbook: Mika (a person with an account) and Claude (an AI token). Nobody, when there is no Mika yet. */
+/** Two co-editors on the sales doc: Mika (a person with an account) and Claude (an AI token). Nobody, when there is no Mika yet. */
 export function startSimulation(server: FakeServer, mikaAccount: Account | undefined): Simulation {
-  const wb = [...server.workbooks.values()].find((w) => w.title.startsWith("销售统计"));
+  const wb = [...server.docs.values()].find((w) => w.title.startsWith("销售统计"));
   if (!wb || !mikaAccount) return { stop() {}, mikeEdits() {}, claudeWrites() {} };
   const sheetId = wb.sheets[0]!.id;
   const transport = server.connect(server.signedInBrowser(mikaAccount));
@@ -204,7 +204,7 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
   let joined = false;
   const join = () => {
     joined = false;
-    mika.request("session.join", { workbook: wb.id }).then(() => (joined = true), () => {});
+    mika.request("session.join", { doc: wb.id }).then(() => (joined = true), () => {});
   };
   mika.onStatus((s) => s === "ready" && join());
   let step = 0;
@@ -228,7 +228,7 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
     const r = 3 + Math.floor(Math.random() * 6);
     const c = 2 + Math.floor(Math.random() * 4);
     mika.request("op.apply", {
-      workbook: wb.id, op_id: `op_mika_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+      doc: wb.id, op_id: `op_mika_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
       base_seq: wb.seq, op: { type: "set_cells", sheet: sheetId, cells: [{ r, c, input: String(Math.round(Math.random() * 20000) / 100) }] },
     }).catch(() => {});
   };

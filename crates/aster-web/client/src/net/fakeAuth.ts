@@ -68,7 +68,7 @@ export class FakeAuth {
     readonly setupCode: string | null,
     /** Called with the tokens of sessions that ended, so the server can close their sockets. */
     private readonly onEnded: (tokens: string[]) => void,
-    /** Called when the first account is made, so it can take over the workbooks nobody owns. */
+    /** Called when the first account is made, so it can take over the docs nobody owns. */
     private readonly onFirstAccount: (account: Account) => void,
   ) {}
 

@@ -23,7 +23,7 @@ export function DevBar({ world, transport }: { world: FakeWorld; transport: Fake
           <span>Start as (reloads the page):</span>
           {FAKE_STARTS.map((s) => <button key={s} type="button" onClick={() => go(s)}>{s}{s === world.start ? " (now)" : ""}</button>)}
           <hr />
-          <span>Links to the sales workbook:</span>
+          <span>Links to the sales doc:</span>
           <a href={`/s/${world.links.guests}?fake=1&as=signedout`}>takes guests (as signed out)</a>
           <a href={`/s/${world.links.accountsOnly}?fake=1&as=signedout`}>accounts only (as signed out)</a>
           <a href={`/s/does-not-exist?fake=1&as=signedout`}>no such link</a>

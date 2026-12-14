@@ -81,7 +81,7 @@ export class Client {
     if (e instanceof RpcError && e.kind === "unauthorized") this.unauthorizedEmitter.emit();
   }
 
-  /** The name changed on the server (`auth.guest`, `auth.update_profile`): say hello again, so everyone in the workbook sees it. */
+  /** The name changed on the server (`auth.guest`, `auth.update_profile`): say hello again, so everyone in the doc sees it. */
   async refreshUser(): Promise<void> {
     if (this.status !== "ready") return;
     const res = await this.request("session.hello", {});

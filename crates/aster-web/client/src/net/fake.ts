@@ -6,10 +6,12 @@
 // It is not a model of the real server's limits or speed.
 
 import type {
-  Account, AppliedOp, CellView, HistoryEntry, HttpMethodName, MethodName, Member, Methods, Notification,
-  Op, Patch, Presence, Range, Role, ShareLink, SheetMeta, Style, StylePatch, StyleTable, TokenInfo, User,
-  Version, WorkbookInfo, WorkbookSummary,
+  Account, AppliedOp, CellView, DocKind, DocSummary, HistoryEntry, HttpMethodName, MethodName, Member, Methods, Notification,
+  Op, Patch, Presence, Range, Role, ShareLink, SheetMeta, SheetOp, Style, StylePatch, StyleTable, TextChange, TextEdit,
+  TokenInfo, User, Version, WorkbookInfo,
 } from "../protocol";
+import { DOC_KINDS } from "../protocol";
+import { applyEdits, hasLoneSurrogate, normalize, sizeOf, transform } from "../text/ot";
 import { MAX_CELLS_PER_OP, MAX_CELLS_PER_READ, MAX_COLS, MAX_ROWS } from "../protocol";
 import { FakeAuth, checkDisplayName, type Caller, type FakeBrowser } from "./fakeAuth";
 import { fail } from "./fakeErrors";
@@ -40,7 +42,7 @@ type FakeSheet = {
   merges: Range[];
 };
 
-type Snapshot = { sheets: FakeSheet[]; nextSheetId: number };
+type Snapshot = { sheets: FakeSheet[]; nextSheetId: number; text: string };
 
 type CellsEntry = { kind: "cells"; seq: number; sheet: number; before: Map<number, Stored | null>; after: Map<number, Stored | null> };
 type ResizeEntry = { kind: "resize"; seq: number; sheet: number; axis: "row" | "col"; index: number; count: number; before: number[]; after: number };
@@ -49,8 +51,9 @@ type NewEntry = Omit<CellsEntry, "seq"> | Omit<ResizeEntry, "seq">;
 
 type Stack = { undo: UndoEntry[]; redo: UndoEntry[] };
 
-type FakeWorkbook = {
+type FakeDoc = {
   id: string;
+  kind: DocKind;
   title: string;
   seq: number;
   updatedAt: number;
@@ -66,12 +69,17 @@ type FakeWorkbook = {
   tokens: TokenInfo[];
   /** Who made each token (token id to account id): the owner sees all of them, anyone else only their own. */
   tokenMakers: Map<string, string>;
-  /** The account that owns the workbook; null for one that existed before the first account. */
+  /** The account that owns the doc; null for one that existed before the first account. */
   ownerId: string | null;
   /** Everyone it is shared with by name or through a link, by account id. */
   members: Map<string, Member>;
   links: ShareLink[];
   nextLink: number;
+  /** Markdown: the current text, the text after every change (index = seq; changes before the first are not kept), the changes, and the seq of the last restore. */
+  text: string;
+  texts: Map<number, string>;
+  changes: TextChange[];
+  restoreSeq: number;
 };
 
 export type FakeOptions = {
@@ -95,7 +103,7 @@ type Connection = {
   /** The session cookie the browser sent when the socket opened. */
   token: string | null;
   user: User | null;
-  workbook: string | null;
+  doc: string | null;
   presence: Presence | null;
 };
 
@@ -117,11 +125,11 @@ function cloneSheet(s: FakeSheet): FakeSheet {
 }
 
 export class FakeServer {
-  readonly workbooks = new Map<string, FakeWorkbook>();
+  readonly docs = new Map<string, FakeDoc>();
   readonly options: Required<FakeOptions>;
   private connections = new Map<number, Connection>();
   private nextConn = 1;
-  private nextWorkbook = 1;
+  private nextDoc = 1;
   /** Every call that arrived, for tests: method names in order. */
   readonly calls: { method: string; params: unknown }[] = [];
   readonly auth: FakeAuth;
@@ -136,7 +144,7 @@ export class FakeServer {
       this.options.setupCode,
       (tokens) => this.endSessions(tokens),
       (account) => {
-        for (const wb of this.workbooks.values()) if (wb.ownerId === null) wb.ownerId = account.id;
+        for (const wb of this.docs.values()) if (wb.ownerId === null) wb.ownerId = account.id;
       },
     );
     this.browser = this.auth.newBrowser();
@@ -177,7 +185,7 @@ export class FakeServer {
 
   /** @internal */
   register(transport: FakeTransport, browser: FakeBrowser): Connection {
-    const conn: Connection = { id: this.nextConn++, transport, token: browser.session, user: null, workbook: null, presence: null };
+    const conn: Connection = { id: this.nextConn++, transport, token: browser.session, user: null, doc: null, presence: null };
     this.connections.set(conn.id, conn);
     return conn;
   }
@@ -193,35 +201,37 @@ export class FakeServer {
     for (const c of [...this.connections.values()]) c.transport.drop();
   }
 
-  // Workbooks -----------------------------------------------------------
+  // Docs -----------------------------------------------------------
 
-  createWorkbook(title = "Untitled", ownerId: string | null = null): FakeWorkbook {
-    const id = `wb_${this.nextWorkbook++}${Math.random().toString(36).slice(2, 6)}`;
-    const wb: FakeWorkbook = {
-      id, title, seq: 0, updatedAt: this.options.now(), sheets: [blankSheet(1, "Sheet1")], nextSheetId: 2,
+  createDoc(title = "Untitled", ownerId: string | null = null, kind: DocKind = "sheet", text = ""): FakeDoc {
+    const id = `wb_${this.nextDoc++}${Math.random().toString(36).slice(2, 6)}`;
+    const wb: FakeDoc = {
+      id, kind, title, seq: 0, updatedAt: this.options.now(), sheets: kind === "sheet" ? [blankSheet(1, "Sheet1")] : [],
+      nextSheetId: kind === "sheet" ? 2 : 1,
       styles: [{}], styleIds: new Map(), opResults: new Map(), stacks: new Map(), log: [], versions: [],
       nextVersion: 1, tokens: [], tokenMakers: new Map(), ownerId, members: new Map(), links: [], nextLink: 1,
+      text, texts: new Map([[0, text]]), changes: [], restoreSeq: 0,
     };
-    this.workbooks.set(id, wb);
+    this.docs.set(id, wb);
     return wb;
   }
 
-  private workbook(id: string): FakeWorkbook {
-    return this.workbooks.get(id) ?? fail("not_found", "no such workbook");
+  private doc(id: string): FakeDoc {
+    return this.docs.get(id) ?? fail("not_found", "no such doc");
   }
 
-  summary(wb: FakeWorkbook, role: Role): WorkbookSummary {
-    return { id: wb.id, title: wb.title, seq: wb.seq, updated_at: wb.updatedAt, role, owner: this.ownerName(wb) };
+  summary(wb: FakeDoc, role: Role): DocSummary {
+    return { id: wb.id, kind: wb.kind, title: wb.title, seq: wb.seq, updated_at: wb.updatedAt, role, owner: this.ownerName(wb) };
   }
 
-  private ownerName(wb: FakeWorkbook): string {
+  private ownerName(wb: FakeDoc): string {
     return (wb.ownerId && this.auth.byId(wb.ownerId)?.display_name) || "";
   }
 
   // Who may do what ---------------------------------------------------------
 
-  /** What a caller may do with a workbook: its owner, a member, or a guest through a link that still takes guests. */
-  roleOf(wb: FakeWorkbook, caller: Caller): Role | null {
+  /** What a caller may do with a doc: its owner, a member, or a guest through a link that still takes guests. */
+  roleOf(wb: FakeDoc, caller: Caller): Role | null {
     if (caller.kind === "account") return wb.ownerId === caller.account.id ? "owner" : (wb.members.get(caller.account.id)?.role ?? null);
     let best: Role | null = null;
     for (const l of wb.links) {
@@ -230,11 +240,11 @@ export class FakeServer {
     return best;
   }
 
-  /** The workbook, if the caller has at least the role `need`: no role at all is `not_found`, too low a one is `forbidden`. */
-  private open(caller: Caller, id: string, need: "view" | "edit" | "owner"): { wb: FakeWorkbook; role: Role } {
-    const wb = this.workbooks.get(id);
+  /** The doc, if the caller has at least the role `need`: no role at all is `not_found`, too low a one is `forbidden`. */
+  private open(caller: Caller, id: string, need: "view" | "edit" | "owner"): { wb: FakeDoc; role: Role } {
+    const wb = this.docs.get(id);
     const role = wb ? this.roleOf(wb, caller) : null;
-    if (!wb || !role) fail("not_found", "no such workbook");
+    if (!wb || !role) fail("not_found", "no such doc");
     if (RANK[role] < RANK[need]) fail("forbidden", need === "owner" ? "only the owner may do that" : "this needs the edit role", need === "owner" ? "owner_only" : "read_only");
     return { wb, role };
   }
@@ -258,7 +268,7 @@ export class FakeServer {
     for (const c of [...this.connections.values()]) if (c.token && tokens.includes(c.token)) c.transport.drop();
   }
 
-  private styleId(wb: FakeWorkbook, style: Style): number {
+  private styleId(wb: FakeDoc, style: Style): number {
     const clean = JSON.stringify(Object.fromEntries(Object.entries(style).filter(([, v]) => v !== undefined)));
     if (clean === "{}") return 0;
     let id = wb.styleIds.get(clean);
@@ -291,7 +301,7 @@ export class FakeServer {
     };
   }
 
-  private info(wb: FakeWorkbook, sheets: FakeSheet[] = wb.sheets): WorkbookInfo {
+  private info(wb: FakeDoc, sheets: FakeSheet[] = wb.sheets): WorkbookInfo {
     return { id: wb.id, title: wb.title, seq: wb.seq, sheets: sheets.map((s) => this.meta(s)) };
   }
 
@@ -302,19 +312,19 @@ export class FakeServer {
     return input === undefined ? undefined : { input, style: 0 };
   }
 
-  private viewOf(wb: FakeWorkbook, s: FakeSheet, r: number, c: number): CellView {
+  private viewOf(wb: FakeDoc, s: FakeSheet, r: number, c: number): CellView {
     const st = this.stored(s, r, c);
     if (!st) return { r, c };
     return viewCell(r, c, st.input, st.style, wb.styles[st.style]) ?? { r, c };
   }
 
-  private stylesFor(wb: FakeWorkbook, cells: CellView[]): StyleTable {
+  private stylesFor(wb: FakeDoc, cells: CellView[]): StyleTable {
     const out: StyleTable = {};
     for (const v of cells) if (v.s) out[String(v.s)] = wb.styles[v.s] ?? {};
     return out;
   }
 
-  private readRange(wb: FakeWorkbook, s: FakeSheet, range: Range): { range: Range; cells: CellView[]; styles: StyleTable } {
+  private readRange(wb: FakeDoc, s: FakeSheet, range: Range): { range: Range; cells: CellView[]; styles: StyleTable } {
     const width = range.c1 - range.c0 + 1;
     const maxRows = Math.max(1, Math.floor(MAX_CELLS_PER_READ / width));
     const r1 = Math.min(range.r1, range.r0 + maxRows - 1);
@@ -343,7 +353,13 @@ export class FakeServer {
     return { range: answered, cells, styles: this.stylesFor(wb, cells) };
   }
 
-  private sheet(wb: FakeWorkbook, id: number): FakeSheet {
+  /** A method of one kind of document answers `wrong_kind` for another. */
+  private ofKind(wb: FakeDoc, kind: DocKind): FakeDoc {
+    if (wb.kind !== kind) fail("invalid_op", `this is a ${wb.kind} document`, "wrong_kind");
+    return wb;
+  }
+
+  private sheet(wb: FakeDoc, id: number): FakeSheet {
     return wb.sheets.find((s) => s.id === id) ?? fail("not_found", "no such sheet");
   }
 
@@ -361,7 +377,7 @@ export class FakeServer {
       const u = this.userOf(caller);
       conn.user = u;
       if (conn.presence) conn.presence.user = u;
-      if (conn.workbook) this.broadcastUsers(conn.workbook);
+      if (conn.doc) this.broadcastUsers(conn.doc);
       return { result: { user: u, server: { version: "fake" } } };
     }
     const user = conn.user;
@@ -369,46 +385,59 @@ export class FakeServer {
 
     switch (method as MethodName) {
       case "session.join": {
-        const { wb, role } = this.open(caller, (p as Methods["session.join"]["params"]).workbook, "view");
+        const { wb, role } = this.open(caller, (p as Methods["session.join"]["params"]).doc, "view");
         this.leave(conn);
-        conn.workbook = wb.id;
-        conn.presence = { user, sheet: null, selection: null, active: null, editing: false };
-        return { result: { info: this.info(wb), users: this.presences(wb.id), role }, after: () => this.broadcastUsers(wb.id, conn) };
+        conn.doc = wb.id;
+        conn.presence = wb.kind === "sheet" ? { user, sheet: null, selection: null, active: null, editing: false } : { user, cursor: null };
+        return {
+          result: { doc: this.summary(wb, role), ...(wb.kind === "sheet" ? { info: this.info(wb) } : {}), users: this.presences(wb.id), role },
+          after: () => this.broadcastUsers(wb.id, conn),
+        };
       }
       case "session.leave":
         this.leave(conn);
         return { result: {} };
       case "session.presence": {
-        if (!conn.workbook || !conn.presence) fail("not_joined", "join a workbook first");
+        if (!conn.doc || !conn.presence) fail("not_joined", "join a doc first");
         const q = p as Methods["session.presence"]["params"];
-        conn.presence = { ...conn.presence, sheet: q.sheet, selection: q.selection, active: q.active, editing: q.editing };
+        const sheetKind = "sheet" in conn.presence;
+        if (sheetKind !== ("sheet" in q)) fail("invalid_op", "that presence is for another kind of document", "wrong_kind");
+        conn.presence = { user: conn.presence.user, ...q } as Presence;
         const presence = conn.presence;
-        const wbId = conn.workbook;
-        return { result: {}, after: () => this.broadcast(wbId, { method: "presence.changed", params: { workbook: wbId, presence } }, conn) };
+        const wbId = conn.doc;
+        return { result: {}, after: () => this.broadcast(wbId, { method: "presence.changed", params: { doc: wbId, presence } }, conn) };
       }
-      case "workbook.list": {
-        const mine: WorkbookSummary[] = [];
-        for (const w of [...this.workbooks.values()].sort((a, b) => b.updatedAt - a.updatedAt)) {
+      case "doc.list": {
+        const mine: DocSummary[] = [];
+        for (const w of [...this.docs.values()].sort((a, b) => b.updatedAt - a.updatedAt)) {
           const role = this.roleOf(w, caller);
           if (role) mine.push(this.summary(w, role));
         }
-        return { result: { workbooks: mine } };
+        return { result: { docs: mine } };
       }
-      case "workbook.create": {
+      case "doc.create": {
         const account = this.accountOnly(caller);
-        const wb = this.createWorkbook(((p as Methods["workbook.create"]["params"]).title ?? "Untitled").slice(0, 200), account.id);
-        return { result: { workbook: this.summary(wb, "owner") } };
+        const q = p as Methods["doc.create"]["params"];
+        const kind = q.kind ?? "sheet";
+        if (!DOC_KINDS.includes(kind)) throw new RpcError({ code: -32602, message: "unknown kind" });
+        const wb = this.createDoc((q.title ?? "Untitled").slice(0, 200), account.id, kind);
+        return { result: { doc: this.summary(wb, "owner") } };
       }
-      case "workbook.rename": {
-        const q = p as Methods["workbook.rename"]["params"];
-        const { wb } = this.open(caller, q.workbook, "edit");
+      case "doc.get": {
+        const { wb, role } = this.open(caller, (p as Methods["doc.get"]["params"]).doc, "view");
+        return { result: { doc: this.summary(wb, role) } };
+      }
+      case "doc.rename": {
+        const q = p as Methods["doc.rename"]["params"];
+        const { wb } = this.open(caller, q.doc, "edit");
         wb.title = q.title;
         wb.updatedAt = this.options.now();
-        return { result: {}, after: () => this.broadcast(wb.id, { method: "workbook.renamed", params: { workbook: wb.id, title: q.title } }) };
+        return { result: {}, after: () => this.broadcast(wb.id, { method: "doc.renamed", params: { doc: wb.id, title: q.title } }) };
       }
       case "workbook.info": {
         const q = p as Methods["workbook.info"]["params"];
-        const { wb } = this.open(caller, q.workbook, "view");
+        const { wb } = this.open(caller, q.doc, "view");
+        this.ofKind(wb, "sheet");
         if (q.version) {
           const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
           return { result: { info: { ...this.info(wb, v.snapshot.sheets), seq: v.info.seq } } };
@@ -417,7 +446,8 @@ export class FakeServer {
       }
       case "sheet.cells": {
         const q = p as Methods["sheet.cells"]["params"];
-        const { wb } = this.open(caller, q.workbook, "view");
+        const { wb } = this.open(caller, q.doc, "view");
+        this.ofKind(wb, "sheet");
         const snap = q.version ? (wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version")) : null;
         const s = (snap ? snap.snapshot.sheets : wb.sheets).find((x) => x.id === q.sheet) ?? fail("not_found", "no such sheet");
         const r = q.range;
@@ -426,28 +456,48 @@ export class FakeServer {
       }
       case "op.apply": {
         const q = p as Methods["op.apply"]["params"];
-        this.open(caller, q.workbook, "edit");
-        return this.applyOp(conn, user, q.workbook, q.op_id, q.op);
+        this.open(caller, q.doc, "edit");
+        return this.applyOp(conn, user, q.doc, q.op_id, q.op, q.base_seq);
       }
       case "op.undo":
       case "op.redo": {
         const q = p as Methods["op.undo"]["params"];
-        this.open(caller, q.workbook, "edit");
-        return this.applyUndo(conn, user, q.workbook, q.op_id, method === "op.undo");
+        const { wb } = this.open(caller, q.doc, "edit");
+        this.ofKind(wb, "sheet");
+        return this.applyUndo(conn, user, q.doc, q.op_id, method === "op.undo");
+      }
+      case "text.read": {
+        const q = p as Methods["text.read"]["params"];
+        const { wb } = this.open(caller, q.doc, "view");
+        this.ofKind(wb, "markdown");
+        if (q.version) {
+          const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
+          return { result: { seq: v.info.seq, text: v.snapshot.text } };
+        }
+        return { result: { seq: wb.seq, text: wb.text } };
+      }
+      case "text.changes": {
+        const q = p as Methods["text.changes"]["params"];
+        const { wb } = this.open(caller, q.doc, "view");
+        this.ofKind(wb, "markdown");
+        if (q.after_seq < wb.restoreSeq) fail("conflict", "a version was restored since");
+        const limit = Math.min(1000, q.limit ?? 500);
+        const later = wb.changes.filter((c) => c.seq > q.after_seq);
+        return { result: { changes: later.slice(0, limit), more: later.length > limit } };
       }
       case "version.list": {
-        const { wb } = this.open(caller, (p as Methods["version.list"]["params"]).workbook, "view");
+        const { wb } = this.open(caller, (p as Methods["version.list"]["params"]).doc, "view");
         return { result: { versions: wb.versions.map((v) => v.info).reverse() } };
       }
       case "version.create": {
         const q = p as Methods["version.create"]["params"];
-        const { wb } = this.open(caller, q.workbook, "edit");
+        const { wb } = this.open(caller, q.doc, "edit");
         const v = this.saveVersion(wb, q.name, "named", user);
-        return { result: { version: v }, after: () => this.broadcast(wb.id, { method: "versions.changed", params: { workbook: wb.id } }) };
+        return { result: { version: v }, after: () => this.broadcast(wb.id, { method: "versions.changed", params: { doc: wb.id } }) };
       }
       case "version.restore": {
         const q = p as Methods["version.restore"]["params"];
-        const { wb } = this.open(caller, q.workbook, "edit");
+        const { wb } = this.open(caller, q.doc, "edit");
         const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
         this.saveVersion(wb, "", "before_restore", user);
         const copy = { sheets: v.snapshot.sheets.map(cloneSheet), nextSheetId: v.snapshot.nextSheetId };
@@ -456,33 +506,38 @@ export class FakeServer {
         wb.stacks.clear();
         wb.seq += 1;
         wb.updatedAt = this.options.now();
+        if (wb.kind === "markdown") {
+          wb.text = v.snapshot.text;
+          wb.texts.set(wb.seq, wb.text);
+          wb.restoreSeq = wb.seq;
+        }
         wb.log.push({ seq: wb.seq, at: wb.updatedAt, by: user, type: "restore", sheet_name: null, range: null, cells: 0, detail: v.info.name || null });
         const seq = wb.seq;
         return {
           result: { seq },
           after: () => {
-            this.broadcast(wb.id, { method: "workbook.reset", params: { workbook: wb.id, seq, by: this.roomUser(wb.id, user), info: this.info(wb) } });
-            this.broadcast(wb.id, { method: "versions.changed", params: { workbook: wb.id } });
+            this.broadcast(wb.id, { method: "doc.reset", params: { doc: wb.id, seq, by: this.roomUser(wb.id, user), ...(wb.kind === "sheet" ? { info: this.info(wb) } : {}) } });
+            this.broadcast(wb.id, { method: "versions.changed", params: { doc: wb.id } });
           },
         };
       }
       case "history.list": {
         const q = p as Methods["history.list"]["params"];
-        const { wb } = this.open(caller, q.workbook, "view");
+        const { wb } = this.open(caller, q.doc, "view");
         const limit = Math.min(200, q.limit ?? 50);
-        const all = wb.log.filter((e) => q.before_seq === undefined || e.seq < q.before_seq).reverse();
+        const all = this.groupHistory(wb, wb.log.filter((e) => q.before_seq === undefined || e.seq < q.before_seq)).reverse();
         return { result: { entries: all.slice(0, limit), more: all.length > limit } };
       }
       case "token.list": {
         const account = this.accountOnly(caller);
-        const { wb, role } = this.open(caller, (p as Methods["token.list"]["params"]).workbook, "edit");
+        const { wb, role } = this.open(caller, (p as Methods["token.list"]["params"]).doc, "edit");
         const visible = wb.tokens.filter((t) => role === "owner" || wb.tokenMakers.get(t.id) === account.id);
         return { result: { tokens: [...visible].reverse() } };
       }
       case "token.create": {
         const q = p as Methods["token.create"]["params"];
         const account = this.accountOnly(caller);
-        const { wb } = this.open(caller, q.workbook, "edit");
+        const { wb } = this.open(caller, q.doc, "edit");
         const name = q.name.trim();
         if (name.length < 1 || name.length > 40) fail("invalid_op", "bad name", "bad_name");
         const token: TokenInfo = {
@@ -499,20 +554,20 @@ export class FakeServer {
       case "token.revoke": {
         const q = p as Methods["token.revoke"]["params"];
         const account = this.accountOnly(caller);
-        const { wb, role } = this.open(caller, q.workbook, "edit");
+        const { wb, role } = this.open(caller, q.doc, "edit");
         const t = wb.tokens.find((x) => x.id === q.token && (role === "owner" || wb.tokenMakers.get(x.id) === account.id)) ?? fail("not_found", "no such token");
         t.revoked = true;
         return { result: {} };
       }
       case "share.list": {
-        const { wb } = this.open(caller, (p as Methods["share.list"]["params"]).workbook, "owner");
+        const { wb } = this.open(caller, (p as Methods["share.list"]["params"]).doc, "owner");
         const owner = wb.ownerId ? this.auth.byId(wb.ownerId) : undefined;
         const members = [...wb.members.values()].sort((a, b) => a.display_name.localeCompare(b.display_name));
         return { result: { owner: { username: owner?.username ?? "", display_name: owner?.display_name ?? "" }, members, links: wb.links.map((l) => ({ ...l })) } };
       }
       case "share.add": {
         const q = p as Methods["share.add"]["params"];
-        const { wb } = this.open(caller, q.workbook, "owner");
+        const { wb } = this.open(caller, q.doc, "owner");
         const target = this.auth.byUsername(String(q.username).trim());
         if (!target || target.disabled) fail("not_found", "no account has that username", "no_such_account");
         if (target.id === wb.ownerId) fail("invalid_op", "the owner needs no share", "is_owner");
@@ -526,7 +581,7 @@ export class FakeServer {
       }
       case "share.remove": {
         const q = p as Methods["share.remove"]["params"];
-        const { wb } = this.open(caller, q.workbook, "owner");
+        const { wb } = this.open(caller, q.doc, "owner");
         if (!wb.members.has(q.account)) fail("not_found", "not a member");
         const before = this.roomRoles(wb.id);
         wb.members.delete(q.account);
@@ -534,7 +589,7 @@ export class FakeServer {
       }
       case "share.link_create": {
         const q = p as Methods["share.link_create"]["params"];
-        const { wb } = this.open(caller, q.workbook, "owner");
+        const { wb } = this.open(caller, q.doc, "owner");
         const bytes = new Uint8Array(16);
         crypto.getRandomValues(bytes);
         const secret = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -544,7 +599,7 @@ export class FakeServer {
       }
       case "share.link_update": {
         const q = p as Methods["share.link_update"]["params"];
-        const { wb } = this.open(caller, q.workbook, "owner");
+        const { wb } = this.open(caller, q.doc, "owner");
         const link = wb.links.find((l) => l.id === q.link) ?? fail("not_found", "no such link");
         const before = this.roomRoles(wb.id);
         if (q.role !== undefined) {
@@ -556,7 +611,7 @@ export class FakeServer {
       }
       case "share.link_revoke": {
         const q = p as Methods["share.link_revoke"]["params"];
-        const { wb } = this.open(caller, q.workbook, "owner");
+        const { wb } = this.open(caller, q.doc, "owner");
         if (!wb.links.some((l) => l.id === q.link)) fail("not_found", "no such link");
         const before = this.roomRoles(wb.id);
         wb.links = wb.links.filter((l) => l.id !== q.link);
@@ -574,8 +629,8 @@ export class FakeServer {
 
   // Sharing links ---------------------------------------------------------------
 
-  private findLink(secret: string): { wb: FakeWorkbook; link: ShareLink } | undefined {
-    for (const wb of this.workbooks.values()) {
+  private findLink(secret: string): { wb: FakeDoc; link: ShareLink } | undefined {
+    for (const wb of this.docs.values()) {
       const link = wb.links.find((l) => l.secret === secret);
       if (link) return { wb, link };
     }
@@ -605,15 +660,15 @@ export class FakeServer {
       }
     }
     link.opens += 1;
-    return { workbook: this.summary(wb, this.roleOf(wb, caller)!) };
+    return { doc: this.summary(wb, this.roleOf(wb, caller)!) };
   }
 
   /** Each joined connection's role now, to compare after a change of who may do what. */
   private roomRoles(wbId: string): Map<number, Role | null> {
     const out = new Map<number, Role | null>();
-    const wb = this.workbooks.get(wbId);
+    const wb = this.docs.get(wbId);
     for (const c of this.connections.values()) {
-      if (c.workbook !== wbId || !wb) continue;
+      if (c.doc !== wbId || !wb) continue;
       const caller = this.auth.callerOf(c.token);
       out.set(c.id, caller ? this.roleOf(wb, caller) : null);
     }
@@ -628,7 +683,7 @@ export class FakeServer {
       const conn = this.connections.get(id);
       if (!conn) continue;
       if (role === null) this.leave(conn);
-      conn.transport.deliverNotification({ method: "access.changed", params: { workbook: wbId, role } });
+      conn.transport.deliverNotification({ method: "access.changed", params: { doc: wbId, role } });
     }
   }
 
@@ -683,18 +738,18 @@ export class FakeServer {
 
   private presences(wbId: string): Presence[] {
     return [...this.connections.values()]
-      .filter((c) => c.workbook === wbId && c.presence)
+      .filter((c) => c.doc === wbId && c.presence)
       .map((c) => ({ ...c.presence!, user: this.roomUser(wbId, c.presence!.user) }));
   }
 
   /**
-   * Inside one workbook everyone present has a different colour, and it can
+   * Inside one doc everyone present has a different colour, and it can
    * differ from the one `session.hello` answered. The first to join keeps
    * theirs; a later one that clashes gets the first palette colour still free.
    */
   private roomUser(wbId: string, user: User): User {
     const taken = new Set<string>();
-    const present = [...this.connections.values()].filter((c) => c.workbook === wbId && c.presence).sort((a, b) => a.id - b.id);
+    const present = [...this.connections.values()].filter((c) => c.doc === wbId && c.presence).sort((a, b) => a.id - b.id);
     for (const c of present) {
       const u = c.presence!.user;
       let color = u.color;
@@ -713,29 +768,30 @@ export class FakeServer {
   }
 
   private leave(conn: Connection): void {
-    const wb = conn.workbook;
-    conn.workbook = null;
+    const wb = conn.doc;
+    conn.doc = null;
     conn.presence = null;
     if (wb) this.broadcastUsers(wb);
   }
 
   private broadcastUsers(wbId: string, except?: Connection): void {
-    this.broadcast(wbId, { method: "users.changed", params: { workbook: wbId, users: this.presences(wbId) } }, except);
+    this.broadcast(wbId, { method: "users.changed", params: { doc: wbId, users: this.presences(wbId) } }, except);
   }
 
-  /** Send a notification to everyone who joined the workbook (except one connection). Also used by tests to inject their own. */
+  /** Send a notification to everyone who joined the doc (except one connection). Also used by tests to inject their own. */
   broadcast(wbId: string, n: Notification, except?: Connection): void {
     for (const c of this.connections.values()) {
-      if (c.workbook === wbId && c !== except) c.transport.deliverNotification(n);
+      if (c.doc === wbId && c !== except) c.transport.deliverNotification(n);
     }
   }
 
-  private saveVersion(wb: FakeWorkbook, name: string, kind: Version["kind"], by: User): Version {
+  private saveVersion(wb: FakeDoc, name: string, kind: Version["kind"], by: User): Version {
     const info: Version = {
       id: `v_${wb.nextVersion++}`, seq: wb.seq, name, kind, created_at: this.options.now(),
-      by: kind === "auto" ? null : { name: by.name, kind: by.kind }, size: 8000 + wb.sheets.reduce((n, s) => n + s.cells.size * 12, 0),
+      by: kind === "auto" ? null : { name: by.name, kind: by.kind },
+      size: wb.kind === "markdown" ? new TextEncoder().encode(wb.text).length : 8000 + wb.sheets.reduce((n, s) => n + s.cells.size * 12, 0),
     };
-    wb.versions.push({ info, snapshot: { sheets: wb.sheets.map(cloneSheet), nextSheetId: wb.nextSheetId } });
+    wb.versions.push({ info, snapshot: { sheets: wb.sheets.map(cloneSheet), nextSheetId: wb.nextSheetId, text: wb.text } });
     return info;
   }
 
@@ -745,18 +801,20 @@ export class FakeServer {
    * Apply a change as someone who is not a connection: an AI token in the
    * simulated page, or a test that needs a second author. Notifies everyone.
    */
-  applyAs(wbId: string, by: User, op: Op, opId = `op_${Math.random().toString(36).slice(2, 12)}_sim`): number {
-    const out = this.applyOp(null, by, wbId, opId, op);
+  applyAs(wbId: string, by: User, op: Op, opId = `op_${Math.random().toString(36).slice(2, 12)}_sim`, baseSeq?: number): number {
+    const out = this.applyOp(null, by, wbId, opId, op, baseSeq);
     out.after?.();
     return (out.result as { seq: number }).seq;
   }
 
-  private applyOp(conn: Connection | null, user: User, wbId: string, opId: string, op: Op): { result: { seq: number }; after?: () => void } {
-    const wb = this.workbook(wbId);
-    if (conn && conn.workbook !== wbId) fail("not_joined", "join a workbook first");
+  private applyOp(conn: Connection | null, user: User, wbId: string, opId: string, op: Op, baseSeq?: number): { result: { seq: number }; after?: () => void } {
+    const wb = this.doc(wbId);
+    if (conn && conn.doc !== wbId) fail("not_joined", "join a doc first");
     const done = wb.opResults.get(opId);
     if (done !== undefined) return { result: { seq: done } };
-    const { patch, applied, entry, log } = this.mutate(wb, user, op);
+    if ((op.type === "edit") !== (wb.kind === "markdown")) fail("invalid_op", `this is a ${wb.kind} document`, "wrong_kind");
+    if (op.type === "edit") return this.applyText(user, wb, opId, baseSeq ?? wb.seq, op.edits);
+    const { patch, applied, entry, log } = this.mutate(wb, user, op satisfies SheetOp);
     wb.seq += 1;
     wb.updatedAt = this.options.now();
     const seq = wb.seq;
@@ -768,19 +826,77 @@ export class FakeServer {
     }
     if (op.type !== "set_cells" && op.type !== "clear" && op.type !== "format" && op.type !== "resize") this.killUndo(wb, "sheet" in op ? op.sheet : -1);
     wb.log.push({ seq, at: wb.updatedAt, by: user, type: op.type, ...log });
-    const note: Notification = { method: "op.applied", params: { workbook: wb.id, seq, op_id: opId, by: this.roomUser(wb.id, user), op: applied, patch } };
+    const note: Notification = { method: "op.applied", params: { doc: wb.id, seq, op_id: opId, by: this.roomUser(wb.id, user), op: applied, patch } };
     // The caller gets the notification too, before or after its own answer
     // (see `notifyBeforeReply`): the client has to cope with both.
     return { result: { seq }, after: () => this.broadcast(wb.id, note) };
   }
 
-  private stack(wb: FakeWorkbook, userId: string): Stack {
+  /** The change checks of section 4: normal form, well-formed text, positions inside the text it was made on. */
+  private checkEdits(base: string, edits: TextEdit[]): void {
+    if (edits.length < 1 || edits.length > 1000) fail("invalid_op", "bad edits", "bad_edits");
+    let end = -1;
+    for (const e of edits) {
+      if (!Number.isInteger(e.at) || !Number.isInteger(e.del) || e.at < 0 || e.del < 0 || typeof e.ins !== "string") fail("invalid_op", "bad edits", "bad_edits");
+      if (e.del === 0 && e.ins === "") fail("invalid_op", "an empty edit", "bad_edits");
+      if (e.at <= end) fail("invalid_op", "edits out of order or touching", "bad_edits");
+      end = e.at + e.del;
+    }
+    for (const e of edits) {
+      if (e.ins.includes("\r") || e.ins.includes("\0") || hasLoneSurrogate(e.ins)) fail("invalid_op", "bad text", "bad_text");
+    }
+    const inPair = (i: number) => i > 0 && i < base.length && /[\uDC00-\uDFFF]/.test(base[i]!) && /[\uD800-\uDBFF]/.test(base[i - 1]!);
+    for (const e of edits) {
+      if (e.at + e.del > base.length || inPair(e.at) || inPair(e.at + e.del)) fail("invalid_op", "out of range", "out_of_range");
+    }
+  }
+
+  /** A text change: checked against the text it was made on, moved through what came after, applied, stored and announced. */
+  private applyText(user: User, wb: FakeDoc, opId: string, baseSeq: number, edits: TextEdit[]): { result: { seq: number }; after?: () => void } {
+    if (!Number.isInteger(baseSeq) || baseSeq < 0 || baseSeq > wb.seq) fail("invalid_op", "base_seq is ahead of the document", "out_of_range");
+    if (baseSeq < wb.restoreSeq) fail("conflict", "a version was restored since");
+    this.checkEdits(wb.texts.get(baseSeq) ?? wb.text, edits);
+    let moved = normalize(edits);
+    for (const c of wb.changes) if (c.seq > baseSeq) moved = transform(c.op.edits, moved).secondMoved;
+    const text = applyEdits(wb.text, moved);
+    if (text.length > 2_000_000) fail("too_large", "the text is too long");
+    wb.text = text;
+    wb.seq += 1;
+    wb.updatedAt = this.options.now();
+    const seq = wb.seq;
+    wb.opResults.set(opId, seq);
+    wb.texts.set(seq, text);
+    const by = this.roomUser(wb.id, user);
+    wb.changes.push({ seq, op_id: opId, by, op: { type: "edit", edits: moved } });
+    const size = sizeOf(moved);
+    wb.log.push({ seq, at: wb.updatedAt, by: user, type: "edit", sheet_name: null, range: null, cells: 0, detail: null, added: size.added, removed: size.removed });
+    const note: Notification = { method: "op.applied", params: { doc: wb.id, seq, op_id: opId, by, op: { type: "edit", edits: moved } } };
+    return { result: { seq }, after: () => this.broadcast(wb.id, note) };
+  }
+
+  /** Text edits by one author less than a minute apart, with no one else's change between, are one entry. */
+  private groupHistory(wb: FakeDoc, log: HistoryEntry[]): HistoryEntry[] {
+    if (wb.kind !== "markdown") return log;
+    const out: HistoryEntry[] = [];
+    for (const e of log) {
+      const last = out[out.length - 1];
+      if (last && last.type === "edit" && e.type === "edit" && last.by.id === e.by.id && e.at - last.at < 60_000) {
+        out[out.length - 1] = {
+          ...last, seq: e.seq, from_seq: last.from_seq ?? last.seq, at: e.at,
+          added: (last.added ?? 0) + (e.added ?? 0), removed: (last.removed ?? 0) + (e.removed ?? 0),
+        };
+      } else out.push({ ...e });
+    }
+    return out;
+  }
+
+  private stack(wb: FakeDoc, userId: string): Stack {
     let s = wb.stacks.get(userId);
     if (!s) wb.stacks.set(userId, (s = { undo: [], redo: [] }));
     return s;
   }
 
-  private killUndo(wb: FakeWorkbook, sheet: number): void {
+  private killUndo(wb: FakeDoc, sheet: number): void {
     for (const st of wb.stacks.values()) {
       for (const list of [st.undo, st.redo]) {
         for (let i = 0; i < list.length; i++) if (list[i]!.sheet === sheet || sheet === -1) list[i] = { kind: "dead", seq: list[i]!.seq, sheet: list[i]!.sheet };
@@ -789,8 +905,8 @@ export class FakeServer {
   }
 
   private applyUndo(conn: Connection, user: User, wbId: string, opId: string, undo: boolean): { result: { seq: number }; after?: () => void } {
-    const wb = this.workbook(wbId);
-    if (conn.workbook !== wbId) fail("not_joined", "join a workbook first");
+    const wb = this.doc(wbId);
+    if (conn.doc !== wbId) fail("not_joined", "join a doc first");
     const done = wb.opResults.get(opId);
     if (done !== undefined) return { result: { seq: done } };
     const stack = this.stack(wb, user.id);
@@ -834,7 +950,7 @@ export class FakeServer {
     wb.log.push({ seq, at: wb.updatedAt, by: user, type: undo ? "undo" : "redo", sheet_name: sheet.name, range: range ? rangeText(range) : null, cells: cellCount, detail: null });
     const patch: Patch = { cells: changed.length ? [{ sheet: sheet.id, cells: changed }] : [], styles: this.stylesFor(wb, changed), ...(patchSheets ? { sheets: patchSheets } : {}) };
     const applied: AppliedOp = { type: undo ? "undo" : "redo", target_seq: entry.seq };
-    const note: Notification = { method: "op.applied", params: { workbook: wb.id, seq, op_id: opId, by: this.roomUser(wb.id, user), op: applied, patch } };
+    const note: Notification = { method: "op.applied", params: { doc: wb.id, seq, op_id: opId, by: this.roomUser(wb.id, user), op: applied, patch } };
     return { result: { seq }, after: () => this.broadcast(wb.id, note) };
   }
 
@@ -848,7 +964,7 @@ export class FakeServer {
     return { r0, c0, r1, c1 };
   }
 
-  private mutate(wb: FakeWorkbook, user: User, op: Op): {
+  private mutate(wb: FakeDoc, user: User, op: SheetOp): {
     patch: Patch; applied: AppliedOp; entry?: NewEntry;
     log: { sheet_name: string | null; range: string | null; cells: number; detail: string | null };
   } {
@@ -1021,7 +1137,7 @@ export class FakeServer {
 
   /** Save a named version straight away (the developer page seeds one this way). */
   saveNamedVersion(wbId: string, name: string, by: User): void {
-    this.saveVersion(this.workbook(wbId), name, "named", by);
+    this.saveVersion(this.doc(wbId), name, "named", by);
   }
 
   /** An AI author, as the real server names one after its token. */

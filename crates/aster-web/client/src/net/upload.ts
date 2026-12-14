@@ -1,7 +1,8 @@
-// Uploading an .xlsx: a plain HTTP POST with the file as the body.
+// Uploading a file (.xlsx or .md): a plain HTTP POST with the file as the body.
 
-import type { WorkbookSummary } from "../protocol";
-import type { AppError } from "../store/session";
+import type { DocKind, DocSummary } from "../protocol";
+import { titleFromFileName } from "../doc/kinds";
+import type { AppError } from "../store/shell";
 
 export class UploadError extends Error {
   constructor(readonly appError: AppError) {
@@ -10,25 +11,20 @@ export class UploadError extends Error {
   }
 }
 
-/** The title a file name suggests: the name without its .xlsx. */
-export function titleFromFileName(fileName: string): string {
-  return fileName.replace(/\.xlsx$/i, "").trim().slice(0, 200);
-}
-
-export async function uploadWorkbook(file: File, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<WorkbookSummary> {
-  const headers: Record<string, string> = { "Content-Type": "application/octet-stream" };
+export async function uploadDoc(file: File, kind: DocKind, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<DocSummary> {
+  const headers: Record<string, string> = { "Content-Type": "application/octet-stream", "X-Aster-Kind": kind };
   const title = titleFromFileName(file.name);
   if (title) headers["X-Aster-Title"] = encodeURIComponent(title);
   let res: Response;
   try {
-    res = await fetchFn("/api/workbooks", { method: "POST", headers, body: file });
+    res = await fetchFn("/api/docs", { method: "POST", headers, body: file });
   } catch {
     throw new UploadError({ kind: "offline" });
   }
   if (res.ok) {
-    const body = (await res.json()) as { workbook?: WorkbookSummary };
-    if (!body.workbook) throw new UploadError({ kind: "unknown" });
-    return body.workbook;
+    const body = (await res.json()) as { doc?: DocSummary };
+    if (!body.doc) throw new UploadError({ kind: "unknown" });
+    return body.doc;
   }
   if (res.status === 413) throw new UploadError({ kind: "too_large" });
   // The server may answer with the same error shape as the rpc methods.

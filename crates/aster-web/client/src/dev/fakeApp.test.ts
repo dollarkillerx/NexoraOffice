@@ -39,7 +39,7 @@ describe("the developer page's starting states", () => {
         const c = w.server.connect(w.browser);
         c.onState((st) => {
           if (st !== "open") return;
-          c.request("session.hello", {}).then(() => c.request("workbook.list", {})).then((r) => resolve(r.workbooks), reject).finally(() => c.close());
+          c.request("session.hello", {}).then(() => c.request("doc.list", {})).then((r) => resolve(r.docs), reject).finally(() => c.close());
         });
       });
       return wbs.map((x) => `${x.title.split(" ")[0]}:${x.role}`).sort();

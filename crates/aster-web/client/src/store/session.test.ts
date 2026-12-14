@@ -3,7 +3,7 @@ import { cellKey } from "./data";
 import { addPerson, makeEnv, settle, shareWith, textAt } from "./testEnv";
 
 describe("joining", () => {
-  it("joins, takes the workbook info and becomes ready", async () => {
+  it("joins, takes the doc info and becomes ready", async () => {
     const env = await makeEnv();
     expect(env.store.loadState).toBe("ready");
     expect(env.store.connection).toBe("online");
@@ -12,7 +12,7 @@ describe("joining", () => {
     expect(env.store.users.length).toBe(1);
   });
 
-  it("says not found for a workbook that does not exist", async () => {
+  it("says not found for a doc that does not exist", async () => {
     const env = await makeEnv();
     const { Session } = await import("./session");
     const { DocStore } = await import("./doc");
@@ -54,7 +54,7 @@ describe("reading cells", () => {
 
   it("asks again for the rest when the server answers a smaller range", async () => {
     const env = await makeEnv();
-    const big = env.server.workbooks.get(env.wbId)!.sheets[0]!;
+    const big = env.server.docs.get(env.wbId)!.sheets[0]!;
     big.base = { rows: 1000, cols: 600, input: (r, c) => `${r},${c}` };
     // A block is 64 x 32 cells; make the server answer 20 rows at a time by asking from a 600-wide sheet.
     env.session.ensure(env.sheetId, { r0: 0, c0: 0, r1: 63, c1: 31 });
@@ -115,7 +115,7 @@ describe("local edits", () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(env.store.pending.length).toBe(0);
     expect(textAt(env, 0, 0)).toBe("mine");
-    expect(env.server.workbooks.get(env.wbId)!.seq).toBe(2);
+    expect(env.server.docs.get(env.wbId)!.seq).toBe(2);
   });
 
   it("flashes changes from other people only", async () => {
@@ -151,7 +151,7 @@ describe("local edits", () => {
     expect(env.store.pending.length).toBe(0);
   });
 
-  it("does not send changes while the workbook is read-only (a preview)", async () => {
+  it("does not send changes while the doc is read-only (a preview)", async () => {
     const env = await makeEnv();
     env.store.preview = env.store.live;
     expect(env.session.apply({ type: "add_sheet" })).toBeNull();
@@ -210,7 +210,7 @@ describe("a gap in seq", () => {
     const joins = () => env.server.calls.filter((c) => c.method === "session.join").length;
     expect(joins()).toBe(1);
     // Change 1 happens without the client hearing about it (its notification is lost): inject a later one.
-    const wb = env.server.workbooks.get(env.wbId)!;
+    const wb = env.server.docs.get(env.wbId)!;
     wb.seq = 1;
     wb.sheets[0]!.cells.set(cellKey(0, 0), { input: "lost", style: 0 });
     env.otherApply({ type: "set_cells", sheet: env.sheetId, cells: [{ r: 1, c: 0, input: "seen" }] });
@@ -225,7 +225,7 @@ describe("a gap in seq", () => {
     const env = await makeEnv();
     env.otherApply({ type: "set_cells", sheet: env.sheetId, cells: [{ r: 0, c: 0, input: "a" }] });
     await settle();
-    const n = { method: "op.applied" as const, params: { workbook: env.wbId, seq: 1, op_id: "op_old_old_old_old_x", by: env.other, op: { type: "add_sheet" as const }, patch: { cells: [], styles: {} } } };
+    const n = { method: "op.applied" as const, params: { doc: env.wbId, seq: 1, op_id: "op_old_old_old_old_x", by: env.other, op: { type: "add_sheet" as const }, patch: { cells: [], styles: {} } } };
     env.server.broadcast(env.wbId, n);
     await settle();
     expect(env.store.live!.seq).toBe(1);
@@ -248,20 +248,20 @@ describe("reload and reset", () => {
     expect(env.server.calls.filter((c) => c.method === "sheet.cells").length).toBe(2);
   });
 
-  it("drops everything on workbook.reset and reads again", async () => {
+  it("drops everything on doc.reset and reads again", async () => {
     const env = await makeEnv();
     env.session.setCells([{ r: 0, c: 0, input: "first" }]);
     await settle();
     env.session.ensure(env.sheetId, { r0: 0, c0: 0, r1: 20, c1: 10 });
     await settle();
-    const created = await env.client.request("version.create", { workbook: env.wbId, name: "v1" });
+    const created = await env.client.request("version.create", { doc: env.wbId, name: "v1" });
     env.otherApply({ type: "set_cells", sheet: env.sheetId, cells: [{ r: 0, c: 0, input: "second" }] });
     await settle();
     expect(textAt(env, 0, 0)).toBe("second");
-    await env.client.request("version.restore", { workbook: env.wbId, version: created.version.id });
+    await env.client.request("version.restore", { doc: env.wbId, version: created.version.id });
     await settle(6);
     expect(textAt(env, 0, 0)).toBe("first");
-    expect(env.store.live!.seq).toBe(env.server.workbooks.get(env.wbId)!.seq);
+    expect(env.store.live!.seq).toBe(env.server.docs.get(env.wbId)!.seq);
     expect(env.store.undoCount).toBe(0);
   });
 
@@ -297,7 +297,7 @@ describe("a lost connection", () => {
     const sent = env.server.calls.filter((c) => c.method === "op.apply").map((c) => (c.params as { op_id: string }).op_id);
     expect(sent[0]).toBe(opId);
     expect(new Set(sent).size).toBe(2);
-    const wb = env.server.workbooks.get(env.wbId)!;
+    const wb = env.server.docs.get(env.wbId)!;
     expect(wb.seq).toBe(2);
     expect(textAt(env, 0, 0)).toBe("offline edit");
     expect(textAt(env, 1, 0)).toBe("second offline");
@@ -311,10 +311,10 @@ describe("a lost connection", () => {
     await new Promise((r) => setTimeout(r, 7));
     env.transport.drop();
     await new Promise((r) => setTimeout(r, 20));
-    expect(env.server.workbooks.get(env.wbId)!.seq).toBe(1);
+    expect(env.server.docs.get(env.wbId)!.seq).toBe(1);
     env.transport.reconnect();
     await new Promise((r) => setTimeout(r, 120));
-    expect(env.server.workbooks.get(env.wbId)!.seq).toBe(1);
+    expect(env.server.docs.get(env.wbId)!.seq).toBe(1);
     expect(env.store.pending.length).toBe(0);
     expect(env.store.live!.seq).toBe(1);
     env.session.ensure(env.sheetId, { r0: 0, c0: 0, r1: 10, c1: 10 });
@@ -344,7 +344,7 @@ describe("cells.updated", () => {
     await settle();
     env.server.broadcast(env.wbId, {
       method: "cells.updated",
-      params: { workbook: env.wbId, seq: 1, patch: { cells: [{ sheet: env.sheetId, cells: [{ r: 5, c: 5, t: "9.00", k: "number" }] }], styles: {} } },
+      params: { doc: env.wbId, seq: 1, patch: { cells: [{ sheet: env.sheetId, cells: [{ r: 5, c: 5, t: "9.00", k: "number" }] }], styles: {} } },
     });
     await settle();
     expect(textAt(env, 5, 5)).toBe("9.00");
@@ -358,12 +358,12 @@ describe("people and titles", () => {
     const { transport: second, client: c2, account: annAccount } = addPerson(env, "Ann");
     shareWith(env, annAccount.id, "edit");
     await settle();
-    await c2.request("session.join", { workbook: env.wbId });
+    await c2.request("session.join", { doc: env.wbId });
     await c2.request("session.presence", { sheet: env.sheetId, selection: { r0: 1, c0: 1, r1: 2, c1: 2 }, active: { r: 1, c: 1 }, editing: true });
     await settle();
     expect(env.store.users.map((u) => u.user.name).sort()).toEqual(["Ann", "Tester"]);
     expect(env.store.othersOnSheet().map((u) => [u.user.name, u.editing])).toEqual([["Ann", true]]);
-    await c2.request("workbook.rename", { workbook: env.wbId, title: "Renamed" });
+    await c2.request("doc.rename", { doc: env.wbId, title: "Renamed" });
     await settle();
     expect(env.store.title).toBe("Renamed");
     second.close();
@@ -377,7 +377,7 @@ describe("version preview", () => {
     const env = await makeEnv();
     env.session.setCells([{ r: 0, c: 0, input: "old" }]);
     await settle();
-    const { version } = await env.client.request("version.create", { workbook: env.wbId, name: "v" });
+    const { version } = await env.client.request("version.create", { doc: env.wbId, name: "v" });
     env.session.setCells([{ r: 0, c: 0, input: "new" }]);
     await settle();
     await env.session.openPreview(version);
@@ -402,7 +402,7 @@ describe("colours", () => {
     await settle();
     env.server.setBaseColor("Ann", "#2563eb");
     expect(env.store.me?.color).toBe("#2563eb");
-    await c2.request("session.join", { workbook: env.wbId });
+    await c2.request("session.join", { doc: env.wbId });
     await settle();
     const colors = env.store.users.map((u) => u.user.color);
     expect(new Set(colors).size).toBe(2);
@@ -430,7 +430,7 @@ describe("colours", () => {
 });
 
 describe("roles", () => {
-  /** A second person in the owner's workbook with the given role, joined, with their own store. */
+  /** A second person in the owner's doc with the given role, joined, with their own store. */
   async function joined(env: Awaited<ReturnType<typeof makeEnv>>, role: "edit" | "view") {
     const person = addPerson(env, role === "view" ? "Vera" : "Eddie");
     shareWith(env, person.account.id, role);
@@ -447,7 +447,7 @@ describe("roles", () => {
     return { ...person, store, session, errors, events };
   }
   const changes = (env: Awaited<ReturnType<typeof makeEnv>>) =>
-    env.server.calls.filter((c) => /^(op\.|workbook\.rename|version\.(create|restore))/.test(c.method)).map((c) => c.method);
+    env.server.calls.filter((c) => /^(op\.|doc\.rename|version\.(create|restore))/.test(c.method)).map((c) => c.method);
 
   it("takes the role from session.join", async () => {
     const env = await makeEnv();
@@ -460,7 +460,7 @@ describe("roles", () => {
     expect((await joined(env, "edit")).store.readOnly).toBe(false);
   });
 
-  it("sends nothing that changes the workbook in the role view", async () => {
+  it("sends nothing that changes the doc in the role view", async () => {
     const env = await makeEnv();
     const v = await joined(env, "view");
     const before = changes(env).length;
@@ -478,7 +478,7 @@ describe("roles", () => {
     session.redo();
     store.beginEdit("typed", "cell");
     expect(store.edit).toBeNull();
-    session.renameWorkbook("Renamed");
+    session.renameDoc("Renamed");
     await expect(session.saveVersion("v")).rejects.toMatchObject({ kind: "forbidden", reason: "read_only" });
     await expect(session.restoreVersion("v_1")).rejects.toMatchObject({ kind: "forbidden", reason: "read_only" });
     await settle();
@@ -492,7 +492,7 @@ describe("roles", () => {
   it("still lets a viewer select, read, switch sheets, preview versions and be seen", async () => {
     const env = await makeEnv();
     env.otherApply({ type: "set_cells", sheet: env.sheetId, cells: [{ r: 1, c: 1, input: "seen" }] });
-    await env.client.request("version.create", { workbook: env.wbId, name: "first" });
+    await env.client.request("version.create", { doc: env.wbId, name: "first" });
     const v = await joined(env, "view");
     v.session.ensure(env.sheetId, { r0: 0, c0: 0, r1: 5, c1: 5 });
     await settle();
@@ -500,12 +500,12 @@ describe("roles", () => {
     v.store.select({ r: 2, c: 2 });
     v.session.reportPresence();
     await new Promise((r) => setTimeout(r, 160));
-    expect(env.store.users.find((u) => u.user.name === "Vera")?.active).toEqual({ r: 2, c: 2 });
-    const { versions } = await v.client.request("version.list", { workbook: env.wbId });
+    expect((env.store.users.find((u) => u.user.name === "Vera") as { active?: unknown } | undefined)?.active).toEqual({ r: 2, c: 2 });
+    const { versions } = await v.client.request("version.list", { doc: env.wbId });
     await v.session.openPreview(versions[0]!);
     expect(v.store.previewVersion?.name).toBe("first");
     v.session.closePreview();
-    await expect(v.client.request("history.list", { workbook: env.wbId })).resolves.toBeDefined();
+    await expect(v.client.request("history.list", { doc: env.wbId })).resolves.toBeDefined();
     expect(v.errors).toEqual([]);
   });
 
@@ -526,7 +526,7 @@ describe("roles", () => {
       await new Promise((r) => setTimeout(r, 200));
       e.session.setCells([{ r: 0, c: 0, input: "pending" }]);
       expect(e.store.pending.length).toBe(1);
-      e.transport.deliverNotification({ method: "access.changed", params: { workbook: env.wbId, role: "view" } });
+      e.transport.deliverNotification({ method: "access.changed", params: { doc: env.wbId, role: "view" } });
       await new Promise((r) => setTimeout(r, 45));
       expect(e.store.role).toBe("view");
       expect(e.store.readOnly).toBe(true);
@@ -540,7 +540,7 @@ describe("roles", () => {
     it("raised to edit: offers editing at once", async () => {
       const env = await makeEnv();
       const v = await joined(env, "view");
-      await env.client.request("share.add", { workbook: env.wbId, username: v.account.username, role: "edit" });
+      await env.client.request("share.add", { doc: env.wbId, username: v.account.username, role: "edit" });
       await settle(6);
       expect(v.store.role).toBe("edit");
       expect(v.store.readOnly).toBe(false);
@@ -550,10 +550,10 @@ describe("roles", () => {
       expect(env.store.resolve(env.sheetId, 0, 0).view?.t).toBe("now allowed");
     });
 
-    it("null: leaves the workbook, says removed, and ignores everything after", async () => {
+    it("null: leaves the doc, says removed, and ignores everything after", async () => {
       const env = await makeEnv();
       const e = await joined(env, "edit");
-      await env.client.request("share.remove", { workbook: env.wbId, account: e.account.id });
+      await env.client.request("share.remove", { doc: env.wbId, account: e.account.id });
       await settle(6);
       expect(e.store.role).toBeNull();
       expect(e.store.loadState).toBe("removed");
@@ -569,7 +569,7 @@ describe("roles", () => {
     it("the same role again says nothing", async () => {
       const env = await makeEnv();
       const e = await joined(env, "edit");
-      e.transport.deliverNotification({ method: "access.changed", params: { workbook: env.wbId, role: "edit" } });
+      e.transport.deliverNotification({ method: "access.changed", params: { doc: env.wbId, role: "edit" } });
       await settle();
       expect(e.events).toEqual([]);
     });
@@ -584,14 +584,14 @@ describe("a session that has ended", () => {
     let endedHttp = 0;
     const rpc = env.server.rpc(env.browser, () => (endedHttp += 1));
     env.server.auth.expire(env.browser);
-    await expect(env.client.request("workbook.list", {})).rejects.toMatchObject({ kind: "unauthorized" });
+    await expect(env.client.request("doc.list", {})).rejects.toMatchObject({ kind: "unauthorized" });
     await expect(rpc("share.open", { secret: "abc" })).rejects.toMatchObject({ kind: "unauthorized" });
     expect([ended, endedHttp]).toEqual([1, 1]);
     // Step 0 again: nobody is signed in, so the sign-in page is next.
     const { decideScreen } = await import("../ui/screen");
     const me = await rpc("auth.me", {});
     expect(endedHttp).toBe(1); // auth.me answers without a session; it is not a sign that one ended
-    expect(decideScreen({ route: { page: "editor", id: env.wbId }, me, link: { state: "unknown" }, signInWanted: false })).toEqual({ kind: "sign_in" });
+    expect(decideScreen({ route: { page: "doc", id: env.wbId }, me, link: { state: "unknown" }, signInWanted: false })).toEqual({ kind: "sign_in" });
   });
 
   it("is reported when the first hello finds no session", async () => {

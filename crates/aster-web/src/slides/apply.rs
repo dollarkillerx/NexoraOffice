@@ -689,6 +689,14 @@ fn set_shapes(slide: &mut Slide, sets: &[ShapeSet]) -> ApiResult<()> {
         if set.fill.is_some() && shape.geometry.is_line() {
             return Err(wrong_shape("a line takes no fill"));
         }
+        // A table is a frame in the file: it has no turn or flip to write.
+        if shape.role == Role::Table
+            && (set.rot.is_some_and(|r| r % 360.0 != 0.0)
+                || set.flip_h == Some(true)
+                || set.flip_v == Some(true))
+        {
+            return Err(wrong_shape("a table cannot be turned or flipped"));
+        }
         let frame = &mut shape.frame;
         if let Some(x) = set.x {
             frame.x = emu(x);

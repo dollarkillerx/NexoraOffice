@@ -26,6 +26,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::clip::{as_new_shape, can_write_as_new};
 use crate::{
     Layout, LevelLook, Levels, ParaSource, Paragraph, Placeholder, Run, RunSource, Shape,
     ShapeSource, Slide, TextBody,
@@ -204,6 +205,24 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
                     read.anchor = body.anchor;
                 }
             }
+        }
+    }
+    // Text placeholders that keep their text without a counterpart in the
+    // new layout stop inheriting: the file would give them the look of
+    // whatever the new layout (or the master) has for their kind, and the
+    // slide shows them as they are, so they become text boxes with that look.
+    for (&i, found) in own.iter().zip(&matched) {
+        let shape = &slide.shapes[i];
+        let text_kind = shape
+            .placeholder
+            .as_ref()
+            .is_some_and(|p| matches!(family(p), Family::Title | Family::Body));
+        if found.is_none()
+            && text_kind
+            && !removable_when_unmatched(shape)
+            && can_write_as_new(shape)
+        {
+            slide.shapes[i] = as_new_shape(shape);
         }
     }
     // Empty placeholders without a counterpart in the new layout go.

@@ -199,3 +199,28 @@ fn a_placeholder_added_by_the_layout_does_not_bring_back_a_deleted_one() {
     assert!(!slide_xml(&saved).contains("First"));
     assert!(title_text(&read(&saved)).iter().all(String::is_empty));
 }
+
+/// A second placeholder of a kind the new layout has once is not matched
+/// and keeps its text as it looks: the file gives it that look too.
+#[test]
+fn a_placeholder_without_a_counterpart_keeps_its_look_through_a_save() {
+    let source = deck_with_title();
+    let mut p = read(&source);
+    let at = p.slides[0].shapes.iter().position(is_title).unwrap();
+    p.slides[0].duplicate_objects(&[aster_slides::group::Object::Shape(at)], 0, 0);
+    to_layout_1(&mut p);
+    let look = |p: &Presentation| {
+        let shape = p.slides[0].shapes.last().unwrap();
+        let body = shape.text.as_ref().unwrap();
+        (
+            body.anchor,
+            body.paragraphs[0].align,
+            body.paragraphs[0].runs[0].size,
+            body.paragraphs[0].runs[0].font.clone(),
+            body.paragraphs[0].runs[0].text.clone(),
+        )
+    };
+    let want = look(&p);
+    let saved = save(source, &p).unwrap();
+    assert_eq!(look(&read(&saved)), want);
+}

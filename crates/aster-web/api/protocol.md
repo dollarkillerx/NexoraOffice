@@ -18,18 +18,30 @@ Every call is JSON-RPC 2.0. No batches. Three carriers share one method set:
 
 Files go over plain HTTP:
 
-- `POST /api/workbooks` — body is the bytes of an .xlsx; header
-  `X-Aster-Title` (percent-encoded UTF-8, optional). Answers
-  `{"workbook": WorkbookSummary}`.
-- `GET /api/workbooks/{id}/download` — the current state as .xlsx.
-- `GET /api/workbooks/{id}/versions/{version}/download` — one version.
+- `POST /api/docs` — body is the bytes of a file; headers `X-Aster-Kind`
+  (a `DocKind`, section 2; `sheet` when absent) and `X-Aster-Title`
+  (percent-encoded UTF-8, optional). Answers `{"doc": DocSummary}`. An
+  unknown kind is HTTP 400.
+- `GET /api/docs/{id}/download` — the current state as a file of the
+  document's kind, named after its title.
+- `GET /api/docs/{id}/versions/{version}/download` — one version.
+- `GET /api/docs/{id}/download?format=html` — a Markdown document as one
+  standalone HTML page (`text/html; charset=utf-8`), written the way the
+  desktop application exports it: raw HTML in the source is shown as text,
+  never passed through, and there are no scripts. Other kinds answer 400.
 
-The upload needs an account; the downloads need any role on the workbook
+| Kind | File | What an upload may be | What a download is |
+|---|---|---|---|
+| `sheet` | .xlsx | an .xlsx | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` |
+| `markdown` | .md | text in UTF-8 (a byte-order mark is dropped) or in UTF-16 with a byte-order mark, and other encodings as far as the server can tell them; line ends become `\n` | `text/markdown; charset=utf-8`, with `\n` line ends |
+
+The upload needs an account; the downloads need any role on the document
 (section 4, "Sharing").
 
 Everything else under `/` is the built client; unknown paths answer
-`index.html` (the client routes `/`, `/w/{id}`, `/s/{secret}` and
-`/accounts` itself).
+`index.html` (the client routes `/`, `/d/{id}`, `/s/{secret}` and
+`/accounts` itself; `/w/{id}` is the older address of `/d/{id}` and the
+client still takes it).
 
 ### Who is calling
 
@@ -39,9 +51,9 @@ Every caller is one of three:
   Accounts are made by an administrator; nobody registers on their own.
 - **A guest**: a person without an account who came in through a share link
   that takes guests, and gave a display name. A guest can open only the
-  workbooks whose links they came through.
+  documents whose links they came through.
 - **An AI token**: `Authorization: Bearer <token>` on `/rpc` or `/mcp`,
-  limited to the token's workbook and scope (section 4, "AI access tokens").
+  limited to the token's document and scope (section 4, "AI access tokens").
 
 Accounts and guests are known by a **session cookie**. `auth.setup`,
 `auth.login` and `auth.guest` set it; the browser then sends it with every
@@ -77,7 +89,7 @@ listens on an address that is not loopback, or `--public-url` is given),
 `auth.setup` also needs the **setup code** that the server prints when it
 starts with no accounts; a loopback-only server does not ask for it.
 Wrong codes are limited the way failed sign-ins are (`too_many_attempts`).
-Workbooks that existed before the first account become that account's.
+Documents that existed before the first account become that account's.
 
 ### Browsers from other sites
 
@@ -120,8 +132,11 @@ type User = {
 
 type Role = "owner" | "edit" | "view";
 
-type WorkbookSummary = {
+type DocKind = "sheet" | "markdown";   // more kinds will follow
+
+type DocSummary = {
   id: string;
+  kind: DocKind;
   title: string;
   seq: number;           // the number of the last change
   updated_at: number;    // milliseconds since 1970 UTC
@@ -193,17 +208,29 @@ type CellView = {
   tc?: string;           // text colour the number format asks for ("[Red]")
 };
 
-type Presence = {
-  user: User;
+// Where someone is in a document; the second half goes by the document's kind.
+type Presence = { user: User } & (SheetPresence | TextPresence);
+
+type SheetPresence = {
   sheet: number | null;        // sheet id, null before the first report
   selection: Range | null;
   active: { r: number; c: number } | null;
   editing: boolean;
 };
+
+type TextPresence = {
+  // Positions in the text as it was after change `seq` (section 4, "Text");
+  // `head` is where the caret is, `anchor` where the selection started.
+  // null before the first report.
+  cursor: { anchor: number; head: number; seq: number } | null;
+};
 ```
 
+A client lists a document whose `kind` it does not know, but does not offer
+to open it.
+
 Colours: `session.hello` answers the colour a person usually gets. Inside a
-workbook the room gives everyone present a colour no one else present has,
+document the room gives everyone present a colour no one else present has,
 for as long as the palette lasts, keeping the usual one when it is free. So
 a client takes every colour, its own included, from `users` (in
 `session.join` and `users.changed`), `presence.changed` and `op.applied`,
@@ -224,14 +251,14 @@ Standard JSON-RPC codes for malformed calls (`-32700`, `-32600`, `-32601`,
 
 | Code | `data.code` | Meaning |
 |---|---|---|
-| -32001 | `not_found` | No such workbook, sheet, version, token, account, member or link. A workbook the caller has no role on is answered exactly like one that does not exist. `data.reason` is `no_such_account` when `share.add` names nobody. |
+| -32001 | `not_found` | No such document, sheet, version, token, account, member or link. A document the caller has no role on is answered exactly like one that does not exist. `data.reason` is `no_such_account` when `share.add` names nobody. |
 | -32002 | `not_joined` | The method needs `session.join` first, or a WebSocket. |
 | -32003 | `forbidden` | The caller is known but may not do this. `data.reason`: `read_only` (it needs the `edit` role, or an `edit` token), `owner_only`, `admin_only`, `account_only` (guests and tokens may not), `sign_in_required` (the link does not take guests), `password_change_required`. |
-| -32004 | `conflict` | The change no longer fits: its cell was deleted, or an undo would overwrite someone else's later change. |
-| -32005 | `invalid_op` | The change itself is wrong. `data.reason` says why: `bad_sheet_name`, `name_taken`, `last_sheet`, `out_of_range`, `too_many_cells`, `formula_reaches_outside`, `bad_formula` (it cannot be read, or it refers to its own cell), `structure_blocked` (rows or columns cannot move here, for example through a merged area), `sheet_held` (the sheet cannot be deleted or renamed now), `nothing_to_undo`, `nothing_to_redo`, `bad_style`, `bad_name` (a title, a version's, token's or person's name), `bad_username`, `username_taken`, `bad_password` (shorter than 8 or longer than 128 characters), `own_account` (an administrator changing their own rights), `is_owner` (sharing a workbook with its owner). |
+| -32004 | `conflict` | The change no longer fits: its cell was deleted, or an undo would overwrite someone else's later change. Also the answer of `text.changes`, and of an edit whose `base_seq` lies before a restore, when a version was restored in between. |
+| -32005 | `invalid_op` | The change itself is wrong. `data.reason` says why: `bad_sheet_name`, `name_taken`, `last_sheet`, `out_of_range`, `too_many_cells`, `formula_reaches_outside`, `bad_formula` (it cannot be read, or it refers to its own cell), `structure_blocked` (rows or columns cannot move here, for example through a merged area), `sheet_held` (the sheet cannot be deleted or renamed now), `nothing_to_undo`, `nothing_to_redo`, `bad_style`, `bad_name` (a title, a version's, token's or person's name), `bad_username`, `username_taken`, `bad_password` (shorter than 8 or longer than 128 characters), `own_account` (an administrator changing their own rights), `is_owner` (sharing a document with its owner), `wrong_kind` (the method or the change is for another kind of document), `bad_edits` and `bad_text` (section 4, "Text"). |
 | -32006 | `too_large` | A file or message over the limit. |
 | -32007 | `unauthorized` | No valid session, no `session.hello` yet, or a bad or revoked token. A client that gets it goes to the sign-in page. |
-| -32008 | `bad_file` | The upload is not an .xlsx this server can read. |
+| -32008 | `bad_file` | The upload is not a file of that kind that this server can read. |
 | -32009 | `auth_failed` | Signing in or setting up did not work. `data.reason`: `bad_credentials` (the same answer for an unknown username and a wrong password), `disabled` (the password was right but the account is disabled), `too_many_attempts` (`data.retry_after` says in how many seconds to try again), `bad_setup_code`, `setup_done` (there is an account already). |
 
 `error.message` is English and for logs. A client shows its own text chosen
@@ -240,20 +267,24 @@ by `data.code` and `data.reason`.
 Limits: a `/rpc` or WebSocket message is at most 4 MiB; an upload at most
 32 MiB; one change touches at most 50,000 cells; `sheet.cells` answers at
 most 20,000 cells per call (the range is cut to what fits and `range` in the
-result says what was answered).
+result says what was answered); a text document holds at most 2,000,000
+UTF-16 code units.
 
 ## 4. Methods
 
-`workbook` is always a workbook id, `sheet` a sheet id.
+`doc` is always a document id, `sheet` a sheet id. Some methods belong to
+one kind of document: `workbook.info`, `sheet.cells`, `op.undo` and
+`op.redo` to `sheet`, the `text.*` methods to `markdown`. Called for a
+document of another kind they answer `invalid_op` with `wrong_kind`.
 
 ### Session (WebSocket only)
 
 | Method | Params | Result |
 |---|---|---|
 | `session.hello` | `{}` | `{user: User, server: ServerInfo}` |
-| `session.join` | `{workbook}` | `{info: WorkbookInfo, users: Presence[], role: Role}` |
+| `session.join` | `{doc}` | `{doc: DocSummary, users: Presence[], role: Role, info?: WorkbookInfo}` |
 | `session.leave` | `{}` | `{}` |
-| `session.presence` | `{sheet, selection, active, editing}` | `{}` |
+| `session.presence` | a `SheetPresence` or a `TextPresence`, by the document's kind | `{}` |
 
 - `ServerInfo` is `{version: string, public_url?: string}`. `public_url` is
   present only when the server was started with `--public-url`: that
@@ -263,9 +294,11 @@ result says what was answered).
   (share links) from it, and from the page's own origin when it is absent.
 - `session.hello` answers who the socket's session is. It may be called
   again: after the name changed (`auth.guest`, `auth.update_profile`) the
-  client calls it again, and everyone in the same workbook gets
+  client calls it again, and everyone in the same document gets
   `users.changed`.
-- A connection is in at most one workbook. `session.join` while in another
+- `session.join` answers `info` for a `sheet` only. For a text document
+  the client reads the content next, with `text.read`.
+- A connection is in at most one document. `session.join` while in another
   leaves that one first. Joining again (after a reconnect) is how a client
   catches up: it joins, then reads the cells it shows again.
 - A connection that closes leaves.
@@ -286,7 +319,7 @@ result says what was answered).
   only while the server has no accounts.
 - `auth.setup` works only while there is no account (afterwards
   `setup_done`). It makes an administrator, signs in, and gives that account
-  every workbook that has no owner.
+  every document that has no owner.
 - `auth.login`: an unknown username and a wrong password get the same
   `bad_credentials`, after the same amount of work. Six failures for one
   username inside 10 minutes: every further attempt for that username, right
@@ -296,8 +329,8 @@ result says what was answered).
 - `auth.logout` ends the session, of an account or a guest.
 - `auth.guest`, without a session: `secret` must be a share link that takes
   guests (`not_found` when there is no such link, `sign_in_required` when it
-  does not take guests); the new guest may open that link's workbook. With a
-  guest session: changes the name, and a `secret` adds that link's workbook.
+  does not take guests); the new guest may open that link's document. With a
+  guest session: changes the name, and a `secret` adds that link's document.
   With no session and no `secret` the answer is `-32602`. An account gets
   `forbidden` (with no reason): it opens links with `share.open`.
 - `auth.change_password`: a wrong `old_password` is `bad_credentials` and
@@ -325,7 +358,7 @@ result says what was answered).
   sessions.
 - `account.update` with `disabled: true` ends the account's sessions. A
   disabled account cannot sign in and its AI tokens stop working; its
-  workbooks and its place in other people's workbooks stay.
+  documents and its place in other people's documents stay.
 - An administrator cannot change `admin` or `disabled` on their own account
   and cannot use `account.set_password` on it (`own_account`), so one
   working administrator always remains. `account.update` on the caller's
@@ -335,35 +368,35 @@ result says what was answered).
 
 ### Sharing
 
-A workbook has one owner: the account that made or uploaded it. Everyone
+A document has one owner: the account that made or uploaded it. Everyone
 else who can open it has the role `edit` or `view`, as a **member** (an
 account) or through a **share link**.
 
 | Needs | Methods |
 |---|---|
-| any role | `session.join`, `session.presence`, `workbook.info`, `sheet.cells`, `version.list`, `history.list`, the downloads |
-| `edit` or `owner` | `op.apply`, `op.undo`, `op.redo`, `workbook.rename`, `version.create`, `version.restore` |
+| any role | `doc.get`, `session.join`, `session.presence`, `workbook.info`, `sheet.cells`, `text.read`, `text.changes`, `version.list`, `history.list`, the downloads |
+| `edit` or `owner` | `op.apply`, `op.undo`, `op.redo`, `doc.rename`, `version.create`, `version.restore` |
 | `edit` or `owner`, and an account | `token.list`, `token.create`, `token.revoke` |
 | `owner` | `share.list`, `share.add`, `share.remove`, `share.link_create`, `share.link_update`, `share.link_revoke` |
-| an account | `workbook.create`, `POST /api/workbooks` |
+| an account | `doc.create`, `POST /api/docs` |
 
 An AI token counts as `view` (scope `read`) or `edit` (scope `edit`) on its
-one workbook and is never an account. Whatever its scope, a token may not
-call `workbook.rename`, `version.restore`, `workbook.list` or
-`workbook.create` (`account_only`): those stay with people. Without any role the workbook is
+one document and is never an account. Whatever its scope, a token may not
+call `doc.rename`, `version.restore`, `doc.list` or
+`doc.create` (`account_only`): those stay with people. Without any role the document is
 `not_found`; with too low a one the answer is `forbidden` with the reason
 from section 3.
 
 | Method | Params | Result |
 |---|---|---|
-| `share.list` | `{workbook}` | `{owner: {username: string, display_name: string}, members: Member[], links: ShareLink[]}` |
-| `share.add` | `{workbook, username, role}` | `{member: Member}` |
-| `share.remove` | `{workbook, account}` | `{}` |
-| `share.link_create` | `{workbook, role, guests}` | `{link: ShareLink}` |
-| `share.link_update` | `{workbook, link, role?, guests?}` | `{link: ShareLink}` |
-| `share.link_revoke` | `{workbook, link}` | `{}` |
+| `share.list` | `{doc}` | `{owner: {username: string, display_name: string}, members: Member[], links: ShareLink[]}` |
+| `share.add` | `{doc, username, role}` | `{member: Member}` |
+| `share.remove` | `{doc, account}` | `{}` |
+| `share.link_create` | `{doc, role, guests}` | `{link: ShareLink}` |
+| `share.link_update` | `{doc, link, role?, guests?}` | `{link: ShareLink}` |
+| `share.link_revoke` | `{doc, link}` | `{}` |
 | `share.peek` | `{secret}` | `{role: "edit" \| "view", guests: boolean, title: string \| null}` |
-| `share.open` | `{secret}` | `{workbook: WorkbookSummary}` |
+| `share.open` | `{secret}` | `{doc: DocSummary}` |
 
 ```ts
 type Member = {
@@ -395,7 +428,7 @@ type ShareLink = {
   `share.list` is the only place it is answered. Links are listed oldest
   first.
 - `share.peek` needs no session: it lets the client decide between the
-  guest card and the sign-in page. `title` is the workbook's title when the
+  guest card and the sign-in page. `title` is the document's title when the
   link takes guests and null when it does not. An unknown secret is
   `not_found`.
 - `share.open`, from an account: the owner, and a member who was added by
@@ -403,42 +436,48 @@ type ShareLink = {
   Otherwise, when the caller already has the link's role or a higher one,
   nothing changes; if not, they become a member with the link's role and
   `via_link` set. From a guest: the link must take guests
-  (`sign_in_required`); the guest may then open the workbook with the
+  (`sign_in_required`); the guest may then open the document with the
   link's role. An unknown secret is `not_found`. Calling it again changes
-  nothing and answers the workbook: a client uses it to learn which
-  workbook a link leads to (a guest calls it right after `auth.guest`).
+  nothing and answers the document: a client uses it to learn which
+  document a link leads to (a guest calls it right after `auth.guest`).
 - `opens` counts arrivals, not calls: one for each time `share.open` or
   `auth.guest` gives an account or a guest session the link for the first
   time.
-- A guest's role on a workbook is the highest among the links of that
-  workbook that the guest came through and that still take guests.
+- A guest's role on a document is the highest among the links of that
+  document that the guest came through and that still take guests.
 - `share.link_update`: a new `role` becomes the role of the members who
   came through the link and of its guests; `guests: false` shuts its guests
   out. `share.link_revoke` deletes the link, removes the members who came
   through it and shuts its guests out. `share.remove` removes a member
   however they came; while a link stays live they can come back through it.
 - A change of someone's role reaches the connections they have in the
-  workbook at once, as `access.changed`.
-- `workbook.list` answers every workbook the caller has a role on.
+  document at once, as `access.changed`.
+- `doc.list` answers every document the caller has a role on.
 
-### Workbooks
-
-| Method | Params | Result |
-|---|---|---|
-| `workbook.list` | `{}` | `{workbooks: WorkbookSummary[]}` newest change first |
-| `workbook.create` | `{title?}` | `{workbook: WorkbookSummary}` one empty sheet |
-| `workbook.rename` | `{workbook, title}` | `{}` and `workbook.renamed` to everyone in it |
-| `workbook.info` | `{workbook, version?}` | `{info: WorkbookInfo}` |
-
-With `version` (a version id), `workbook.info` and `sheet.cells` answer from
-that saved version instead of the current state: this is the read-only
-preview.
-
-### Cells
+### Documents
 
 | Method | Params | Result |
 |---|---|---|
-| `sheet.cells` | `{workbook, sheet, range, version?}` | `{seq, range, cells: CellView[], styles: {[id]: Style}}` |
+| `doc.list` | `{}` | `{docs: DocSummary[]}` newest change first |
+| `doc.create` | `{kind?, title?}` | `{doc: DocSummary}` |
+| `doc.get` | `{doc}` | `{doc: DocSummary}` |
+| `doc.rename` | `{doc, title}` | `{}` and `doc.renamed` to everyone in it |
+| `workbook.info` | `{doc, version?}` | `{info: WorkbookInfo}` |
+
+- `doc.get` answers one document the caller has a role on. A client asks
+  it before opening a document, to learn its kind.
+- `doc.create`: `kind` is `sheet` when absent. A new sheet document has one
+  empty sheet; a new Markdown document is empty. An unknown kind is
+  `-32602`.
+- With `version` (a version id), `workbook.info`, `sheet.cells` and
+  `text.read` answer from that saved version instead of the current state:
+  this is the read-only preview.
+
+### Cells (kind `sheet`)
+
+| Method | Params | Result |
+|---|---|---|
+| `sheet.cells` | `{doc, sheet, range, version?}` | `{seq, range, cells: CellView[], styles: {[id]: Style}}` |
 
 Only cells that have content or a style of their own are listed. `styles`
 holds every style id the listed cells use.
@@ -447,35 +486,45 @@ holds every style id the listed cells use.
 
 | Method | Params | Result |
 |---|---|---|
-| `op.apply` | `{workbook, op_id, base_seq, op: Op}` | `{seq}` |
-| `op.undo` | `{workbook, op_id}` | `{seq}` |
-| `op.redo` | `{workbook, op_id}` | `{seq}` |
+| `op.apply` | `{doc, op_id, base_seq, op: Op}` | `{seq}` |
+| `op.undo` | `{doc, op_id}` | `{seq}` |
+| `op.redo` | `{doc, op_id}` | `{seq}` |
 
 - `op_id` is made by the caller (16 to 64 characters of `[A-Za-z0-9_-]`),
   unique per change. Sending the same `op_id` again answers the first result
   and changes nothing: a client that lost its connection sends its unanswered
   changes again after joining.
-- `base_seq` is the workbook `seq` the caller had seen when the person made
-  the change. If rows or columns of that sheet were inserted or deleted after
-  `base_seq`, the server moves the change's cells and ranges with them; if
-  the place it pointed at was deleted the answer is `conflict`.
-- Two people writing the same cell: the later one in the server's order wins.
+- `op` is a change of the document's kind: a `SheetOp` or a `TextOp`. One
+  of another kind is `wrong_kind`.
+- `base_seq` is the document's `seq` the caller had seen when the person made
+  the change. One above the document's `seq` is `out_of_range`. Changes that were applied after it do not make the change
+  wrong: the server moves it through them.
+  - In a sheet: if rows or columns of that sheet were inserted or deleted
+    after `base_seq`, the server moves the change's cells and ranges with
+    them; if the place it pointed at was deleted the answer is `conflict`.
+    Two people writing the same cell: the later one in the server's order
+    wins.
+  - In a text document: see "Text" below; there is never a `conflict`.
 - Every accepted change gets the next `seq`, is stored, and is then sent to
-  everyone in the workbook, the caller included, as `op.applied`. The caller
+  everyone in the document, the caller included, as `op.applied`. The caller
   recognises its own by `op_id`. The `op` in `op.applied` is the change as it
   was applied: already moved, when `base_seq` was old. The answer to
   `op.apply` and the caller's own `op.applied` may arrive in either order.
-- `op.undo` undoes the caller's own latest change that is not undone yet;
+- `op.undo` and `op.redo` are for sheets. (In a text document the client
+  undoes by sending the edit that takes its own change back; see "Text".)
+  `op.undo` undoes the caller's own latest change that is not undone yet;
   `op.redo` puts back the caller's latest undone change. Each is a change of
   its own with a new `seq`. Undo answers `conflict` when someone else has
   since changed a cell it would put back, or changed the structure of the
   sheet; that change then leaves the caller's undo list. Undoing an insert or
   delete of rows or columns, or a change to the sheets, answers `conflict`
   when anything at all has changed since. The undo lists are kept while the
-  workbook is open on the server, not for ever.
+  document is open on the server, not for ever.
 
 ```ts
-type Op =
+type Op = SheetOp | TextOp;     // TextOp: see "Text"
+
+type SheetOp =
   | { type: "set_cells"; sheet: number; cells: { r: number; c: number; input: string }[] }
   | { type: "clear"; sheet: number; range: Range; what: "contents" | "formats" | "all" }
   | { type: "format"; sheet: number; range: Range; style: StylePatch }
@@ -503,14 +552,90 @@ type StylePatch = {
 - `resize.size` is CSS pixels for each of `count` rows or columns from
   `index`.
 
+### Text (kind `markdown`)
+
+The content of a Markdown document is one string. Positions and lengths
+count UTF-16 code units (what a JavaScript string counts), from 0. Line
+ends are `\n`.
+
+| Method | Params | Result |
+|---|---|---|
+| `text.read` | `{doc, version?}` | `{seq, text}` |
+| `text.changes` | `{doc, after_seq, limit?}` | `{changes: TextChange[], more: boolean}` oldest first |
+
+```ts
+type TextOp = { type: "edit"; edits: TextEdit[] };
+type TextEdit = { at: number; del: number; ins: string };
+type TextChange = { seq: number; op_id: string; by: User; op: TextOp };
+```
+
+- An edit takes `del` units out at `at` and puts `ins` in their place. All
+  edits of one op are positions in the same text, the document as it was at
+  `base_seq`.
+- The edits of an op are in **normal form**: there is at least one and at
+  most 1,000; none is empty (`del` 0 with `ins` ""); they are in rising
+  order and do not touch, so every `at` is greater than the `at + del` of
+  the edit before it. Anything else is `bad_edits`. Both sides keep every
+  edit list in this form, the ones they compute too (a computed one may
+  have no edit left): where two edits would touch they are one edit (the
+  first's `at`, the sum of the `del`s, the `ins`es joined).
+- `ins` is well-formed UTF-16 (no half of a surrogate pair) and holds no
+  `\r` and no U+0000 (`bad_text`). An edit does not reach past the end of
+  the text and cuts no surrogate pair in two: neither `at` nor `at + del`
+  falls inside one (`out_of_range`). The text after the change is at most
+  2,000,000 units (`too_large`).
+- **Moving an edit through earlier changes.** When changes were applied
+  after `base_seq`, the server moves the incoming op through them one by
+  one, in `seq` order, and applies what comes out. With `B` the change
+  applied first and `A` the one being moved:
+  - `A`'s positions move with what `B` put in and took out before them.
+  - What `B` took out, `A` does not take out again. What `B` put in inside
+    a stretch that `A` takes out stays: `A` then takes out the parts on both
+    sides of it.
+  - Where both put text in at the same place, `B`'s text stands first. Text
+    that `A` puts in inside, or at either end of, a stretch that `B` took out
+    goes right after what `B` put there.
+
+  Exactly: write each op as a walk over the text it was made on (for each
+  edit: keep the gap before it, then put in `ins`, then take out `del`;
+  after the last edit keep the rest). Walk both together. While `B`'s next
+  step puts text in, `B'` puts it in and `A'` keeps that much. Otherwise,
+  while `A`'s next step puts text in, `A'` puts it in and `B'` keeps that
+  much. Otherwise take the shorter of the two next steps from both: kept by
+  both, both keep it; taken out by both, nothing; taken out by one, the
+  other's result takes it out. `A'` and `B'` are then brought into normal
+  form (a put-in that follows a take-out with nothing kept between them
+  goes before it). `A'` is `A` moved through `B`; `B'` is what a client
+  that had `A` pending applies when `B` arrives.
+  `text-vectors.json` next to this file holds cases of this, of joining two
+  ops into one and of turning one round; the tests of both sides run them.
+- An op that has nothing left after being moved (someone else already took
+  out all it took out) is still a change: it gets a `seq` and is sent as
+  `op.applied` with an empty `edits`.
+- `op.applied` for a text document has no `patch`; its `op` is the edit as
+  applied, with positions in the text as it was at `seq - 1`.
+- `text.read` answers the whole text and the `seq` it belongs to. With
+  `version` the `seq` is the version's.
+- An edit whose `base_seq` lies before a `version.restore` is `conflict`:
+  the text it was made on is gone.
+- `text.changes` answers the edits with `seq` above `after_seq`, at most
+  `limit` of them (default 500, at most 1,000). A client that fell behind
+  (a gap in `seq`, a lost connection) catches up with it. When a version
+  was restored after `after_seq` the answer is `conflict`: the client reads
+  the text again.
+- Undo and redo are the client's: it keeps, for each of its own changes,
+  the edit that takes it back, moves those through every change it applies
+  afterwards, and sends one as an ordinary `op.apply` when the person
+  undoes. `op.undo` and `op.redo` answer `wrong_kind`.
+
 ### Versions and history
 
 | Method | Params | Result |
 |---|---|---|
-| `version.list` | `{workbook}` | `{versions: Version[]}` newest first |
-| `version.create` | `{workbook, name}` | `{version: Version}` |
-| `version.restore` | `{workbook, version}` | `{seq}` |
-| `history.list` | `{workbook, before_seq?, limit?}` | `{entries: HistoryEntry[], more: boolean}` newest first |
+| `version.list` | `{doc}` | `{versions: Version[]}` newest first |
+| `version.create` | `{doc, name}` | `{version: Version}` |
+| `version.restore` | `{doc, version}` | `{seq}` |
+| `history.list` | `{doc, before_seq?, limit?}` | `{entries: HistoryEntry[], more: boolean}` newest first |
 
 ```ts
 type Version = {
@@ -520,11 +645,12 @@ type Version = {
   kind: "named" | "auto" | "before_restore";
   created_at: number;
   by: { name: string; kind: "person" | "ai" } | null;   // null for automatic ones
-  size: number;                 // bytes of the .xlsx
+  size: number;                 // bytes of the file
 };
 
 type HistoryEntry = {
-  seq: number;
+  seq: number;                  // of the newest change the entry stands for
+  from_seq?: number;            // of the oldest, when it stands for more than one
   at: number;
   by: { id: string; name: string; color: string; kind: "person" | "ai" };
   type: Op["type"] | "undo" | "redo" | "restore";
@@ -532,28 +658,37 @@ type HistoryEntry = {
   range: string | null;         // "B2:D9", "3:5", "C:C" as the sheet was then
   cells: number;                // how many cells it touched, 0 when that makes no sense
   detail: string | null;        // a sheet's new name, a version's name
+  added?: number;               // text documents: UTF-16 units put in ...
+  removed?: number;             // ... and taken out
 };
 ```
 
-- A version is a full .xlsx of the state at that moment. `named` ones are
-  made by `version.create`; `auto` ones by the server (after every 200
-  changes and when the last person leaves a changed workbook);
+- A version is a full file of the document's kind (.xlsx, .md) holding the
+  state at that moment. `named` ones are made by `version.create`; `auto`
+  ones by the server (after every 200 changes of a sheet or 400 of a text
+  document, and when the last person leaves a changed document);
   `before_restore` ones just before a restore.
 - `version.restore` first saves the current state as a `before_restore`
-  version, then makes the workbook equal to the chosen one. It is a change
+  version, then makes the document equal to the chosen one. It is a change
   with its own `seq`, appears in the history, and deletes nothing: the
-  history and all versions stay. Everyone in the workbook gets
-  `workbook.reset`.
+  history and all versions stay. Everyone in the document gets
+  `doc.reset`.
 - `history.list` answers at most `limit` entries (default 50, at most 200)
-  with `seq` below `before_seq`.
+  with `seq` below `before_seq`. For the next page a client passes the
+  `from_seq` of the last entry it got, or its `seq` when it has none.
+- In a text document, `sheet_name` and `range` are null and `cells` is 0.
+  Edits by one author that follow each other with less than 60 s between
+  them, and with no one else's change in between, are answered as one
+  entry: `from_seq` to `seq`, `at` of the newest, `added` and `removed`
+  summed.
 
 ### AI access tokens
 
 | Method | Params | Result |
 |---|---|---|
-| `token.list` | `{workbook}` | `{tokens: TokenInfo[]}` newest first |
-| `token.create` | `{workbook, name, scope}` | `{token: TokenInfo, secret: string}` |
-| `token.revoke` | `{workbook, token}` | `{}` |
+| `token.list` | `{doc}` | `{tokens: TokenInfo[]}` newest first |
+| `token.create` | `{doc, name, scope}` | `{token: TokenInfo, secret: string}` |
+| `token.revoke` | `{doc, token}` | `{}` |
 
 ```ts
 type TokenInfo = {
@@ -572,7 +707,7 @@ type TokenInfo = {
 this one time; the server keeps only its SHA-256. Guests and callers that
 are themselves tokens get `account_only` from all three methods.
 
-The owner sees and may revoke every token of the workbook; another account
+The owner sees and may revoke every token of the document; another account
 with `edit` sees and may revoke only the ones it made (someone else's is
 `not_found` to it). A token works only
 while the account that made it is enabled and could still do the same
@@ -581,19 +716,19 @@ token. Tokens made before there were accounts count as the owner's.
 
 ## 5. Notifications (WebSocket, server to client)
 
-Sent to every connection that has joined the workbook, except
+Sent to every connection that has joined the document, except
 `access.changed`, which goes only to the connections it is about.
 
 | Method | Params |
 |---|---|
-| `op.applied` | `{workbook, seq, op_id, by: User, op: AppliedOp, patch: Patch}` |
-| `cells.updated` | `{workbook, seq, patch: Patch}` |
-| `presence.changed` | `{workbook, presence: Presence}` |
-| `users.changed` | `{workbook, users: Presence[]}` |
-| `workbook.renamed` | `{workbook, title}` |
-| `workbook.reset` | `{workbook, seq, by: User, info: WorkbookInfo}` |
-| `versions.changed` | `{workbook}` |
-| `access.changed` | `{workbook, role: Role \| null}` |
+| `op.applied` | `{doc, seq, op_id, by: User, op: AppliedOp, patch?: Patch}` |
+| `cells.updated` | `{doc, seq, patch: Patch}` |
+| `presence.changed` | `{doc, presence: Presence}` |
+| `users.changed` | `{doc, users: Presence[]}` |
+| `doc.renamed` | `{doc, title}` |
+| `doc.reset` | `{doc, seq, by: User, info?: WorkbookInfo}` |
+| `versions.changed` | `{doc}` |
+| `access.changed` | `{doc, role: Role \| null}` |
 
 ```ts
 type AppliedOp = Op | { type: "undo"; target_seq: number } | { type: "redo"; target_seq: number };
@@ -607,7 +742,9 @@ type Patch = {
 ```
 
 - `op.applied` arrives in `seq` order with no gaps. A client that sees a gap
-  joins again.
+  joins again (in a text document it may ask `text.changes` instead).
+  `patch` comes with a sheet's change, never with a text document's.
+- `cells.updated` is sent for sheets only.
 - `patch.cells` lists every cell whose content, display or style the change
   altered, already moved and recalculated as far as the server knows at that
   moment. When more than 5,000 cells changed, or rows or columns moved, the
@@ -617,10 +754,11 @@ type Patch = {
   `cells.updated`, whose `seq` is the change they belong to. A client applies
   its `patch` exactly like the one in `op.applied`.
 - `presence.changed` is not sent back to the connection that reported it.
-- `workbook.reset`: the client drops every cell and style it holds and reads
-  again.
-- `access.changed`: the caller's role on the workbook is now `role`. With
-  `null` the server has already taken the connection out of the workbook;
+- `doc.reset`: the client drops what it holds of the document (cells and
+  styles, or the text and its own unanswered edits) and reads again. `info`
+  comes with a sheet only.
+- `access.changed`: the caller's role on the document is now `role`. With
+  `null` the server has already taken the connection out of the document;
   the client says so and goes back to its list.
 
 ## 6. What a client does (normative for the React client)
@@ -630,10 +768,10 @@ type Patch = {
    `/s/{secret}` what `share.peek` allows (a name card for a guest, with a
    way to sign in instead). With `must_change_password`: the page that
    changes it. On `/s/{secret}` with a session: `share.open` (an account)
-   or `auth.guest` with the secret (a guest), then on to the workbook.
+   or `auth.guest` with the secret (a guest), then on to the document.
 1. Open the WebSocket, `session.hello`, `session.join`, then `sheet.cells`
    for the visible range plus a margin. With the role `view` the client
-   offers nothing that changes the workbook.
+   offers nothing that changes the document.
 2. On a local edit: show it at once as pending, send `op.apply` with a new
    `op_id` and the last `seq` it has applied as `base_seq`.
 3. On `op.applied`: apply the patch; if `op_id` is one of its own, drop the
@@ -645,13 +783,42 @@ type Patch = {
 6. On `unauthorized` from any call: the session has ended; go back to
    step 0.
 
+Steps 1 to 5 above are for a sheet. In a text document:
+
+1. `session.join`, then `text.read`. Notifications that arrive in between
+   are kept and those with a `seq` above the one `text.read` answered are
+   applied after it, in order.
+2. At most one `op.apply` is unanswered at a time. What the person types
+   meanwhile is joined into one waiting op, and the text on screen is the
+   server's text with the unanswered op and the waiting op applied.
+3. On `op.applied` from someone else: move it through the unanswered op and
+   the waiting op (and those through it), apply the result to the text on
+   screen, and move the caret, the others' carets and the undo list with
+   it.
+4. On its own `op.applied` (told by `op_id`): the unanswered op is done; the
+   waiting op, if any, is sent with that `seq` as `base_seq`. The answer to
+   `op.apply` itself carries nothing more and may come before or after.
+5. On an error answer to `op.apply`: the text on screen no longer follows
+   from the server's. Drop the unanswered and the waiting op, read the text
+   again, and say that the last edits were not saved.
+6. On a lost connection: reconnect, `session.hello`, `session.join`, then
+   `text.changes` from the last `seq` applied, and apply them as in step 3
+   (the client's own unanswered op may be among them: step 4). If it was
+   not, send it again as it stands now, with the same `op_id` and the last
+   `seq` applied as `base_seq`. If catching up fails (`conflict`, or more
+   than 5,000 changes behind), do as in step 5.
+7. Remote changes are not applied to the text field while the person is in
+   the middle of composing with an input method: they wait until the
+   composition ends.
+
 ## 7. Storage (normative for the server)
 
 PostgreSQL. A change is written to the `ops` table before `op.apply`
-answers. The current state of a workbook is its latest stored .xlsx (a
-version, or the upload it started from) plus every later change applied in
-`seq` order; loading a workbook this way must give exactly the state the
-room had, cell for cell, and a test proves it.
+answers. The current state of a document is its latest stored file (a
+version, or the upload it started from; an .xlsx or an .md by its kind)
+plus every later change applied in `seq` order; loading a document this
+way must give exactly the state the room had, cell for cell or character
+for character, and a test proves it for each kind.
 
 Accounts, sessions, members, share links and the links a guest session
 came through are tables of their own. A password is stored as
@@ -668,7 +835,11 @@ stream): `initialize`, `notifications/initialized`, `ping`, `tools/list`,
 `Authorization: Bearer <token>`; without a valid one the answer is HTTP 401
 (also when the account that made the token has lost its access or is
 disabled).
-A token belongs to one workbook, so tools take no workbook argument.
+A token belongs to one document, so tools take no document argument, and
+`tools/list` answers the tools of that document's kind. `initialize` says
+in `instructions` what kind of document the token is for and its title.
+
+For a `sheet`:
 
 | Tool | Scope | Arguments |
 |---|---|---|
@@ -690,3 +861,30 @@ A token belongs to one workbook, so tools take no workbook argument.
   Excel (`WEBSERVICE`, `DDE`, external links and the like) is refused with
   `formula_reaches_outside`, as on the desktop.
 - Every call counts on the token (`calls`, `last_used_at`).
+
+For a `markdown` document. The names and arguments are those of the
+desktop application's Markdown tools, without the ones that need a
+selection:
+
+| Tool | Scope | Arguments |
+|---|---|---|
+| `read_document` | read | `start_line?` (from 1; default 1), `max_lines?` (default 400, at most 2,000) |
+| `get_outline` | read | none |
+| `search_document` | read | `query`, `regex?`, `case_sensitive?` |
+| `insert_text` | edit | `text`, `position` (`"start"`, `"end"` or `"line"`), `line?` (with `"line"`: the text goes in before this line) |
+| `replace_lines` | edit | `start_line`, `end_line` (inclusive), `text` (`""` deletes the lines) |
+| `find_and_replace` | edit | `find`, `replace`, `regex?`, `case_sensitive?`, `all?` (default false: exactly one match must exist), `limit?` |
+| `list_versions` | read | none |
+| `save_version` | edit | `name` |
+
+- Lines are counted from 1. `read_document` answers the lines with their
+  numbers, how many lines the document has, and whether more follow.
+  `get_outline` answers the headings with their level and line.
+  `search_document` answers at most 200 matching lines with their numbers.
+- A tool that changes the text reads it and writes it inside the room at
+  one moment, as one `edit` op holding only what differs, so it goes
+  through the same path as a person's typing: it gets a `seq`, is stored
+  and is sent as `op.applied` with `by.kind = "ai"`. People who are typing
+  at that moment keep what they typed.
+- The answer to a changing tool says what it did in a line (how many lines
+  or matches) so that the model need not read the document again to check.

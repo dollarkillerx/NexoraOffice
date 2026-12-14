@@ -1,5 +1,5 @@
 {
-  "about": "One example of every request, result and notification in protocol.md. Server and client tests read this file: every example must parse into the typed shape and write back as the same JSON.",
+  "about": "One example of every request, result and notification in protocol.md. Server and client tests read this file: every example must parse into the typed shape and write back as the same JSON. `methods` holds one example per method; `more_methods` holds further ones for methods whose shapes go by the document's kind.",
   "methods": {
     "session.hello": {
       "params": {},
@@ -9,8 +9,40 @@
       }
     },
     "session.join": {
-      "params": { "workbook": "wb_Zk3v9Qp1" },
+      "params": { "doc": "wb_Zk3v9Qp1" },
       "result": {
+        "doc": {
+          "id": "wb_Zk3v9Qp1",
+          "kind": "sheet",
+          "title": "销售统计",
+          "seq": 41,
+          "updated_at": 1797064800000,
+          "role": "owner",
+          "owner": "小林"
+        },
+        "users": [
+          {
+            "user": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
+            "sheet": null,
+            "selection": null,
+            "active": null,
+            "editing": false
+          },
+          {
+            "user": {
+              "id": "g_22aa",
+              "name": "Mika",
+              "color": "#1f9d8b",
+              "kind": "person",
+              "guest": true
+            },
+            "sheet": 1,
+            "selection": { "r0": 2, "c0": 1, "r1": 4, "c1": 1 },
+            "active": { "r": 2, "c": 1 },
+            "editing": true
+          }
+        ],
+        "role": "owner",
         "info": {
           "id": "wb_Zk3v9Qp1",
           "title": "销售统计",
@@ -43,27 +75,13 @@
               "merges": []
             }
           ]
-        },
-        "users": [
-          {
-            "user": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
-            "sheet": null,
-            "selection": null,
-            "active": null,
-            "editing": false
-          },
-          {
-            "user": { "id": "g_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person", "guest": true },
-            "sheet": 1,
-            "selection": { "r0": 2, "c0": 1, "r1": 4, "c1": 1 },
-            "active": { "r": 2, "c": 1 },
-            "editing": true
-          }
-        ],
-        "role": "owner"
+        }
       }
     },
-    "session.leave": { "params": {}, "result": {} },
+    "session.leave": {
+      "params": {},
+      "result": {}
+    },
     "session.presence": {
       "params": {
         "sheet": 1,
@@ -91,7 +109,12 @@
       }
     },
     "auth.setup": {
-      "params": { "username": "lin", "display_name": "小林", "password": "example-password-1", "code": "K7QM-2XHD" },
+      "params": {
+        "username": "lin",
+        "display_name": "小林",
+        "password": "example-password-1",
+        "code": "K7QM-2XHD"
+      },
       "result": {
         "account": {
           "id": "a_3kP9",
@@ -118,7 +141,10 @@
         }
       }
     },
-    "auth.logout": { "params": {}, "result": {} },
+    "auth.logout": {
+      "params": {},
+      "result": {}
+    },
     "auth.guest": {
       "params": { "name": "访客小王", "secret": "Zx81LmN0pXyTa4f9Qc_7bQ" },
       "result": { "guest": { "name": "访客小王" } }
@@ -167,7 +193,12 @@
       }
     },
     "account.create": {
-      "params": { "username": "mika", "display_name": "Mika", "password": "example-password-2", "admin": false },
+      "params": {
+        "username": "mika",
+        "display_name": "Mika",
+        "password": "example-password-2",
+        "admin": false
+      },
       "result": {
         "account": {
           "id": "a_8dW2",
@@ -194,9 +225,12 @@
         }
       }
     },
-    "account.set_password": { "params": { "account": "a_8dW2", "password": "example-password-4" }, "result": {} },
+    "account.set_password": {
+      "params": { "account": "a_8dW2", "password": "example-password-4" },
+      "result": {}
+    },
     "share.list": {
-      "params": { "workbook": "wb_Zk3v9Qp1" },
+      "params": { "doc": "wb_Zk3v9Qp1" },
       "result": {
         "owner": { "username": "lin", "display_name": "小林" },
         "members": [
@@ -230,7 +264,7 @@
       }
     },
     "share.add": {
-      "params": { "workbook": "wb_Zk3v9Qp1", "username": "mika", "role": "edit" },
+      "params": { "doc": "wb_Zk3v9Qp1", "username": "mika", "role": "edit" },
       "result": {
         "member": {
           "account": "a_8dW2",
@@ -242,9 +276,12 @@
         }
       }
     },
-    "share.remove": { "params": { "workbook": "wb_Zk3v9Qp1", "account": "a_8dW2" }, "result": {} },
+    "share.remove": {
+      "params": { "doc": "wb_Zk3v9Qp1", "account": "a_8dW2" },
+      "result": {}
+    },
     "share.link_create": {
-      "params": { "workbook": "wb_Zk3v9Qp1", "role": "view", "guests": true },
+      "params": { "doc": "wb_Zk3v9Qp1", "role": "view", "guests": true },
       "result": {
         "link": {
           "id": "l_2",
@@ -257,7 +294,7 @@
       }
     },
     "share.link_update": {
-      "params": { "workbook": "wb_Zk3v9Qp1", "link": "l_2", "role": "edit", "guests": false },
+      "params": { "doc": "wb_Zk3v9Qp1", "link": "l_2", "role": "edit", "guests": false },
       "result": {
         "link": {
           "id": "l_2",
@@ -269,7 +306,10 @@
         }
       }
     },
-    "share.link_revoke": { "params": { "workbook": "wb_Zk3v9Qp1", "link": "l_2" }, "result": {} },
+    "share.link_revoke": {
+      "params": { "doc": "wb_Zk3v9Qp1", "link": "l_2" },
+      "result": {}
+    },
     "share.peek": {
       "params": { "secret": "Zx81LmN0pXyTa4f9Qc_7bQ" },
       "result": { "role": "view", "guests": true, "title": "销售统计" }
@@ -277,8 +317,9 @@
     "share.open": {
       "params": { "secret": "Zx81LmN0pXyTa4f9Qc_7bQ" },
       "result": {
-        "workbook": {
+        "doc": {
           "id": "wb_Zk3v9Qp1",
+          "kind": "sheet",
           "title": "销售统计",
           "seq": 41,
           "updated_at": 1797064800000,
@@ -287,12 +328,13 @@
         }
       }
     },
-    "workbook.list": {
+    "doc.list": {
       "params": {},
       "result": {
-        "workbooks": [
+        "docs": [
           {
             "id": "wb_Zk3v9Qp1",
+            "kind": "sheet",
             "title": "销售统计",
             "seq": 41,
             "updated_at": 1797064800000,
@@ -300,7 +342,17 @@
             "owner": "小林"
           },
           {
+            "id": "wb_Md51",
+            "kind": "markdown",
+            "title": "发布说明",
+            "seq": 128,
+            "updated_at": 1797064850000,
+            "role": "edit",
+            "owner": "Mika"
+          },
+          {
             "id": "wb_0aB7",
+            "kind": "sheet",
             "title": "Untitled",
             "seq": 0,
             "updated_at": 1797000000000,
@@ -310,11 +362,12 @@
         ]
       }
     },
-    "workbook.create": {
+    "doc.create": {
       "params": { "title": "预算" },
       "result": {
-        "workbook": {
+        "doc": {
           "id": "wb_9xQ2",
+          "kind": "sheet",
           "title": "预算",
           "seq": 0,
           "updated_at": 1797064900000,
@@ -323,9 +376,18 @@
         }
       }
     },
-    "workbook.rename": { "params": { "workbook": "wb_9xQ2", "title": "2027 预算" }, "result": {} },
+    "doc.get": {
+      "params": { "doc": "wb_Md51" },
+      "result": {
+        "doc": { "id": "wb_Md51", "kind": "markdown", "title": "发布说明", "seq": 128, "updated_at": 1797064850000, "role": "edit", "owner": "Mika" }
+      }
+    },
+    "doc.rename": {
+      "params": { "doc": "wb_9xQ2", "title": "2027 预算" },
+      "result": {}
+    },
     "workbook.info": {
-      "params": { "workbook": "wb_9xQ2", "version": "v_81" },
+      "params": { "doc": "wb_9xQ2", "version": "v_81" },
       "result": {
         "info": {
           "id": "wb_9xQ2",
@@ -350,7 +412,11 @@
       }
     },
     "sheet.cells": {
-      "params": { "workbook": "wb_Zk3v9Qp1", "sheet": 1, "range": { "r0": 0, "c0": 0, "r1": 59, "c1": 25 } },
+      "params": {
+        "doc": "wb_Zk3v9Qp1",
+        "sheet": 1,
+        "range": { "r0": 0, "c0": 0, "r1": 59, "c1": 25 }
+      },
       "result": {
         "seq": 41,
         "range": { "r0": 0, "c0": 0, "r1": 59, "c1": 25 },
@@ -388,24 +454,27 @@
     },
     "op.apply": {
       "params": {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "op_id": "op_1b2c3d4e5f6a7b8c",
         "base_seq": 41,
         "op": {
           "type": "set_cells",
           "sheet": 1,
-          "cells": [
-            { "r": 7, "c": 0, "input": "合计" },
-            { "r": 7, "c": 1, "input": "=SUM(B2:B7)" }
-          ]
+          "cells": [{ "r": 7, "c": 0, "input": "合计" }, { "r": 7, "c": 1, "input": "=SUM(B2:B7)" }]
         }
       },
       "result": { "seq": 42 }
     },
-    "op.undo": { "params": { "workbook": "wb_Zk3v9Qp1", "op_id": "op_aaaaaaaaaaaaaaa1" }, "result": { "seq": 43 } },
-    "op.redo": { "params": { "workbook": "wb_Zk3v9Qp1", "op_id": "op_aaaaaaaaaaaaaaa2" }, "result": { "seq": 44 } },
+    "op.undo": {
+      "params": { "doc": "wb_Zk3v9Qp1", "op_id": "op_aaaaaaaaaaaaaaa1" },
+      "result": { "seq": 43 }
+    },
+    "op.redo": {
+      "params": { "doc": "wb_Zk3v9Qp1", "op_id": "op_aaaaaaaaaaaaaaa2" },
+      "result": { "seq": 44 }
+    },
     "version.list": {
-      "params": { "workbook": "wb_Zk3v9Qp1" },
+      "params": { "doc": "wb_Zk3v9Qp1" },
       "result": {
         "versions": [
           {
@@ -417,7 +486,15 @@
             "by": { "name": "小林", "kind": "person" },
             "size": 9120
           },
-          { "id": "v_82", "seq": 40, "name": "", "kind": "auto", "created_at": 1797065000000, "by": null, "size": 9011 },
+          {
+            "id": "v_82",
+            "seq": 40,
+            "name": "",
+            "kind": "auto",
+            "created_at": 1797065000000,
+            "by": null,
+            "size": 9011
+          },
           {
             "id": "v_81",
             "seq": 12,
@@ -431,7 +508,7 @@
       }
     },
     "version.create": {
-      "params": { "workbook": "wb_Zk3v9Qp1", "name": "发给财务之前" },
+      "params": { "doc": "wb_Zk3v9Qp1", "name": "发给财务之前" },
       "result": {
         "version": {
           "id": "v_81",
@@ -444,9 +521,12 @@
         }
       }
     },
-    "version.restore": { "params": { "workbook": "wb_Zk3v9Qp1", "version": "v_81" }, "result": { "seq": 45 } },
+    "version.restore": {
+      "params": { "doc": "wb_Zk3v9Qp1", "version": "v_81" },
+      "result": { "seq": 45 }
+    },
     "history.list": {
-      "params": { "workbook": "wb_Zk3v9Qp1", "before_seq": 46, "limit": 50 },
+      "params": { "doc": "wb_Zk3v9Qp1", "before_seq": 46, "limit": 50 },
       "result": {
         "entries": [
           {
@@ -494,7 +574,7 @@
       }
     },
     "token.list": {
-      "params": { "workbook": "wb_Zk3v9Qp1" },
+      "params": { "doc": "wb_Zk3v9Qp1" },
       "result": {
         "tokens": [
           {
@@ -521,7 +601,7 @@
       }
     },
     "token.create": {
-      "params": { "workbook": "wb_Zk3v9Qp1", "name": "Claude", "scope": "edit" },
+      "params": { "doc": "wb_Zk3v9Qp1", "name": "Claude", "scope": "edit" },
       "result": {
         "token": {
           "id": "t_5",
@@ -536,18 +616,67 @@
         "secret": "ast_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample0"
       }
     },
-    "token.revoke": { "params": { "workbook": "wb_Zk3v9Qp1", "token": "t_5" }, "result": {} }
+    "token.revoke": {
+      "params": { "doc": "wb_Zk3v9Qp1", "token": "t_5" },
+      "result": {}
+    },
+    "text.read": {
+      "params": { "doc": "wb_Md51" },
+      "result": { "seq": 128, "text": "# 发布说明\n\n- 修好了登录页\n- 新增 Markdown 文档 😀\n" }
+    },
+    "text.changes": {
+      "params": { "doc": "wb_Md51", "after_seq": 126, "limit": 500 },
+      "result": {
+        "changes": [
+          {
+            "seq": 127,
+            "op_id": "op_aa11bb22cc33dd44",
+            "by": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+            "op": { "type": "edit", "edits": [{ "at": 8, "del": 0, "ins": "\n" }] }
+          },
+          {
+            "seq": 128,
+            "op_id": "op_ee55ff66aa77bb88",
+            "by": { "id": "t_9", "name": "Claude", "color": "#d9730d", "kind": "ai" },
+            "op": {
+              "type": "edit",
+              "edits": [
+                { "at": 2, "del": 2, "ins": "发布" },
+                { "at": 20, "del": 0, "ins": "- 新增 Markdown 文档 😀\n" }
+              ]
+            }
+          }
+        ],
+        "more": false
+      }
+    }
   },
   "ops": [
     { "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "" }] },
-    { "type": "clear", "sheet": 1, "range": { "r0": 1, "c0": 1, "r1": 3, "c1": 2 }, "what": "contents" },
-    { "type": "clear", "sheet": 1, "range": { "r0": 1, "c0": 1, "r1": 3, "c1": 2 }, "what": "formats" },
+    {
+      "type": "clear",
+      "sheet": 1,
+      "range": { "r0": 1, "c0": 1, "r1": 3, "c1": 2 },
+      "what": "contents"
+    },
+    {
+      "type": "clear",
+      "sheet": 1,
+      "range": { "r0": 1, "c0": 1, "r1": 3, "c1": 2 },
+      "what": "formats"
+    },
     { "type": "clear", "sheet": 1, "range": { "r0": 1, "c0": 1, "r1": 3, "c1": 2 }, "what": "all" },
     {
       "type": "format",
       "sheet": 1,
       "range": { "r0": 0, "c0": 0, "r1": 0, "c1": 5 },
-      "style": { "bold": true, "fill": "#ddd5f7", "color": null, "align": "center", "number_format": "0.00%" }
+      "style": {
+        "bold": true,
+        "fill": "#ddd5f7",
+        "color": null,
+        "align": "center",
+        "number_format": "0.00%"
+      }
     },
     {
       "type": "format",
@@ -569,22 +698,24 @@
     { "type": "add_sheet" },
     { "type": "add_sheet", "name": "汇总" },
     { "type": "rename_sheet", "sheet": 3, "name": "Summary" },
-    { "type": "delete_sheet", "sheet": 3 }
+    { "type": "delete_sheet", "sheet": 3 },
+    { "type": "edit", "edits": [{ "at": 3, "del": 0, "ins": "你好" }] },
+    {
+      "type": "edit",
+      "edits": [{ "at": 0, "del": 5, "ins": "" }, { "at": 9, "del": 2, "ins": "x\ny" }]
+    }
   ],
   "notifications": {
     "op.applied": [
       {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "seq": 42,
         "op_id": "op_1b2c3d4e5f6a7b8c",
         "by": { "id": "t_5", "name": "Claude", "color": "#d9730d", "kind": "ai" },
         "op": {
           "type": "set_cells",
           "sheet": 1,
-          "cells": [
-            { "r": 7, "c": 0, "input": "合计" },
-            { "r": 7, "c": 1, "input": "=SUM(B2:B7)" }
-          ]
+          "cells": [{ "r": 7, "c": 0, "input": "合计" }, { "r": 7, "c": 1, "input": "=SUM(B2:B7)" }]
         },
         "patch": {
           "cells": [
@@ -600,7 +731,7 @@
         }
       },
       {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "seq": 43,
         "op_id": "op_aaaaaaaaaaaaaaa1",
         "by": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
@@ -608,15 +739,18 @@
         "patch": { "cells": [{ "sheet": 1, "cells": [{ "r": 7, "c": 0 }] }], "styles": {} }
       },
       {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "seq": 44,
         "op_id": "op_aaaaaaaaaaaaaaa2",
         "by": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
         "op": { "type": "redo", "target_seq": 40 },
-        "patch": { "cells": [{ "sheet": 1, "cells": [{ "r": 7, "c": 0, "t": "x" }] }], "styles": {} }
+        "patch": {
+          "cells": [{ "sheet": 1, "cells": [{ "r": 7, "c": 0, "t": "x" }] }],
+          "styles": {}
+        }
       },
       {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "seq": 46,
         "op_id": "op_bbbbbbbbbbbbbbb1",
         "by": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
@@ -641,21 +775,43 @@
           ],
           "reload": [1]
         }
+      },
+      {
+        "doc": "wb_Md51",
+        "seq": 129,
+        "op_id": "op_0011223344556677",
+        "by": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
+        "op": {
+          "type": "edit",
+          "edits": [{ "at": 0, "del": 0, "ins": "> 草稿\n\n" }, { "at": 9, "del": 3, "ins": "" }]
+        }
+      },
+      {
+        "doc": "wb_Md51",
+        "seq": 130,
+        "op_id": "op_8899aabbccddeeff",
+        "by": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+        "op": { "type": "edit", "edits": [] }
       }
     ],
     "cells.updated": [
       {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "seq": 42,
         "patch": {
-          "cells": [{ "sheet": 1, "cells": [{ "r": 9, "c": 1, "t": "346.00", "k": "number", "i": "=B8*2", "s": 7 }] }],
+          "cells": [
+            {
+              "sheet": 1,
+              "cells": [{ "r": 9, "c": 1, "t": "346.00", "k": "number", "i": "=B8*2", "s": 7 }]
+            }
+          ],
           "styles": { "7": { "number_format": "0.00" } }
         }
       }
     ],
     "presence.changed": [
       {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "presence": {
           "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
           "sheet": 1,
@@ -663,11 +819,18 @@
           "active": { "r": 2, "c": 1 },
           "editing": true
         }
+      },
+      {
+        "doc": "wb_Md51",
+        "presence": {
+          "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+          "cursor": { "anchor": 12, "head": 12, "seq": 130 }
+        }
       }
     ],
     "users.changed": [
       {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "users": [
           {
             "user": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
@@ -677,38 +840,68 @@
             "editing": false
           }
         ]
+      },
+      {
+        "doc": "wb_Md51",
+        "users": [
+          {
+            "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+            "cursor": { "anchor": 12, "head": 12, "seq": 130 }
+          },
+          {
+            "user": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
+            "cursor": null
+          }
+        ]
       }
     ],
-    "workbook.renamed": [{ "workbook": "wb_9xQ2", "title": "2027 预算" }],
-    "workbook.reset": [
+    "doc.renamed": [{ "doc": "wb_9xQ2", "title": "2027 预算" }],
+    "doc.reset": [
       {
-        "workbook": "wb_Zk3v9Qp1",
+        "doc": "wb_Zk3v9Qp1",
         "seq": 45,
         "by": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
         "info": { "id": "wb_Zk3v9Qp1", "title": "销售统计", "seq": 45, "sheets": [] }
+      },
+      {
+        "doc": "wb_Md51",
+        "seq": 131,
+        "by": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" }
       }
     ],
-    "versions.changed": [{ "workbook": "wb_Zk3v9Qp1" }],
+    "versions.changed": [{ "doc": "wb_Zk3v9Qp1" }],
     "access.changed": [
-      { "workbook": "wb_Zk3v9Qp1", "role": "view" },
-      { "workbook": "wb_Zk3v9Qp1", "role": null }
+      { "doc": "wb_Zk3v9Qp1", "role": "view" },
+      { "doc": "wb_Zk3v9Qp1", "role": null }
     ]
   },
   "errors": [
-    { "code": -32001, "message": "no such workbook", "data": { "code": "not_found" } },
-    { "code": -32002, "message": "join a workbook first", "data": { "code": "not_joined" } },
+    { "code": -32001, "message": "no such document", "data": { "code": "not_found" } },
+    { "code": -32002, "message": "join a document first", "data": { "code": "not_joined" } },
     {
       "code": -32001,
       "message": "no account has that username",
       "data": { "code": "not_found", "reason": "no_such_account" }
     },
-    { "code": -32003, "message": "this token may only read", "data": { "code": "forbidden", "reason": "read_only" } },
-    { "code": -32003, "message": "only the owner may share", "data": { "code": "forbidden", "reason": "owner_only" } },
+    {
+      "code": -32003,
+      "message": "this token may only read",
+      "data": { "code": "forbidden", "reason": "read_only" }
+    },
+    {
+      "code": -32003,
+      "message": "only the owner may share",
+      "data": { "code": "forbidden", "reason": "owner_only" }
+    },
     { "code": -32004, "message": "the row was deleted", "data": { "code": "conflict" } },
-    { "code": -32005, "message": "a sheet has that name", "data": { "code": "invalid_op", "reason": "name_taken" } },
+    {
+      "code": -32005,
+      "message": "a sheet has that name",
+      "data": { "code": "invalid_op", "reason": "name_taken" }
+    },
     { "code": -32006, "message": "the message is too large", "data": { "code": "too_large" } },
     { "code": -32007, "message": "sign in first", "data": { "code": "unauthorized" } },
-    { "code": -32008, "message": "not an .xlsx file", "data": { "code": "bad_file" } },
+    { "code": -32008, "message": "not a file of that kind", "data": { "code": "bad_file" } },
     {
       "code": -32009,
       "message": "wrong username or password",
@@ -718,6 +911,132 @@
       "code": -32009,
       "message": "too many attempts",
       "data": { "code": "auth_failed", "reason": "too_many_attempts", "retry_after": 412 }
+    },
+    {
+      "code": -32005,
+      "message": "this method is for sheets",
+      "data": { "code": "invalid_op", "reason": "wrong_kind" }
+    },
+    {
+      "code": -32005,
+      "message": "the edits touch",
+      "data": { "code": "invalid_op", "reason": "bad_edits" }
+    },
+    {
+      "code": -32005,
+      "message": "the text holds a carriage return",
+      "data": { "code": "invalid_op", "reason": "bad_text" }
+    }
+  ],
+  "more_methods": [
+    {
+      "method": "session.join",
+      "params": { "doc": "wb_Md51" },
+      "result": {
+        "doc": {
+          "id": "wb_Md51",
+          "kind": "markdown",
+          "title": "发布说明",
+          "seq": 128,
+          "updated_at": 1797064850000,
+          "role": "edit",
+          "owner": "Mika"
+        },
+        "users": [
+          {
+            "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+            "cursor": { "anchor": 12, "head": 12, "seq": 128 }
+          },
+          {
+            "user": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
+            "cursor": null
+          }
+        ],
+        "role": "edit"
+      }
+    },
+    {
+      "method": "session.presence",
+      "params": { "cursor": { "anchor": 4, "head": 9, "seq": 128 } },
+      "result": {}
+    },
+    { "method": "session.presence", "params": { "cursor": null }, "result": {} },
+    {
+      "method": "doc.create",
+      "params": { "kind": "markdown", "title": "会议记录" },
+      "result": {
+        "doc": {
+          "id": "wb_Md77",
+          "kind": "markdown",
+          "title": "会议记录",
+          "seq": 0,
+          "updated_at": 1797064900000,
+          "role": "owner",
+          "owner": "小林"
+        }
+      }
+    },
+    {
+      "method": "op.apply",
+      "params": {
+        "doc": "wb_Md51",
+        "op_id": "op_0011223344556677",
+        "base_seq": 128,
+        "op": {
+          "type": "edit",
+          "edits": [{ "at": 0, "del": 0, "ins": "> 草稿\n\n" }, { "at": 9, "del": 3, "ins": "" }]
+        }
+      },
+      "result": { "seq": 129 }
+    },
+    {
+      "method": "text.read",
+      "params": { "doc": "wb_Md51", "version": "v_md3" },
+      "result": { "seq": 90, "text": "# 说明\n" }
+    },
+    {
+      "method": "history.list",
+      "params": { "doc": "wb_Md51", "limit": 50 },
+      "result": {
+        "entries": [
+          {
+            "seq": 129,
+            "at": 1797065300000,
+            "by": { "id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person" },
+            "type": "restore",
+            "sheet_name": null,
+            "range": null,
+            "cells": 0,
+            "detail": "第一版"
+          },
+          {
+            "seq": 128,
+            "at": 1797065200000,
+            "by": { "id": "t_9", "name": "Claude", "color": "#d9730d", "kind": "ai" },
+            "type": "edit",
+            "sheet_name": null,
+            "range": null,
+            "cells": 0,
+            "detail": null,
+            "added": 22,
+            "removed": 2
+          },
+          {
+            "seq": 127,
+            "from_seq": 97,
+            "at": 1797065100000,
+            "by": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
+            "type": "edit",
+            "sheet_name": null,
+            "range": null,
+            "cells": 0,
+            "detail": null,
+            "added": 310,
+            "removed": 14
+          }
+        ],
+        "more": true
+      }
     }
   ]
 }

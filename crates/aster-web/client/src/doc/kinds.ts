@@ -12,6 +12,7 @@ export const EXTENSIONS: Record<DocKind, readonly string[]> = {
   sheet: [".xlsx"],
   markdown: [".md", ".markdown"],
   writer: [".docx"],
+  slides: [".pptx"],
 };
 
 /** The value of the `accept` attribute of the upload input. */

@@ -36,6 +36,7 @@ export const IconUpload = () => <Icon><path d="M10 13V5m-3.5 3L10 4.5 13.5 8M4 1
 export const IconSheet = () => <Icon><rect x="3.5" y="4" width="13" height="12" rx="2" /><path d="M3.5 8.5h13M8 8.5V16" /></Icon>;
 export const IconMarkdown = () => <Icon><rect x="2.5" y="5" width="15" height="10" rx="2" /><path d="M5 12.5v-5l2.5 3 2.5-3v5M13 7.5v5M11.5 11l1.5 1.5 1.5-1.5" /></Icon>;
 export const IconWord = () => <Icon><path d="M5.5 3.5h6l3 3v10h-9z" /><path d="M11.5 3.5v3h3" /><path d="m7 9.5 1 4 1-3 1 3 1-4" /></Icon>;
+export const IconSlides = () => <Icon><rect x="3" y="4.5" width="14" height="9.5" rx="1.6" /><path d="M10 14v2.5M7 16.5h6M6.5 10.5 9 8l2 2 2.5-3" /></Icon>;
 export const IconAlignJustify = () => <Icon><path d="M4 5h12M4 9h12M4 13h12M4 17h12" /></Icon>;
 export const IconIndentIn = () => <Icon><path d="M4 5h12M9 9h7M9 13h7M4 17h12M4 8.5 7 11 4 13.5z" /></Icon>;
 export const IconIndentOut = () => <Icon><path d="M4 5h12M9 9h7M9 13h7M4 17h12M7 8.5 4 11l3 2.5z" /></Icon>;

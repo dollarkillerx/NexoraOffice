@@ -20,7 +20,7 @@ const dict = {
   // Home
   "home.title": "Your documents",
   "home.new": "New",
-  "home.upload": "Upload .xlsx, .md or .docx",
+  "home.upload": "Upload .xlsx, .md, .docx or .pptx",
   "home.untitled": "Untitled",
   "home.changed": "Changed {when}",
   "home.emptyTitle": "No documents yet",
@@ -459,6 +459,23 @@ const dict = {
   "err.reason.wrong_block": "That change does not fit this block.",
   "err.reason.bad_link": "That link address is not allowed. Use http, https or mailto.",
   "err.reason.last_cell": "A table keeps at least one row and one column.",
+
+  // Presentations
+  "kind.slides": "Presentation",
+  "home.newSlides": "Presentation",
+  "history.s.add_slide": "added a slide",
+  "history.s.duplicate_slide": "duplicated a slide",
+  "history.s.delete_slides": "deleted slides",
+  "history.s.move_slides": "moved slides",
+  "history.s.set_slide": "changed a slide's settings or notes",
+  "history.s.add_shape": "added a shape",
+  "history.s.duplicate_shapes": "duplicated shapes",
+  "history.s.set_shapes": "moved or changed shapes",
+  "history.s.delete_shapes": "deleted shapes",
+  "history.s.order": "changed the stacking of shapes",
+  "history.s.set_text": "edited text",
+  "people.atSlide": "on slide {n}",
+  "err.reason.wrong_shape": "That does not work for this kind of shape.",
 
 } as const;
 

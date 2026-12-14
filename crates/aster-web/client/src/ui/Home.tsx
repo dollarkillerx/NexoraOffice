@@ -9,7 +9,7 @@ import type { DocKind, DocSummary } from "../protocol";
 import { ACCEPT, isKnownKind, isOpenable, kindOfFileName } from "../doc/kinds";
 import { LANGUAGES, type Lang, type TFunction, timeAgo } from "../i18n";
 import { UploadError } from "../net/upload";
-import { IconFile, IconMarkdown, IconPlus, IconSheet, IconUpload, IconWord } from "./icons";
+import { IconFile, IconMarkdown, IconPlus, IconSheet, IconSlides, IconUpload, IconWord } from "./icons";
 import { AccountMenu } from "./account";
 import { MenuList, Popover } from "./common";
 import { useApp, useT } from "./ctx";
@@ -158,6 +158,7 @@ export function Home() {
                       { label: t("home.newSheet"), icon: <IconSheet />, onSelect: () => void create("sheet") },
                       { label: t("home.newMarkdown"), icon: <IconMarkdown />, onSelect: () => void create("markdown") },
                       { label: t("home.newWriter"), icon: <IconWord />, onSelect: () => void create("writer") },
+                      { label: t("home.newSlides"), icon: <IconSlides />, onSelect: () => void create("slides") },
                     ]}
                   />
                 </Popover>
@@ -241,7 +242,7 @@ export function DocCard({ doc, now, lang, t, search, onOpen }: {
   const kindLabel = isKnownKind(doc.kind) ? t(`kind.${doc.kind}` as const) : t("kind.unknown");
   const body = (
     <>
-      <span className="wb-icon" aria-hidden="true">{doc.kind === "sheet" ? <IconSheet /> : doc.kind === "markdown" ? <IconMarkdown /> : doc.kind === "writer" ? <IconWord /> : <IconFile />}</span>
+      <span className="wb-icon" aria-hidden="true">{doc.kind === "sheet" ? <IconSheet /> : doc.kind === "markdown" ? <IconMarkdown /> : doc.kind === "writer" ? <IconWord /> : doc.kind === "slides" ? <IconSlides /> : <IconFile />}</span>
       <span className="wb-text">
         <strong>{doc.title || t("home.untitled")}</strong>
         <span className="meta">

@@ -20,7 +20,7 @@ export const zhHans: Dict = {
   // 首页
   "home.title": "你的文档",
   "home.new": "新建",
-  "home.upload": "上传 .xlsx、.md 或 .docx",
+  "home.upload": "上传 .xlsx、.md、.docx 或 .pptx",
   "home.untitled": "未命名",
   "home.changed": "{when}修改",
   "home.emptyTitle": "还没有文档",
@@ -459,5 +459,22 @@ export const zhHans: Dict = {
   "err.reason.wrong_block": "这项修改不适用于这个内容块。",
   "err.reason.bad_link": "这个链接地址不可用，请使用 http、https 或 mailto。",
   "err.reason.last_cell": "表格至少要保留一行和一列。",
+
+  // 演示文稿
+  "kind.slides": "演示文稿",
+  "home.newSlides": "演示文稿",
+  "history.s.add_slide": "添加了幻灯片",
+  "history.s.duplicate_slide": "复制了幻灯片",
+  "history.s.delete_slides": "删除了幻灯片",
+  "history.s.move_slides": "移动了幻灯片",
+  "history.s.set_slide": "修改了幻灯片的设置或备注",
+  "history.s.add_shape": "添加了形状",
+  "history.s.duplicate_shapes": "复制了形状",
+  "history.s.set_shapes": "移动或修改了形状",
+  "history.s.delete_shapes": "删除了形状",
+  "history.s.order": "调整了形状的叠放次序",
+  "history.s.set_text": "编辑了文字",
+  "people.atSlide": "在第 {n} 张幻灯片",
+  "err.reason.wrong_shape": "这项操作不适用于这种形状。",
 
 };

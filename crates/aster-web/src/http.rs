@@ -675,7 +675,9 @@ async fn upload(State(state): State<AppState>, request: Request) -> Response {
         Some(text) => match DocKind::parse(&text) {
             Some(kind) => kind,
             None => {
-                return error_response(&ApiError::params("X-Aster-Kind is sheet, markdown or writer"));
+                return error_response(&ApiError::params(
+                    "X-Aster-Kind is sheet, markdown or writer",
+                ));
             }
         },
     };

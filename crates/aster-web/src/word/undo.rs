@@ -196,7 +196,9 @@ impl Lists {
         };
         if target.is_some_and(|t| t != step.first_seq) {
             self.refresh();
-            return Err(ApiError::internal("a stored undo names a step that is not there"));
+            return Err(ApiError::internal(
+                "a stored undo names a step that is not there",
+            ));
         }
         let result = if step.stale {
             Err(ApiError::conflict(

@@ -98,7 +98,12 @@ impl WordContent {
     }
 
     /// A change a person or a tool makes, made at `base_seq`.
-    pub(crate) fn change(&mut self, caller: &Caller, base_seq: u64, op: WriterOp) -> ApiResult<Applied> {
+    pub(crate) fn change(
+        &mut self,
+        caller: &Caller,
+        base_seq: u64,
+        op: WriterOp,
+    ) -> ApiResult<Applied> {
         if base_seq > self.seq {
             return Err(super::apply::out_of_range(
                 "base_seq is a change the document has not reached",
@@ -127,7 +132,12 @@ impl WordContent {
 
     /// Undo or redo: of the caller's newest step, or (replaying) of the
     /// step that starts at `target`.
-    pub(crate) fn swap(&mut self, who: &str, undo: bool, target: Option<u64>) -> ApiResult<Applied> {
+    pub(crate) fn swap(
+        &mut self,
+        who: &str,
+        undo: bool,
+        target: Option<u64>,
+    ) -> ApiResult<Applied> {
         let (first, work, ids) = self.lists.swap(who, undo, target, &self.work)?;
         let patch = patch::diff(&self.work, &work, &Default::default());
         let seq = self.seq + 1;

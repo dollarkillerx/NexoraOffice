@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use aster_writer::edit::{GraphicKind, ImageFormat, graphic_kind, image_format};
 use aster_writer::{
-    Align, Annotation, Block, Border, CellAlign, Document, DrawingContent, Inline, LineSpacing,
-    NumberFormat, Paragraph, Rgba, Run, RunLook, Table, VMerge, VertAlign, Break,
+    Align, Annotation, Block, Border, Break, CellAlign, Document, DrawingContent, Inline,
+    LineSpacing, NumberFormat, Paragraph, Rgba, Run, RunLook, Table, VMerge, VertAlign,
 };
 
 use super::ids::IdNode;
@@ -76,14 +76,18 @@ fn span_look(look: &RunLook, para: &RunLook) -> Look {
         (x != y).then_some(x)
     };
     Look {
-        font: if a.font != b.font { a.font.clone() } else { None },
+        font: if a.font != b.font {
+            a.font.clone()
+        } else {
+            None
+        },
         size: if a.size != b.size { a.size } else { None },
         b: flag(a.b, b.b),
         i: flag(a.i, b.i),
         u: flag(a.u, b.u),
         s: flag(a.s, b.s),
         va: if a.va != b.va {
-            Some(a.va.clone().flatten())
+            Some(a.va.flatten())
         } else {
             None
         },
@@ -110,7 +114,11 @@ fn shown_link(run: &Run) -> Option<String> {
 }
 
 fn object_of(run: &Run) -> Option<Obj> {
-    let other = |label: &str| Some(Obj::Other { label: label.to_owned() });
+    let other = |label: &str| {
+        Some(Obj::Other {
+            label: label.to_owned(),
+        })
+    };
     match &run.kind {
         Inline::Drawing(drawing) => {
             let size = |value: i64| (value as f64 / 9525.0 * 100.0).round() / 100.0;
@@ -201,11 +209,13 @@ pub fn para_view(doc: &Document, p: &Paragraph, id: &str) -> ParaView {
         Align::Right => Some(ViewAlign::Right),
         Align::Justify | Align::Distribute => Some(ViewAlign::Justify),
     };
-    let indent = (props.indent_left != 0 || props.indent_right != 0 || props.first_line != 0)
-        .then(|| Indent {
-            left: px(props.indent_left),
-            right: px(props.indent_right),
-            first: px(props.first_line),
+    let indent =
+        (props.indent_left != 0 || props.indent_right != 0 || props.first_line != 0).then(|| {
+            Indent {
+                left: px(props.indent_left),
+                right: px(props.indent_right),
+                first: px(props.first_line),
+            }
         });
     let space = (props.space_before != 0 || props.space_after != 0).then(|| Space {
         before: px(props.space_before),

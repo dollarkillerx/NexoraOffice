@@ -15,9 +15,9 @@ use super::ids::{Id, Ids};
 use super::wire::WriterOp;
 use crate::error::{ApiError, ApiResult};
 use crate::protocol::TextEdit;
+use crate::text::TextError;
 use crate::text::units::utf16_len;
 use crate::text::walk::{Ins, Step, Walk, transform};
-use crate::text::TextError;
 
 /// What a change that is kept for moving others through did.
 #[derive(Clone, Debug, Default)]
@@ -35,7 +35,9 @@ pub struct Effect {
 }
 
 fn conflict() -> ApiError {
-    ApiError::conflict("a block this change names was changed or taken away: read the document again")
+    ApiError::conflict(
+        "a block this change names was changed or taken away: read the document again",
+    )
 }
 
 fn walk_of(ev: &Ev, len: usize) -> ApiResult<Walk> {

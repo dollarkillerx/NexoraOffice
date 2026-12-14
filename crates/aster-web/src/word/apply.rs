@@ -11,7 +11,7 @@ use aster_writer::{
     Underline, UnderlineStyle, VertAlign,
 };
 
-use super::ids::{IdNode, Ids, Id, with_container};
+use super::ids::{Id, IdNode, Ids, with_container};
 use super::wire::{
     ListChoice, LookPatch, NewBlock, ParaPatch, Place, TableDo, Va, ViewAlign, WriterOp,
 };
@@ -144,7 +144,9 @@ impl Rec {
         };
         // Everything on the way down is named.
         for n in 1..=steps.len() {
-            if (n == 1 || (n - 1) % 3 == 1) && let Some(node) = work.ids.node(&steps[..n]) {
+            if (n == 1 || (n - 1) % 3 == 1)
+                && let Some(node) = work.ids.node(&steps[..n])
+            {
                 self.names.insert(node.id().clone());
             }
         }
@@ -266,10 +268,10 @@ fn check_look(set: &LookPatch) -> ApiResult<()> {
 /// Text a paragraph may be given: no carriage return, NUL, object
 /// character or other control character but tab and line feed.
 pub fn check_text(text: &str) -> ApiResult<()> {
-    if text
-        .chars()
-        .any(|c| (c.is_control() && c != '\t' && c != '\n') || matches!(c, '\u{FFFC}' | '\u{FFFE}' | '\u{FFFF}'))
-    {
+    if text.chars().any(|c| {
+        (c.is_control() && c != '\t' && c != '\n')
+            || matches!(c, '\u{FFFC}' | '\u{FFFE}' | '\u{FFFF}')
+    }) {
         return Err(ApiError::invalid_op(
             reason::BAD_TEXT,
             "inserted text holds a control character other than tab and line feed, or an object character",
@@ -297,13 +299,17 @@ pub fn validate(op: &WriterOp, nested: bool) -> ApiResult<()> {
         WriterOp::Look { from, to, set, .. } => {
             check_look(set)?;
             if from >= to {
-                return Err(out_of_range("a range runs from a smaller to a larger place"));
+                return Err(out_of_range(
+                    "a range runs from a smaller to a larger place",
+                ));
             }
         }
         WriterOp::Para { blocks, set } => {
             ids_ok(blocks.len(), 2000)?;
             if set.is_empty() {
-                return Err(ApiError::params("a paragraph change sets at least one thing"));
+                return Err(ApiError::params(
+                    "a paragraph change sets at least one thing",
+                ));
             }
             if set.level.is_some_and(|l| l != 1 && l != -1) {
                 return Err(ApiError::params("level is 1 or -1"));
@@ -311,7 +317,10 @@ pub fn validate(op: &WriterOp, nested: bool) -> ApiResult<()> {
         }
         WriterOp::Split { id, .. } => {
             if !client_id_ok(id) {
-                return Err(ApiError::invalid_op(reason::BAD_ID, "not an id of the form a client makes"));
+                return Err(ApiError::invalid_op(
+                    reason::BAD_ID,
+                    "not an id of the form a client makes",
+                ));
             }
         }
         WriterOp::Join { .. } => {}
@@ -319,7 +328,10 @@ pub fn validate(op: &WriterOp, nested: bool) -> ApiResult<()> {
             ids_ok(blocks.len(), 500)?;
             for block in blocks {
                 if !client_id_ok(block.id()) {
-                    return Err(ApiError::invalid_op(reason::BAD_ID, "not an id of the form a client makes"));
+                    return Err(ApiError::invalid_op(
+                        reason::BAD_ID,
+                        "not an id of the form a client makes",
+                    ));
                 }
                 match block {
                     NewBlock::Para { text, look, .. } => {
@@ -335,7 +347,9 @@ pub fn validate(op: &WriterOp, nested: bool) -> ApiResult<()> {
                     }
                     NewBlock::Table { rows, cols, .. } => {
                         if !(1..=200).contains(rows) || !(1..=30).contains(cols) {
-                            return Err(ApiError::params("a new table is 1 to 200 rows by 1 to 30 columns"));
+                            return Err(ApiError::params(
+                                "a new table is 1 to 200 rows by 1 to 30 columns",
+                            ));
                         }
                     }
                 }
@@ -395,7 +409,12 @@ fn free(work: &Work, reserved: &HashSet<Id>, id: &str) -> ApiResult<()> {
     Ok(())
 }
 
-fn apply_one(work: &mut Work, op: &WriterOp, rec: &mut Rec, reserved: &HashSet<Id>) -> ApiResult<()> {
+fn apply_one(
+    work: &mut Work,
+    op: &WriterOp,
+    rec: &mut Rec,
+    reserved: &HashSet<Id>,
+) -> ApiResult<()> {
     match op {
         WriterOp::Text { block, edits } => text(work, rec, block, edits),
         WriterOp::Look {
@@ -527,23 +546,24 @@ fn text(work: &mut Work, rec: &mut Rec, id: &str, edits: &[TextEdit]) -> ApiResu
             put_text(&mut work.doc, &path, b0, &edit.ins);
         }
     }
-    rec.events
-        .push((Arc::from(id), Ev::Edits(edits.to_vec())));
+    rec.events.push((Arc::from(id), Ev::Edits(edits.to_vec())));
     Ok(())
 }
 
 // --- look ---
 
 fn run_patch(set: &LookPatch) -> RunPatch {
-    let mut patch = RunPatch::default();
-    patch.bold = set.b;
-    patch.italic = set.i;
-    patch.underline = set.u.map(|on| {
-        on.then_some(Underline {
-            style: UnderlineStyle::Single,
-            color: None,
-        })
-    });
+    let mut patch = RunPatch {
+        bold: set.b,
+        italic: set.i,
+        underline: set.u.map(|on| {
+            on.then_some(Underline {
+                style: UnderlineStyle::Single,
+                color: None,
+            })
+        }),
+        ..RunPatch::default()
+    };
     match set.s {
         Some(true) => patch.strike = Some(true),
         Some(false) => patch.double_strike = Some(false),
@@ -591,11 +611,20 @@ fn set_look(doc: &mut Document, path: &Path, b0: usize, b1: usize, set: &LookPat
     }
 }
 
-fn look(work: &mut Work, rec: &mut Rec, id: &str, from: u64, to: u64, set: &LookPatch) -> ApiResult<()> {
+fn look(
+    work: &mut Work,
+    rec: &mut Rec,
+    id: &str,
+    from: u64,
+    to: u64,
+    set: &LookPatch,
+) -> ApiResult<()> {
     let (_, path, p) = work.paragraph(id)?;
     let content = p.text();
     if from > to {
-        return Err(out_of_range("a range runs from a smaller to a larger place"));
+        return Err(out_of_range(
+            "a range runs from a smaller to a larger place",
+        ));
     }
     let bytes = byte_offsets(&content, &[from as usize, to as usize])
         .map_err(|_| out_of_range("a range reaches past the paragraph or cuts a surrogate pair"))?;
@@ -707,7 +736,8 @@ fn split(
     let (steps, path, p) = work.paragraph(id)?;
     let content = p.text();
     let byte = byte_offsets(&content, &[at as usize])
-        .map_err(|_| out_of_range("a place reaches past the paragraph or cuts a surrogate pair"))?[0];
+        .map_err(|_| out_of_range("a place reaches past the paragraph or cuts a surrogate pair"))?
+        [0];
     if steps.len() == 1 && work.doc.body.blocks.len() >= MAX_BODY_BLOCKS {
         return Err(too_large("a document holds at most 50,000 blocks"));
     }
@@ -819,7 +849,12 @@ fn table_nodes(ids: &mut Ids, id: Id, table: &Table) -> IdNode {
             .map(|row| {
                 row.cells
                     .iter()
-                    .map(|cell| cell.blocks.iter().map(|_| IdNode::Para(ids.make())).collect())
+                    .map(|cell| {
+                        cell.blocks
+                            .iter()
+                            .map(|_| IdNode::Para(ids.make()))
+                            .collect()
+                    })
                     .collect()
             })
             .collect(),
@@ -848,8 +883,8 @@ fn fix_container(work: &mut Work, rec: &mut Rec, steps: &[u32]) {
             let mut j = 0;
             while j < blocks.len() {
                 let table = matches!(blocks[j], Block::Table(_));
-                let needs = table
-                    && (j + 1 == blocks.len() || matches!(blocks[j + 1], Block::Table(_)));
+                let needs =
+                    table && (j + 1 == blocks.len() || matches!(blocks[j + 1], Block::Table(_)));
                 if needs {
                     let id: Id = Arc::from(format!("b{next}"));
                     *next += 1;
@@ -886,7 +921,10 @@ fn add(
     let mut seen = HashSet::new();
     for block in blocks {
         if !seen.insert(block.id()) {
-            return Err(ApiError::invalid_op(reason::ID_TAKEN, "an id is used twice"));
+            return Err(ApiError::invalid_op(
+                reason::ID_TAKEN,
+                "an id is used twice",
+            ));
         }
         free(work, reserved, block.id())?;
     }
@@ -914,7 +952,12 @@ fn add(
                     check_style(&work.doc, style)?;
                 }
                 let blank = blank_paragraph(&work.doc);
-                insert_pair(work, &place, Block::paragraph(blank), IdNode::Para(Arc::from(id.as_str())))?;
+                insert_pair(
+                    work,
+                    &place,
+                    Block::paragraph(blank),
+                    IdNode::Para(Arc::from(id.as_str())),
+                )?;
                 let path = Path::from(place.clone());
                 if let Some(style) = style {
                     let at = Pos::new(path.clone(), 0);
@@ -1113,7 +1156,11 @@ fn rows(
                 let (row, above) = if at == 0 { (0, true) } else { (at - 1, false) };
                 let pos = cell_of(row);
                 edit::insert_rows(&mut work.doc, &pos, &pos, above);
-                let now = work.doc.block(&path).and_then(Block::as_table).map_or(0, |t| t.rows.len());
+                let now = work
+                    .doc
+                    .block(&path)
+                    .and_then(Block::as_table)
+                    .map_or(0, |t| t.rows.len());
                 if now != n + done + 1 {
                     return Err(ApiError::invalid_op(
                         reason::STRUCTURE_BLOCKED,
@@ -1129,7 +1176,12 @@ fn rows(
                     now.rows[r]
                         .cells
                         .iter()
-                        .map(|cell| cell.blocks.iter().map(|_| IdNode::Para(work.ids.make())).collect())
+                        .map(|cell| {
+                            cell.blocks
+                                .iter()
+                                .map(|_| IdNode::Para(work.ids.make()))
+                                .collect()
+                        })
                         .collect()
                 })
                 .collect();
@@ -1152,7 +1204,11 @@ fn rows(
             }
             rec.touch(work, id);
             edit::delete_rows(&mut work.doc, &cell_of(at), &cell_of(at + count - 1));
-            let now = work.doc.block(&path).and_then(Block::as_table).map_or(0, |t| t.rows.len());
+            let now = work
+                .doc
+                .block(&path)
+                .and_then(Block::as_table)
+                .map_or(0, |t| t.rows.len());
             if now != n - count {
                 return Err(ApiError::invalid_op(
                     reason::STRUCTURE_BLOCKED,
@@ -1163,10 +1219,7 @@ fn rows(
                 let list = work
                     .table_nodes_mut(&steps)
                     .ok_or_else(|| ApiError::internal("a table has no ids"))?;
-                list.drain(at..at + count)
-                    .flatten()
-                    .flatten()
-                    .collect()
+                list.drain(at..at + count).flatten().flatten().collect()
             };
             for node in gone {
                 node.each(&mut |i| {

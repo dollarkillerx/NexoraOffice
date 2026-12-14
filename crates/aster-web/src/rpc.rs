@@ -455,7 +455,10 @@ async fn doc_method(
         }
         "writer.blocks" => {
             let p: crate::word::wire::WriterBlocksParams = params(value)?;
-            result(hub.writer_blocks(&p.doc, p.from, p.limit, p.version).await?)
+            result(
+                hub.writer_blocks(&p.doc, p.from, p.limit, p.version)
+                    .await?,
+            )
         }
         "text.changes" => {
             let p: TextChangesParams = params(value)?;

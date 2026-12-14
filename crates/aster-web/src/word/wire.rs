@@ -208,6 +208,7 @@ pub struct TableView {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
+#[allow(clippy::large_enum_variant)]
 pub enum BlockView {
     #[serde(rename = "p")]
     Para(ParaView),

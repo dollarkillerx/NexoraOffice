@@ -23,12 +23,20 @@ struct Out<'a> {
 
 /// Whether two tables have the same grid, row heights and cell properties
 /// (everything but what is in the cells).
-fn same_skeleton(a: &Table, b: &Table, a_nodes: &[Vec<Vec<IdNode>>], b_nodes: &[Vec<Vec<IdNode>>]) -> bool {
+fn same_skeleton(
+    a: &Table,
+    b: &Table,
+    a_nodes: &[Vec<Vec<IdNode>>],
+    b_nodes: &[Vec<Vec<IdNode>>],
+) -> bool {
     a.columns == b.columns
         && a.rows.len() == b.rows.len()
         && a_nodes.len() == b_nodes.len()
-        && a.rows.iter().zip(&b.rows).zip(a_nodes.iter().zip(b_nodes)).all(
-            |((ra, rb), (na, nb))| {
+        && a.rows
+            .iter()
+            .zip(&b.rows)
+            .zip(a_nodes.iter().zip(b_nodes))
+            .all(|((ra, rb), (na, nb))| {
                 ra.height == rb.height
                     && ra.cells.len() == rb.cells.len()
                     && na.len() == nb.len()
@@ -39,12 +47,11 @@ fn same_skeleton(a: &Table, b: &Table, a_nodes: &[Vec<Vec<IdNode>>], b_nodes: &[
                                 && ca.borders == cb.borders
                                 && ca.shading == cb.shading
                                 && ca.align == cb.align
-                                && xa.len() >= 1
-                                && xb.len() >= 1
+                                && !xa.is_empty()
+                                && !xb.is_empty()
                         },
                     )
-            },
-        )
+            })
 }
 
 impl Out<'_> {
@@ -68,9 +75,7 @@ impl Out<'_> {
             present.insert(&**id);
             let Some(&j) = index.get(&**id) else {
                 fresh[i] = true;
-                self.patch
-                    .blocks
-                    .push(block_view(self.after, block, node));
+                self.patch.blocks.push(block_view(self.after, block, node));
                 continue;
             };
             let was = &before_blocks[j];
@@ -79,28 +84,18 @@ impl Out<'_> {
             }
             match (was, block, &before_nodes[j], node) {
                 (Block::Paragraph(a), Block::Paragraph(b), _, _) => {
-                    let (va, vb) = (
-                        para_view(self.before, a, id),
-                        para_view(self.after, b, id),
-                    );
+                    let (va, vb) = (para_view(self.before, a, id), para_view(self.after, b, id));
                     if va != vb {
                         self.patch.blocks.push(BlockView::Para(vb));
                     }
                 }
-                (
-                    Block::Table(a),
-                    Block::Table(b),
-                    IdNode::Table(_, an),
-                    IdNode::Table(_, bn),
-                ) => {
+                (Block::Table(a), Block::Table(b), IdNode::Table(_, an), IdNode::Table(_, bn)) => {
                     if self.whole.contains(id) || !same_skeleton(a, b, an, bn) {
                         self.patch
                             .blocks
                             .push(BlockView::Table(table_view(self.after, b, node)));
                     } else {
-                        for (((ra, rb), na), nb) in
-                            a.rows.iter().zip(&b.rows).zip(an).zip(bn)
-                        {
+                        for (((ra, rb), na), nb) in a.rows.iter().zip(&b.rows).zip(an).zip(bn) {
                             for (((ca, cb), xa), xb) in
                                 ra.cells.iter().zip(&rb.cells).zip(na).zip(nb)
                             {
@@ -110,9 +105,7 @@ impl Out<'_> {
                     }
                 }
                 _ => {
-                    self.patch
-                        .blocks
-                        .push(block_view(self.after, block, node));
+                    self.patch.blocks.push(block_view(self.after, block, node));
                 }
             }
         }

@@ -91,10 +91,7 @@ fn counting(blocks: &[Block], next: &mut u32) -> Vec<IdNode> {
 
 /// A node tree from the flat list, taking ids as they come. `None` when the
 /// list runs out.
-fn build(
-    blocks: &[Block],
-    list: &mut std::slice::Iter<'_, String>,
-) -> Option<Vec<IdNode>> {
+fn build(blocks: &[Block], list: &mut std::slice::Iter<'_, String>) -> Option<Vec<IdNode>> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         let id: Id = Arc::from(list.next()?.as_str());
@@ -230,21 +227,22 @@ impl Ids {
 
     /// The id of the top-level block that has `id` in it (or is it).
     pub fn top_of(&self, id: &str) -> Option<&Id> {
-        self.body
-            .iter()
-            .find(|node| node.find(id))
-            .map(IdNode::id)
+        self.body.iter().find(|node| node.find(id)).map(IdNode::id)
     }
 }
 
 /// The nodes and blocks of the container a block with `steps` is in, to
 /// change together: the body, or a cell. `with` is given the blocks and the
 /// nodes and the index of the block in them.
+/// What `with_container` calls: the blocks, their id nodes and an index.
+pub type ContainerFn<'a, R> = dyn FnMut(&mut Vec<Block>, &mut Vec<IdNode>, usize) -> R + 'a;
+
+/// The container at the end of `steps`.
 pub fn with_container<R>(
     blocks: &mut Vec<Block>,
     nodes: &mut Vec<IdNode>,
     steps: &[u32],
-    f: &mut dyn FnMut(&mut Vec<Block>, &mut Vec<IdNode>, usize) -> R,
+    f: &mut ContainerFn<'_, R>,
 ) -> Option<R> {
     match steps {
         [] => None,
@@ -267,7 +265,10 @@ pub fn with_container<R>(
 }
 
 /// The node list that holds the block at `steps` and its index in it.
-pub fn nodes_at<'a>(nodes: &'a mut Vec<IdNode>, steps: &[u32]) -> Option<(&'a mut Vec<IdNode>, usize)> {
+pub fn nodes_at<'a>(
+    nodes: &'a mut Vec<IdNode>,
+    steps: &[u32],
+) -> Option<(&'a mut Vec<IdNode>, usize)> {
     match steps {
         [] => None,
         [index] => Some((nodes, *index as usize)),

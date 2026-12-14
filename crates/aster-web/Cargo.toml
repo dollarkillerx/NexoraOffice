@@ -2,7 +2,7 @@
 name = "aster-web"
 version.workspace = true
 license.workspace = true
-description = "The web version's server: multi-user spreadsheets and Markdown and Word documents over JSON-RPC, MCP for AI clients, PostgreSQL storage"
+description = "The web version's server: multi-user spreadsheets, Markdown and Word documents and presentations over JSON-RPC, MCP for AI clients, PostgreSQL storage"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
@@ -13,6 +13,8 @@ aster-calc = { workspace = true }
 aster-markdown = { workspace = true }
 aster-ooxml = { workspace = true }
 aster-writer = { workspace = true }
+aster-slides = { workspace = true }
+aster-shapes = { workspace = true }
 aster-tools = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }

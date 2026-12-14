@@ -106,6 +106,6 @@ export interface DocSession {
   openPreview(version: Version): Promise<void>;
   closePreview(): void;
   /** Where a person is, for the people panel: a cell name or a line number. */
-  placeOf(p: Presence): { cell: string } | { line: number } | { paragraph: number } | null;
+  placeOf(p: Presence): { cell: string } | { line: number } | { paragraph: number } | { slide: number } | null;
   dispose(): void;
 }

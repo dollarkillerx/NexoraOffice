@@ -590,6 +590,10 @@ fn document_response(kind: DocKind, title: &str, bytes: Vec<u8>) -> Response {
             "docx",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ),
+        DocKind::Slides => (
+            "pptx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
     };
     attachment(title, extension, content_type, bytes)
 }
@@ -676,7 +680,7 @@ async fn upload(State(state): State<AppState>, request: Request) -> Response {
             Some(kind) => kind,
             None => {
                 return error_response(&ApiError::params(
-                    "X-Aster-Kind is sheet, markdown or writer",
+                    "X-Aster-Kind is sheet, markdown, writer or slides",
                 ));
             }
         },

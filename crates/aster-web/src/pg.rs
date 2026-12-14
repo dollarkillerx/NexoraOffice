@@ -29,6 +29,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (2, include_str!("../migrations/0002_accounts.sql")),
     (3, include_str!("../migrations/0003_doc_kind.sql")),
     (4, include_str!("../migrations/0004_block_ids.sql")),
+    (5, include_str!("../migrations/0005_slide_ids.sql")),
 ];
 
 /// A number that names the migration lock.
@@ -277,6 +278,7 @@ fn version_row(row: &sqlx::postgres::PgRow) -> StoreResult<VersionRow> {
     let kind: String = row.try_get("kind").map_err(fail)?;
     let sheet_ids: String = row.try_get("sheet_ids").map_err(fail)?;
     let block_ids: String = row.try_get("block_ids").map_err(fail)?;
+    let slide_ids: String = row.try_get("slide_ids").map_err(fail)?;
     let by_name: Option<String> = row.try_get("by_name").map_err(fail)?;
     let by_kind: Option<String> = row.try_get("by_kind").map_err(fail)?;
     Ok(VersionRow {
@@ -292,12 +294,13 @@ fn version_row(row: &sqlx::postgres::PgRow) -> StoreResult<VersionRow> {
         }),
         sheet_ids: serde_json::from_str(&sheet_ids).map_err(|_| bad("sheet ids"))?,
         block_ids: serde_json::from_str(&block_ids).map_err(|_| bad("block ids"))?,
+        slide_ids: serde_json::from_str(&slide_ids).map_err(|_| bad("slide ids"))?,
         next_id: row.try_get::<i64, _>("next_id").map_err(fail)? as u32,
         size: row.try_get::<i64, _>("size").map_err(fail)? as u64,
     })
 }
 
-const VERSION_COLUMNS: &str = "id, workbook_id, seq, name, kind, created_at, by_name, by_kind, sheet_ids::text as sheet_ids, block_ids::text as block_ids, next_id, size";
+const VERSION_COLUMNS: &str = "id, workbook_id, seq, name, kind, created_at, by_name, by_kind, sheet_ids::text as sheet_ids, block_ids::text as block_ids, slide_ids::text as slide_ids, next_id, size";
 
 fn token_row(row: &sqlx::postgres::PgRow) -> StoreResult<TokenRow> {
     let scope: String = row.try_get("scope").map_err(fail)?;
@@ -328,8 +331,8 @@ fn json_text<T: serde::Serialize>(value: &T) -> StoreResult<String> {
 
 async fn insert_version(pool: &PgPool, row: &VersionRow, bytes: &[u8]) -> StoreResult<()> {
     sqlx::query(
-        "insert into versions (id, workbook_id, seq, name, kind, created_at, by_name, by_kind, sheet_ids, block_ids, next_id, size, data) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb, $10::text::jsonb, $11, $12, $13)",
+        "insert into versions (id, workbook_id, seq, name, kind, created_at, by_name, by_kind, sheet_ids, block_ids, slide_ids, next_id, size, data) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb, $10::text::jsonb, $11::text::jsonb, $12, $13, $14)",
     )
     .bind(&row.id)
     .bind(&row.doc)
@@ -341,6 +344,7 @@ async fn insert_version(pool: &PgPool, row: &VersionRow, bytes: &[u8]) -> StoreR
     .bind(row.by.as_ref().map(|a| kind_text(a.kind)))
     .bind(json_text(&row.sheet_ids)?)
     .bind(json_text(&row.block_ids)?)
+    .bind(json_text(&row.slide_ids)?)
     .bind(i64::from(row.next_id))
     .bind(bytes.len() as i64)
     .bind(bytes)

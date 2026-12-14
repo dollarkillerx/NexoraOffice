@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import examples from "../../../api/examples.json";
 import {
-  AUTH_FAILED_REASONS, FORBIDDEN_REASONS, HTTP_METHODS, INVALID_OP_REASONS, NOT_FOUND_REASONS, isSheetPresence, isTextPresence, isWriterPresence,
+  AUTH_FAILED_REASONS, FORBIDDEN_REASONS, HTTP_METHODS, INVALID_OP_REASONS, NOT_FOUND_REASONS, isSheetPresence, isSlidesPresence, isTextPresence, isWriterPresence,
   type Methods, type Notifications, type Op, type Presence, type RpcErrorBody,
 } from "./types";
 
@@ -46,7 +46,7 @@ const methodNames: Record<keyof Methods, true> = {
   "share.list": true, "share.add": true, "share.remove": true, "share.link_create": true,
   "share.link_update": true, "share.link_revoke": true, "share.peek": true, "share.open": true,
   "doc.list": true, "doc.create": true, "doc.get": true, "doc.rename": true, "workbook.info": true,
-  "sheet.cells": true, "op.apply": true, "op.undo": true, "op.redo": true, "text.read": true, "text.changes": true, "writer.info": true, "writer.blocks": true,
+  "sheet.cells": true, "slides.info": true, "slides.read": true, "op.apply": true, "op.undo": true, "op.redo": true, "text.read": true, "text.changes": true, "writer.info": true, "writer.blocks": true,
   "version.list": true, "version.create": true, "version.restore": true, "history.list": true,
   "token.list": true, "token.create": true, "token.revoke": true,
 };
@@ -68,8 +68,9 @@ describe("protocol examples", () => {
     const kinds = new Set(ops.map((o) => o.type));
     expect([...kinds].sort()).toEqual(
       [
-        "add", "add_sheet", "batch", "clear", "columns", "delete", "delete_sheet", "edit", "format", "insert", "join", "look", "para",
-        "remove", "rename_sheet", "resize", "rows", "set_cells", "split", "text",
+        "add", "add_shape", "add_sheet", "add_slide", "batch", "clear", "columns", "delete", "delete_shapes", "delete_sheet", "delete_slides", "duplicate_shapes",
+        "duplicate_slide", "edit", "format", "insert", "join", "look", "move_slides", "order", "para",
+        "remove", "rename_sheet", "resize", "rows", "set_cells", "set_shapes", "set_slide", "set_text", "split", "text",
       ],
     );
   });
@@ -84,7 +85,7 @@ describe("protocol examples", () => {
     expect(joined?.doc.kind).toBe("markdown");
     expect(joined?.info).toBeUndefined();
     expect(joined?.users.every((u) => isTextPresence(u))).toBe(true);
-    expect(examples.more_methods.filter((m) => m.method === "session.presence").map((m) => "cursor" in m.params)).toEqual([true, true, true]);
+    expect(examples.more_methods.filter((m) => m.method === "session.presence").map((m) => "cursor" in m.params)).toEqual([true, true, true, false, false]);
   });
 
   it("has a Word document among the further examples, with block positions in its presences", () => {
@@ -94,6 +95,17 @@ describe("protocol examples", () => {
     expect(word?.users.every((u) => isWriterPresence(u))).toBe(true);
     expect(word?.users.filter((u) => "cursor" in u && u.cursor !== null).every((u) => !isTextPresence(u))).toBe(true);
     expect(examples.more_methods.some((m) => m.method === "writer.blocks")).toBe(true);
+  });
+
+  it("has presentation presences, a slides.read with hidden slides and every shape of a patch among the examples", () => {
+    const presences = examples.more_methods.filter((m) => m.method === "session.presence").map((m) => m.params as unknown as Presence).filter(isSlidesPresence);
+    expect(presences.length).toBe(2);
+    expect(presences[0]).toEqual({ slide: 256, shapes: [1048999, 1049000], editing: null });
+    expect(presences.every((p) => !isSheetPresence(p) && !isTextPresence(p) && !isWriterPresence(p))).toBe(true);
+    const read = examples.more_methods.find((m) => m.method === "slides.read")?.result as Methods["slides.read"]["result"] | undefined;
+    expect(read?.slides[0]?.hidden).toBe(true);
+    const applied = examples.notifications["op.applied"].filter((n) => "patch" in n && n.patch && ("shapes" in n.patch || "slides" in n.patch));
+    expect(applied.length).toBeGreaterThanOrEqual(4);
   });
 
   it("tells the two presences apart by their fields", () => {
@@ -115,7 +127,9 @@ describe("protocol examples", () => {
     };
     walk(examples);
     const allowed = new Set([
-      "person", "ai", "named", "auto", "before_restore", "number", "date", "error", "bool", "text", "sheet", "markdown", "writer",
+      "person", "ai", "named", "auto", "before_restore", "number", "date", "error", "bool", "text", "sheet", "markdown", "writer", "slides",
+      // a shape's kind, and the kinds of a new shape
+      "shape", "line", "picture", "table", "chart", "other", "rect", "round_rect", "ellipse", "triangle", "right_arrow",
     ]);
     for (const k of kinds) expect(allowed.has(k), k).toBe(true);
   });

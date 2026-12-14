@@ -1,6 +1,6 @@
 // The page of one document. The address does not say what kind it is, so ask
 // `doc.get` first and then mount the editor of that kind: the spreadsheet
-// editor, the Markdown editor or the Word editor. A kind this client does not know is told so,
+// editor, the Markdown editor, the Word editor or the presentation editor. A kind this client does not know is told so,
 // not opened. A third kind is one more branch here.
 
 import { useEffect, useState } from "react";
@@ -11,6 +11,7 @@ import { useApp, useT } from "./ctx";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { FailedPage, NotFoundPage } from "./Pages";
 import { SheetEditor } from "./SheetEditor";
+import { SlidesEditor } from "./SlidesEditor";
 import { WriterEditor } from "./WriterEditor";
 
 type Found = { state: "loading" } | { state: "found"; doc: DocSummary } | { state: "not_found" } | { state: "failed" };
@@ -41,7 +42,7 @@ export function DocPage({ docId }: { docId: string }) {
 
   const kind = found.doc.kind;
   if (!isKnownKind(kind)) return <UnsupportedKindPage onBack={() => navigate("/")} />;
-  return kind === "sheet" ? <SheetEditor docId={docId} /> : kind === "writer" ? <WriterEditor docId={docId} /> : <MarkdownEditor docId={docId} />;
+  return kind === "sheet" ? <SheetEditor docId={docId} /> : kind === "writer" ? <WriterEditor docId={docId} /> : kind === "slides" ? <SlidesEditor docId={docId} /> : <MarkdownEditor docId={docId} />;
 }
 
 function UnsupportedKindPage({ onBack }: { onBack: () => void }) {

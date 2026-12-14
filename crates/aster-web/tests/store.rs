@@ -67,6 +67,7 @@ fn version(wb: &str, id: &str, seq: u64, kind: StoredKind) -> VersionRow {
         }),
         sheet_ids: vec![1, 3, 4],
         block_ids: vec!["b1".into(), "b2".into()],
+        slide_ids: vec![vec![1_048_576, 2, 3], vec![7]],
         next_id: 5,
         size: 3,
     }

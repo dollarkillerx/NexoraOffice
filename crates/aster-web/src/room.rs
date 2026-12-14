@@ -236,6 +236,25 @@ pub enum Cmd {
         planner: crate::word::tools::WordPlanner,
         reply: Reply<Planned>,
     },
+    /// A presentation's information, now or as a saved version had it.
+    SlidesInfo {
+        version: Option<String>,
+        reply: Reply<crate::slides::wire::SlidesInfo>,
+    },
+    /// A page of a presentation's slides.
+    SlidesRead {
+        from: u64,
+        limit: u64,
+        version: Option<String>,
+        reply: Reply<crate::slides::wire::SlidesReadResult>,
+    },
+    /// Change a presentation by reading it and writing it at one moment.
+    SlidesPlan {
+        caller: Caller,
+        op_id: String,
+        planner: crate::slides::tools::SlidesPlanner,
+        reply: Reply<Planned>,
+    },
     CalcDone(calc::Done),
 }
 
@@ -268,6 +287,9 @@ impl Cmd {
             Cmd::WriterBlocks { reply, .. } => drop(reply.send(Err(no()))),
             Cmd::WriterMedia { reply, .. } => drop(reply.send(Err(no()))),
             Cmd::WriterPlan { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::SlidesInfo { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::SlidesRead { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::SlidesPlan { reply, .. } => drop(reply.send(Err(no()))),
             other => return Some(other),
         }
         None
@@ -347,7 +369,7 @@ impl Hub {
             clean_title(title.as_deref().unwrap_or("")).unwrap_or_else(|| "Untitled".to_owned());
         // Read it now: a file this server cannot open is refused here, not
         // at the first join.
-        let (bytes, ids, block_ids, next_id) = match kind {
+        let (bytes, ids, block_ids, slide_ids, next_id) = match kind {
             DocKind::Sheet => {
                 let from_upload = bytes.is_some();
                 let bytes = bytes.unwrap_or_else(crate::book::blank);
@@ -367,18 +389,22 @@ impl Hub {
                     }
                 })?;
                 let (ids, next_id) = book.sheet_ids();
-                (bytes, ids.to_vec(), Vec::new(), next_id)
+                (bytes, ids.to_vec(), Vec::new(), Vec::new(), next_id)
             }
             DocKind::Markdown => {
                 let text = match bytes {
                     Some(bytes) => crate::text::file::read_upload(&bytes)?,
                     None => String::new(),
                 };
-                (text.into_bytes(), Vec::new(), Vec::new(), 0)
+                (text.into_bytes(), Vec::new(), Vec::new(), Vec::new(), 0)
+            }
+            DocKind::Slides => {
+                let (bytes, slide_ids) = crate::slides::file::first_file(bytes).await?;
+                (bytes, Vec::new(), Vec::new(), slide_ids, 0)
             }
             DocKind::Writer => {
                 let (bytes, ids, next) = crate::word::file::first_file(bytes).await?;
-                (bytes, Vec::new(), ids, next)
+                (bytes, Vec::new(), ids, Vec::new(), next)
             }
         };
         let now = now_ms();
@@ -402,6 +428,7 @@ impl Hub {
             by: None,
             sheet_ids: ids,
             block_ids,
+            slide_ids,
             next_id,
             size: bytes.len() as u64,
         };
@@ -443,6 +470,12 @@ impl Hub {
                     DocKind::Writer => {
                         let content = hub
                             .load_content::<crate::word::content::WordContent>(&row)
+                            .await?;
+                        Ok(crate::doc_room::spawn(hub, row, content))
+                    }
+                    DocKind::Slides => {
+                        let content = hub
+                            .load_content::<crate::slides::content::SlidesContent>(&row)
                             .await?;
                         Ok(crate::doc_room::spawn(hub, row, content))
                     }
@@ -929,6 +962,9 @@ impl Room {
             | Cmd::WriterPlan { .. }) => {
                 cmd.refuse("this method is for Word documents");
             }
+            cmd @ (Cmd::SlidesInfo { .. } | Cmd::SlidesRead { .. } | Cmd::SlidesPlan { .. }) => {
+                cmd.refuse("this method is for presentations");
+            }
         }
     }
 
@@ -1143,7 +1179,9 @@ impl Room {
             Change::Op(DocOp::Sheet(op)) => Record::Op {
                 op: self.book.resolve(&op, base_seq)?,
             },
-            Change::Op(DocOp::Text(_)) | Change::Op(DocOp::Writer(_)) => {
+            Change::Op(DocOp::Text(_))
+            | Change::Op(DocOp::Writer(_))
+            | Change::Op(DocOp::Slides(_)) => {
                 return Err(ApiError::invalid_op(
                     reason::WRONG_KIND,
                     "a sheet takes sheet changes, not text edits",
@@ -1242,6 +1280,7 @@ impl Room {
             by,
             sheet_ids: ids.to_vec(),
             block_ids: Vec::new(),
+            slide_ids: Vec::new(),
             next_id,
             size: bytes.len() as u64,
         };
@@ -1692,6 +1731,52 @@ impl Hub {
         planner: crate::word::tools::WordPlanner,
     ) -> ApiResult<Planned> {
         self.ask(doc, |reply| Cmd::WriterPlan {
+            caller: caller.clone(),
+            op_id: op_id.to_owned(),
+            planner: planner.clone(),
+            reply,
+        })
+        .await
+    }
+
+    pub async fn slides_info(
+        self: &Arc<Self>,
+        doc: &str,
+        version: Option<String>,
+    ) -> ApiResult<crate::slides::wire::SlidesInfo> {
+        self.ask(doc, |reply| Cmd::SlidesInfo {
+            version: version.clone(),
+            reply,
+        })
+        .await
+    }
+
+    pub async fn slides_read(
+        self: &Arc<Self>,
+        doc: &str,
+        from: Option<u64>,
+        limit: Option<u64>,
+        version: Option<String>,
+    ) -> ApiResult<crate::slides::wire::SlidesReadResult> {
+        self.ask(doc, |reply| Cmd::SlidesRead {
+            from: from.unwrap_or(0),
+            limit: limit.unwrap_or(20).clamp(1, 100),
+            version: version.clone(),
+            reply,
+        })
+        .await
+    }
+
+    /// Change a presentation by reading it and writing it inside the room
+    /// at one moment (see [`crate::slides::tools::SlidesPlanner`]).
+    pub async fn plan_slides(
+        self: &Arc<Self>,
+        doc: &str,
+        caller: &Caller,
+        op_id: &str,
+        planner: crate::slides::tools::SlidesPlanner,
+    ) -> ApiResult<Planned> {
+        self.ask(doc, |reply| Cmd::SlidesPlan {
             caller: caller.clone(),
             op_id: op_id.to_owned(),
             planner: planner.clone(),

@@ -92,6 +92,8 @@ pub const METHODS: &[(&str, Needs)] = &[
     ("text.changes", Needs::Doc(Access::Read)),
     ("writer.info", Needs::Doc(Access::Read)),
     ("writer.blocks", Needs::Doc(Access::Read)),
+    ("slides.info", Needs::Doc(Access::Read)),
+    ("slides.read", Needs::Doc(Access::Read)),
     ("op.apply", Needs::Doc(Access::Write)),
     ("op.undo", Needs::Doc(Access::Write)),
     ("op.redo", Needs::Doc(Access::Write)),
@@ -460,6 +462,16 @@ async fn doc_method(
                     .await?,
             )
         }
+        "slides.info" => {
+            let p: crate::slides::wire::SlidesInfoParams = params(value)?;
+            result(crate::slides::wire::SlidesInfoResult {
+                info: hub.slides_info(&p.doc, p.version).await?,
+            })
+        }
+        "slides.read" => {
+            let p: crate::slides::wire::SlidesReadParams = params(value)?;
+            result(hub.slides_read(&p.doc, p.from, p.limit, p.version).await?)
+        }
         "text.changes" => {
             let p: TextChangesParams = params(value)?;
             result(hub.text_changes(&p.doc, p.after_seq, p.limit).await?)
@@ -648,6 +660,10 @@ async fn session_method(
                 DocKind::Writer => {
                     let at: crate::word::wire::WriterPresence = params(value)?;
                     Where::Writer(at)
+                }
+                DocKind::Slides => {
+                    let at: crate::slides::wire::SlidesPresence = params(value)?;
+                    Where::Slides(at)
                 }
             };
             hub.tell_open(

@@ -34,6 +34,7 @@ pub mod reason {
     pub const WRONG_BLOCK: &str = "wrong_block";
     pub const BAD_LINK: &str = "bad_link";
     pub const LAST_CELL: &str = "last_cell";
+    pub const WRONG_SHAPE: &str = "wrong_shape";
 }
 
 /// The reasons a `forbidden` gives.

@@ -1,20 +1,19 @@
-// The editor page: builds the store and the session for one workbook and
+// The sheet editor: builds the store and the session for one spreadsheet and
 // lays out the desktop or the phone chrome around the grid.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_COLS, MAX_ROWS } from "../protocol";
 import {
-  clearContents, deleteSelected, insertBefore, pasteText, selectionKind, selectionText,
+  clearContents, commitEdit, deleteSelected, insertBefore, pasteText, selectionKind, selectionText,
 } from "../grid/actions";
 import { GridView, type GridApi, type MenuRequest } from "../grid/GridView";
-import { dateTime } from "../i18n";
 import { parseRangeName } from "../store/a1";
 import { DocStore } from "../store/doc";
 import { Session } from "../store/session";
+import { useDocSession } from "./useDocSession";
+import { PreviewBanner } from "./PreviewBanner";
 import { ActionSheet, ContextMenu, type MenuItem } from "./common";
-import { useConfirm } from "./confirm";
 import { useApp, useT } from "./ctx";
-import { toAppError } from "./errors";
 import { FormulaBar, PhoneCellStrip } from "./FormulaBar";
 import { useLayoutMode, useSelector, useVisualViewport } from "./hooks";
 import { type PanelKind, PanelHost } from "./Panels";
@@ -25,45 +24,21 @@ import { StatusBar } from "./StatusBar";
 import { Toolbar } from "./Toolbar";
 import { TopBar } from "./TopBar";
 
-export function Editor({ workbookId }: { workbookId: string }) {
-  const app = useApp();
-  const [ctx, setCtx] = useState<{ store: DocStore; session: Session } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
+export function SheetEditor({ docId }: { docId: string }) {
+  const { ctx, retry } = useDocSession(docId, (client) => {
     const store = new DocStore();
-    const session = new Session(app.client, store, workbookId);
-    const off = session.errors.on(app.showError);
-    const offEvents = session.events.on((e) => {
-      if (e.type === "removed") {
-        // The owner took the access away: the workbook is gone from under us, so say so and go to the list.
-        app.toast(app.t("access.removed"), "error");
-        app.navigate("/");
-      } else {
-        app.toast(app.t(e.role === "view" ? "access.nowView" : e.role === "edit" ? "access.nowEdit" : "access.nowOwner"));
-      }
-    });
-    session.start();
-    setCtx({ store, session });
-    return () => {
-      off();
-      offEvents();
-      session.dispose();
-      setCtx(null);
-    };
-    // `app.showError` is stable for the life of the app.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workbookId, app.client, attempt]);
-
+    return { store, session: new Session(client, store, docId) };
+  });
   if (!ctx) return <div className="page-loading" aria-busy="true" />;
-  return <EditorBody key={`${workbookId}${attempt}`} store={ctx.store} session={ctx.session} onRetry={() => setAttempt((n) => n + 1)} />;
+  return <EditorBody key={docId} store={ctx.store} session={ctx.session} onRetry={retry} />;
 }
 
 function EditorBody({ store, session, onRetry }: { store: DocStore; session: Session; onRetry: () => void }) {
   const t = useT();
   const { navigate } = useApp();
   const layout = useLayoutMode();
-  const { guest } = useApp();
+  const { guest, downloadUrl } = useApp();
+  const downloads = [{ label: "Excel (.xlsx)", href: downloadUrl(session.docId) }];
   const loadState = useSelector(store, (s) => s.loadState);
   const title = useSelector(store, (s) => s.title);
   const role = useSelector(store, (s) => s.role);
@@ -109,7 +84,7 @@ function EditorBody({ store, session, onRetry }: { store: DocStore; session: Ses
   const phoneEditing = layout.phone;
   return (
     <div className={`editor ${layout.phone ? "phone" : "desktop"}`}>
-      <TopBar store={store} session={session} panel={panel} setPanel={setPanel} phone={layout.phone} />
+      <TopBar store={store} session={session} panel={panel} setPanel={setPanel} phone={layout.phone} downloads={downloads} beforeLeave={() => commitEdit(store, session, null)} />
       {!layout.phone && <Toolbar store={store} session={session} api={apiRef} phone={false} />}
       {!layout.phone && <FormulaBar store={store} session={session} api={apiRef} />}
       {layout.phone && <PhoneCellStrip store={store} api={apiRef} />}
@@ -140,33 +115,6 @@ function PhoneBottom({ store, session, api }: { store: DocStore; session: Sessio
     <div className="phone-bottom">
       <SheetTabs store={store} session={session} />
       <Toolbar store={store} session={session} api={api} phone />
-    </div>
-  );
-}
-
-function PreviewBanner({ store, session }: { store: DocStore; session: Session }) {
-  const t = useT();
-  const { lang, toast, showError } = useApp();
-  const confirm = useConfirm();
-  const pv = useSelector(store, (s) => s.previewVersion);
-  const canEdit = useSelector(store, (s) => s.canEdit);
-  if (!pv) return null;
-  const label = pv.name || t("versions.kind.auto");
-  const restore = async () => {
-    if (!(await confirm({ title: t("versions.restoreTitle", { name: label }), message: t("versions.restoreBody"), confirm: t("versions.restore") }))) return;
-    try {
-      await session.restoreVersion(pv.id);
-      toast(t("versions.restored"));
-    } catch (e) {
-      showError(toAppError(e));
-    }
-  };
-  return (
-    <div className="preview-banner" role="status">
-      <span>{t("versions.banner", { name: label, when: dateTime(pv.at, lang) })}</span>
-      <span className="spacer" />
-      {canEdit && <button type="button" className="btn" onClick={() => void restore()}>{t("versions.restore")}</button>}
-      <button type="button" className="btn primary" onClick={() => session.closePreview()}>{t("versions.backToNow")}</button>
     </div>
   );
 }

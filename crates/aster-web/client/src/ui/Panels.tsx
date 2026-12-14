@@ -5,9 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { HistoryEntry, TokenInfo, User, Version } from "../protocol";
 import { dateTime, formatBytes, timeAgo } from "../i18n";
-import { cellName } from "../store/a1";
-import type { DocStore } from "../store/doc";
-import type { Session } from "../store/session";
+import type { DocSession, DocShell } from "../store/shell";
 import { Avatar, FullSheet, IconButton } from "./common";
 import { useConfirm } from "./confirm";
 import { useApp, useT } from "./ctx";
@@ -19,7 +17,12 @@ import { IconClose, IconCopy, IconDownload, IconSparkle } from "./icons";
 
 export type PanelKind = "versions" | "history" | "access" | "share" | "people" | "menu";
 
-type PanelProps = { store: DocStore; session: Session; onShowRange: (sheetName: string | null, range: string | null) => void };
+type PanelProps = {
+  store: DocShell;
+  session: DocSession;
+  /** A sheet jumps to the range an entry of the history names; a text document has none. */
+  onShowRange?: (sheetName: string | null, range: string | null) => void;
+};
 
 /** The frame of a docked or overlay panel: title and close button. */
 export function PanelFrame({ title, onClose, children, overlay }: { title: string; onClose: () => void; children: React.ReactNode; overlay: boolean }) {
@@ -66,7 +69,7 @@ export function VersionsPanel({ store, session }: PanelProps) {
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const { data, error, loading, reload } = useLoaded(
-    () => session.client.request("version.list", { workbook: session.workbookId }).then((r) => r.versions),
+    () => session.client.request("version.list", { doc: session.docId }).then((r) => r.versions),
     [tick, session],
   );
 
@@ -132,7 +135,7 @@ export function VersionsPanel({ store, session }: PanelProps) {
                 <button type="button" className="btn" onClick={() => void session.openPreview(v)}>{t("versions.preview")}</button>
               )}
               {canEdit && <button type="button" className="btn" onClick={() => void restore(v)}>{t("versions.restore")}</button>}
-              <a className="btn icon" href={downloadUrl(session.workbookId, v.id)} download aria-label={t("versions.download")} title={t("versions.download")}><IconDownload /></a>
+              <a className="btn icon" href={downloadUrl(session.docId, { version: v.id })} download aria-label={t("versions.download")} title={t("versions.download")}><IconDownload /></a>
             </div>
           </li>
         ))}
@@ -148,13 +151,13 @@ const PAGE = 50;
 export function HistoryPanel({ store, session, onShowRange }: PanelProps) {
   const t = useT();
   const { lang } = useApp();
-  const seq = useSelector(store, (s) => s.live?.seq ?? 0);
+  const seq = useSelector(store, (s) => s.seq);
   const now = (useTick(30_000), Date.now());
   const [more, setMore] = useState<HistoryEntry[]>([]);
   const [hasMore, setHasMore] = useState<boolean | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const first = useLoaded(
-    () => session.client.request("history.list", { workbook: session.workbookId, limit: PAGE }).then((r) => r),
+    () => session.client.request("history.list", { doc: session.docId, limit: PAGE }).then((r) => r),
     [seq, session],
   );
   useEffect(() => {
@@ -170,7 +173,7 @@ export function HistoryPanel({ store, session, onShowRange }: PanelProps) {
     const before = entries.length ? entries[entries.length - 1]!.seq : lastSeq;
     setLoadingMore(true);
     try {
-      const r = await session.client.request("history.list", { workbook: session.workbookId, before_seq: before, limit: PAGE });
+      const r = await session.client.request("history.list", { doc: session.docId, before_seq: before, limit: PAGE });
       setMore((m) => [...m, ...r.entries]);
       setHasMore(r.more);
     } catch {
@@ -188,7 +191,7 @@ export function HistoryPanel({ store, session, onShowRange }: PanelProps) {
       <ul className="rows history">
         {entries.map((e) => (
           <li key={e.seq} className="hist-row" style={{ borderLeftColor: e.by.color }}>
-            <button type="button" className="hist-btn" disabled={!e.range} onClick={() => onShowRange(e.sheet_name, e.range)}>
+            <button type="button" className="hist-btn" disabled={!e.range || !onShowRange} onClick={() => onShowRange?.(e.sheet_name, e.range)}>
               <span className="hist-who">
                 <Avatar name={e.by.name} color={e.by.color} ai={e.by.kind === "ai"} size={20} />
                 <strong>{e.by.name}</strong>
@@ -224,18 +227,22 @@ function describeEntry(e: HistoryEntry, t: ReturnType<typeof useT>): string {
     case "undo": return t("history.undo", { range, sheet });
     case "redo": return t("history.redo", { range, sheet });
     case "restore": return t("history.restore", { name: e.detail ?? "" });
+    case "edit": {
+      const n = e.from_seq === undefined ? 1 : e.seq - e.from_seq + 1;
+      return t(n > 1 ? "history.editMany" : "history.edit", { added: e.added ?? 0, removed: e.removed ?? 0, n });
+    }
   }
 }
 
 // AI access ----------------------------------------------------------------------------------------
 
-/** The short name a workbook goes by in `claude mcp add`: its id without the prefix, at most 8 characters. */
-export function shortId(workbookId: string): string {
-  return workbookId.replace(/^wb_/, "").replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase() || "sheet";
+/** The short name a doc goes by in `claude mcp add`: its id without the prefix, at most 8 characters. */
+export function shortId(docId: string): string {
+  return docId.replace(/^wb_/, "").replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase() || "doc";
 }
 
-export function mcpCommand(workbookId: string, origin: string, secret: string): string {
-  return `claude mcp add --transport http aster-${shortId(workbookId)} ${origin}/mcp --header "Authorization: Bearer ${secret}"`;
+export function mcpCommand(docId: string, origin: string, secret: string): string {
+  return `claude mcp add --transport http aster-${shortId(docId)} ${origin}/mcp --header "Authorization: Bearer ${secret}"`;
 }
 
 export function AccessPanel({ session }: PanelProps) {
@@ -248,7 +255,7 @@ export function AccessPanel({ session }: PanelProps) {
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<{ token: TokenInfo; secret: string } | null>(null);
   const { data, error, loading, reload } = useLoaded(
-    () => session.client.request("token.list", { workbook: session.workbookId }).then((r) => r.tokens),
+    () => session.client.request("token.list", { doc: session.docId }).then((r) => r.tokens),
     [session],
   );
   // The list refreshes while the panel is open (calls and last use change).
@@ -264,7 +271,7 @@ export function AccessPanel({ session }: PanelProps) {
     if (!n || busy) return;
     setBusy(true);
     try {
-      const res = await session.client.request("token.create", { workbook: session.workbookId, name: n, scope });
+      const res = await session.client.request("token.create", { doc: session.docId, name: n, scope });
       setCreated(res);
       reload();
     } catch (e) {
@@ -277,14 +284,14 @@ export function AccessPanel({ session }: PanelProps) {
   const revoke = async (tk: TokenInfo) => {
     if (!(await confirm({ title: t("access.revokeTitle", { name: tk.name }), message: t("access.revokeBody"), confirm: t("access.revoke"), danger: true }))) return;
     try {
-      await session.client.request("token.revoke", { workbook: session.workbookId, token: tk.id });
+      await session.client.request("token.revoke", { doc: session.docId, token: tk.id });
       reload();
     } catch (e) {
       showError(toAppError(e));
     }
   };
 
-  const command = created ? mcpCommand(session.workbookId, origin, created.secret) : "";
+  const command = created ? mcpCommand(session.docId, origin, created.secret) : "";
   return (
     <div className="panel-stack">
       <p className="explain">{t("access.explain")}</p>
@@ -347,7 +354,7 @@ export function AccessPanel({ session }: PanelProps) {
 
 // People ---------------------------------------------------------------------------------------------------
 
-export function PeoplePanel({ store }: PanelProps) {
+export function PeoplePanel({ store, session }: PanelProps) {
   const t = useT();
   const users = useSelector(store, (s) => s.users);
   const me = useSelector(store, (s) => s.me);
@@ -362,14 +369,19 @@ export function PeoplePanel({ store }: PanelProps) {
               {p.user.guest ? <span className="badge guest-tag">{t("people.guest")}</span> : null}
             </strong>
             <span className="meta">
-              {p.active ? t("people.at", { cell: cellName(p.active.r, p.active.c) }) : t("people.idle")}
-              {p.editing ? ` · ${t("people.editing")}` : ""}
+              {where(session.placeOf(p), t)}
+              {"editing" in p && p.editing ? ` · ${t("people.editing")}` : ""}
             </span>
           </div>
         </li>
       ))}
     </ul>
   );
+}
+
+function where(place: { cell: string } | { line: number } | null, t: ReturnType<typeof useT>): string {
+  if (!place) return t("people.idle");
+  return "cell" in place ? t("people.at", { cell: place.cell }) : t("people.atLine", { line: place.line });
 }
 
 export function userList(users: { user: User }[]): User[] {

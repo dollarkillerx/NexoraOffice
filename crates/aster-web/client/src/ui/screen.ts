@@ -30,10 +30,10 @@ export type Screen =
   | { kind: "guest_card"; secret: string; title: string }
   | { kind: "needs_account"; secret: string }
   | { kind: "link_gone" }
-  /** Signed in on a link: `share.open` runs, then the workbook opens. */
+  /** Signed in on a link: `share.open` runs, then the doc opens. */
   | { kind: "opening_link"; secret: string }
   | { kind: "home" }
-  | { kind: "workbook"; id: string }
+  | { kind: "doc"; id: string }
   | { kind: "accounts" }
   | { kind: "unknown" };
 
@@ -67,7 +67,7 @@ export function decideScreen({ route, me, link, signInWanted }: ScreenInput): Sc
   if (!signedIn) return { kind: "sign_in" };
   switch (route.page) {
     case "home": return { kind: "home" };
-    case "editor": return { kind: "workbook", id: route.id };
+    case "doc": return { kind: "doc", id: route.id };
     // A guest, or an account that is not an administrator, has no accounts page: it is as if the address were wrong.
     case "accounts": return me.account?.admin ? { kind: "accounts" } : { kind: "unknown" };
     default: return { kind: "unknown" };

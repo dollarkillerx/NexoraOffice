@@ -1,4 +1,4 @@
-// Pages that are not the editor or the list: a workbook that does not exist,
+// Pages that are not the editor or the list: a doc that does not exist,
 // a failure to open one, and an address the client does not know.
 
 import { useT } from "./ctx";

@@ -3,7 +3,7 @@
 
 import type { Key, TFunction } from "../i18n";
 import { OfflineError, RpcError } from "../net/transport";
-import type { AppError } from "../store/session";
+import type { AppError } from "../store/shell";
 
 export function errorText(t: TFunction, e: AppError): string {
   if (e.reason === "too_many_attempts") {

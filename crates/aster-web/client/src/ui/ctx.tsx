@@ -3,13 +3,13 @@
 // signed in.
 
 import { createContext, useContext } from "react";
-import type { Account, Guest, WorkbookSummary } from "../protocol";
+import type { Account, DocKind, DocSummary, Guest } from "../protocol";
 import type { Client } from "../net/client";
 import type { FakeServer, FakeTransport } from "../net/fake";
 import type { RpcCall } from "../net/rpc";
 import type { Lang, TFunction } from "../i18n";
 import type { FakeWorld } from "../dev/fakeApp";
-import type { AppError } from "../store/session";
+import type { AppError } from "../store/shell";
 
 export type FakeControls = { server: FakeServer; transport: FakeTransport; world: FakeWorld };
 
@@ -23,7 +23,7 @@ export type AppContextValue = {
   /** The name others see: an account's display name or a guest's name. */
   name: string;
   isAdmin: boolean;
-  /** Change the display name (an account) or the guest name, and tell the open workbook. */
+  /** Change the display name (an account) or the guest name, and tell the open doc. */
   changeName(name: string): Promise<void>;
   /** Ask the server for the account again (after a password change). */
   reloadMe(): Promise<void>;
@@ -35,9 +35,9 @@ export type AppContextValue = {
   toast(text: string, kind?: "info" | "error"): void;
   showError(e: AppError): void;
   navigate(path: string, replace?: boolean): void;
-  upload(file: File): Promise<WorkbookSummary>;
-  /** The URL that downloads a workbook (or one of its versions) as .xlsx. */
-  downloadUrl(workbook: string, version?: string): string;
+  upload(file: File, kind: DocKind): Promise<DocSummary>;
+  /** The URL that downloads a doc as a file of its kind (or one of its versions; or a Markdown document as one HTML page). */
+  downloadUrl(doc: string, options?: { version?: string; format?: "html" }): string;
   /** The address of this server, for the command that connects an AI client and for share links. */
   origin: string;
   /** The address share links start with: the server's public address when it has one, else `origin`. */

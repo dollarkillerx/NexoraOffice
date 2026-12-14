@@ -59,7 +59,7 @@ describe("sign-in screens", () => {
     expect(html).toContain(t("auth.signOut"));
   });
 
-  it("the guest card names the workbook, asks for a name, and offers to sign in instead", () => {
+  it("the guest card names the doc, asks for a name, and offers to sign in instead", () => {
     const html = renderToStaticMarkup(createElement(GuestCard, { env, secret: "abc", title: "销售统计", onSignIn: () => {} }));
     expect(html).toContain("销售统计");
     expect(html).toContain(t("guestcard.signIn"));

@@ -3,6 +3,7 @@
 
 import { selectionStats } from "../store/stats";
 import type { DocStore } from "../store/doc";
+import type { DocShell } from "../store/shell";
 import { useT } from "./ctx";
 import { useSelector, shallowEqual } from "./hooks";
 
@@ -38,9 +39,9 @@ export function StatusBar({ store, phone }: { store: DocStore; phone: boolean })
   );
 }
 
-export function ConnectionDot({ store }: { store: DocStore }) {
+export function ConnectionDot({ store }: { store: DocShell }) {
   const t = useT();
-  const { connection, waiting } = useSelector(store, (s) => ({ connection: s.connection, waiting: s.pending.length }), shallowEqual);
+  const { connection, waiting } = useSelector(store, (s) => ({ connection: s.connection, waiting: s.unsaved }), shallowEqual);
   const text =
     connection === "online" ? t("conn.online") : connection === "connecting" ? t("conn.connecting") : t("conn.offline");
   return (

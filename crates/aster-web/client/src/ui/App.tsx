@@ -6,13 +6,14 @@
 // read or kept here.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { WorkbookSummary } from "../protocol";
+import type { DocKind, DocSummary } from "../protocol";
+import { titleFromFileName } from "../doc/kinds";
 import { LANG_STORAGE_KEY, type Lang, detectLang, makeT } from "../i18n";
 import { Client } from "../net/client";
 import { createHttpRpc, type RpcCall } from "../net/rpc";
-import { UploadError, uploadWorkbook } from "../net/upload";
+import { UploadError, uploadDoc } from "../net/upload";
 import { WebSocketTransport, defaultSocketUrl } from "../net/ws";
-import type { AppError } from "../store/session";
+import type { AppError } from "../store/shell";
 import { createFakeWorld, parseFakeStart, type FakeWorld } from "../dev/fakeApp";
 import { DevBar } from "../dev/DevBar";
 import { AccountsPage } from "./AccountsPage";
@@ -22,10 +23,10 @@ import {
 import { ConfirmProvider } from "./confirm";
 import { AppContext, type AppContextValue, type FakeControls } from "./ctx";
 import { errorText, toAppError } from "./errors";
-import { Editor } from "./Editor";
+import { DocPage } from "./DocPage";
 import { Home } from "./Home";
 import { UnknownPage } from "./Pages";
-import { linkOrigin, navigate, useRoute } from "./router";
+import { docPath, linkOrigin, navigate, useRoute } from "./router";
 import { decideScreen, type LinkInfo, type Me } from "./screen";
 import { type Toast, ToastHost } from "./Toasts";
 
@@ -152,13 +153,13 @@ export function App({ fake }: { fake: boolean }) {
     };
   }, [rpc, link, me, linkNow.state, linkKey]);
 
-  // Signed in on a link: open it (`share.open`: an account becomes a member, a guest gets the link), then go on to the workbook.
+  // Signed in on a link: open it (`share.open`: an account becomes a member, a guest gets the link), then go on to the doc.
   const openingSecret = screen.kind === "opening_link" ? screen.secret : null;
   useEffect(() => {
     if (!openingSecret) return;
     let alive = true;
     rpc("share.open", { secret: openingSecret }).then(
-      (r) => alive && navigate(`/w/${r.workbook.id}`, true),
+      (r) => alive && navigate(docPath(r.doc.id), true),
       (e: unknown) => {
         if (!alive) return;
         const err = toAppError(e);
@@ -219,7 +220,7 @@ export function App({ fake }: { fake: boolean }) {
           await rpc("auth.guest", { name: next });
           setMe({ ...me, guest: { name: next } });
         }
-        // Everyone in the open workbook sees the new name once the socket says hello again.
+        // Everyone in the open doc sees the new name once the socket says hello again.
         await conn.client.refreshUser().catch(() => {});
       },
       reloadMe: loadMe,
@@ -230,21 +231,21 @@ export function App({ fake }: { fake: boolean }) {
       toast,
       showError,
       navigate,
-      upload: async (file: File): Promise<WorkbookSummary> => {
+      upload: async (file: File, kind: DocKind): Promise<DocSummary> => {
         if (conn.fake) {
-          // The developer page has no upload endpoint: make an empty workbook named after the file.
-          const r = await conn.client.request("workbook.create", { title: file.name.replace(/\.xlsx$/i, "") });
-          return r.workbook;
+          // The developer page has no upload endpoint: make an empty doc of that kind named after the file.
+          const r = await conn.client.request("doc.create", { kind, title: titleFromFileName(file.name) });
+          return r.doc;
         }
         try {
-          return await uploadWorkbook(file);
+          return await uploadDoc(file, kind);
         } catch (e) {
           if (e instanceof UploadError) throw e;
           throw new UploadError({ kind: "unknown" });
         }
       },
-      downloadUrl: (workbook, version) =>
-        conn.fake ? "#" : version ? `/api/workbooks/${workbook}/versions/${version}/download` : `/api/workbooks/${workbook}/download`,
+      downloadUrl: (doc, options) =>
+        conn.fake ? "#" : options?.version ? `/api/docs/${doc}/versions/${options.version}/download` : `/api/docs/${doc}/download${options?.format ? `?format=${options.format}` : ""}`,
       origin: window.location.origin,
       shareOrigin: linkOrigin(me?.publicUrl, window.location.origin),
       fake: conn.fake,
@@ -275,12 +276,12 @@ export function App({ fake }: { fake: boolean }) {
       body = <LinkGonePage env={authEnv} onBack={() => navigate("/", true)} />;
       break;
     default:
-      // Signed in: the list, a workbook, the accounts page, or the step that opens a link. They wait for the connection.
+      // Signed in: the list, a doc, the accounts page, or the step that opens a link. They wait for the connection.
       body = value ? (
         <AppContext.Provider value={value}>
           <ConfirmProvider>
             {screen.kind === "home" && <Home />}
-            {screen.kind === "workbook" && <Editor key={screen.id} workbookId={screen.id} />}
+            {screen.kind === "doc" && <DocPage key={screen.id} docId={screen.id} />}
             {screen.kind === "accounts" && <AccountsPage />}
             {screen.kind === "unknown" && <UnknownPage onBack={() => navigate("/")} />}
             {screen.kind === "opening_link" && <div className="page-loading" aria-busy="true" role="status"><span className="spinner" />{t("common.loading")}</div>}

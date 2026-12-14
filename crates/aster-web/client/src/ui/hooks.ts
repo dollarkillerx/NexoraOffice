@@ -1,14 +1,17 @@
 // Small React hooks shared by the components.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { DocStore } from "../store/doc";
+
+
+/** A store a component can follow: the sheet's DocStore and the text's TextStore both are. */
+export type Subscribable = { subscribe: (l: () => void) => () => void; getVersion: () => number };
 
 /**
  * Read a value derived from the store. The selector may build a new object
  * on every call; `equal` says when two results are the same, so a change in
  * something else does not re-render the component.
  */
-export function useSelector<T>(store: DocStore, select: (s: DocStore) => T, equal: (a: T, b: T) => boolean = Object.is): T {
+export function useSelector<S extends Subscribable, T>(store: S, select: (s: S) => T, equal: (a: T, b: T) => boolean = Object.is): T {
   const last = useRef<{ value: T } | null>(null);
   const getSnapshot = (): T => {
     const next = select(store);

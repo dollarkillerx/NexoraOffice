@@ -210,6 +210,81 @@ async fn the_word_methods_are_for_word_documents_only() {
 }
 
 #[tokio::test]
+async fn the_presentation_methods_are_for_presentations_only() {
+    let deck = world_of("slides").await;
+    let others = [
+        world_of("sheet").await,
+        world_of("markdown").await,
+        world_of("writer").await,
+    ];
+    let wrong = "invalid_op/wrong_kind";
+    let sheet_op: Value = serde_json::from_str(SHEET_OP).unwrap();
+    let text_op = json!({ "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "x" }] });
+    let word_op =
+        json!({ "type": "text", "block": "b1", "edits": [{ "at": 0, "del": 0, "ins": "x" }] });
+    let slide_op = json!({ "type": "add_slide", "id": 1_048_600, "after": null });
+    let slide_batch = json!({ "type": "batch", "ops": [{ "type": "add_slide", "id": 1_048_601, "after": null }] });
+    let word_batch = json!({ "type": "batch", "ops": [word_op] });
+    let range = json!({ "r0": 0, "c0": 0, "r1": 1, "c1": 1 });
+    // (method, params, wanted on a presentation, wanted elsewhere)
+    let cases: Vec<(&str, Value, &str, &str)> = vec![
+        ("slides.info", json!({}), "ok", wrong),
+        ("slides.read", json!({}), "ok", wrong),
+        ("workbook.info", json!({}), wrong, "ok"),
+        ("sheet.cells", json!({ "sheet": 1, "range": range }), wrong, "ok"),
+        ("text.read", json!({}), wrong, "ok"),
+        ("writer.info", json!({}), wrong, "ok"),
+        ("writer.blocks", json!({}), wrong, "ok"),
+        ("op.apply", json!({ "op_id": "op-kinds-s00000001", "base_seq": 1, "op": sheet_op }), wrong, "x"),
+        ("op.apply", json!({ "op_id": "op-kinds-s00000002", "base_seq": 1, "op": text_op }), wrong, "x"),
+        ("op.apply", json!({ "op_id": "op-kinds-s00000003", "base_seq": 1, "op": word_op }), wrong, "x"),
+        ("op.apply", json!({ "op_id": "op-kinds-s00000004", "base_seq": 1, "op": word_batch }), wrong, "x"),
+        ("op.apply", json!({ "op_id": "op-kinds-s00000005", "base_seq": 1, "op": slide_op }), "ok", wrong),
+        ("op.apply", json!({ "op_id": "op-kinds-s00000006", "base_seq": 1, "op": slide_batch }), "ok", wrong),
+        ("op.undo", json!({ "op_id": "op-kinds-s00000007" }), "ok", "x"),
+        ("doc.get", json!({}), "ok", "ok"),
+        ("history.list", json!({}), "ok", "ok"),
+        ("version.list", json!({}), "ok", "ok"),
+    ];
+    for (method, params, want_deck, want_other) in cases {
+        let mut params = params;
+        params["doc"] = json!(deck.wb);
+        let answer = rpc_as(&deck.server, &deck.owner, method, params.clone()).await;
+        let got = error_class(&answer);
+        assert!(
+            got == want_deck
+                || got == "conflict"
+                || (want_deck == "ok" && got.starts_with("invalid_op/nothing_to")),
+            "{method} on a presentation: wanted {want_deck}, got {got}: {answer}"
+        );
+        for other in &others {
+            let mut params = params.clone();
+            params["doc"] = json!(other.wb);
+            let answer = rpc_as(&other.server, &other.owner, method, params).await;
+            let got = error_class(&answer);
+            if want_other != "ok" && want_other != "x" {
+                assert_eq!(got, want_other, "{method} on a {}: {answer}", other.kind);
+            }
+        }
+    }
+    // Presence: a slide and shapes of it; other places are refused.
+    let mut a = Client::connect(&deck.server, &deck.owner).await;
+    a.hello().await;
+    a.ok("session.join", json!({ "doc": deck.wb })).await;
+    let mut b = Client::connect(&deck.server, &deck.editor).await;
+    b.hello().await;
+    b.ok("session.join", json!({ "doc": deck.wb })).await;
+    a.users(2).await;
+    let refused = b
+        .call("session.presence", json!({ "cursor": { "anchor": 0, "head": 0, "seq": 1 } }))
+        .await;
+    assert!(refused.get("error").is_some(), "{refused}");
+    b.ok("session.presence", json!({ "slide": 1_048_576, "shapes": [], "editing": null })).await;
+    let note = a.note("presence.changed").await;
+    assert_eq!(note["params"]["presence"]["slide"], 1_048_576);
+}
+
+#[tokio::test]
 async fn a_sheet_takes_no_text_presence_and_a_text_takes_no_sheet_presence() {
     let sheet = world_of("sheet").await;
     let text = world_of("markdown").await;

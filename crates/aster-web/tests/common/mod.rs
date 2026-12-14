@@ -643,7 +643,7 @@ pub async fn world() -> World {
     world_of("sheet").await
 }
 
-/// A world whose document is of `kind` (`sheet`, `markdown` or `writer`), with one
+/// A world whose document is of `kind` (`sheet`, `markdown`, `writer` or `slides`), with one
 /// change made and one version saved.
 pub async fn world_of(kind: &str) -> World {
     let server = server().await;
@@ -665,6 +665,8 @@ pub async fn world_of(kind: &str) -> World {
         json!({ "type": "edit", "edits": [{ "at": 0, "del": 0, "ins": "first" }] })
     } else if kind == "writer" {
         json!({ "type": "text", "block": "b1", "edits": [{ "at": 0, "del": 0, "ins": "first" }] })
+    } else if kind == "slides" {
+        json!({ "type": "add_slide", "id": 1_048_576, "after": null })
     } else {
         json!({ "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "1" }] })
     };

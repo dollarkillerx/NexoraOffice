@@ -1124,3 +1124,158 @@ async fn other_kinds_refuse_presentation_methods_and_the_reverse() {
     assert!(matches!(parsed, DocOp::Slides(_)));
     let _: HashMap<u8, u8> = HashMap::new();
 }
+
+// --- Over HTTP and WebSocket ---
+
+#[tokio::test]
+async fn a_presentation_is_uploaded_and_downloaded_over_http() {
+    let server = server().await;
+    let admin = &server.admin;
+    let answer = http(
+        &server,
+        "POST",
+        "/api/docs",
+        &[
+            ("Cookie", &admin.cookie),
+            ("X-Aster-Kind", "slides"),
+            ("X-Aster-Title", "Imported"),
+        ],
+        &model_pptx(),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
+    let body = answer.json();
+    assert_eq!(body["doc"]["kind"], "slides");
+    let doc = body["doc"]["id"].as_str().unwrap().to_owned();
+    let bad = http(
+        &server,
+        "POST",
+        "/api/docs",
+        &[("Cookie", &admin.cookie), ("X-Aster-Kind", "slides")],
+        b"plain text",
+    )
+    .await;
+    assert_eq!(bad.status, 400, "{}", String::from_utf8_lossy(&bad.body));
+    let info = rpc_as(&server, admin, "slides.info", json!({ "doc": doc })).await;
+    assert_eq!(ok(&info)["info"]["slides"].as_array().unwrap().len(), 3);
+    let read = rpc_as(&server, admin, "slides.read", json!({ "doc": doc, "from": 1, "limit": 1 })).await;
+    let slides = ok(&read)["slides"].as_array().unwrap().clone();
+    assert_eq!(slides.len(), 1);
+    assert_eq!(ok(&read)["total"], 3);
+    // The picture is fetched by its key; a stranger may not.
+    let shapes = slides[0]["shapes"].as_array().unwrap();
+    let picture = shapes.iter().find(|s| s["kind"] == "picture").unwrap();
+    let key = picture["picture"]["media"].as_str().unwrap();
+    let url = format!("/api/docs/{doc}/media/{key}");
+    let got = http(&server, "GET", &url, &[("Cookie", &admin.cookie)], b"").await;
+    assert_eq!(got.status, 200);
+    assert_eq!(got.body, PNG);
+    let stranger = make_user(&server, "slidestranger").await;
+    let denied = http(&server, "GET", &url, &[("Cookie", &stranger.cookie)], b"").await;
+    assert_eq!(denied.status, 404);
+    let file = http(
+        &server,
+        "GET",
+        &format!("/api/docs/{doc}/download"),
+        &[("Cookie", &admin.cookie)],
+        b"",
+    )
+    .await;
+    assert_eq!(file.status, 200);
+    assert!(aster_ooxml::pptx::read(file.body.clone()).is_ok());
+    assert!(
+        file.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("content-disposition") && v.contains(".pptx")),
+        "{:?}",
+        file.headers
+    );
+}
+
+#[tokio::test]
+async fn two_connections_changing_one_slide_end_with_the_same_slide() {
+    let server = server().await;
+    let owner = &server.admin;
+    let friend = make_user(&server, "sfriend").await;
+    let made = rpc_as(
+        &server,
+        owner,
+        "doc.create",
+        json!({ "title": "Shared", "kind": "slides" }),
+    )
+    .await;
+    let doc = ok(&made)["doc"]["id"].as_str().unwrap().to_owned();
+    ok(&rpc_as(
+        &server,
+        owner,
+        "share.add",
+        json!({ "doc": doc, "username": "sfriend", "role": "edit" }),
+    )
+    .await);
+    let info = rpc_as(&server, owner, "slides.info", json!({ "doc": doc })).await;
+    let first = ok(&info)["info"]["slides"][0].as_u64().unwrap();
+    let read = rpc_as(&server, owner, "slides.read", json!({ "doc": doc })).await;
+    let title = ok(&read)["slides"][0]["shapes"][0]["id"].as_u64().unwrap();
+    let mut a = Client::connect(&server, owner).await;
+    a.hello().await;
+    let joined = a.ok("session.join", json!({ "doc": doc })).await;
+    assert_eq!(joined["doc"]["kind"], "slides");
+    let mut b = Client::connect(&server, &friend).await;
+    b.hello().await;
+    b.ok("session.join", json!({ "doc": doc })).await;
+    // Both name the same slide with the same base: one moves the title, the
+    // other types into it and adds a shape of its own.
+    let ia = a
+        .send(
+            "op.apply",
+            json!({ "doc": doc, "op_id": "op-slides-a-0000001", "base_seq": 0,
+                "op": { "type": "set_shapes", "slide": first, "shapes": [{ "id": title, "x": 40, "y": 50 }] } }),
+        )
+        .await;
+    let ib = b
+        .send(
+            "op.apply",
+            json!({ "doc": doc, "op_id": "op-slides-b-0000001", "base_seq": 0,
+                "op": { "type": "batch", "ops": [
+                    { "type": "set_text", "slide": first, "shape": title, "paras": [{ "spans": [{ "t": "\u{4e2d}\u{1F600}" }] }] },
+                    { "type": "add_shape", "slide": first, "id": 1_048_700, "shape": { "kind": "rect", "x": 1, "y": 2, "w": 30, "h": 40 } }
+                ] } }),
+        )
+        .await;
+    for (client, id) in [(&mut a, ia), (&mut b, ib)] {
+        loop {
+            let m = client.read().await;
+            if m.get("id") == Some(&json!(id)) {
+                assert!(m.get("error").is_none(), "{m}");
+                break;
+            }
+            client.notes.push(m);
+        }
+    }
+    let mut seen = Vec::new();
+    for client in [&mut a, &mut b] {
+        let mut one = Vec::new();
+        for _ in 0..2 {
+            let note = client.note("op.applied").await;
+            assert!(note["params"]["patch"]["shapes"].is_array(), "{note}");
+            one.push((
+                note["params"]["seq"].clone(),
+                note["params"]["op"].clone(),
+                note["params"]["patch"].clone(),
+            ));
+        }
+        seen.push(one);
+    }
+    assert_eq!(seen[0], seen[1]);
+    let read = a.ok("slides.read", json!({ "doc": doc })).await;
+    let shapes = read["slides"][0]["shapes"].as_array().unwrap();
+    let moved = shapes.iter().find(|s| s["id"] == title).unwrap();
+    assert_eq!(moved["x"], 40.0);
+    assert_eq!(moved["text"]["paras"][0]["spans"][0]["t"], "\u{4e2d}\u{1F600}");
+    assert!(shapes.iter().any(|s| s["id"] == 1_048_700));
+    // Presence: a slide and shapes of it; the shape of another kind is not one.
+    a.ok("session.presence", json!({ "slide": first, "shapes": [title], "editing": title })).await;
+    let note = b.note("presence.changed").await;
+    assert_eq!(note["params"]["presence"]["slide"], first);
+    assert_eq!(note["params"]["presence"]["editing"], title);
+}

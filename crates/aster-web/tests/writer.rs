@@ -399,6 +399,40 @@ async fn upload_edit_download_keeps_what_the_web_does_not_show() {
     )
     .await;
     assert_eq!(missing.status, 404);
+    // A picture is for those who may read the document: nobody without a
+    // session, and for an account the document is not shared with it does
+    // not exist.
+    let picture_url = format!("/api/docs/{doc}/media/{media}");
+    let anonymous = http(&server, "GET", &picture_url, &[], b"").await;
+    assert_eq!(anonymous.status, 401);
+    let stranger = make_user(&server, "stranger").await;
+    let refused = http(
+        &server,
+        "GET",
+        &picture_url,
+        &[("Cookie", &stranger.cookie)],
+        b"",
+    )
+    .await;
+    assert_eq!(refused.status, 404);
+    let shared = rpc_as(
+        &server,
+        admin,
+        "share.add",
+        json!({ "doc": doc, "username": "stranger", "role": "view" }),
+    )
+    .await;
+    ok(&shared);
+    let allowed = http(
+        &server,
+        "GET",
+        &picture_url,
+        &[("Cookie", &stranger.cookie)],
+        b"",
+    )
+    .await;
+    assert_eq!(allowed.status, 200);
+    assert_eq!(allowed.body, PNG);
     // A change, then the file.
     let first = list[0]["id"].as_str().unwrap();
     let changed = rpc_as(

@@ -67,7 +67,7 @@ export const MarkdownSource = forwardRef<SourceApi, Props>(function MarkdownSour
       // The gate refused (a version is on show, or the role dropped): the field goes back to what is true.
       el.value = store.shown;
       select(el, store.selection);
-    } else if (!diff) session.setSelection(selectionOf(el));
+    } else if (!diff) session.setSelection(selectionOf(el), el.value);
   };
 
   const act = (a: "undo" | "redo") => {
@@ -143,7 +143,7 @@ export const MarkdownSource = forwardRef<SourceApi, Props>(function MarkdownSour
           }
         }}
         onSelect={(e) => {
-          if (!composing.current) session.setSelection(selectionOf(e.currentTarget));
+          if (!composing.current) session.setSelection(selectionOf(e.currentTarget), e.currentTarget.value);
         }}
         onScroll={(e) => onScroll?.(e.currentTarget)}
         enterKeyHint="enter"
@@ -189,10 +189,8 @@ function CaretLayer({ store, field }: { store: TextStore; field: React.RefObject
     };
   }, [field]);
 
-  const visible = carets.filter((c) => {
-    const s = tracked.get(c.user.id);
-    return s && isFresh(s, now);
-  });
+  // The caret and the selection stay drawn while the person is there; only the name tag fades.
+  const visible = carets;
   if (visible.length === 0) return null;
   return (
     <div className="md-mirror" aria-hidden="true">
@@ -200,7 +198,9 @@ function CaretLayer({ store, field }: { store: TextStore; field: React.RefObject
         {visible.map((c) => {
           const lo = Math.min(c.anchor, c.head, text.length);
           const hi = Math.min(Math.max(c.anchor, c.head), text.length);
-          const mark = <span className="md-caret" style={{ ["--caret" as string]: c.user.color }}><span className="md-caret-name">{c.user.name}</span></span>;
+          const seenCaret = tracked.get(c.user.id);
+          const named = !seenCaret || isFresh(seenCaret, now);
+          const mark = <span className="md-caret" style={{ ["--caret" as string]: c.user.color }}><span className={`md-caret-name${named ? "" : " faded"}`}>{c.user.name}</span></span>;
           return (
             <div key={c.user.id} className="md-mirror-layer">
               {text.slice(0, lo)}

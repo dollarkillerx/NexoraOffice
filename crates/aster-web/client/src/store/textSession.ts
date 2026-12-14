@@ -442,9 +442,15 @@ export class TextSession extends SessionBase<TextStore> {
     }
   }
 
-  /** The caret was moved by hand, or the field's own selection changed: remember it and tell the others. */
-  setSelection(sel: Selection): void {
+  /**
+   * The caret was moved by hand, or the field's own selection changed: remember it and tell the others.
+   * `fieldText` is the text the field holds when the selection was read. A selection read from a field that
+   * does not show the text on screen (a command's change is not written to it yet, and its events still
+   * carry the old caret) is positions in another text and is dropped: the store's selection is the truth.
+   */
+  setSelection(sel: Selection, fieldText: string): void {
     const store = this.store;
+    if (fieldText !== store.shown) return;
     const max = store.shown.length;
     store.selection = clampSelection(sel, max);
     this.reportPresence();

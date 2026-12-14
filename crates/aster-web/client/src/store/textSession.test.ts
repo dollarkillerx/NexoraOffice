@@ -92,7 +92,7 @@ describe("TextSession: other people's changes", () => {
   it("moves the caret and the selection through a change before them", async () => {
     const env = await makeTextEnv({}, "0123456789");
     const o = env.owner;
-    o.session.setSelection({ anchor: 4, head: 8 });
+    o.session.setSelection({ anchor: 4, head: 8 }, o.store.shown);
     env.server.applyAs(env.docId, env.ai, { type: "edit", edits: ins(0, "abc") });
     await settle();
     expect(o.store.text).toBe("abc0123456789");
@@ -430,11 +430,37 @@ describe("TextSession: undo and redo", () => {
   });
 });
 
+describe("TextSession: selection read from the field", () => {
+  it("drops a selection read from a field that does not show the text yet (a command's caret survives the stale select event)", async () => {
+    const env = await makeTextEnv({}, "- a");
+    const o = env.owner;
+    // Enter at the end of the item: the command inserts the next marker and puts the caret after it.
+    o.session.edit(ins(3, "\n- [ ] "), { anchor: 10, head: 10 }, "command");
+    expect(o.store.text).toBe("- a\n- [ ] ");
+    // The field still holds "- a" and reports its old caret, as React's select event does on the same keydown.
+    o.session.setSelection({ anchor: 3, head: 3 }, "- a");
+    expect(o.store.selection).toEqual({ anchor: 10, head: 10 });
+    // Once the field shows the text, its selection counts again.
+    o.session.setSelection({ anchor: 4, head: 4 }, o.store.shown);
+    expect(o.store.selection).toEqual({ anchor: 4, head: 4 });
+  });
+
+  it("keeps the caret of an undo against a stale field selection", async () => {
+    const env = await makeTextEnv({}, "ab");
+    const o = env.owner;
+    o.session.edit(ins(2, "cd"));
+    o.session.undo();
+    o.session.setSelection({ anchor: 4, head: 4 }, "abcd");
+    expect(o.store.text).toBe("ab");
+    expect(o.store.selection).toEqual({ anchor: 2, head: 2 });
+  });
+});
+
 describe("TextSession: presence", () => {
   it("reports the caret with the seq it belongs to, and others see it moved through changes", async () => {
     const env = await makeTextEnv({}, "0123456789");
     const b = await env.add("Bea");
-    b.session.setSelection({ anchor: 2, head: 6 });
+    b.session.setSelection({ anchor: 2, head: 6 }, b.store.shown);
     await wait(150);
     await env.quiet();
     const seen = env.owner.store.otherCarets();
@@ -449,7 +475,7 @@ describe("TextSession: presence", () => {
     const env = await makeTextEnv({ latencyMs: 4 }, "abc");
     const b = await env.add("Bea");
     b.session.edit(ins(0, "XY")); // on screen "XYabc", still unanswered
-    b.session.setSelection({ anchor: 5, head: 5 });
+    b.session.setSelection({ anchor: 5, head: 5 }, b.store.shown);
     await wait(200);
     await env.quiet();
     expect(env.owner.store.text).toBe("XYabc");
@@ -461,7 +487,7 @@ describe("TextSession: presence", () => {
     const v = await env.owner.session.saveVersion("v");
     await env.owner.session.openPreview(v);
     const before = env.server.calls.filter((c) => c.method === "session.presence").length;
-    env.owner.session.setSelection({ anchor: 1, head: 1 });
+    env.owner.session.setSelection({ anchor: 1, head: 1 }, env.owner.store.shown);
     await wait(200);
     expect(env.server.calls.filter((c) => c.method === "session.presence")).toHaveLength(before);
     expect(env.owner.store.shown).toBe("abc");

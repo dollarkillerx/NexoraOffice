@@ -29,11 +29,14 @@ Files go over plain HTTP:
   standalone HTML page (`text/html; charset=utf-8`), written the way the
   desktop application exports it: raw HTML in the source is shown as text,
   never passed through, and there are no scripts. Other kinds answer 400.
+- `GET /api/docs/{id}/media/{media}` — a picture of a Word document
+  (section 4, "Word documents"); with `?version=` one of a saved version.
 
 | Kind | File | What an upload may be | What a download is |
 |---|---|---|---|
 | `sheet` | .xlsx | an .xlsx | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` |
 | `markdown` | .md | text in UTF-8 (a byte-order mark is dropped) or in UTF-16 with a byte-order mark, and other encodings as far as the server can tell them; line ends become `\n` | `text/markdown; charset=utf-8`, with `\n` line ends |
+| `writer` | .docx | a .docx | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` |
 
 The upload needs an account; the downloads need any role on the document
 (section 4, "Sharing").
@@ -132,7 +135,7 @@ type User = {
 
 type Role = "owner" | "edit" | "view";
 
-type DocKind = "sheet" | "markdown";   // more kinds will follow
+type DocKind = "sheet" | "markdown" | "writer";   // more kinds will follow
 
 type DocSummary = {
   id: string;
@@ -209,7 +212,8 @@ type CellView = {
 };
 
 // Where someone is in a document; the second half goes by the document's kind.
-type Presence = { user: User } & (SheetPresence | TextPresence);
+type Presence = { user: User } & (SheetPresence | TextPresence | WriterPresence);
+// WriterPresence: section 4, "Word documents"
 
 type SheetPresence = {
   sheet: number | null;        // sheet id, null before the first report
@@ -254,8 +258,8 @@ Standard JSON-RPC codes for malformed calls (`-32700`, `-32600`, `-32601`,
 | -32001 | `not_found` | No such document, sheet, version, token, account, member or link. A document the caller has no role on is answered exactly like one that does not exist. `data.reason` is `no_such_account` when `share.add` names nobody. |
 | -32002 | `not_joined` | The method needs `session.join` first, or a WebSocket. |
 | -32003 | `forbidden` | The caller is known but may not do this. `data.reason`: `read_only` (it needs the `edit` role, or an `edit` token), `owner_only`, `admin_only`, `account_only` (guests and tokens may not), `sign_in_required` (the link does not take guests), `password_change_required`. |
-| -32004 | `conflict` | The change no longer fits: its cell was deleted, or an undo would overwrite someone else's later change. Also the answer of `text.changes`, and of an edit whose `base_seq` lies before a restore, when a version was restored in between. |
-| -32005 | `invalid_op` | The change itself is wrong. `data.reason` says why: `bad_sheet_name`, `name_taken`, `last_sheet`, `out_of_range`, `too_many_cells`, `formula_reaches_outside`, `bad_formula` (it cannot be read, or it refers to its own cell), `structure_blocked` (rows or columns cannot move here, for example through a merged area), `sheet_held` (the sheet cannot be deleted or renamed now), `nothing_to_undo`, `nothing_to_redo`, `bad_style`, `bad_name` (a title, a version's, token's or person's name), `bad_username`, `username_taken`, `bad_password` (shorter than 8 or longer than 128 characters), `own_account` (an administrator changing their own rights), `is_owner` (sharing a document with its owner), `wrong_kind` (the method or the change is for another kind of document), `bad_edits` and `bad_text` (section 4, "Text"). |
+| -32004 | `conflict` | The change no longer fits: its cell was deleted, or an undo would overwrite someone else's later change. Also the answer of `text.changes`, and of an edit whose `base_seq` lies before a restore, when a version was restored in between. In a Word document: the change names a block that is gone or that was split or put back since (section 4, "Word documents"). |
+| -32005 | `invalid_op` | The change itself is wrong. `data.reason` says why: `bad_sheet_name`, `name_taken`, `last_sheet`, `out_of_range`, `too_many_cells`, `formula_reaches_outside`, `bad_formula` (it cannot be read, or it refers to its own cell), `structure_blocked` (rows or columns cannot move here, for example through a merged area), `sheet_held` (the sheet cannot be deleted or renamed now), `nothing_to_undo`, `nothing_to_redo`, `bad_style`, `bad_name` (a title, a version's, token's or person's name), `bad_username`, `username_taken`, `bad_password` (shorter than 8 or longer than 128 characters), `own_account` (an administrator changing their own rights), `is_owner` (sharing a document with its owner), `wrong_kind` (the method or the change is for another kind of document), `bad_edits` and `bad_text` (section 4, "Text"), `bad_id`, `id_taken`, `wrong_block` (a table where a paragraph is needed, or the other way round), `bad_link`, `last_cell` (section 4, "Word documents"). |
 | -32006 | `too_large` | A file or message over the limit. |
 | -32007 | `unauthorized` | No valid session, no `session.hello` yet, or a bad or revoked token. A client that gets it goes to the sign-in page. |
 | -32008 | `bad_file` | The upload is not a file of that kind that this server can read. |
@@ -268,14 +272,16 @@ Limits: a `/rpc` or WebSocket message is at most 4 MiB; an upload at most
 32 MiB; one change touches at most 50,000 cells; `sheet.cells` answers at
 most 20,000 cells per call (the range is cut to what fits and `range` in the
 result says what was answered); a text document holds at most 2,000,000
-UTF-16 code units.
+UTF-16 code units; a paragraph of a Word document at most 100,000, and a
+Word document at most 50,000 blocks.
 
 ## 4. Methods
 
 `doc` is always a document id, `sheet` a sheet id. Some methods belong to
-one kind of document: `workbook.info`, `sheet.cells`, `op.undo` and
-`op.redo` to `sheet`, the `text.*` methods to `markdown`. Called for a
-document of another kind they answer `invalid_op` with `wrong_kind`.
+one kind of document: `workbook.info` and `sheet.cells` to `sheet`, the
+`text.*` methods to `markdown`, the `writer.*` methods to `writer`;
+`op.undo` and `op.redo` to `sheet` and `writer`. Called for a document of
+another kind they answer `invalid_op` with `wrong_kind`.
 
 ### Session (WebSocket only)
 
@@ -284,7 +290,7 @@ document of another kind they answer `invalid_op` with `wrong_kind`.
 | `session.hello` | `{}` | `{user: User, server: ServerInfo}` |
 | `session.join` | `{doc}` | `{doc: DocSummary, users: Presence[], role: Role, info?: WorkbookInfo}` |
 | `session.leave` | `{}` | `{}` |
-| `session.presence` | a `SheetPresence` or a `TextPresence`, by the document's kind | `{}` |
+| `session.presence` | a `SheetPresence`, a `TextPresence` or a `WriterPresence`, by the document's kind | `{}` |
 
 - `ServerInfo` is `{version: string, public_url?: string}`. `public_url` is
   present only when the server was started with `--public-url`: that
@@ -297,7 +303,8 @@ document of another kind they answer `invalid_op` with `wrong_kind`.
   client calls it again, and everyone in the same document gets
   `users.changed`.
 - `session.join` answers `info` for a `sheet` only. For a text document
-  the client reads the content next, with `text.read`.
+  the client reads the content next, with `text.read`; for a Word document
+  with `writer.info` and `writer.blocks`.
 - A connection is in at most one document. `session.join` while in another
   leaves that one first. Joining again (after a reconnect) is how a client
   catches up: it joins, then reads the cells it shows again.
@@ -374,7 +381,7 @@ account) or through a **share link**.
 
 | Needs | Methods |
 |---|---|
-| any role | `doc.get`, `session.join`, `session.presence`, `workbook.info`, `sheet.cells`, `text.read`, `text.changes`, `version.list`, `history.list`, the downloads |
+| any role | `doc.get`, `session.join`, `session.presence`, `workbook.info`, `sheet.cells`, `text.read`, `text.changes`, `writer.info`, `writer.blocks`, `version.list`, `history.list`, the downloads (pictures included) |
 | `edit` or `owner` | `op.apply`, `op.undo`, `op.redo`, `doc.rename`, `version.create`, `version.restore` |
 | `edit` or `owner`, and an account | `token.list`, `token.create`, `token.revoke` |
 | `owner` | `share.list`, `share.add`, `share.remove`, `share.link_create`, `share.link_update`, `share.link_revoke` |
@@ -467,11 +474,11 @@ type ShareLink = {
 - `doc.get` answers one document the caller has a role on. A client asks
   it before opening a document, to learn its kind.
 - `doc.create`: `kind` is `sheet` when absent. A new sheet document has one
-  empty sheet; a new Markdown document is empty. An unknown kind is
-  `-32602`.
-- With `version` (a version id), `workbook.info`, `sheet.cells` and
-  `text.read` answer from that saved version instead of the current state:
-  this is the read-only preview.
+  empty sheet; a new Markdown document is empty; a new Word document has
+  one empty paragraph. An unknown kind is `-32602`.
+- With `version` (a version id), `workbook.info`, `sheet.cells`,
+  `text.read`, `writer.info` and `writer.blocks` answer from that saved
+  version instead of the current state: this is the read-only preview.
 
 ### Cells (kind `sheet`)
 
@@ -494,8 +501,8 @@ holds every style id the listed cells use.
   unique per change. Sending the same `op_id` again answers the first result
   and changes nothing: a client that lost its connection sends its unanswered
   changes again after joining.
-- `op` is a change of the document's kind: a `SheetOp` or a `TextOp`. One
-  of another kind is `wrong_kind`.
+- `op` is a change of the document's kind: a `SheetOp`, a `TextOp` or a
+  `WriterOp`. One of another kind is `wrong_kind`.
 - `base_seq` is the document's `seq` the caller had seen when the person made
   the change. One above the document's `seq` is `out_of_range`. Changes that were applied after it do not make the change
   wrong: the server moves it through them.
@@ -504,14 +511,18 @@ holds every style id the listed cells use.
     them; if the place it pointed at was deleted the answer is `conflict`.
     Two people writing the same cell: the later one in the server's order
     wins.
-  - In a text document: see "Text" below; there is never a `conflict`.
+  - In a text document: see "Text" below; there is never a `conflict`
+    while the edit is not too old.
+  - In a Word document: see "Word documents" below.
 - Every accepted change gets the next `seq`, is stored, and is then sent to
   everyone in the document, the caller included, as `op.applied`. The caller
   recognises its own by `op_id`. The `op` in `op.applied` is the change as it
   was applied: already moved, when `base_seq` was old. The answer to
   `op.apply` and the caller's own `op.applied` may arrive in either order.
-- `op.undo` and `op.redo` are for sheets. (In a text document the client
-  undoes by sending the edit that takes its own change back; see "Text".)
+- `op.undo` and `op.redo` are for sheets and Word documents; what follows
+  is the sheet's rules, a Word document's are in "Word documents". (In a
+  text document the client undoes by sending the edit that takes its own
+  change back; see "Text".)
   `op.undo` undoes the caller's own latest change that is not undone yet;
   `op.redo` puts back the caller's latest undone change. Each is a change of
   its own with a new `seq`. Undo answers `conflict` when someone else has
@@ -522,7 +533,7 @@ holds every style id the listed cells use.
   document is open on the server, not for ever.
 
 ```ts
-type Op = SheetOp | TextOp;     // TextOp: see "Text"
+type Op = SheetOp | TextOp | WriterOp;   // see "Text" and "Word documents"
 
 type SheetOp =
   | { type: "set_cells"; sheet: number; cells: { r: number; c: number; input: string }[] }
@@ -633,6 +644,301 @@ type TextChange = { seq: number; op_id: string; by: User; op: TextOp };
   afterwards, and sends one as an ordinary `op.apply` when the person
   undoes. `op.undo` and `op.redo` answer `wrong_kind`.
 
+### Word documents (kind `writer`)
+
+A Word document is a list of **blocks**: paragraphs and tables. A table
+cell holds blocks of its own. The server keeps the document as the desktop
+application's Writer model and the file it came from, so what the web
+editor does not show (see `WriterInfo.kept`) is still in the file that is
+downloaded.
+
+| Method | Params | Result |
+|---|---|---|
+| `writer.info` | `{doc, version?}` | `{info: WriterInfo}` |
+| `writer.blocks` | `{doc, from?, limit?, version?}` | `{seq, total, blocks: BlockView[]}` |
+
+```ts
+type BlockId = string;   // 1 to 40 characters of [A-Za-z0-9_-]
+
+type WriterInfo = {
+  id: string;
+  title: string;
+  seq: number;
+  blocks: number;        // blocks of the body, tables counted as one
+  page: {                // the first section, CSS pixels (96 to the inch)
+    width: number; height: number;
+    margin: { top: number; right: number; bottom: number; left: number };
+  };
+  styles: { id: string; name: string; heading?: number }[];  // paragraph styles
+                         // a person can choose, in the order to list them;
+                         // heading is 1 to 9
+  kept: {                // in the file, kept, and not shown by a client
+    headers_footers: boolean;
+    footnotes: number;   // footnotes and endnotes
+    comments: number;
+    tracked_changes: boolean;
+    drawings: number;    // text boxes, shapes, charts and other objects
+                         // shown as a placeholder
+  };
+};
+
+// How text looks. In a ParaView's `look` every field that applies is given;
+// a Span gives only the fields that differ from its paragraph's `look`.
+type Look = {
+  font?: string;
+  size?: number;         // points
+  b?: boolean; i?: boolean; u?: boolean; s?: boolean;
+  va?: "sup" | "sub" | null;
+  color?: string | null; // "#rrggbb"; null is the automatic colour
+  bg?: string | null;    // highlight or shading behind the text
+};
+
+type Span = Look & {
+  t: string;             // may hold "\t" and "\n" (a line break inside the
+                         // paragraph); an object is the one character U+FFFC
+  link?: string;         // http:, https: or mailto: address
+  obj?:                  // with t === "\uFFFC"
+    | { type: "picture"; media: string; width: number; height: number; alt?: string }
+    | { type: "note"; label: string }     // a footnote or endnote mark
+    | { type: "other"; label: string };   // anything else, named in English
+};
+
+type ParaView = {
+  id: BlockId;
+  type: "p";
+  style?: string;        // a style id; absent for the default style
+  heading?: number;      // 1 to 9 when the paragraph is a heading
+  align?: "left" | "center" | "right" | "justify";   // absent means left
+  indent?: { left: number; right: number; first: number };  // CSS pixels;
+                         // first is negative for a hanging indent
+  space?: { before: number; after: number };   // CSS pixels
+  line?: number;         // line height as a multiple of the font's; absent
+                         // means 1
+  list?: { kind: "bullet" | "number"; level: number; label: string };
+                         // level from 0; label is the bullet or number as
+                         // it shows ("•", "2.", "(a)")
+  page_break?: true;     // the paragraph starts a new page
+  look: Look;
+  spans: Span[];         // empty for an empty paragraph
+};
+
+type TableView = {
+  id: BlockId;
+  type: "table";
+  cols: number[];        // column widths, CSS pixels
+  rows: {
+    height?: number;     // a least height, CSS pixels
+    cells: {
+      span?: number;     // columns it covers, when more than 1
+      merge?: "start" | "cont";   // a cell joined downwards: where it
+                         // starts, and the cells below that it covers
+      bg?: string;
+      valign?: "top" | "middle" | "bottom";
+      borders?: [Line, Line, Line, Line];   // top, right, bottom, left
+      blocks: BlockView[];   // at least one paragraph
+    }[];
+  }[];
+};
+type Line = { width: number; color: string } | null;   // CSS pixels
+
+type BlockView = ParaView | TableView;
+```
+
+- **Ids.** Every block has an id, the blocks in table cells too. It stays
+  with the block for as long as the block exists and is not used again
+  while anything (an undo list) can bring the block back. The ids of a
+  file's blocks and of blocks the server makes are `b` and a number. A
+  client makes the ids of the blocks it creates: `n` and 12 or more random
+  characters of `[A-Za-z0-9]`. Another form from a client is `bad_id`; an
+  id that is in use is `id_taken`.
+- **Positions** in a paragraph count UTF-16 code units of its text: the
+  `t` of its spans joined, so a tab, a line break and an object count one
+  each. A position falls inside no surrogate pair.
+- `writer.blocks` answers the blocks of the body from index `from`
+  (default 0), at most `limit` of them (default 500, at most 2,000), each
+  whole: a table with every cell and the blocks in it. `total` is the
+  number of body blocks. A client reads page after page until it has
+  `total`; when a page comes with another `seq` than the first it starts
+  again. With `version` both methods answer from that saved version (the
+  read-only preview); its ids are for that preview only.
+- A picture is fetched with `GET /api/docs/{id}/media/{media}` (any role;
+  with `?version=` for a preview). PNG, JPEG, GIF, WebP and BMP pictures
+  are served; one in another format is an `other` object. `width` and
+  `height` are the size it shows at, CSS pixels.
+- A client shows a document as one column of the page's text width (or
+  the screen's, when that is narrower), without page breaks, headers,
+  footers or footnote texts. Text of a tracked insertion shows as ordinary
+  text, text of a tracked deletion not at all, and changes made here are
+  not tracked, whatever the file's setting.
+
+```ts
+type WriterOp =
+  | { type: "text"; block: BlockId; edits: TextEdit[] }
+  | { type: "look"; block: BlockId; from: number; to: number; set: LookPatch }
+  | { type: "para"; blocks: BlockId[]; set: ParaPatch }
+  | { type: "split"; block: BlockId; at: number; id: BlockId }
+  | { type: "join"; block: BlockId; next: BlockId }
+  | { type: "add"; at: { after: BlockId } | { before: BlockId }; blocks: NewBlock[] }
+  | { type: "remove"; blocks: BlockId[] }
+  | { type: "rows"; table: BlockId; at: number; count: number; do: "insert" | "delete" }
+  | { type: "columns"; table: BlockId; at: number; count: number; do: "insert" | "delete" }
+  | { type: "batch"; ops: WriterOp[] };
+
+// Fields present are set; the others stay.
+type LookPatch = {
+  b?: boolean; i?: boolean; u?: boolean; s?: boolean;
+  va?: "sup" | "sub" | null;
+  color?: string | null;
+  bg?: string | null;
+  size?: number;         // 1 to 400 points, in halves
+  font?: string;         // 1 to 64 characters
+  link?: string | null;  // null takes the link away
+  clear?: true;          // first take away all direct formatting, so the
+                         // text looks as its paragraph's style says
+};
+
+type ParaPatch = {
+  style?: string;        // a style id from WriterInfo.styles
+  align?: "left" | "center" | "right" | "justify";
+  list?: "bullet" | "number" | null;
+  level?: 1 | -1;        // one list level, or one indent step, in or out
+  page_break?: boolean;
+};
+
+type NewBlock =
+  | { id: BlockId; type: "p"; text?: string; style?: string; look?: LookPatch }
+  | { id: BlockId; type: "table"; rows: number; cols: number };
+```
+
+- `text`: `edits` as in "Text" (normal form, the same errors), with
+  positions in the paragraph. `ins` may hold `\t` and `\n` (a line break
+  in the paragraph); it holds no `\r`, U+0000 or U+FFFC (`bad_text`). Text
+  put in looks like the character before it (at the start of a paragraph,
+  like the one after it; in an empty paragraph, like the paragraph), and
+  is part of a link only when the characters on both sides of it are part
+  of that link. Taking out an object's character takes the object out. A
+  paragraph holds at most 100,000 units (`too_large`).
+- `look` changes how the text from `from` up to `to` looks
+  (`from` < `to`, both inside the paragraph, else `out_of_range`). A link
+  is `http:`, `https:` or `mailto:` and at most 2,000 characters
+  (`bad_link`). An empty `set` is `-32602`.
+- `para` changes whole paragraphs (1 to 2,000 ids). `list` puts them in a
+  bullet or number list, continuing the list of the paragraph before when
+  that has one of the same kind, or takes them out. `level` moves list
+  paragraphs one level and others one indent step, never below none. An
+  unknown style is `bad_style`. Ids of tables are `wrong_block`.
+- `split` ends the paragraph at `at`; what came after `at` is a new
+  paragraph with the id `id`, placed right after it. The server decides
+  how the new paragraph is styled, the way the desktop application does
+  on Return (after a heading comes body text; a list goes on). It always
+  makes the block: a client that wants Return in an empty list paragraph
+  to leave the list sends `para` with `list: null` instead.
+- `join` puts the paragraph `next` at the end of `block` and takes `next`
+  away. `next` must be the block right after `block` in the same body or
+  cell (else `conflict`); both are paragraphs (`wrong_block`). The joined
+  paragraph keeps `block`'s properties.
+- `add` puts new blocks, in the order given, right after or right
+  before a block that exists (1 to 500 blocks). A new paragraph without
+  `style` has the default style. A new table has `rows` × `cols` cells
+  (1 to 200 × 1 to 30) of equal width across the text width, each with one
+  empty paragraph whose id the server makes.
+- `remove` takes whole blocks away, wherever they are (1 to 2,000 ids). A
+  body or cell that would be left with no block gets an empty paragraph
+  from the server.
+- `rows` and `columns` insert `count` rows or columns before index `at`
+  (`at` may be the number of rows or columns: at the end), like their
+  neighbour before (after, at the start), or delete `count` from `at`
+  (1 to 100; `out_of_range`). A table keeps at least one row and one
+  column (`last_cell`); a table with joined cells that a column change
+  would cut is `structure_blocked`.
+- `batch` is several changes as one: 1 to 500 ops, none of them a batch.
+  They are applied in order, each to what the ones before left, so a
+  position in a later one counts in the text as the earlier ones made it.
+  If one is refused, none is applied.
+- A block that an op names and that is not there (any more) is `conflict`,
+  except in `para` and `remove`, which leave it out.
+
+**Moving a change through earlier ones.** `A` is the incoming change,
+made at `base_seq`; `L` the changes applied after `base_seq`. The server
+keeps the newest 1,000 changes for this; a `base_seq` older than that is
+`conflict`.
+
+1. A block that `A` names and `L` took away: a `para` or `remove` leaves
+   it out (and is still a change when none is left); any other op is
+   `conflict`.
+2. A paragraph that both `A` and `L` changed, where `L` only made `text`,
+   `look` and `para` changes to it or joined the next paragraph onto its
+   end: `A`'s `text` edits are moved through `L`'s `text` edits of that
+   paragraph one by one, exactly as in "Text". A `look` range moves with
+   them: its `from` and its `to` both stay before text `L` put in at them;
+   a range left empty does nothing. A `split` position moves past text put
+   in at it. The members of a batch are moved in order, and `L`'s edits
+   are themselves moved through each `text` member before the next member
+   is moved (as a client does with its waiting change).
+3. A `text`, `look`, `split` or `join` that names a paragraph which `L`
+   split, or which an undo or redo in `L` changed or brought back:
+   `conflict`. So is `rows` or `columns` on a table whose rows or columns
+   `L` changed.
+4. `join`: `next` no longer right after `block` is `conflict`. `add`:
+   new blocks go right after (before) the block named, in front of (behind)
+   anything `L` put there.
+
+A client that gets `conflict` reads the document again (section 6).
+
+**What was applied.** `op.applied` for a Word document carries the op as
+applied and a `patch`:
+
+```ts
+type WriterPatch = {
+  blocks: BlockView[];   // every block the change made or changed, as it
+                         // is after it, also one the op did not name
+                         // (the numbers of a list after a new item).
+                         // A block inside a table comes by
+                         // itself; a table comes whole when its rows or
+                         // columns changed or it is new.
+  placed: ({ id: BlockId; after: BlockId } | { id: BlockId; before: BlockId })[];
+                         // where each new block of `blocks` goes; one
+                         // named as a place is there already or comes
+                         // earlier in this list. Blocks inside a new or
+                         // whole table are not listed.
+  removed: BlockId[];
+};
+```
+
+A client takes the views in, then `placed`, then `removed`.
+
+**Undo and redo** are the server's (`op.undo`, `op.redo`), as in a sheet:
+each caller has a list of its own changes. One `op.apply` is one step (a
+`batch` too), but a `text` op joins the step before it when that step is
+only `text` ops in the same paragraph by the same caller and the last of
+them is less than a second old. Undo makes every block the step changed
+as it was before, puts back the ones it took away and takes away the ones
+it made. It answers `conflict`, and the step leaves the list, when
+someone else has since made a change that names one of those blocks, or a
+block it would put back has lost the place it was in (the block it stood
+after is gone). `op.applied` for an undo or redo
+has the op `{type: "undo" | "redo", target_seq}` and a `patch`.
+
+**Where people are.**
+
+```ts
+type WriterPresence = {
+  // anchor and head as in TextPresence, each a place in a paragraph as it
+  // was after change `seq`. null before the first report.
+  cursor: { anchor: WriterPos; head: WriterPos; seq: number } | null;
+};
+type WriterPos = { block: BlockId; at: number };
+```
+
+Pictures can be seen and deleted, not yet put in.
+
+**History.** The `type` of an entry is the op's type (`batch` for a
+batch); `added` and `removed` count the text its `text` ops put in and
+took out. Changes by one author that follow each other with less than
+60 s between them, and with no one else's change in between, are one
+entry, whatever their types: `from_seq` to `seq`, `at` and `type` of the
+newest, the counts summed.
+
 ### Versions and history
 
 | Method | Params | Result |
@@ -668,16 +974,17 @@ type HistoryEntry = {
 };
 ```
 
-- A version is a full file of the document's kind (.xlsx, .md) holding the
-  state at that moment. `named` ones are made by `version.create`; `auto`
-  ones by the server (after every 200 changes of a sheet or 400 of a text
-  document, and when the last person leaves a changed document);
+- A version is a full file of the document's kind (.xlsx, .md, .docx)
+  holding the state at that moment. `named` ones are made by
+  `version.create`; `auto` ones by the server (after every 200 changes of
+  a sheet, 400 of a text document or 300 of a Word document, and when the
+  last person leaves a changed document);
   `before_restore` ones just before a restore.
 - `version.restore` first saves the current state as a `before_restore`
   version, then makes the document equal to the chosen one. It is a change
   with its own `seq`, appears in the history, and deletes nothing: the
   history and all versions stay. Everyone in the document gets
-  `doc.reset`.
+  `doc.reset`. In a Word document the undo lists are emptied.
 - `history.list` answers at most `limit` entries (default 50, at most 200)
   with `seq` below `before_seq`. For the next page a client passes the
   `from_seq` of the last entry it got, or its `seq` when it has none.
@@ -686,6 +993,8 @@ type HistoryEntry = {
   them, and with no one else's change in between, are answered as one
   entry: `from_seq` to `seq`, `at` of the newest, `added` and `removed`
   summed.
+- In a Word document likewise (`sheet_name` and `range` null, `cells` 0);
+  see "Word documents" for the entries.
 
 ### AI access tokens
 
@@ -726,7 +1035,7 @@ Sent to every connection that has joined the document, except
 
 | Method | Params |
 |---|---|
-| `op.applied` | `{doc, seq, op_id, by: User, op: AppliedOp, patch?: Patch}` |
+| `op.applied` | `{doc, seq, op_id, by: User, op: AppliedOp, patch?: Patch \| WriterPatch}` |
 | `cells.updated` | `{doc, seq, patch: Patch}` |
 | `presence.changed` | `{doc, presence: Presence}` |
 | `users.changed` | `{doc, users: Presence[]}` |
@@ -748,7 +1057,8 @@ type Patch = {
 
 - `op.applied` arrives in `seq` order with no gaps. A client that sees a gap
   joins again (in a text document it may ask `text.changes` instead).
-  `patch` comes with a sheet's change, never with a text document's.
+  `patch` comes with a sheet's change (a `Patch`) and with a Word
+  document's (a `WriterPatch`, section 4), never with a text document's.
 - `cells.updated` is sent for sheets only.
 - `patch.cells` lists every cell whose content, display or style the change
   altered, already moved and recalculated as far as the server knows at that
@@ -760,8 +1070,8 @@ type Patch = {
   its `patch` exactly like the one in `op.applied`.
 - `presence.changed` is not sent back to the connection that reported it.
 - `doc.reset`: the client drops what it holds of the document (cells and
-  styles, or the text and its own unanswered edits) and reads again. `info`
-  comes with a sheet only.
+  styles, or the text and its own unanswered edits, or the blocks and its
+  own unanswered changes) and reads again. `info` comes with a sheet only.
 - `access.changed`: the caller's role on the document is now `role`. With
   `null` the server has already taken the connection out of the document;
   the client says so and goes back to its list.
@@ -816,14 +1126,80 @@ Steps 1 to 5 above are for a sheet. In a text document:
    the middle of composing with an input method: they wait until the
    composition ends.
 
+### A Word document
+
+1. After `session.join` the client asks `writer.info` and reads all
+   blocks with `writer.blocks`. Notifications that arrive meanwhile are
+   kept and, once the blocks are there, those with a `seq` above the one
+   the blocks came with are applied in order.
+2. At most one change of its own is unanswered at a time. What the person
+   does meanwhile waits in a list, in order (consecutive `text` ops in one
+   paragraph are joined into one, as in a text document). Return in an
+   empty list paragraph, and Backspace at the start of a list paragraph,
+   take the paragraph out of its list (`para` with `list: null`). When the
+   unanswered change is answered, the waiting ones are sent as one change
+   (a `batch` when there are several) with `base_seq` the `seq` the client
+   has applied up to.
+3. A change of someone else arrives as `op.applied` with a `patch`. For
+   every block in `patch.blocks`:
+   - no change of the client's own (unanswered or waiting) names it: the
+     client takes the view;
+   - otherwise, when both sides only made `text`, `look` and `para`
+     changes to it: the client moves its own `text` edits and
+     positions of that paragraph through the other's `text` edits, and the
+     other's through its own, exactly as the server does (earlier in the
+     server's order stands first: the arriving change is the earlier one;
+     the members of a batch in order), and applies the result to what it
+     shows; a `look` or `para` of the other side it applies itself;
+   - otherwise it leaves the block as it is: its own change will be
+     answered `conflict`.
+
+   Then `placed` and `removed`. The person's caret and the carets of
+   others move with the text edits; a caret in a block that went away is
+   put at the start of the block after it.
+4. Its own change comes back as `op.applied` with the same `op_id`. The
+   client takes every view of its `patch` that no waiting change of its
+   own names: that is how text it formatted by its own guess, and ids the
+   server made, become exact.
+5. An `op.apply` answered `conflict` (or any other error): the client
+   drops what was unanswered and waiting, reads the document again as in
+   step 1, keeps the caret where it can, and tells the person that the
+   last change was not taken.
+6. Before `op.undo` or `op.redo` the client sends what is waiting and
+   lets it be answered. It applies the undo from its `op.applied` like
+   any other change, and puts the caret at the first place where a block
+   it changed differs from before.
+7. While the connection is lost the editor takes no input. When it is
+   back the client joins again. If the document's `seq` in the answer is
+   the last one the client applied, nothing was missed: it sends an
+   unanswered change again (same `op_id` and `base_seq`) and goes on.
+   Otherwise it sends the unanswered change again all the same, drops the
+   waiting ones (and tells the person if there were any), and reads the
+   document again as in step 1: there is no call for the changes it
+   missed.
+8. While the person composes with an input method in a paragraph, changes
+   of others to that paragraph wait until the composition ends.
+9. `doc.reset`: as in step 5, without the message about a lost change
+   unless there was one.
+
 ## 7. Storage (normative for the server)
 
 PostgreSQL. A change is written to the `ops` table before `op.apply`
 answers. The current state of a document is its latest stored file (a
-version, or the upload it started from; an .xlsx or an .md by its kind)
+version, or the upload it started from; an .xlsx, an .md or a .docx by
+its kind)
 plus every later change applied in `seq` order; loading a document this
 way must give exactly the state the room had, cell for cell or character
 for character, and a test proves it for each kind.
+
+A Word document's stored file is a .docx. With each of its versions the
+server stores the ids of the blocks in it, in document order, and the
+number its next id starts from; a block of a first upload gets its id by
+counting. An undo or redo is stored as the `seq` it takes back, and a
+document is loaded from the newest version that no later undo or redo
+reaches back past, as for a sheet. Loading must give the blocks, ids and
+views the room had; a test proves it. Automatic versions: every 300
+changes and when the last person leaves.
 
 Accounts, sessions, members, share links and the links a guest session
 came through are tables of their own. A password is stored as
@@ -893,3 +1269,15 @@ selection:
   at that moment keep what they typed.
 - The answer to a changing tool says what it did in a line (how many lines
   or matches) so that the model need not read the document again to check.
+
+Kind `writer`: the desktop application's Word tools, with the same names,
+descriptions and arguments as its catalogue (`aster-tools`) minus the
+`document` argument: `read_word`, `get_outline`, `search_document`,
+`insert_paragraphs`, `replace_paragraphs`, `delete_blocks`,
+`find_and_replace`, `format_text`, `edit_table`, and `list_versions`,
+`save_version`. Blocks are numbered from 1 in the order of the body, a
+table counting as one. Each call that changes the document is one change
+(one undo step of the token's own list, one history entry). Where the
+catalogue's description speaks of something this server does not do
+(recording tracked changes, a selection), the server says what it does
+instead.

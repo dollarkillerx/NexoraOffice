@@ -45,7 +45,7 @@ describe("the developer page's starting states", () => {
       });
       return wbs.map((x) => `${x.title.split(" ")[0]}:${x.role}`).sort();
     };
-    expect(await roles("admin")).toEqual(["Big:owner", "Empty:owner", "Mika's:edit", "Read-only:view", "季度报告:owner", "销售统计:owner", "项目笔记:owner"]);
+    expect(await roles("admin")).toEqual(["Big:owner", "Empty:owner", "Mika's:edit", "Read-only:view", "产品发布:owner", "季度报告:owner", "销售统计:owner", "项目笔记:owner"]);
     expect(await roles("viewer")).toEqual(["销售统计:view"]);
     expect(await roles("guest")).toEqual(["销售统计:view"]);
   });

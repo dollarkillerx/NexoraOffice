@@ -6,13 +6,14 @@ describe("kinds of file", () => {
     expect(kindOfFileName("销售.xlsx")).toBe("sheet");
     expect(kindOfFileName("Report.DOCX")).toBe("writer");
     expect(kindOfFileName("Report.XLSX")).toBe("sheet");
+    expect(kindOfFileName("Deck.PPTX")).toBe("slides");
     expect(kindOfFileName("notes.md")).toBe("markdown");
     expect(kindOfFileName("README.markdown")).toBe("markdown");
     expect(kindOfFileName("a.MD")).toBe("markdown");
   });
 
   it("refuses everything else", () => {
-    for (const n of ["a.doc", "a.pptx", "a.xls", "a.txt", "a", "md", "a.md.exe", "xlsx", ""]) expect(kindOfFileName(n), n).toBeNull();
+    for (const n of ["a.doc", "a.ppt", "a.xls", "a.txt", "a", "md", "a.md.exe", "xlsx", ""]) expect(kindOfFileName(n), n).toBeNull();
   });
 
   it("makes a title from the name without the extension", () => {
@@ -23,7 +24,7 @@ describe("kinds of file", () => {
   });
 
   it("offers the known extensions to the file chooser", () => {
-    expect(ACCEPT.split(",")).toEqual([".xlsx", ".md", ".markdown", ".docx"]);
+    expect(ACCEPT.split(",")).toEqual([".xlsx", ".md", ".markdown", ".docx", ".pptx"]);
   });
 
   it("lists a document of an unknown kind but does not offer to open it", () => {

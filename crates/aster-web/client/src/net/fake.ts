@@ -7,8 +7,8 @@
 
 import type {
   Account, AppliedOp, BlockView, CellView, DocKind, DocSummary, HistoryEntry, HttpMethodName, MethodName, Member, Methods, Notification,
-  Op, Patch, Presence, Range, Role, ShareLink, SheetMeta, SheetOp, Style, StylePatch, StyleTable, TextChange, TextEdit,
-  TokenInfo, User, Version, WorkbookInfo, WriterOp,
+  Op, Patch, SlidesPatch, Presence, Range, Role, ShareLink, SheetMeta, SheetOp, Style, StylePatch, StyleTable, TextChange, TextEdit,
+  SlideView, SlidesOp, TokenInfo, User, Version, WorkbookInfo, WriterOp,
 } from "../protocol";
 import { DOC_KINDS } from "../protocol";
 import { applyEdits, hasLoneSurrogate, normalize, sizeOf, transform } from "../text/ot";
@@ -17,6 +17,8 @@ import { FakeAuth, checkDisplayName, type Caller, type FakeBrowser } from "./fak
 import { OpError } from "../writer/apply";
 import { fail } from "./fakeErrors";
 import { WriterServer, blankBlocks } from "./fakeWriter";
+import { SlidesServer, blankSlides } from "./fakeSlides";
+import { OpFail } from "../slides/apply";
 import { viewCell } from "./fakeFormat";
 import type { RpcCall } from "./rpc";
 import { Emitter, OfflineError, RpcError, type ConnectionState, type Transport } from "./transport";
@@ -44,7 +46,7 @@ type FakeSheet = {
   merges: Range[];
 };
 
-type Snapshot = { sheets: FakeSheet[]; nextSheetId: number; text: string; blocks: BlockView[] | null };
+type Snapshot = { sheets: FakeSheet[]; nextSheetId: number; text: string; blocks: BlockView[] | null; slides: SlideView[] | null };
 
 type CellsEntry = { kind: "cells"; seq: number; sheet: number; before: Map<number, Stored | null>; after: Map<number, Stored | null> };
 type ResizeEntry = { kind: "resize"; seq: number; sheet: number; axis: "row" | "col"; index: number; count: number; before: number[]; after: number };
@@ -84,6 +86,8 @@ type FakeDoc = {
   restoreSeq: number;
   /** Word documents: the blocks, the log and the undo lists. */
   writer: WriterServer | null;
+  /** Presentations: the slides, the log and the undo lists. */
+  slides: SlidesServer | null;
 };
 
 export type FakeOptions = {
@@ -103,10 +107,14 @@ export type FakeOptions = {
 const RANK: Record<Role, number> = { view: 1, edit: 2, owner: 3 };
 
 const WRITER_OPS = new Set(["text", "look", "para", "split", "join", "add", "remove", "rows", "columns", "batch"]);
+const SLIDES_OPS = new Set([
+  "add_slide", "duplicate_slide", "delete_slides", "move_slides", "set_slide", "add_shape", "duplicate_shapes", "set_shapes", "delete_shapes", "order", "set_text",
+]);
 
 /** The kind of document a change is for, by its type. */
 function opKind(op: Op): DocKind {
   if (op.type === "edit") return "markdown";
+  if (SLIDES_OPS.has(op.type)) return "slides";
   return WRITER_OPS.has(op.type) ? "writer" : "sheet";
 }
 
@@ -219,7 +227,7 @@ export class FakeServer {
 
   // Docs -----------------------------------------------------------
 
-  createDoc(title = "Untitled", ownerId: string | null = null, kind: DocKind = "sheet", text = "", blocks?: readonly BlockView[]): FakeDoc {
+  createDoc(title = "Untitled", ownerId: string | null = null, kind: DocKind = "sheet", text = "", blocks?: readonly BlockView[], slideViews?: readonly SlideView[]): FakeDoc {
     const id = `wb_${this.nextDoc++}${Math.random().toString(36).slice(2, 6)}`;
     const wb: FakeDoc = {
       id, kind, title, seq: 0, updatedAt: this.options.now(), sheets: kind === "sheet" ? [blankSheet(1, "Sheet1")] : [],
@@ -228,6 +236,7 @@ export class FakeServer {
       nextVersion: 1, tokens: [], tokenMakers: new Map(), ownerId, members: new Map(), links: [], nextLink: 1,
       text, texts: new Map([[0, text]]), changes: [], restoreSeq: 0,
       writer: kind === "writer" ? new WriterServer(blocks ?? blankBlocks(), undefined, this.options.now) : null,
+      slides: kind === "slides" ? new SlidesServer(slideViews ?? blankSlides(), 0, this.options.now) : null,
     };
     this.docs.set(id, wb);
     return wb;
@@ -405,7 +414,8 @@ export class FakeServer {
         const { wb, role } = this.open(caller, (p as Methods["session.join"]["params"]).doc, "view");
         this.leave(conn);
         conn.doc = wb.id;
-        conn.presence = wb.kind === "sheet" ? { user, sheet: null, selection: null, active: null, editing: false } : { user, cursor: null };
+        conn.presence = wb.kind === "sheet" ? { user, sheet: null, selection: null, active: null, editing: false }
+          : wb.kind === "slides" ? { user, slide: null, shapes: [], editing: null } : { user, cursor: null };
         return {
           result: { doc: this.summary(wb, role), ...(wb.kind === "sheet" ? { info: this.info(wb) } : {}), users: this.presences(wb.id), role },
           after: () => this.broadcastUsers(wb.id, conn),
@@ -481,6 +491,7 @@ export class FakeServer {
         const q = p as Methods["op.undo"]["params"];
         const { wb } = this.open(caller, q.doc, "edit");
         if (wb.kind === "writer") return this.writerUndo(conn, user, wb, q.op_id, method === "op.redo");
+        if (wb.kind === "slides") return this.slidesUndo(conn, user, wb, q.op_id, method === "op.redo");
         this.ofKind(wb, "sheet");
         return this.applyUndo(conn, user, q.doc, q.op_id, method === "op.undo");
       }
@@ -507,6 +518,28 @@ export class FakeServer {
           return { result: { seq: v.info.seq, ...tmp.blocks(from, limit) } };
         }
         return { result: { seq: wb.seq, ...wb.writer!.blocks(from, limit) } };
+      }
+      case "slides.info": {
+        const q = p as Methods["slides.info"]["params"];
+        const { wb } = this.open(caller, q.doc, "view");
+        this.ofKind(wb, "slides");
+        if (q.version) {
+          const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
+          return { result: { info: new SlidesServer(v.snapshot.slides ?? []).info(wb.id, wb.title, v.info.seq) } };
+        }
+        return { result: { info: wb.slides!.info(wb.id, wb.title, wb.seq) } };
+      }
+      case "slides.read": {
+        const q = p as Methods["slides.read"]["params"];
+        const { wb } = this.open(caller, q.doc, "view");
+        this.ofKind(wb, "slides");
+        const from = Math.max(0, q.from ?? 0);
+        const limit = Math.min(100, Math.max(1, q.limit ?? 20));
+        if (q.version) {
+          const v = wb.versions.find((x) => x.info.id === q.version) ?? fail("not_found", "no such version");
+          return { result: { seq: v.info.seq, ...new SlidesServer(v.snapshot.slides ?? []).read(from, limit) } };
+        }
+        return { result: { seq: wb.seq, ...wb.slides!.read(from, limit) } };
       }
       case "text.read": {
         const q = p as Methods["text.read"]["params"];
@@ -554,6 +587,7 @@ export class FakeServer {
           wb.restoreSeq = wb.seq;
         }
         if (wb.writer && v.snapshot.blocks) wb.writer.restore(v.snapshot.blocks, wb.seq);
+        if (wb.slides && v.snapshot.slides) wb.slides.restore(v.snapshot.slides, wb.seq);
         wb.log.push({ seq: wb.seq, at: wb.updatedAt, by: user, type: "restore", sheet_name: null, range: null, cells: 0, detail: v.info.name || null });
         const seq = wb.seq;
         return {
@@ -833,9 +867,9 @@ export class FakeServer {
       id: `v_${wb.nextVersion++}`, seq: wb.seq, name, kind, created_at: this.options.now(),
       by: kind === "auto" ? null : { name: by.name, kind: by.kind },
       size: wb.kind === "markdown" ? new TextEncoder().encode(wb.text).length
-        : wb.writer ? 6000 + JSON.stringify(wb.writer.doc.body).length : 8000 + wb.sheets.reduce((n, s) => n + s.cells.size * 12, 0),
+        : wb.writer ? 6000 + JSON.stringify(wb.writer.doc.body).length : wb.slides ? 30000 + JSON.stringify(wb.slides.snapshot()).length : 8000 + wb.sheets.reduce((n, s) => n + s.cells.size * 12, 0),
     };
-    wb.versions.push({ info, snapshot: { sheets: wb.sheets.map(cloneSheet), nextSheetId: wb.nextSheetId, text: wb.text, blocks: wb.writer ? wb.writer.snapshot() : null } });
+    wb.versions.push({ info, snapshot: { sheets: wb.sheets.map(cloneSheet), nextSheetId: wb.nextSheetId, text: wb.text, blocks: wb.writer ? wb.writer.snapshot() : null, slides: wb.slides ? wb.slides.snapshot() : null } });
     return info;
   }
 
@@ -856,6 +890,7 @@ export class FakeServer {
     if (conn && conn.doc !== wbId) fail("not_joined", "join a doc first");
     const done = wb.opResults.get(opId);
     if (done !== undefined) return { result: { seq: done } };
+    if (wb.slides && (SLIDES_OPS.has(op.type) || op.type === "batch")) return this.applySlides(user, wb, opId, baseSeq ?? wb.seq, op as SlidesOp);
     if (opKind(op) !== wb.kind) fail("invalid_op", `this is a ${wb.kind} document`, "wrong_kind");
     if (op.type === "edit") return this.applyText(user, wb, opId, baseSeq ?? wb.seq, op.edits);
     if (wb.writer) return this.applyWriter(user, wb, opId, baseSeq ?? wb.seq, structuredClone(op) as WriterOp);
@@ -938,6 +973,42 @@ export class FakeServer {
     return { result: { seq }, after: () => this.broadcast(wb.id, note) };
   }
 
+  /** A change of a presentation: checked, applied by the client's own rules with the server's checks on, stored and announced. */
+  private applySlides(user: User, wb: FakeDoc, opId: string, baseSeq: number, op: SlidesOp): { result: { seq: number }; after?: () => void } {
+    if (!Number.isInteger(baseSeq) || baseSeq < 0 || baseSeq > wb.seq) fail("invalid_op", "base_seq is ahead of the document", "out_of_range");
+    const seq = wb.seq + 1;
+    let done;
+    try {
+      done = wb.slides!.apply(user, baseSeq, structuredClone(op) as SlidesOp, seq);
+    } catch (e) {
+      this.rethrow(e);
+    }
+    return this.finishSlides(user, wb, opId, seq, done);
+  }
+
+  private slidesUndo(conn: Connection, user: User, wb: FakeDoc, opId: string, redo: boolean): { result: { seq: number }; after?: () => void } {
+    if (conn.doc !== wb.id) fail("not_joined", "join a doc first");
+    const done = wb.opResults.get(opId);
+    if (done !== undefined) return { result: { seq: done } };
+    const seq = wb.seq + 1;
+    let out;
+    try {
+      out = wb.slides!.undo(user, redo, seq);
+    } catch (e) {
+      this.rethrow(e);
+    }
+    return this.finishSlides(user, wb, opId, seq, out);
+  }
+
+  private finishSlides(user: User, wb: FakeDoc, opId: string, seq: number, done: { op: AppliedOp; patch: SlidesPatch }): { result: { seq: number }; after?: () => void } {
+    wb.seq = seq;
+    wb.updatedAt = this.options.now();
+    wb.opResults.set(opId, seq);
+    wb.log.push(SlidesServer.entry(seq, wb.updatedAt, user, done.op as { type: HistoryEntry["type"] }));
+    const note: Notification = { method: "op.applied", params: { doc: wb.id, seq, op_id: opId, by: this.roomUser(wb.id, user), op: done.op, patch: done.patch } };
+    return { result: { seq }, after: () => this.broadcast(wb.id, note) };
+  }
+
   private writerUndo(conn: Connection, user: User, wb: FakeDoc, opId: string, redo: boolean): { result: { seq: number }; after?: () => void } {
     if (conn.doc !== wb.id) fail("not_joined", "join a doc first");
     const done = wb.opResults.get(opId);
@@ -959,6 +1030,11 @@ export class FakeServer {
 
   /** What the Word rules refuse becomes the server's answer. */
   private rethrow(e: unknown): never {
+    if (e instanceof OpFail) {
+      if (e.code === "conflict") return fail("conflict", "the change no longer fits");
+      if (e.code === "too_large") return fail("too_large", "too much");
+      return fail("invalid_op", e.message, e.reason as never);
+    }
     if (e instanceof OpError) {
       if (e.code === "conflict") return fail("conflict", "the change no longer fits");
       if (e.reason === "too_large") return fail("too_large", "the paragraph is too long");

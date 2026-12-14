@@ -8,6 +8,7 @@ import { FakeServer, type FakeBrowser } from "../net/fake";
 import { generatePassword } from "../net/password";
 import type { Account, BlockView, Look, ParaView, Span, Style, User } from "../protocol";
 import { PLAIN_LOOK } from "../net/fakeWriter";
+import { SLIDES_TITLE, demoSlides, startSlidesSimulation } from "./fakeSlides";
 
 /** The states `?fake=1&as=…` can start in; the first is the default. */
 export const FAKE_STARTS = ["admin", "setup", "signedout", "viewer", "guest", "mustchange"] as const;
@@ -68,11 +69,13 @@ export function createFakeWorld(start: FakeStart): FakeWorld {
   seedBig(server, owner);
   const project = seedNotes(server, owner);
   const report = seedWord(server, owner);
+  const deck = server.createDoc(SLIDES_TITLE, owner, "slides", "", undefined, demoSlides());
   server.createDoc("Empty spreadsheet", owner);
   if (mika && admin && viewer) {
     sales.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
     sales.members.set(viewer.id, { account: viewer.id, username: viewer.username, display_name: viewer.display_name, role: "view", via_link: null, added_at: Date.now() - 3_600_000 });
     report.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
+    deck.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
     project.members.set(mika.id, { account: mika.id, username: mika.username, display_name: mika.display_name, role: "edit", via_link: null, added_at: Date.now() - 86_400_000 });
     const budget = server.createDoc("Mika's budget", mika.id);
     budget.members.set(admin.id, { account: admin.id, username: admin.username, display_name: admin.display_name, role: "edit", via_link: null, added_at: Date.now() - 7_200_000 });
@@ -385,6 +388,7 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
   if (!wb || !mikaAccount) return { stop() {}, mikeEdits() {}, claudeWrites() {}, mikaTypes() {}, claudeInserts() {} };
   const notes = startNotesSimulation(server, mikaAccount);
   const word = startWordSimulation(server, mikaAccount);
+  const slides = startSlidesSimulation(server, mikaAccount);
   const sheetId = wb.sheets[0]!.id;
   const transport = server.connect(server.signedInBrowser(mikaAccount));
   transport.autoReconnectMs = 1000;
@@ -439,6 +443,7 @@ export function startSimulation(server: FakeServer, mikaAccount: Account | undef
       mika.close();
       notes.stop();
       word.stop();
+      slides.stop();
     },
     mikeEdits,
     claudeWrites,

@@ -244,6 +244,8 @@ function describeEntry(e: HistoryEntry, t: ReturnType<typeof useT>): string {
     case "remove": return t("history.remove");
     case "rows": return t("history.rows");
     case "columns": return t("history.columns");
+    case "add_slide": case "duplicate_slide": case "delete_slides": case "move_slides": case "set_slide": case "add_shape":
+    case "duplicate_shapes": case "set_shapes": case "delete_shapes": case "order": case "set_text": return t(`history.s.${e.type}` as const);
   }
 }
 
@@ -392,9 +394,10 @@ export function PeoplePanel({ store, session }: PanelProps) {
   );
 }
 
-function where(place: { cell: string } | { line: number } | { paragraph: number } | null, t: ReturnType<typeof useT>): string {
+function where(place: { cell: string } | { line: number } | { paragraph: number } | { slide: number } | null, t: ReturnType<typeof useT>): string {
   if (!place) return t("people.idle");
   if ("paragraph" in place) return t("people.atParagraph", { n: place.paragraph });
+  if ("slide" in place) return t("people.atSlide", { n: place.slide });
   return "cell" in place ? t("people.at", { cell: place.cell }) : t("people.atLine", { line: place.line });
 }
 

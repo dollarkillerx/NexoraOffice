@@ -20,8 +20,8 @@ export type User = {
 export type Role = "owner" | "edit" | "view";
 
 /** The kinds of document this client knows. A server may list others; those are shown but not opened. */
-export type DocKind = "sheet" | "markdown" | "writer";
-export const DOC_KINDS: readonly DocKind[] = ["sheet", "markdown", "writer"];
+export type DocKind = "sheet" | "markdown" | "writer" | "slides";
+export const DOC_KINDS: readonly DocKind[] = ["sheet", "markdown", "writer", "slides"];
 
 export type DocSummary = {
   id: string;
@@ -142,7 +142,7 @@ export type WriterCursor = { anchor: WriterPos; head: WriterPos; seq: number };
 export type WriterPresence = { cursor: WriterCursor | null };
 
 /** Where someone is in a document; the second half goes by the document's kind. */
-export type Presence = { user: User } & (SheetPresence | TextPresence | WriterPresence);
+export type Presence = { user: User } & (SheetPresence | TextPresence | WriterPresence | SlidesPresence);
 
 export function isSheetPresence(p: Presence): p is { user: User } & SheetPresence {
   return "sheet" in p;
@@ -152,6 +152,10 @@ export function isTextPresence(p: Presence): p is { user: User } & TextPresence 
 }
 export function isWriterPresence(p: Presence): p is { user: User } & WriterPresence {
   return "cursor" in p && (p.cursor === null || typeof p.cursor.anchor === "object");
+}
+
+export function isSlidesPresence(p: Presence): p is { user: User } & SlidesPresence {
+  return "slide" in p && "shapes" in p;
 }
 
 export type StyleTable = { [id: string]: Style };
@@ -175,7 +179,7 @@ export const INVALID_OP_REASONS = [
   "bad_sheet_name", "name_taken", "last_sheet", "out_of_range", "too_many_cells", "formula_reaches_outside",
   "bad_formula", "structure_blocked", "sheet_held", "nothing_to_undo", "nothing_to_redo", "bad_style",
   "bad_name", "bad_username", "username_taken", "bad_password", "own_account", "is_owner", "wrong_kind",
-  "bad_edits", "bad_text", "bad_id", "id_taken", "wrong_block", "bad_link", "last_cell",
+  "bad_edits", "bad_text", "bad_id", "id_taken", "wrong_block", "bad_link", "last_cell", "wrong_shape",
 ] as const;
 export const FORBIDDEN_REASONS = [
   "read_only", "owner_only", "admin_only", "account_only", "sign_in_required", "password_change_required",
@@ -346,7 +350,7 @@ export type WriterPatch = {
   removed: BlockId[];
 };
 
-export type Op = SheetOp | TextOp | WriterOp;
+export type Op = SheetOp | TextOp | WriterOp | SlidesOp;
 
 export type AppliedOp = Op | { type: "undo"; target_seq: number } | { type: "redo"; target_seq: number };
 
@@ -356,6 +360,240 @@ export type Patch = {
   sheets?: SheetMeta[];
   reload?: number[];
 };
+
+// Presentations ----------------------------------------------------------
+
+export type SlideId = number;
+/** Unique among the shapes of one slide; above 0 (0 in `inherited`). */
+export type ShapeId = number;
+
+export type SlidesInfo = {
+  id: string;
+  title: string;
+  seq: number;
+  /** Of every slide, CSS pixels (96 to the inch). */
+  size: { width: number; height: number };
+  slides: SlideId[];
+  layouts: { id: number; name: string }[];
+};
+
+/** "#rrggbb" or "#rrggbbaa". */
+export type Color = string;
+export type Fill =
+  | { type: "solid"; color: Color }
+  /** `angle` in degrees clockwise from left-to-right; `at` from 0 to 1. */
+  | { type: "gradient"; angle: number; stops: { at: number; color: Color }[] }
+  | { type: "picture"; media: string };
+export type ArrowHead = "triangle" | "arrow" | "stealth" | "diamond" | "oval";
+export type Stroke = {
+  color: Color;
+  width: number;
+  dash?: "dash" | "dot" | "dash_dot";
+  /** At the start and at the end of the line. */
+  head?: ArrowHead;
+  tail?: ArrowHead;
+};
+
+export type ShapePath = {
+  /** SVG path data in the shape's own box (0..w, 0..h). */
+  d: string;
+  fill: boolean;
+  stroke: boolean;
+  shade?: "darken" | "darken_less" | "lighten" | "lighten_less";
+};
+
+export type SlideSpan = {
+  /** "\n" is a line break inside the paragraph. */
+  t: string;
+  /** Points. */
+  size: number;
+  b?: true;
+  i?: true;
+  u?: true;
+  s?: true;
+  va?: "sup" | "sub";
+  color: Color;
+  bg?: Color;
+  font?: string;
+  /** http:, https: or mailto:. */
+  link?: string;
+};
+
+export type SlidePara = {
+  align: "left" | "center" | "right" | "justify";
+  /** 0 to 8. */
+  level: number;
+  list?: "bullet" | "number";
+  /** The bullet or number as it shows ("•", "2."). */
+  mark?: string;
+  /** Left edge of the text, CSS pixels. */
+  margin: number;
+  /** Of the first line against the margin; negative when the mark hangs. */
+  indent: number;
+  /** Line height as a multiple of the font's. */
+  line?: number;
+  before?: number;
+  after?: number;
+  spans: SlideSpan[];
+  /** Points: the height of an empty paragraph's line. */
+  end_size: number;
+};
+
+export type TextBody = {
+  /** Where the text goes inside the shape's box; absent: all of it. */
+  box?: { x: number; y: number; w: number; h: number };
+  /** Left, top, right, bottom. */
+  insets: [number, number, number, number];
+  anchor: "top" | "middle" | "bottom";
+  wrap: boolean;
+  /** Every size is multiplied by it, when not 1. */
+  scale?: number;
+  vertical?: true;
+  paras: SlidePara[];
+};
+
+export type TableCellView = {
+  span?: number;
+  row_span?: number;
+  covered?: true;
+  fill?: Fill;
+  /** Top, right, bottom, left. */
+  borders?: [Stroke | null, Stroke | null, Stroke | null, Stroke | null];
+  text: TextBody;
+};
+
+export type TableGrid = { cols: number[]; rows: { height: number; cells: TableCellView[] }[] };
+
+export type ShapeView = {
+  id: ShapeId;
+  kind: "shape" | "line" | "picture" | "table" | "chart" | "other";
+  placeholder?: "title" | "body" | "footer" | "other";
+  /** Shapes of one group carry the same number. */
+  group?: number;
+  /** CSS pixels, before turning. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Degrees clockwise about the centre. */
+  rot?: number;
+  flip_h?: true;
+  flip_v?: true;
+  paths?: ShapePath[];
+  fill?: Fill;
+  line?: Stroke;
+  text?: TextBody;
+  /** `crop`: shares cut off left, top, right, bottom. */
+  picture?: { media: string; crop?: [number, number, number, number] };
+  table?: TableGrid;
+  /** For "chart" and "other": what it is, in English. */
+  label?: string;
+};
+
+export type SlideView = {
+  id: SlideId;
+  hidden?: true;
+  layout?: number;
+  /** "\n" between paragraphs. */
+  notes: string;
+  /** null is white. */
+  background: Fill | null;
+  /** What the layout and the master draw behind the slide's own shapes; shown, never changed. */
+  inherited: ShapeView[];
+  /** The slide's own, in drawing order. */
+  shapes: ShapeView[];
+};
+
+export type NewShape = {
+  kind: "text" | "rect" | "round_rect" | "ellipse" | "triangle" | "right_arrow" | "line";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** "\n" between paragraphs. */
+  text?: string;
+};
+
+export type ShapeSet = {
+  id: ShapeId;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  rot?: number;
+  flip_h?: boolean;
+  flip_v?: boolean;
+  fill?: { type: "solid"; color: Color } | null;
+  line?: { color: Color; width: number } | null;
+};
+
+export type SpanSet = {
+  t: string;
+  size?: number;
+  b?: boolean;
+  i?: boolean;
+  u?: boolean;
+  s?: boolean;
+  va?: "sup" | "sub" | null;
+  color?: Color;
+  bg?: Color | null;
+  font?: string;
+  link?: string | null;
+};
+
+export type ParaSet = {
+  align?: "left" | "center" | "right" | "justify";
+  level?: number;
+  list?: "bullet" | "number" | null;
+  spans: SpanSet[];
+};
+
+export type SlidesOp =
+  | { type: "add_slide"; id: SlideId; after: SlideId | null; layout?: number }
+  | { type: "duplicate_slide"; slide: SlideId; id: SlideId }
+  | { type: "delete_slides"; slides: SlideId[] }
+  | { type: "move_slides"; slides: SlideId[]; after: SlideId | null }
+  | {
+      type: "set_slide";
+      slide: SlideId;
+      hidden?: boolean;
+      notes?: string;
+      layout?: number;
+      background?: { type: "solid"; color: Color } | null;
+    }
+  | { type: "add_shape"; slide: SlideId; id: ShapeId; shape: NewShape }
+  | { type: "duplicate_shapes"; slide: SlideId; shapes: ShapeId[]; ids: ShapeId[]; to?: SlideId; dx: number; dy: number }
+  | { type: "set_shapes"; slide: SlideId; shapes: ShapeSet[] }
+  | { type: "delete_shapes"; slide: SlideId; shapes: ShapeId[] }
+  | { type: "order"; slide: SlideId; shapes: ShapeId[]; to: "front" | "back" | "forward" | "backward" }
+  | { type: "set_text"; slide: SlideId; shape: ShapeId; cell?: { row: number; col: number }; paras: ParaSet[] }
+  | { type: "batch"; ops: SlidesOp[] };
+
+export type SlidesPatch = {
+  /** Present when slides were added, removed or moved: all of them, in order. */
+  order?: SlideId[];
+  /** Slides that are new, or changed in more than their own shapes: whole. */
+  slides?: SlideView[];
+  /** For slides not in `slides`. */
+  shapes?: {
+    slide: SlideId;
+    /** Shapes that are new or changed. */
+    set: ShapeView[];
+    /** Present when shapes were added, removed or moved in the drawing order: all of them; one not in it is gone. */
+    order?: ShapeId[];
+  }[];
+};
+
+/** Where someone is in a presentation. */
+export type SlidesPresence = {
+  slide: SlideId | null;
+  shapes: ShapeId[];
+  editing: ShapeId | null;
+};
+
+/** Ids of new slides and shapes are the client's: from here to there, at random. */
+export const MIN_NEW_ID = 1_048_576;
+export const MAX_NEW_ID = 2_147_483_647;
 
 // Versions, history, tokens ---------------------------------------------
 
@@ -407,7 +645,7 @@ export type Methods = {
   "session.hello": { params: Record<string, never>; result: { user: User; server: ServerInfo } };
   "session.join": { params: { doc: string }; result: { doc: DocSummary; users: Presence[]; role: Role; info?: WorkbookInfo } };
   "session.leave": { params: Record<string, never>; result: Record<string, never> };
-  "session.presence": { params: SheetPresence | TextPresence | WriterPresence; result: Record<string, never> };
+  "session.presence": { params: SheetPresence | TextPresence | WriterPresence | SlidesPresence; result: Record<string, never> };
   "auth.me": {
     params: Record<string, never>;
     result: { account: Account | null; guest: Guest | null; setup: { code_needed: boolean } | null; server: ServerInfo };
@@ -461,6 +699,11 @@ export type Methods = {
     params: { doc: string; from?: number; limit?: number; version?: string };
     result: { seq: number; total: number; blocks: BlockView[] };
   };
+  "slides.info": { params: { doc: string; version?: string }; result: { info: SlidesInfo } };
+  "slides.read": {
+    params: { doc: string; from?: number; limit?: number; version?: string };
+    result: { seq: number; total: number; slides: SlideView[] };
+  };
   "op.apply": { params: { doc: string; op_id: string; base_seq: number; op: Op }; result: { seq: number } };
   "op.undo": { params: { doc: string; op_id: string }; result: { seq: number } };
   "op.redo": { params: { doc: string; op_id: string }; result: { seq: number } };
@@ -493,7 +736,7 @@ export const HTTP_METHODS = [
 export type HttpMethodName = (typeof HTTP_METHODS)[number];
 
 export type Notifications = {
-  "op.applied": { doc: string; seq: number; op_id: string; by: User; op: AppliedOp; patch?: Patch | WriterPatch };
+  "op.applied": { doc: string; seq: number; op_id: string; by: User; op: AppliedOp; patch?: Patch | WriterPatch | SlidesPatch };
   "cells.updated": { doc: string; seq: number; patch: Patch };
   "presence.changed": { doc: string; presence: Presence };
   "users.changed": { doc: string; users: Presence[] };

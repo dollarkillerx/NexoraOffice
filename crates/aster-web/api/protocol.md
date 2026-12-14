@@ -29,14 +29,16 @@ Files go over plain HTTP:
   standalone HTML page (`text/html; charset=utf-8`), written the way the
   desktop application exports it: raw HTML in the source is shown as text,
   never passed through, and there are no scripts. Other kinds answer 400.
-- `GET /api/docs/{id}/media/{media}` — a picture of a Word document
-  (section 4, "Word documents"); with `?version=` one of a saved version.
+- `GET /api/docs/{id}/media/{media}` — a picture of a Word document or
+  of a presentation (section 4, "Word documents"); with `?version=` one
+  of a saved version.
 
 | Kind | File | What an upload may be | What a download is |
 |---|---|---|---|
 | `sheet` | .xlsx | an .xlsx | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` |
 | `markdown` | .md | text in UTF-8 (a byte-order mark is dropped) or in UTF-16 with a byte-order mark, and other encodings as far as the server can tell them; line ends become `\n` | `text/markdown; charset=utf-8`, with `\n` line ends |
 | `writer` | .docx | a .docx | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` |
+| `slides` | .pptx | a .pptx | `application/vnd.openxmlformats-officedocument.presentationml.presentation` |
 
 The upload needs an account; the downloads need any role on the document
 (section 4, "Sharing").
@@ -135,7 +137,7 @@ type User = {
 
 type Role = "owner" | "edit" | "view";
 
-type DocKind = "sheet" | "markdown" | "writer";   // more kinds will follow
+type DocKind = "sheet" | "markdown" | "writer" | "slides";
 
 type DocSummary = {
   id: string;
@@ -212,8 +214,8 @@ type CellView = {
 };
 
 // Where someone is in a document; the second half goes by the document's kind.
-type Presence = { user: User } & (SheetPresence | TextPresence | WriterPresence);
-// WriterPresence: section 4, "Word documents"
+type Presence = { user: User } & (SheetPresence | TextPresence | WriterPresence | SlidesPresence);
+// WriterPresence: section 4, "Word documents"; SlidesPresence: "Presentations"
 
 type SheetPresence = {
   sheet: number | null;        // sheet id, null before the first report
@@ -258,8 +260,8 @@ Standard JSON-RPC codes for malformed calls (`-32700`, `-32600`, `-32601`,
 | -32001 | `not_found` | No such document, sheet, version, token, account, member or link. A document the caller has no role on is answered exactly like one that does not exist. `data.reason` is `no_such_account` when `share.add` names nobody. |
 | -32002 | `not_joined` | The method needs `session.join` first, or a WebSocket. |
 | -32003 | `forbidden` | The caller is known but may not do this. `data.reason`: `read_only` (it needs the `edit` role, or an `edit` token), `owner_only`, `admin_only`, `account_only` (guests and tokens may not), `sign_in_required` (the link does not take guests), `password_change_required`. |
-| -32004 | `conflict` | The change no longer fits: its cell was deleted, or an undo would overwrite someone else's later change. Also the answer of `text.changes`, and of an edit whose `base_seq` lies before a restore, when a version was restored in between. In a Word document: the change names a block that is gone or that was split or put back since (section 4, "Word documents"). |
-| -32005 | `invalid_op` | The change itself is wrong. `data.reason` says why: `bad_sheet_name`, `name_taken`, `last_sheet`, `out_of_range`, `too_many_cells`, `formula_reaches_outside`, `bad_formula` (it cannot be read, or it refers to its own cell), `structure_blocked` (rows or columns cannot move here, for example through a merged area), `sheet_held` (the sheet cannot be deleted or renamed now), `nothing_to_undo`, `nothing_to_redo`, `bad_style`, `bad_name` (a title, a version's, token's or person's name), `bad_username`, `username_taken`, `bad_password` (shorter than 8 or longer than 128 characters), `own_account` (an administrator changing their own rights), `is_owner` (sharing a document with its owner), `wrong_kind` (the method or the change is for another kind of document), `bad_edits` and `bad_text` (section 4, "Text"), `bad_id`, `id_taken`, `wrong_block` (a table where a paragraph is needed, or the other way round), `bad_link`, `last_cell` (section 4, "Word documents"). |
+| -32004 | `conflict` | The change no longer fits: its cell was deleted, or an undo would overwrite someone else's later change. Also the answer of `text.changes`, and of an edit whose `base_seq` lies before a restore, when a version was restored in between. In a Word document: the change names a block that is gone or that was split or put back since (section 4, "Word documents"). In a presentation: it names a slide or shape that is gone (section 4, "Presentations"). |
+| -32005 | `invalid_op` | The change itself is wrong. `data.reason` says why: `bad_sheet_name`, `name_taken`, `last_sheet`, `out_of_range`, `too_many_cells`, `formula_reaches_outside`, `bad_formula` (it cannot be read, or it refers to its own cell), `structure_blocked` (rows or columns cannot move here, for example through a merged area), `sheet_held` (the sheet cannot be deleted or renamed now), `nothing_to_undo`, `nothing_to_redo`, `bad_style`, `bad_name` (a title, a version's, token's or person's name), `bad_username`, `username_taken`, `bad_password` (shorter than 8 or longer than 128 characters), `own_account` (an administrator changing their own rights), `is_owner` (sharing a document with its owner), `wrong_kind` (the method or the change is for another kind of document), `bad_edits` and `bad_text` (section 4, "Text"), `bad_id`, `id_taken`, `wrong_block` (a table where a paragraph is needed, or the other way round), `bad_link`, `last_cell` (section 4, "Word documents"), `wrong_shape` (section 4, "Presentations"). |
 | -32006 | `too_large` | A file or message over the limit. |
 | -32007 | `unauthorized` | No valid session, no `session.hello` yet, or a bad or revoked token. A client that gets it goes to the sign-in page. |
 | -32008 | `bad_file` | The upload is not a file of that kind that this server can read. |
@@ -273,15 +275,17 @@ Limits: a `/rpc` or WebSocket message is at most 4 MiB; an upload at most
 most 20,000 cells per call (the range is cut to what fits and `range` in the
 result says what was answered); a text document holds at most 2,000,000
 UTF-16 code units; a paragraph of a Word document at most 100,000, and a
-Word document at most 50,000 blocks.
+Word document at most 50,000 blocks; a presentation at most 2,000 slides
+of at most 2,000 shapes each, the text of a shape at most 100,000 units.
 
 ## 4. Methods
 
 `doc` is always a document id, `sheet` a sheet id. Some methods belong to
 one kind of document: `workbook.info` and `sheet.cells` to `sheet`, the
-`text.*` methods to `markdown`, the `writer.*` methods to `writer`;
-`op.undo` and `op.redo` to `sheet` and `writer`. Called for a document of
-another kind they answer `invalid_op` with `wrong_kind`.
+`text.*` methods to `markdown`, the `writer.*` methods to `writer`, the
+`slides.*` methods to `slides`; `op.undo` and `op.redo` to `sheet`,
+`writer` and `slides`. Called for a document of another kind they answer
+`invalid_op` with `wrong_kind`.
 
 ### Session (WebSocket only)
 
@@ -290,7 +294,7 @@ another kind they answer `invalid_op` with `wrong_kind`.
 | `session.hello` | `{}` | `{user: User, server: ServerInfo}` |
 | `session.join` | `{doc}` | `{doc: DocSummary, users: Presence[], role: Role, info?: WorkbookInfo}` |
 | `session.leave` | `{}` | `{}` |
-| `session.presence` | a `SheetPresence`, a `TextPresence` or a `WriterPresence`, by the document's kind | `{}` |
+| `session.presence` | a `SheetPresence`, a `TextPresence`, a `WriterPresence` or a `SlidesPresence`, by the document's kind | `{}` |
 
 - `ServerInfo` is `{version: string, public_url?: string}`. `public_url` is
   present only when the server was started with `--public-url`: that
@@ -304,7 +308,8 @@ another kind they answer `invalid_op` with `wrong_kind`.
   `users.changed`.
 - `session.join` answers `info` for a `sheet` only. For a text document
   the client reads the content next, with `text.read`; for a Word document
-  with `writer.info` and `writer.blocks`.
+  with `writer.info` and `writer.blocks`; for a presentation with
+  `slides.info` and `slides.read`.
 - A connection is in at most one document. `session.join` while in another
   leaves that one first. Joining again (after a reconnect) is how a client
   catches up: it joins, then reads the cells it shows again.
@@ -381,7 +386,7 @@ account) or through a **share link**.
 
 | Needs | Methods |
 |---|---|
-| any role | `doc.get`, `session.join`, `session.presence`, `workbook.info`, `sheet.cells`, `text.read`, `text.changes`, `writer.info`, `writer.blocks`, `version.list`, `history.list`, the downloads (pictures included) |
+| any role | `doc.get`, `session.join`, `session.presence`, `workbook.info`, `sheet.cells`, `text.read`, `text.changes`, `writer.info`, `writer.blocks`, `slides.info`, `slides.read`, `version.list`, `history.list`, the downloads (pictures included) |
 | `edit` or `owner` | `op.apply`, `op.undo`, `op.redo`, `doc.rename`, `version.create`, `version.restore` |
 | `edit` or `owner`, and an account | `token.list`, `token.create`, `token.revoke` |
 | `owner` | `share.list`, `share.add`, `share.remove`, `share.link_create`, `share.link_update`, `share.link_revoke` |
@@ -475,10 +480,12 @@ type ShareLink = {
   it before opening a document, to learn its kind.
 - `doc.create`: `kind` is `sheet` when absent. A new sheet document has one
   empty sheet; a new Markdown document is empty; a new Word document has
-  one empty paragraph. An unknown kind is `-32602`.
+  one empty paragraph; a new presentation has one slide with a title and
+  a subtitle to fill in. An unknown kind is `-32602`.
 - With `version` (a version id), `workbook.info`, `sheet.cells`,
-  `text.read`, `writer.info` and `writer.blocks` answer from that saved
-  version instead of the current state: this is the read-only preview.
+  `text.read`, `writer.info`, `writer.blocks`, `slides.info` and
+  `slides.read` answer from that saved version instead of the current
+  state: this is the read-only preview.
 
 ### Cells (kind `sheet`)
 
@@ -501,8 +508,8 @@ holds every style id the listed cells use.
   unique per change. Sending the same `op_id` again answers the first result
   and changes nothing: a client that lost its connection sends its unanswered
   changes again after joining.
-- `op` is a change of the document's kind: a `SheetOp`, a `TextOp` or a
-  `WriterOp`. One of another kind is `wrong_kind`.
+- `op` is a change of the document's kind: a `SheetOp`, a `TextOp`, a
+  `WriterOp` or a `SlidesOp`. One of another kind is `wrong_kind`.
 - `base_seq` is the document's `seq` the caller had seen when the person made
   the change. One above the document's `seq` is `out_of_range`. Changes that were applied after it do not make the change
   wrong: the server moves it through them.
@@ -514,13 +521,15 @@ holds every style id the listed cells use.
   - In a text document: see "Text" below; there is never a `conflict`
     while the edit is not too old.
   - In a Word document: see "Word documents" below.
+  - In a presentation nothing is moved: see "Presentations" below.
 - Every accepted change gets the next `seq`, is stored, and is then sent to
   everyone in the document, the caller included, as `op.applied`. The caller
   recognises its own by `op_id`. The `op` in `op.applied` is the change as it
   was applied: already moved, when `base_seq` was old. The answer to
   `op.apply` and the caller's own `op.applied` may arrive in either order.
-- `op.undo` and `op.redo` are for sheets and Word documents; what follows
-  is the sheet's rules, a Word document's are in "Word documents". (In a
+- `op.undo` and `op.redo` are for sheets, Word documents and
+  presentations; what follows is the sheet's rules, the others' are in
+  "Word documents" and "Presentations". (In a
   text document the client undoes by sending the edit that takes its own
   change back; see "Text".)
   `op.undo` undoes the caller's own latest change that is not undone yet;
@@ -533,7 +542,7 @@ holds every style id the listed cells use.
   document is open on the server, not for ever.
 
 ```ts
-type Op = SheetOp | TextOp | WriterOp;   // see "Text" and "Word documents"
+type Op = SheetOp | TextOp | WriterOp | SlidesOp;   // see "Text", "Word documents", "Presentations"
 
 type SheetOp =
   | { type: "set_cells"; sheet: number; cells: { r: number; c: number; input: string }[] }
@@ -944,6 +953,288 @@ took out. Changes by one author that follow each other with less than
 entry, whatever their types: `from_seq` to `seq`, `at` and `type` of the
 newest, the counts summed.
 
+### Presentations (kind `slides`)
+
+A presentation is a list of slides; a slide is a list of shapes in drawing
+order. Slides and shapes have ids and a change names what it changes, so
+nothing is moved through earlier changes: of two changes to the same
+thing, the later one in the server's order stands. The server keeps the
+presentation as the desktop application's model and the file it came
+from, so what a client does not show or change (animations, transitions,
+charts, masters) is still in the file that is downloaded.
+
+| Method | Params | Result |
+|---|---|---|
+| `slides.info` | `{doc, version?}` | `{info: SlidesInfo}` |
+| `slides.read` | `{doc, from?, limit?, version?}` | `{seq, total, slides: SlideView[]}` |
+
+```ts
+type SlideId = number;   // stays with the slide while slides move
+type ShapeId = number;   // unique among the shapes of one slide; above 0
+
+type SlidesInfo = {
+  id: string;
+  title: string;
+  seq: number;
+  size: { width: number; height: number };   // of every slide, CSS pixels
+                                              // (96 to the inch)
+  slides: SlideId[];                          // in order
+  layouts: { id: number; name: string }[];    // what a new slide can take
+};
+
+type SlideView = {
+  id: SlideId;
+  hidden?: true;         // left out of a show
+  layout?: number;       // SlidesInfo.layouts[].id
+  notes: string;         // speaker notes, "\n" between paragraphs
+  background: Fill | null;   // null is white
+  inherited: ShapeView[];    // what the layout and the master draw behind
+                             // the slide's own shapes; shown, never changed
+  shapes: ShapeView[];   // the slide's own, in drawing order
+};
+
+type ShapeView = {
+  id: ShapeId;           // 0 in `inherited`
+  kind: "shape" | "line" | "picture" | "table" | "chart" | "other";
+  placeholder?: "title" | "body" | "footer" | "other";
+  group?: number;        // shapes of one group carry the same number
+  x: number; y: number; w: number; h: number;   // CSS pixels, before turning
+  rot?: number;          // degrees clockwise about the centre
+  flip_h?: true; flip_v?: true;
+  paths?: ShapePath[];   // the outline, in the shape's own box (0..w, 0..h);
+                         // absent: the box itself
+  fill?: Fill;           // absent: none
+  line?: Stroke;         // absent: none
+  text?: TextBody;       // for a shape that takes text
+  picture?: { media: string; crop?: [number, number, number, number] };
+                         // shares cut off left, top, right, bottom
+  table?: TableGrid;
+  label?: string;        // for "chart" and "other": what it is, in English
+};
+
+type ShapePath = {
+  d: string;             // SVG path data
+  fill: boolean;         // painted with the shape's fill
+  stroke: boolean;       // drawn with the shape's line
+  shade?: "darken" | "darken_less" | "lighten" | "lighten_less";
+};
+
+type Color = string;     // "#rrggbb" or "#rrggbbaa"
+type Fill =
+  | { type: "solid"; color: Color }
+  | { type: "gradient"; angle: number; stops: { at: number; color: Color }[] }
+                         // angle in degrees clockwise from left-to-right;
+                         // at from 0 to 1
+  | { type: "picture"; media: string };
+type Stroke = {
+  color: Color;
+  width: number;         // CSS pixels
+  dash?: "dash" | "dot" | "dash_dot";
+  head?: ArrowHead; tail?: ArrowHead;   // at the start and at the end
+};
+type ArrowHead = "triangle" | "arrow" | "stealth" | "diamond" | "oval";
+
+type TextBody = {
+  box?: { x: number; y: number; w: number; h: number };   // where the text
+                         // goes inside the shape's box; absent: all of it
+  insets: [number, number, number, number];   // left, top, right, bottom
+  anchor: "top" | "middle" | "bottom";
+  wrap: boolean;         // lines break at the box's width
+  scale?: number;        // every size is multiplied by it ("shrink on
+                         // overflow"), when not 1
+  vertical?: true;       // lines run top to bottom; a client may show such
+                         // text horizontally
+  paras: SlidePara[];    // at least one
+};
+
+type SlidePara = {
+  align: "left" | "center" | "right" | "justify";
+  level: number;         // 0 to 8
+  list?: "bullet" | "number";
+  mark?: string;         // the bullet or number as it shows ("•", "2.")
+  margin: number;        // left edge of the text, CSS pixels
+  indent: number;        // of the first line against it; negative when the
+                         // mark hangs
+  line?: number;         // line height as a multiple of the font's
+  before?: number; after?: number;   // space, CSS pixels
+  spans: SlideSpan[];    // empty for an empty paragraph
+  end_size: number;      // points: the height of an empty paragraph's line
+};
+
+type SlideSpan = {
+  t: string;             // "\n" is a line break inside the paragraph
+  size: number;          // points
+  b?: true; i?: true; u?: true; s?: true;
+  va?: "sup" | "sub";
+  color: Color;
+  bg?: Color;
+  font?: string;
+  link?: string;         // http:, https: or mailto:
+};
+
+type TableGrid = {
+  cols: number[];        // widths, CSS pixels
+  rows: {
+    height: number;
+    cells: {
+      span?: number; row_span?: number;
+      covered?: true;    // under a neighbour that spans
+      fill?: Fill;
+      borders?: [Stroke | null, Stroke | null, Stroke | null, Stroke | null];
+                         // top, right, bottom, left
+      text: TextBody;
+    }[];
+  }[];
+};
+```
+
+- `slides.read` answers the slides from index `from` (default 0), at most
+  `limit` (default 20, at most 100), each whole. A client reads page after
+  page until it has `total`; a page with another `seq` than the first:
+  start again. With `version`, both methods answer from that saved
+  version.
+- A picture is fetched as in a Word document
+  (`GET /api/docs/{id}/media/{media}`).
+- The server makes the outline of every preset shape and custom geometry
+  as path data, so a client needs no table of shapes. A client draws the
+  paths in order, scaled with the shape, and the text over them. While a
+  shape it resized is unanswered it stretches the paths it has.
+- Charts, diagrams, embedded objects and media are `chart` or `other`: a
+  client shows a labelled box. They can be moved, resized and deleted.
+
+```ts
+type SlidesOp =
+  | { type: "add_slide"; id: SlideId; after: SlideId | null; layout?: number }
+  | { type: "duplicate_slide"; slide: SlideId; id: SlideId }
+  | { type: "delete_slides"; slides: SlideId[] }
+  | { type: "move_slides"; slides: SlideId[]; after: SlideId | null }
+  | { type: "set_slide"; slide: SlideId; hidden?: boolean; notes?: string;
+      layout?: number; background?: { type: "solid"; color: Color } | null }
+  | { type: "add_shape"; slide: SlideId; id: ShapeId; shape: NewShape }
+  | { type: "duplicate_shapes"; slide: SlideId; shapes: ShapeId[]; ids: ShapeId[];
+      to?: SlideId; dx: number; dy: number }
+  | { type: "set_shapes"; slide: SlideId; shapes: ShapeSet[] }
+  | { type: "delete_shapes"; slide: SlideId; shapes: ShapeId[] }
+  | { type: "order"; slide: SlideId; shapes: ShapeId[];
+      to: "front" | "back" | "forward" | "backward" }
+  | { type: "set_text"; slide: SlideId; shape: ShapeId;
+      cell?: { row: number; col: number }; paras: ParaSet[] }
+  | { type: "batch"; ops: SlidesOp[] };   // 1 to 500, no batch inside
+
+type NewShape = {
+  kind: "text" | "rect" | "round_rect" | "ellipse" | "triangle" | "right_arrow" | "line";
+  x: number; y: number; w: number; h: number;
+  text?: string;         // "\n" between paragraphs
+};
+
+type ShapeSet = {        // fields present are set
+  id: ShapeId;
+  x?: number; y?: number; w?: number; h?: number;
+  rot?: number; flip_h?: boolean; flip_v?: boolean;
+  fill?: { type: "solid"; color: Color } | null;
+  line?: { color: Color; width: number } | null;
+};
+
+type ParaSet = {
+  align?: "left" | "center" | "right" | "justify";
+  level?: number;
+  list?: "bullet" | "number" | null;
+  spans: SpanSet[];
+};
+type SpanSet = {
+  t: string;
+  size?: number; b?: boolean; i?: boolean; u?: boolean; s?: boolean;
+  va?: "sup" | "sub" | null; color?: Color; bg?: Color | null;
+  font?: string; link?: string | null;
+};
+```
+
+- **Ids of new things are the client's**: a whole number from 1,048,576 to
+  2,147,483,647, picked at random. One in use (among the slides of the
+  presentation, or among the shapes of the slide) is `id_taken`; one
+  outside the range is `bad_id`. The placeholders a new slide gets from
+  its layout have ids the server makes; a client learns them from the
+  change's patch.
+- `add_slide` puts a new slide after `after` (null: first) with the
+  placeholders of its layout (default: the layout of the slide before it,
+  or the first). `duplicate_slide` puts a copy right after the slide, its
+  shapes keeping their ids. `move_slides` puts the slides named, in their
+  present order, after `after`. A presentation may have no slide, and at
+  most 2,000.
+- `set_slide`: `layout` changes the layout the way the desktop application
+  does (placeholders are matched, their text stays); `background` null
+  gives the slide its layout's background again.
+- `add_shape`: a text box (`text`) or one of the shapes named, looking the
+  way the desktop application makes a new one on that slide, on top of
+  the others. Sizes are at least 1 pixel (a line may have a width or a
+  height of 0); a shape lies within 10 slide widths of the slide
+  (`out_of_range`). A slide has at most 2,000 shapes (`too_large`).
+- `duplicate_shapes` copies shapes, to the same slide or to `to`, moved by
+  `dx`, `dy`, on top of the others; `ids` are the copies' ids, one for
+  each of `shapes`. Shapes of one group that are all named stay a group.
+- `set_shapes` moves, resizes, turns and paints shapes (1 to 500). A
+  picture or table takes no `fill` or `line` (`wrong_shape`). A client
+  moves and resizes the shapes of a group together.
+- `order` moves the shapes named within the drawing order of the slide's
+  own shapes.
+- `set_text` replaces the whole text of a shape (or of one table cell):
+  1 to 2,000 paragraphs and at most 100,000 units. A field that is absent
+  keeps what the text had: the server finds what stayed (the longest
+  common start and end of the old and new text of the shape), keeps the
+  runs and paragraphs of those parts as they are, and gives new text the
+  look of the text before it (in an empty shape: of its paragraph's
+  level); fields that are present are then set on their spans and
+  paragraphs. A shape that takes no text is `wrong_shape`. No `\r`, no
+  U+0000 (`bad_text`).
+- `batch` applies its members in order as one change (one `seq`, one
+  undo step); if any member fails, none is applied and the answer is that
+  member's error. A later member may name what an earlier one made.
+- A change that names a slide or shape which is gone: `set_shapes`,
+  `delete_shapes`, `delete_slides`, `move_slides` and `order` leave it out
+  (and are still a change when nothing is left); any other is `conflict`.
+  `base_seq` is checked (not above `seq`) and otherwise not used.
+- New `data.reason`s: `wrong_shape`.
+
+**What was applied.** `op.applied` carries the op as applied and
+
+```ts
+type SlidesPatch = {
+  order?: SlideId[];     // present when slides were added, removed or
+                         // moved: all of them, in order
+  slides?: SlideView[];  // slides that are new, or changed in more than
+                         // their own shapes: whole
+  shapes?: {             // for slides not in `slides`
+    slide: SlideId;
+    set: ShapeView[];    // shapes that are new or changed
+    order?: ShapeId[];   // present when shapes were added, removed or
+                         // moved in the drawing order: the slide's own
+                         // shapes, all of them; one not in it is gone
+  }[];
+};
+```
+
+**Undo and redo** are the server's (`op.undo`, `op.redo`). One `op.apply`
+is one step; a `set_text` joins the step before it when that is a
+`set_text` of the same shape (and cell) by the same caller less than 2 s
+old. Undo makes the shapes and slide settings the step changed as they
+were before, puts back what it took away and takes away what it made. It
+answers `conflict`, and the step leaves the list, when someone else has
+since changed one of those shapes (or, for a step that added, removed or
+moved slides, the list of slides).
+
+**Where people are.**
+
+```ts
+type SlidesPresence = {
+  slide: SlideId | null;   // the slide being looked at
+  shapes: ShapeId[];       // selected on it
+  editing: ShapeId | null; // the one whose text is being typed in
+};
+```
+
+**History.** The `type` of an entry is the op's type. Entries are joined
+as in a Word document.
+
 ### Versions and history
 
 | Method | Params | Result |
@@ -1040,7 +1331,7 @@ Sent to every connection that has joined the document, except
 
 | Method | Params |
 |---|---|
-| `op.applied` | `{doc, seq, op_id, by: User, op: AppliedOp, patch?: Patch \| WriterPatch}` |
+| `op.applied` | `{doc, seq, op_id, by: User, op: AppliedOp, patch?: Patch \| WriterPatch \| SlidesPatch}` |
 | `cells.updated` | `{doc, seq, patch: Patch}` |
 | `presence.changed` | `{doc, presence: Presence}` |
 | `users.changed` | `{doc, users: Presence[]}` |
@@ -1201,12 +1492,52 @@ Steps 1 to 5 above are for a sheet. In a text document:
 10. `doc.reset`: the client drops its own changes, reads the document
     again as in step 1, and tells the person if a change was lost.
 
+### A presentation
+
+1. After `session.join`: `slides.info`, then `slides.read` until every
+   slide is there; notifications kept meanwhile and applied as for a Word
+   document.
+2. As for a Word document the client keeps **the server's presentation**,
+   changed only by patches, apart from **its own changes** the server has
+   not answered, and shows the one with the others made on top by its own
+   rules. Nothing is moved: an own change that names a slide or shape the
+   server's presentation no longer has is left out of what is shown (the
+   server will leave it out or answer `conflict`).
+3. A change is shown at once and sent with `op.apply`; at most one is
+   unanswered, the others wait in order and are sent one by one. Moving
+   or resizing by dragging is one `set_shapes` when the drag ends.
+4. While the person types in a shape the client keeps the text as a
+   waiting `set_text` of that shape (one: the newest replaces it) and
+   sends it when they have stopped for 400 ms, when they leave the shape,
+   and before any other change.
+5. `op.applied`, its own or someone else's: the client applies the patch
+   to the server's presentation (`order`; whole slides; shapes replaced
+   or added by id, and the drawing order), takes its own change off the
+   list when it was the unanswered one, and shows the result with what
+   still waits on top. A shape the person has selected that is gone is
+   deselected; a slide being looked at that is gone: the one that took
+   its place.
+6. `conflict` or another error: drop what was unanswered and waiting,
+   show the server's presentation, tell the person.
+7. Others are shown where they are: their colour on the thumbnails of
+   the slides they look at, a frame in their colour around the shapes
+   they have selected, and their name on a shape they type in. Before
+   the person starts typing in a shape someone else types in, the client
+   says so: of two people typing in one shape, the text sent last stands.
+8. Undo and redo: send what is waiting first, then `op.undo`/`op.redo`.
+9. Lost connection: no input meanwhile; join again, send an unanswered
+   change again with its `op_id`; when the `seq` in the answer is not the
+   last one applied, read everything again.
+10. A slide show is the client's: every slide scaled to the screen, hidden
+    ones left out, forward and back by key, click and swipe. Animations
+    and transitions are not played.
+
 ## 7. Storage (normative for the server)
 
 PostgreSQL. A change is written to the `ops` table before `op.apply`
 answers. The current state of a document is its latest stored file (a
-version, or the upload it started from; an .xlsx, an .md or a .docx by
-its kind)
+version, or the upload it started from; an .xlsx, an .md, a .docx or a
+.pptx by its kind)
 plus every later change applied in `seq` order; loading a document this
 way must give exactly the state the room had, cell for cell or character
 for character, and a test proves it for each kind.
@@ -1219,6 +1550,14 @@ document is loaded from the newest version that no later undo or redo
 reaches back past, as for a sheet. Loading must give the blocks, ids and
 views the room had; a test proves it. Automatic versions: every 300
 changes and when the last person leaves.
+
+A presentation's stored file is a .pptx. The ids of its slides and shapes
+are kept through saving and loading, in the file where it can hold them
+and beside each version where it cannot; a shape or slide of a first
+upload without an id gets one by counting. Undo, redo and loading as for
+a Word document; a test proves that loading gives the slides, ids and
+views the room had. Automatic versions: every 200 changes and when the
+last person leaves.
 
 Accounts, sessions, members, share links and the links a guest session
 came through are tables of their own. A password is stored as
@@ -1300,3 +1639,12 @@ table counting as one. Each call that changes the document is one change
 catalogue's description speaks of something this server does not do
 (recording tracked changes, a selection), the server says what it does
 instead.
+
+Kind `slides`: the desktop application's presentation tools from its
+catalogue, minus the `document` argument: `read_slides`, `get_outline`,
+`search_document`, `add_slide`, `edit_slides`, `set_slide_text`,
+`format_slide_text`, `add_shape`, `move_shape`, `delete_shape`,
+`set_table_cells`, and `list_versions`, `save_version`. Slides are
+numbered from 1; shapes are named by the handles `read_slides` gives. The
+same holds as for a Word document: one call is one change, and where a
+description speaks of what this server does not do, it says what it does.

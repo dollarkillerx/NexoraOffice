@@ -176,7 +176,11 @@ impl Moving<'_> {
                     for walk in &walks {
                         place = map_pos(walk, place, true);
                     }
+                    // The text of both halves is no longer what the later
+                    // members of the change were made on: places in them
+                    // cannot be trusted.
                     self.broken.insert(Arc::from(block.as_str()));
+                    self.broken.insert(Arc::from(id.as_str()));
                 }
                 WriterOp::Split {
                     block: block.clone(),
@@ -187,7 +191,12 @@ impl Moving<'_> {
             WriterOp::Join { block, next } => {
                 self.check(block)?;
                 self.check(next)?;
-                if self.events.remove(block.as_str()).is_some() {
+                // Either half having other text than the change was made
+                // on makes places in the joined paragraph untrustworthy for
+                // the members that follow.
+                let first = self.events.remove(block.as_str()).is_some();
+                let second = self.events.remove(next.as_str()).is_some();
+                if first || second {
                     self.broken.insert(Arc::from(block.as_str()));
                 }
                 op.clone()

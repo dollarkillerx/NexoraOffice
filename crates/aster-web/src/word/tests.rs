@@ -1015,6 +1015,80 @@ fn the_members_of_a_batch_are_moved_in_order() {
 }
 
 #[test]
+fn a_member_after_a_moved_split_or_join_is_a_conflict_when_it_names_a_half() {
+    // Someone types in the paragraph; a batch made before that splits it
+    // and then types in the new half: its place there was counted in text
+    // that is no longer what the half holds.
+    let (mut c, ids) = doc_of(&["hello world", "next one"]);
+    let base = c.seq;
+    let id = &ids[0];
+    c.do_op(1, base, text_op(id, vec![edit(8, 0, "wide ")]))
+        .unwrap();
+    let batch = WriterOp::Batch {
+        ops: vec![
+            WriterOp::Split {
+                block: id.clone(),
+                at: 5,
+                id: nid(1),
+            },
+            text_op(&nid(1), vec![edit(6, 0, "!")]),
+        ],
+    };
+    let error = c.do_op(2, base, batch).unwrap_err();
+    assert_eq!(error.kind, Kind::Conflict);
+    assert_eq!(c.texts(), vec!["hello wowide rld", "next one"]);
+    // The split alone is moved, and a `para` of the new half is no place
+    // in text.
+    let batch = WriterOp::Batch {
+        ops: vec![
+            WriterOp::Split {
+                block: id.clone(),
+                at: 5,
+                id: nid(2),
+            },
+            WriterOp::Para {
+                blocks: vec![nid(2)],
+                set: ParaPatch {
+                    align: Some(ViewAlign::Center),
+                    ..ParaPatch::default()
+                },
+            },
+        ],
+    };
+    c.do_op(2, base, batch).unwrap();
+    assert_eq!(c.texts(), vec!["hello", " wowide rld", "next one"]);
+
+    // A join whose second paragraph someone typed in, then text in the
+    // joined paragraph.
+    let (mut c, ids) = doc_of(&["one", "two"]);
+    let base = c.seq;
+    c.do_op(1, base, text_op(&ids[1], vec![edit(0, 0, ">> ")]))
+        .unwrap();
+    let batch = WriterOp::Batch {
+        ops: vec![
+            WriterOp::Join {
+                block: ids[0].clone(),
+                next: ids[1].clone(),
+            },
+            text_op(&ids[0], vec![edit(6, 0, "!")]),
+        ],
+    };
+    let error = c.do_op(2, base, batch).unwrap_err();
+    assert_eq!(error.kind, Kind::Conflict);
+    // The join alone is fine.
+    c.do_op(
+        2,
+        base,
+        WriterOp::Join {
+            block: ids[0].clone(),
+            next: ids[1].clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(c.texts(), vec!["one>> two"]);
+}
+
+#[test]
 fn a_change_older_than_the_newest_thousand_is_a_conflict() {
     let (mut c, ids) = doc_of(&["x"]);
     let id = &ids[0];

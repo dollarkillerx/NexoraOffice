@@ -669,9 +669,10 @@ type WriterInfo = {
     width: number; height: number;
     margin: { top: number; right: number; bottom: number; left: number };
   };
-  styles: { id: string; name: string; heading?: number }[];  // paragraph styles
-                         // a person can choose, in the order to list them;
-                         // heading is 1 to 9
+  styles: { id: string; name: string; heading?: number; default?: true }[];
+                         // paragraph styles a person can choose, in the
+                         // order to list them; heading is 1 to 9; default
+                         // marks the style of a paragraph that names none
   kept: {                // in the file, kept, and not shown by a client
     headers_footers: boolean;
     footnotes: number;   // footnotes and endnotes
@@ -874,7 +875,11 @@ keeps the newest 1,000 changes for this; a `base_seq` older than that is
    a range left empty does nothing. A `split` position moves past text put
    in at it. The members of a batch are moved in order, and `L`'s edits
    are themselves moved through each `text` member before the next member
-   is moved (as a client does with its waiting change).
+   is moved (as a client does with its waiting change). After a `split`
+   or `join` of `A` that named a paragraph whose text `L` changed (for a
+   `join`: either of the two), a later member of the same batch that
+   names one of the halves, or the joined paragraph, with `text`, `look`,
+   `split` or `join` is `conflict`: its places were counted in other text.
 3. A `text`, `look`, `split` or `join` that names a paragraph which `L`
    split, or which an undo or redo in `L` changed or brought back:
    `conflict`. So is `rows` or `columns` on a table whose rows or columns
@@ -1132,44 +1137,58 @@ Steps 1 to 5 above are for a sheet. In a text document:
    blocks with `writer.blocks`. Notifications that arrive meanwhile are
    kept and, once the blocks are there, those with a `seq` above the one
    the blocks came with are applied in order.
-2. At most one change of its own is unanswered at a time. What the person
+2. The client keeps two things apart: **the server's document**, the
+   blocks exactly as the server has them after the last change the client
+   applied, and **its own changes** the server has not answered yet, in
+   order. What it shows is the server's document with its own changes
+   made on top, by its own rules for how new text looks (the exact views
+   come with the answer). It never changes the server's document except
+   by a `patch`.
+3. At most one change of its own is unanswered at a time. What the person
    does meanwhile waits in a list, in order (consecutive `text` ops in one
    paragraph are joined into one, as in a text document). Return in an
    empty list paragraph, and Backspace at the start of a list paragraph,
    take the paragraph out of its list (`para` with `list: null`). When the
    unanswered change is answered, the waiting ones are sent as one change
    (a `batch` when there are several) with `base_seq` the `seq` the client
-   has applied up to.
-3. A change of someone else arrives as `op.applied` with a `patch`. For
-   every block in `patch.blocks`:
-   - no change of the client's own (unanswered or waiting) names it: the
-     client takes the view;
-   - otherwise, when both sides only made `text`, `look` and `para`
-     changes to it: the client moves its own `text` edits and
-     positions of that paragraph through the other's `text` edits, and the
-     other's through its own, exactly as the server does (earlier in the
-     server's order stands first: the arriving change is the earlier one;
-     the members of a batch in order), and applies the result to what it
-     shows; a `look` or `para` of the other side it applies itself;
-   - otherwise it leaves the block as it is: its own change will be
-     answered `conflict`.
+   has applied up to. Ids of the cells of a new table are the server's: a
+   client lets the person type in a table it made only once the answer
+   has brought them.
+4. A change of someone else arrives as `op.applied` with a `patch`. The
+   client
+   - moves its own changes, the unanswered one and then the waiting ones
+     as one sequence, through the arriving change by the rules the server
+     has ("Moving a change through earlier ones", the arriving change
+     being `L`). What it needs of `L` is in the notification and in the
+     server's document as it was before: the members of the op as
+     applied, the ids in `patch.removed`, the length a joined paragraph
+     had. An undo or redo counts as having changed every block of its
+     patch (rule 3);
+   - applies the patch to the server's document: a view replaces the
+     block of its id, the entries of `placed` are done in order, then
+     `removed`;
+   - shows the server's document with its moved changes on top.
 
-   Then `placed` and `removed`. The person's caret and the carets of
+   When moving ends in `conflict`, the waiting changes are dropped and
+   the person is told that the last change was not taken; the unanswered
+   one is no longer shown, and its answer (a `conflict`, by the same
+   rules) is awaited as usual. The person's caret and the carets of
    others move with the text edits; a caret in a block that went away is
    put at the start of the block after it.
-4. Its own change comes back as `op.applied` with the same `op_id`. The
-   client takes every view of its `patch` that no waiting change of its
-   own names: that is how text it formatted by its own guess, and ids the
+5. Its own change comes back as `op.applied` with the same `op_id`. The
+   client applies the patch to the server's document, takes the change
+   off its list and shows the server's document with the waiting changes
+   on top: that is how text it formatted by its own guess, and ids the
    server made, become exact.
-5. An `op.apply` answered `conflict` (or any other error): the client
-   drops what was unanswered and waiting, reads the document again as in
-   step 1, keeps the caret where it can, and tells the person that the
-   last change was not taken.
-6. Before `op.undo` or `op.redo` the client sends what is waiting and
+6. An `op.apply` answered `conflict` (or any other error): the client
+   drops what was unanswered and waiting, shows the server's document,
+   and tells the person that the last change was not taken. It need not
+   read anything again.
+7. Before `op.undo` or `op.redo` the client sends what is waiting and
    lets it be answered. It applies the undo from its `op.applied` like
    any other change, and puts the caret at the first place where a block
    it changed differs from before.
-7. While the connection is lost the editor takes no input. When it is
+8. While the connection is lost the editor takes no input. When it is
    back the client joins again. If the document's `seq` in the answer is
    the last one the client applied, nothing was missed: it sends an
    unanswered change again (same `op_id` and `base_seq`) and goes on.
@@ -1177,10 +1196,10 @@ Steps 1 to 5 above are for a sheet. In a text document:
    waiting ones (and tells the person if there were any), and reads the
    document again as in step 1: there is no call for the changes it
    missed.
-8. While the person composes with an input method in a paragraph, changes
-   of others to that paragraph wait until the composition ends.
-9. `doc.reset`: as in step 5, without the message about a lost change
-   unless there was one.
+9. While the person composes with an input method, changes of others wait
+   and are applied in order when the composition ends.
+10. `doc.reset`: the client drops its own changes, reads the document
+    again as in step 1, and tells the person if a change was lost.
 
 ## 7. Storage (normative for the server)
 

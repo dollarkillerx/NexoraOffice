@@ -248,6 +248,9 @@ pub struct StyleChoice {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading: Option<u32>,
+    /// The style of a paragraph that names none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

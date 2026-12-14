@@ -663,7 +663,7 @@
             "height": 1123,
             "margin": { "top": 96, "right": 120, "bottom": 96, "left": 120 }
           },
-          "styles": [{ "id": "Normal", "name": "正文" }, { "id": "Heading1", "name": "标题 1", "heading": 1 }],
+          "styles": [{ "id": "Normal", "name": "正文", "default": true }, { "id": "Heading1", "name": "标题 1", "heading": 1 }],
           "kept": {
             "headers_footers": true,
             "footnotes": 1,
@@ -1559,7 +1559,7 @@
             "height": 1123,
             "margin": { "top": 96, "right": 120, "bottom": 96, "left": 120 }
           },
-          "styles": [{ "id": "Normal", "name": "正文" }, { "id": "Heading1", "name": "标题 1", "heading": 1 }],
+          "styles": [{ "id": "Normal", "name": "正文", "default": true }, { "id": "Heading1", "name": "标题 1", "heading": 1 }],
           "kept": {
             "headers_footers": true,
             "footnotes": 1,

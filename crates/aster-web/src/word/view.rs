@@ -411,6 +411,7 @@ pub fn info(doc: &Document, id: &str, title: &str, seq: u64) -> WriterInfo {
             id: style.id.to_string(),
             name: style.name.clone(),
             heading: style.para.outline_level.map(|l| u32::from(l) + 1),
+            default: doc.styles.default_style.as_deref() == Some(&*style.id),
         })
         .collect();
     WriterInfo {

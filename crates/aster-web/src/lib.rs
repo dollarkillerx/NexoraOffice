@@ -9,6 +9,7 @@ pub mod accounts;
 pub mod auth;
 pub mod book;
 pub mod calc;
+pub mod doc_room;
 pub mod error;
 pub mod formula_check;
 pub mod http;
@@ -18,9 +19,11 @@ pub mod mcp;
 pub mod pg;
 pub mod protocol;
 pub mod room;
+pub mod roster;
 pub mod rpc;
 pub mod sharing;
 pub mod store;
+pub mod text;
 pub mod view;
 
 /// Milliseconds since 1970 UTC.

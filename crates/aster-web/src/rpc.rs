@@ -15,11 +15,11 @@ use crate::error::{ApiError, ApiResult, Kind, forbidden};
 use crate::http::Config;
 use crate::ids::is_plain_id;
 use crate::protocol::{
-    ApplyParams, CellsParams, CreateParams, CreateResult, Empty, HelloParams, HelloResult,
-    HistoryParams, InfoParams, InfoResult, ListResult, PresenceParams, RenameParams, Role,
-    SeqResult, TokenCreateParams, TokenCreateResult, TokenListResult, TokenRevokeParams,
-    UndoParams, VersionCreateParams, VersionCreateResult, VersionListResult, VersionRestoreParams,
-    WorkbookParam,
+    ApplyParams, CellsParams, CreateParams, DocKind, DocParam, DocResult, Empty, HelloParams,
+    HelloResult, HistoryParams, InfoParams, InfoResult, ListResult, RenameParams, Role, SeqResult,
+    SheetPresence, TextChangesParams, TextPresence, TextReadParams, TokenCreateParams,
+    TokenCreateResult, TokenListResult, TokenRevokeParams, UndoParams, VersionCreateParams,
+    VersionCreateResult, VersionListResult, VersionRestoreParams, Where,
 };
 use crate::room::{Cmd, Hub, Outbox, clean_title};
 
@@ -37,11 +37,11 @@ pub enum Needs {
     Account,
     /// An administrator.
     Admin,
-    /// A role on the workbook named by the `workbook` parameter.
-    Workbook(Access),
+    /// A role on the document named by the `doc` parameter.
+    Doc(Access),
 }
 
-/// How much of a workbook a method needs.
+/// How much of a doc a method needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     /// Any role.
@@ -60,7 +60,7 @@ pub enum Access {
 /// exist.
 pub const METHODS: &[(&str, Needs)] = &[
     ("session.hello", Needs::Person),
-    ("session.join", Needs::Workbook(Access::Read)),
+    ("session.join", Needs::Doc(Access::Read)),
     ("session.leave", Needs::Person),
     ("session.presence", Needs::Person),
     ("auth.me", Needs::Open),
@@ -74,29 +74,32 @@ pub const METHODS: &[(&str, Needs)] = &[
     ("account.create", Needs::Admin),
     ("account.update", Needs::Admin),
     ("account.set_password", Needs::Admin),
-    ("share.list", Needs::Workbook(Access::Owner)),
-    ("share.add", Needs::Workbook(Access::Owner)),
-    ("share.remove", Needs::Workbook(Access::Owner)),
-    ("share.link_create", Needs::Workbook(Access::Owner)),
-    ("share.link_update", Needs::Workbook(Access::Owner)),
-    ("share.link_revoke", Needs::Workbook(Access::Owner)),
+    ("share.list", Needs::Doc(Access::Owner)),
+    ("share.add", Needs::Doc(Access::Owner)),
+    ("share.remove", Needs::Doc(Access::Owner)),
+    ("share.link_create", Needs::Doc(Access::Owner)),
+    ("share.link_update", Needs::Doc(Access::Owner)),
+    ("share.link_revoke", Needs::Doc(Access::Owner)),
     ("share.peek", Needs::Open),
     ("share.open", Needs::Person),
-    ("workbook.list", Needs::Person),
-    ("workbook.create", Needs::Account),
-    ("workbook.rename", Needs::Workbook(Access::WriteByPerson)),
-    ("workbook.info", Needs::Workbook(Access::Read)),
-    ("sheet.cells", Needs::Workbook(Access::Read)),
-    ("op.apply", Needs::Workbook(Access::Write)),
-    ("op.undo", Needs::Workbook(Access::Write)),
-    ("op.redo", Needs::Workbook(Access::Write)),
-    ("version.list", Needs::Workbook(Access::Read)),
-    ("version.create", Needs::Workbook(Access::Write)),
-    ("version.restore", Needs::Workbook(Access::WriteByPerson)),
-    ("history.list", Needs::Workbook(Access::Read)),
-    ("token.list", Needs::Workbook(Access::WriteByAccount)),
-    ("token.create", Needs::Workbook(Access::WriteByAccount)),
-    ("token.revoke", Needs::Workbook(Access::WriteByAccount)),
+    ("doc.list", Needs::Person),
+    ("doc.create", Needs::Account),
+    ("doc.get", Needs::Doc(Access::Read)),
+    ("doc.rename", Needs::Doc(Access::WriteByPerson)),
+    ("workbook.info", Needs::Doc(Access::Read)),
+    ("sheet.cells", Needs::Doc(Access::Read)),
+    ("text.read", Needs::Doc(Access::Read)),
+    ("text.changes", Needs::Doc(Access::Read)),
+    ("op.apply", Needs::Doc(Access::Write)),
+    ("op.undo", Needs::Doc(Access::Write)),
+    ("op.redo", Needs::Doc(Access::Write)),
+    ("version.list", Needs::Doc(Access::Read)),
+    ("version.create", Needs::Doc(Access::Write)),
+    ("version.restore", Needs::Doc(Access::WriteByPerson)),
+    ("history.list", Needs::Doc(Access::Read)),
+    ("token.list", Needs::Doc(Access::WriteByAccount)),
+    ("token.create", Needs::Doc(Access::WriteByAccount)),
+    ("token.revoke", Needs::Doc(Access::WriteByAccount)),
 ];
 
 pub fn needs(method: &str) -> Option<Needs> {
@@ -106,11 +109,12 @@ pub fn needs(method: &str) -> Option<Needs> {
         .map(|(_, needs)| *needs)
 }
 
-/// The workbook a connection has joined, and the connection's copy of its
+/// The doc a connection has joined, and the connection's copy of its
 /// role there. The room keeps the copy up to date, so the calls that come
 /// often need no lookup.
 pub struct Joined {
-    pub workbook: String,
+    pub doc: String,
+    pub kind: DocKind,
     pub role: RoleCell,
 }
 
@@ -174,16 +178,16 @@ impl Session {
             .ok_or_else(|| ApiError::unauthorized("sign in first"))
     }
 
-    /// The caller's role on a workbook. On a connection that has joined it,
+    /// The caller's role on a doc. On a connection that has joined it,
     /// that is what the room last told the connection; otherwise it is
     /// looked up.
-    pub async fn role_on(&self, hub: &Hub, workbook: &str) -> ApiResult<Option<Role>> {
+    pub async fn role_on(&self, hub: &Hub, doc: &str) -> ApiResult<Option<Role>> {
         if let Some(joined) = &self.joined
-            && joined.workbook == workbook
+            && joined.doc == doc
         {
             return Ok(joined.role.get());
         }
-        hub.role_on(self.who()?, workbook).await
+        hub.role_on(self.who()?, doc).await
     }
 }
 
@@ -215,20 +219,20 @@ pub fn clean_name(text: &str) -> Option<String> {
     clean_title(text).filter(|n| n.chars().count() <= 40)
 }
 
-/// The workbook a call names, before its other parameters are read.
-fn workbook_of(value: &Value) -> ApiResult<&str> {
+/// The doc a call names, before its other parameters are read.
+fn doc_of(value: &Value) -> ApiResult<&str> {
     value
-        .get("workbook")
+        .get("doc")
         .and_then(Value::as_str)
-        .ok_or_else(|| ApiError::params("workbook is needed and is a workbook id"))
+        .ok_or_else(|| ApiError::params("doc is needed and is a doc id"))
 }
 
-/// Hold a call to what its method needs of a workbook. No role at all is
+/// Hold a call to what its method needs of a doc. No role at all is
 /// `not_found`, whatever the method.
-async fn allow(hub: &Hub, session: &Session, workbook: &str, access: Access) -> ApiResult<Role> {
+async fn allow(hub: &Hub, session: &Session, doc: &str, access: Access) -> ApiResult<Role> {
     let who = session.who()?;
-    let Some(role) = session.role_on(hub, workbook).await? else {
-        return Err(ApiError::not_found(format!("no workbook {workbook}")));
+    let Some(role) = session.role_on(hub, doc).await? else {
+        return Err(ApiError::not_found(format!("no doc {doc}")));
     };
     let account_only = || {
         ApiError::forbidden_because(
@@ -242,7 +246,7 @@ async fn allow(hub: &Hub, session: &Session, workbook: &str, access: Access) -> 
             if who.is_token() {
                 "this token is read-only"
             } else {
-                "you may only read this workbook"
+                "you may only read this doc"
             },
         )
     };
@@ -349,11 +353,11 @@ pub async fn dispatch(
                 ));
             }
         }
-        Needs::Workbook(access) => {
+        Needs::Doc(access) => {
             // Joining looks the role up in the room, in its own order.
             if method != "session.join" {
-                let workbook = workbook_of(&value)?.to_owned();
-                allow(hub, session, &workbook, access).await?;
+                let doc = doc_of(&value)?.to_owned();
+                allow(hub, session, &doc, access).await?;
             }
         }
     }
@@ -369,10 +373,10 @@ pub async fn dispatch(
     if method.starts_with("share.") {
         return crate::sharing::share_method(hub, session, method, value).await;
     }
-    workbook_method(hub, session, method, value).await
+    doc_method(hub, session, method, value).await
 }
 
-async fn workbook_method(
+async fn doc_method(
     hub: &Arc<Hub>,
     session: &mut Session,
     method: &str,
@@ -380,76 +384,100 @@ async fn workbook_method(
 ) -> ApiResult<Value> {
     let who = session.who()?.clone();
     match method {
-        "workbook.list" => {
+        "doc.list" => {
             params::<Empty>(value)?;
             result(ListResult {
-                workbooks: hub.workbooks_for(&who).await?,
+                docs: hub.docs_for(&who).await?,
             })
         }
-        "workbook.create" => {
+        "doc.create" => {
             let p: CreateParams = params(value)?;
             let account = who
                 .account()
                 .ok_or_else(|| ApiError::internal("not an account"))?;
             let row = hub
-                .create_workbook(Some(&account.id), p.title, None)
+                .create_doc(
+                    Some(&account.id),
+                    p.kind.unwrap_or(DocKind::Sheet),
+                    p.title,
+                    None,
+                )
                 .await?;
-            result(CreateResult {
-                workbook: Hub::summary(&row, Role::Owner, &account.display_name),
+            result(DocResult {
+                doc: Hub::summary(&row, Role::Owner, &account.display_name),
             })
         }
-        "workbook.rename" => {
+        "doc.get" => {
+            let p: DocParam = params(value)?;
+            // The gate has made sure the caller has a role.
+            let role = session
+                .role_on(hub, &p.doc)
+                .await?
+                .ok_or_else(|| ApiError::not_found("no such document"))?;
+            result(DocResult {
+                doc: hub.summary_of(&p.doc, role).await?,
+            })
+        }
+        "doc.rename" => {
             let p: RenameParams = params(value)?;
-            hub.rename(&p.workbook, &p.title).await?;
+            hub.rename(&p.doc, &p.title).await?;
             result(Empty {})
         }
         "workbook.info" => {
             let p: InfoParams = params(value)?;
             result(InfoResult {
-                info: hub.info(&p.workbook, p.version).await?,
+                info: hub.info(&p.doc, p.version).await?,
             })
         }
         "sheet.cells" => {
             let p: CellsParams = params(value)?;
-            result(hub.cells(&p.workbook, p.sheet, p.range, p.version).await?)
+            result(hub.cells(&p.doc, p.sheet, p.range, p.version).await?)
         }
         "op.apply" => {
             let p: ApplyParams = params(value)?;
             op_id(&p.op_id)?;
             let seq = hub
-                .apply(&p.workbook, &who.caller(), &p.op_id, p.base_seq, p.op)
+                .apply(&p.doc, &who.caller(), &p.op_id, p.base_seq, p.op)
                 .await?;
             result(SeqResult { seq })
+        }
+        "text.read" => {
+            let p: TextReadParams = params(value)?;
+            result(hub.text_read(&p.doc, p.version).await?)
+        }
+        "text.changes" => {
+            let p: TextChangesParams = params(value)?;
+            result(hub.text_changes(&p.doc, p.after_seq, p.limit).await?)
         }
         "op.undo" | "op.redo" => {
             let p: UndoParams = params(value)?;
             op_id(&p.op_id)?;
             let seq = hub
-                .undo(&p.workbook, &who.caller(), &p.op_id, method == "op.undo")
+                .undo(&p.doc, &who.caller(), &p.op_id, method == "op.undo")
                 .await?;
             result(SeqResult { seq })
         }
         "version.list" => {
-            let p: WorkbookParam = params(value)?;
+            let p: DocParam = params(value)?;
             result(VersionListResult {
-                versions: hub.versions(&p.workbook).await?,
+                versions: hub.versions(&p.doc).await?,
             })
         }
         "version.create" => {
             let p: VersionCreateParams = params(value)?;
             let version = hub
-                .create_version(&p.workbook, &who.caller(), &p.name)
+                .create_version(&p.doc, &who.caller(), &p.name)
                 .await?;
             result(VersionCreateResult { version })
         }
         "version.restore" => {
             let p: VersionRestoreParams = params(value)?;
-            let seq = hub.restore(&p.workbook, &who.caller(), &p.version).await?;
+            let seq = hub.restore(&p.doc, &who.caller(), &p.version).await?;
             result(SeqResult { seq })
         }
         "history.list" => {
             let p: HistoryParams = params(value)?;
-            result(hub.history(&p.workbook, p.before_seq, p.limit).await?)
+            result(hub.history(&p.doc, p.before_seq, p.limit).await?)
         }
         "token.list" | "token.create" | "token.revoke" => {
             // The gate has made sure this is an account with `edit` or
@@ -457,25 +485,25 @@ async fn workbook_method(
             let account = who
                 .account()
                 .ok_or_else(|| ApiError::internal("not an account"))?;
-            let p: WorkbookParam = params(value.clone())?;
-            let owner = session.role_on(hub, &p.workbook).await? == Some(Role::Owner);
+            let p: DocParam = params(value.clone())?;
+            let owner = session.role_on(hub, &p.doc).await? == Some(Role::Owner);
             // The owner sees and revokes every token; anyone else only
             // their own.
             let only_by = (!owner).then_some(account.id.as_str());
             match method {
                 "token.list" => result(TokenListResult {
-                    tokens: hub.tokens(&p.workbook, only_by).await?,
+                    tokens: hub.tokens(&p.doc, only_by).await?,
                 }),
                 "token.create" => {
                     let p: TokenCreateParams = params(value)?;
                     let (token, secret) = hub
-                        .create_token(&p.workbook, Some(&account.id), &p.name, p.scope)
+                        .create_token(&p.doc, Some(&account.id), &p.name, p.scope)
                         .await?;
                     result(TokenCreateResult { token, secret })
                 }
                 _ => {
                     let p: TokenRevokeParams = params(value)?;
-                    hub.revoke_token(&p.workbook, &p.token, only_by).await?;
+                    hub.revoke_token(&p.doc, &p.token, only_by).await?;
                     result(Empty {})
                 }
             }
@@ -532,7 +560,7 @@ async fn session_method(
         let user = session.who()?.user();
         if let Some(joined) = &session.joined {
             hub.tell_open(
-                &joined.workbook,
+                &joined.doc,
                 Cmd::RenameUser {
                     conn: session.conn,
                     user: user.clone(),
@@ -548,7 +576,7 @@ async fn session_method(
     let who = session.who()?.clone();
     match method {
         "session.join" => {
-            let p: WorkbookParam = params(value)?;
+            let p: DocParam = params(value)?;
             let out = session
                 .out
                 .clone()
@@ -557,14 +585,14 @@ async fn session_method(
                 .subject()
                 .ok_or_else(|| ApiError::unauthorized("sign in first"))?;
             if let Some(old) = session.joined.take() {
-                hub.tell_open(&old.workbook, Cmd::Leave { conn: session.conn })
+                hub.tell_open(&old.doc, Cmd::Leave { conn: session.conn })
                     .await;
             }
             let conn = session.conn;
             let role = RoleCell::default();
             let user = who.user();
             let joined = hub
-                .ask(&p.workbook, |reply| Cmd::Join {
+                .ask(&p.doc, |reply| Cmd::Join {
                     conn,
                     user: user.clone(),
                     subject: subject.clone(),
@@ -574,7 +602,8 @@ async fn session_method(
                 })
                 .await?;
             session.joined = Some(Joined {
-                workbook: p.workbook,
+                doc: p.doc,
+                kind: joined.doc.kind,
                 role,
             });
             result(joined)
@@ -582,23 +611,33 @@ async fn session_method(
         "session.leave" => {
             params::<Empty>(value)?;
             if let Some(old) = session.joined.take() {
-                hub.tell_open(&old.workbook, Cmd::Leave { conn: session.conn })
+                hub.tell_open(&old.doc, Cmd::Leave { conn: session.conn })
                     .await;
             }
             result(Empty {})
         }
         "session.presence" => {
-            let p: PresenceParams = params(value)?;
-            let workbook = session
+            let (doc, kind) = session
                 .joined
                 .as_ref()
-                .map(|j| j.workbook.clone())
-                .ok_or_else(|| ApiError::new(Kind::NotJoined, "join a workbook first"))?;
+                .map(|j| (j.doc.clone(), j.kind))
+                .ok_or_else(|| ApiError::new(Kind::NotJoined, "join a document first"))?;
+            let at = match kind {
+                DocKind::Sheet => Where::Sheet(params::<SheetPresence>(value)?),
+                DocKind::Markdown => {
+                    let text: TextPresence = params(value)?;
+                    let far = |at: u64| at > crate::text::MAX_UNITS as u64;
+                    if text.cursor.is_some_and(|c| far(c.anchor) || far(c.head)) {
+                        return Err(ApiError::params("a cursor lies inside the text"));
+                    }
+                    Where::Text(text)
+                }
+            };
             hub.tell_open(
-                &workbook,
+                &doc,
                 Cmd::Presence {
                     conn: session.conn,
-                    params: p,
+                    at,
                 },
             )
             .await;

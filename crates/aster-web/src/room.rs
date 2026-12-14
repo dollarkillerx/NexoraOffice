@@ -1,12 +1,17 @@
-//! Rooms: one task per open workbook, and the hub that finds or loads them.
+//! Rooms: one task per open document, and the hub that finds or loads them.
 //!
-//! Everything that changes a workbook goes through its room's queue, people
+//! Everything that changes a document goes through its room's queue, people
 //! and AI tokens alike, so there is one order. A room is loaded when someone
-//! first needs it (the latest stored file plus the changes after it, see
-//! [`Hub::load`]) and dropped a while after the last connection has left and
-//! nothing is waiting for a calculation.
+//! first needs it (the latest stored file plus the changes after it) and
+//! dropped a while after the last connection has left and nothing is waiting
+//! for a calculation.
+//!
+//! This file holds the hub, the commands every room understands and the
+//! room of a sheet. The room of every other kind of document is
+//! [`crate::doc_room`]; both answer `wrong_kind` to a command that is not
+//! for their kind.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,13 +28,16 @@ use crate::error::{ApiError, ApiResult, reason};
 use crate::ids::new_id;
 use crate::now_ms;
 use crate::protocol::{
-    AccessChanged, Author, CellsResult, EntryType, HistoryEntry, HistoryResult, Op, OpApplied,
-    Presence, PresenceChanged, PresenceParams, Range, Role, UserKind, UsersChanged,
-    VersionsChanged, WorkbookInfo, WorkbookRenamed, WorkbookReset, WorkbookSummary,
+    Author, CellsResult, DocKind, DocOp, DocRenamed, DocReset, DocSummary, EntryType, HistoryEntry,
+    HistoryResult, OpApplied, Range, Role, SheetPresence, TextChangesResult, TextEdit,
+    TextReadResult, UserKind, WorkbookInfo, Where,
 };
 use crate::protocol::{CellsUpdated, JoinResult, User, Version};
+use crate::doc_room::Content;
+use crate::roster::Roster;
+use crate::text::TextContent;
 use crate::store::{
-    Appended, Listed, OpRow, Storage, StoreError, StoredKind, VersionRow, WorkbookRow,
+    Appended, Listed, OpRow, Storage, StoreError, StoredKind, VersionRow, DocRow,
 };
 
 /// A version is taken automatically after this many changes.
@@ -38,12 +46,12 @@ pub const AUTO_EVERY: u64 = 200;
 pub const KEEP_AUTO: usize = 20;
 /// Messages waiting to be sent to one connection.
 pub const OUTBOX: usize = 512;
-/// The longest title of a workbook or name of a version.
+/// The longest title of a doc or name of a version.
 pub const MAX_TITLE: usize = 100;
 
 pub type Reply<T> = oneshot::Sender<ApiResult<T>>;
 
-/// A reading of the workbook, made inside the room.
+/// A reading of the doc, made inside the room.
 pub type Inspector = Box<dyn FnOnce(&Book, &str) -> Value + Send>;
 
 /// Who is asking, for the room: the user to show and to keep the undo lists
@@ -55,9 +63,29 @@ pub struct Caller {
 }
 
 pub enum Change {
-    Op(Op),
+    Op(DocOp),
     Undo,
     Redo,
+}
+
+/// What a tool wants to change in a text, decided inside the room against
+/// the text as it is at that moment: it is given the text and answers the
+/// edits (in normal form, on that text) and what to tell the caller, or why
+/// not.
+pub type Planner = Arc<dyn Fn(&str) -> Result<Plan, String> + Send + Sync>;
+
+pub struct Plan {
+    pub edits: Vec<TextEdit>,
+    /// What was done, in a line, for whoever asked.
+    pub said: String,
+}
+
+/// What a planned change came to: the `seq` it got, `None` when it changed
+/// nothing, and the words the planner gave.
+#[derive(Clone, Debug)]
+pub struct Planned {
+    pub seq: Option<u64>,
+    pub said: String,
 }
 
 /// The way to a connection: a bounded queue of serialised messages. When it
@@ -114,7 +142,7 @@ pub enum Cmd {
     },
     Presence {
         conn: u64,
-        params: PresenceParams,
+        at: Where,
     },
     RenameUser {
         conn: u64,
@@ -160,19 +188,63 @@ pub enum Cmd {
         reply: Reply<HistoryResult>,
     },
     Download {
-        reply: Reply<(String, Vec<u8>)>,
+        reply: Reply<FileOut>,
     },
-    /// Read something from the workbook inside the room, at one moment.
+    /// Read something from a sheet inside the room, at one moment.
     Inspect {
         f: Inspector,
         reply: Reply<Value>,
     },
+    /// A text document's text, now or as a saved version had it.
+    TextRead {
+        version: Option<String>,
+        reply: Reply<TextReadResult>,
+    },
+    /// The changes of a text document after `after_seq`, at most `limit`.
+    TextChanges {
+        after_seq: u64,
+        limit: u32,
+        reply: Reply<TextChangesResult>,
+    },
+    /// Change a text by reading it and writing it at one moment.
+    TextPlan {
+        caller: Caller,
+        op_id: String,
+        planner: Planner,
+        reply: Reply<Planned>,
+    },
     CalcDone(calc::Done),
+}
+
+/// A document as a file: what a download answers.
+#[derive(Clone, Debug)]
+pub struct FileOut {
+    pub kind: DocKind,
+    pub title: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone)]
 pub struct RoomHandle {
-    tx: mpsc::Sender<Cmd>,
+    pub(crate) tx: mpsc::Sender<Cmd>,
+}
+
+impl Cmd {
+    /// Turn a command away from a room that is not of its kind: the caller
+    /// is told `wrong_kind`. A command every kind understands is handed back.
+    pub fn refuse(self, why: &str) -> Option<Cmd> {
+        let no = || ApiError::invalid_op(reason::WRONG_KIND, why.to_owned());
+        match self {
+            Cmd::Info { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::Cells { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::Inspect { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::TextRead { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::TextChanges { reply, .. } => drop(reply.send(Err(no()))),
+            Cmd::TextPlan { reply, .. } => drop(reply.send(Err(no()))),
+            other => return Some(other),
+        }
+        None
+    }
 }
 
 // --- The hub ---
@@ -207,6 +279,10 @@ impl Hub {
         })
     }
 
+    pub(crate) fn idle(&self) -> Duration {
+        self.idle
+    }
+
     pub fn next_conn(&self) -> u64 {
         self.next_conn.fetch_add(1, Ordering::Relaxed)
     }
@@ -219,9 +295,10 @@ impl Hub {
             .unwrap_or(0)
     }
 
-    pub fn summary(row: &WorkbookRow, role: Role, owner: &str) -> WorkbookSummary {
-        WorkbookSummary {
+    pub fn summary(row: &DocRow, role: Role, owner: &str) -> DocSummary {
+        DocSummary {
             id: row.id.clone(),
+            kind: row.kind,
             title: row.title.clone(),
             seq: row.seq,
             updated_at: row.updated_at,
@@ -230,65 +307,80 @@ impl Hub {
         }
     }
 
-    /// A new workbook of `owner` (an account id), from an .xlsx or empty.
-    pub async fn create_workbook(
+    /// A new document of `owner` (an account id): from a file of its kind,
+    /// or empty.
+    pub async fn create_doc(
         &self,
         owner: Option<&str>,
+        kind: DocKind,
         title: Option<String>,
         bytes: Option<Vec<u8>>,
-    ) -> ApiResult<WorkbookRow> {
+    ) -> ApiResult<DocRow> {
         let title =
             clean_title(title.as_deref().unwrap_or("")).unwrap_or_else(|| "Untitled".to_owned());
-        let from_upload = bytes.is_some();
-        let bytes = bytes.unwrap_or_else(crate::book::blank);
         // Read it now: a file this server cannot open is refused here, not
         // at the first join.
-        let (book, bytes) = tokio::task::spawn_blocking(move || {
-            Book::from_xlsx(bytes.clone(), None, 0).map(|book| (book, bytes))
-        })
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(|e| {
-            if from_upload {
-                ApiError::new(
-                    crate::error::Kind::BadFile,
-                    format!("not an .xlsx this server can read: {e}"),
-                )
-            } else {
-                ApiError::internal(e)
+        let (bytes, ids, next_id) = match kind {
+            DocKind::Sheet => {
+                let from_upload = bytes.is_some();
+                let bytes = bytes.unwrap_or_else(crate::book::blank);
+                let (book, bytes) = tokio::task::spawn_blocking(move || {
+                    Book::from_xlsx(bytes.clone(), None, 0).map(|book| (book, bytes))
+                })
+                .await
+                .map_err(ApiError::internal)?
+                .map_err(|e| {
+                    if from_upload {
+                        ApiError::new(
+                            crate::error::Kind::BadFile,
+                            format!("not an .xlsx this server can read: {e}"),
+                        )
+                    } else {
+                        ApiError::internal(e)
+                    }
+                })?;
+                let (ids, next_id) = book.sheet_ids();
+                (bytes, ids.to_vec(), next_id)
             }
-        })?;
+            DocKind::Markdown => {
+                let text = match bytes {
+                    Some(bytes) => crate::text::file::read_upload(&bytes)?,
+                    None => String::new(),
+                };
+                (text.into_bytes(), Vec::new(), 0)
+            }
+        };
         let now = now_ms();
         let id = new_id("wb").map_err(ApiError::internal)?;
-        let row = WorkbookRow {
+        let row = DocRow {
             id: id.clone(),
+            kind,
             title,
             seq: 0,
             created_at: now,
             updated_at: now,
             owner: owner.map(str::to_owned),
         };
-        let (ids, next_id) = book.sheet_ids();
         let origin = VersionRow {
             id: new_id("v").map_err(ApiError::internal)?,
-            workbook: id,
+            doc: id,
             seq: 0,
             name: String::new(),
             kind: StoredKind::Origin,
             created_at: now,
             by: None,
-            sheet_ids: ids.to_vec(),
+            sheet_ids: ids,
             next_id,
             size: bytes.len() as u64,
         };
         self.store
-            .create_workbook(&row, &origin, &bytes)
+            .create_doc(&row, &origin, &bytes)
             .await
             .map_err(store_error)?;
         Ok(row)
     }
 
-    /// The room of a workbook, loading it if it is not open.
+    /// The room of a document, loading it if it is not open.
     pub async fn room(self: &Arc<Self>, id: &str) -> ApiResult<RoomHandle> {
         let cell = {
             let mut rooms = self
@@ -301,8 +393,22 @@ impl Hub {
         let wanted = id.to_owned();
         let result = cell
             .get_or_try_init(|| async move {
-                let (row, book) = hub.load(&wanted).await?;
-                Ok::<_, ApiError>(spawn_room(hub, row, book))
+                let row = hub
+                    .store
+                    .get_doc(&wanted)
+                    .await
+                    .map_err(store_error)?
+                    .ok_or_else(|| ApiError::not_found(format!("no document {wanted}")))?;
+                match row.kind {
+                    DocKind::Sheet => {
+                        let book = hub.load_book(&row).await?;
+                        Ok::<_, ApiError>(spawn_room(hub, row, book))
+                    }
+                    DocKind::Markdown => {
+                        let content = hub.load_content::<TextContent>(&row).await?;
+                        Ok(crate::doc_room::spawn(hub, row, content))
+                    }
+                }
             })
             .await
             .cloned();
@@ -317,7 +423,7 @@ impl Hub {
         result
     }
 
-    fn forget(&self, id: &str, handle: &RoomHandle) {
+    pub(crate) fn forget(&self, id: &str, handle: &RoomHandle) {
         if let Ok(mut rooms) = self.rooms.lock()
             && rooms
                 .get(id)
@@ -331,20 +437,20 @@ impl Hub {
     /// Ask a room something. A room that has just closed is opened again.
     pub async fn ask<T>(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         make: impl Fn(Reply<T>) -> Cmd,
     ) -> ApiResult<T> {
         for _ in 0..4 {
-            let handle = self.room(workbook).await?;
+            let handle = self.room(doc).await?;
             let (tx, rx) = oneshot::channel();
             if handle.tx.send(make(tx)).await.is_err() {
-                self.forget(workbook, &handle);
+                self.forget(doc, &handle);
                 continue;
             }
             match rx.await {
                 Ok(answer) => return answer,
                 Err(_) => {
-                    self.forget(workbook, &handle);
+                    self.forget(doc, &handle);
                     continue;
                 }
             }
@@ -353,35 +459,32 @@ impl Hub {
     }
 
     /// Tell a room, without waiting.
-    pub async fn tell(self: &Arc<Self>, workbook: &str, cmd: Cmd) {
-        if let Ok(handle) = self.room(workbook).await {
+    pub async fn tell(self: &Arc<Self>, doc: &str, cmd: Cmd) {
+        if let Ok(handle) = self.room(doc).await {
             let _ = handle.tx.send(cmd).await;
         }
     }
 
     /// Tell a room only if it is open.
-    pub async fn tell_open(&self, workbook: &str, cmd: Cmd) {
+    pub async fn tell_open(&self, doc: &str, cmd: Cmd) {
         let handle = self
             .rooms
             .lock()
             .ok()
-            .and_then(|rooms| rooms.get(workbook).and_then(|c| c.get().cloned()));
+            .and_then(|rooms| rooms.get(doc).and_then(|c| c.get().cloned()));
         if let Some(handle) = handle {
             let _ = handle.tx.send(cmd).await;
         }
     }
 
-    /// The workbook as the latest stored file and the changes after it.
-    pub async fn load(&self, id: &str) -> ApiResult<(WorkbookRow, Book)> {
+    /// The newest stored file of a document that no undo or redo after it
+    /// reaches back past, with the version it is. The file the document
+    /// started from always qualifies.
+    async fn base_file(&self, id: &str) -> ApiResult<(VersionRow, Vec<u8>)> {
         let store = &self.store;
-        let row = store
-            .get_workbook(id)
-            .await
-            .map_err(store_error)?
-            .ok_or_else(|| ApiError::not_found(format!("no workbook {id}")))?;
         let versions = store.all_versions(id).await.map_err(store_error)?;
         // The newest version that no undo or redo after it reaches back
-        // past. The file the workbook started from always qualifies.
+        // past. The file the doc started from always qualifies.
         let mut base = None;
         for version in &versions {
             if version.kind == StoredKind::Origin
@@ -394,12 +497,19 @@ impl Hub {
                 break;
             }
         }
-        let base = base.ok_or_else(|| ApiError::internal("a workbook without its first file"))?;
+        let base = base.ok_or_else(|| ApiError::internal("a doc without its first file"))?;
         let bytes = store
             .version_bytes(id, &base.id)
             .await
             .map_err(store_error)?
             .ok_or_else(|| ApiError::internal("a version without its file"))?;
+        Ok((base, bytes))
+    }
+
+    /// A sheet as the latest stored file and the changes after it.
+    async fn load_book(&self, row: &DocRow) -> ApiResult<Book> {
+        let id = &row.id;
+        let (base, bytes) = self.base_file(id).await?;
         let (ids, next) = (base.sheet_ids.clone(), base.next_id);
         let seq = base.seq;
         let mut book =
@@ -408,7 +518,8 @@ impl Hub {
                 .map_err(ApiError::internal)?
                 .map_err(|e| ApiError::internal(format!("a stored file does not read: {e}")))?;
         loop {
-            let ops = store
+            let ops = self
+                .store
                 .ops_after(id, book.seq(), 500)
                 .await
                 .map_err(store_error)?;
@@ -419,20 +530,52 @@ impl Hub {
                 book = self.replay(book, op).await?;
             }
         }
-        Ok((row, book))
+        Ok(book)
+    }
+
+    /// A document of any other kind: the latest stored file and the changes
+    /// after it, a restore being the file of the version it names.
+    pub async fn load_content<C: Content>(&self, row: &DocRow) -> ApiResult<C> {
+        let id = &row.id;
+        let (base, bytes) = self.base_file(id).await?;
+        let mut content = C::open(bytes, base.seq)?;
+        loop {
+            let ops = self
+                .store
+                .ops_after(id, content.seq(), 500)
+                .await
+                .map_err(store_error)?;
+            if ops.is_empty() {
+                break;
+            }
+            for op in ops {
+                if let Record::Restore { version } = &op.record {
+                    let bytes = self
+                        .store
+                        .version_bytes(id, version)
+                        .await
+                        .map_err(store_error)?
+                        .ok_or_else(|| ApiError::internal("a restore of a version that is gone"))?;
+                    content.restore(bytes, op.seq).await?;
+                } else {
+                    content.replay(&op).map_err(ApiError::internal)?;
+                }
+            }
+        }
+        Ok(content)
     }
 
     async fn replay(&self, mut book: Book, op: OpRow) -> ApiResult<Book> {
         if let Record::Restore { version } = &op.record {
             let bytes = self
                 .store
-                .version_bytes(&op.workbook, version)
+                .version_bytes(&op.doc, version)
                 .await
                 .map_err(store_error)?
                 .ok_or_else(|| ApiError::internal("a restore of a version that is gone"))?;
             let row = self
                 .store
-                .get_version(&op.workbook, version)
+                .get_version(&op.doc, version)
                 .await
                 .map_err(store_error)?
                 .ok_or_else(|| ApiError::internal("a restore of a version that is gone"))?;
@@ -473,7 +616,7 @@ pub fn clean_title(text: &str) -> Option<String> {
     (!cleaned.is_empty()).then(|| cleaned.to_owned())
 }
 
-fn spawn_room(hub: Arc<Hub>, row: WorkbookRow, book: Book) -> RoomHandle {
+fn spawn_room(hub: Arc<Hub>, row: DocRow, book: Book) -> RoomHandle {
     let (tx, rx) = mpsc::channel(256);
     let calc = CalcThread::start(tx.clone());
     let last_version_seq = book.seq();
@@ -482,7 +625,7 @@ fn spawn_room(hub: Arc<Hub>, row: WorkbookRow, book: Book) -> RoomHandle {
         id: row.id.clone(),
         title: row.title,
         book,
-        members: BTreeMap::new(),
+        roster: Roster::new(row.id),
         calc,
         generation: 0,
         calc_outstanding: 0,
@@ -500,36 +643,12 @@ fn spawn_room(hub: Arc<Hub>, row: WorkbookRow, book: Book) -> RoomHandle {
 
 // --- One room ---
 
-struct Member {
-    out: Outbox,
-    presence: Presence,
-    subject: Subject,
-    /// What the room knows of this connection's role; the connection reads
-    /// it without asking the room.
-    role: Role,
-    cell: RoleCell,
-}
-
-/// The colour a user has in a room whose present members use `taken`: the
-/// usual one if it is free, else the first free colour of the palette, else
-/// (the palette is used up) the usual one.
-fn free_color(usual: &str, taken: &[&str]) -> String {
-    if !taken.contains(&usual) {
-        return usual.to_owned();
-    }
-    crate::ids::PALETTE
-        .iter()
-        .find(|c| !taken.contains(c))
-        .map_or(usual, |c| c)
-        .to_owned()
-}
-
 struct Room {
     hub: Arc<Hub>,
     id: String,
     title: String,
     book: Book,
-    members: BTreeMap<u64, Member>,
+    roster: Roster,
     calc: CalcThread,
     generation: u64,
     calc_outstanding: u64,
@@ -542,7 +661,7 @@ struct Room {
     broken: bool,
 }
 
-fn message<T: Serialize>(method: &str, params: &T) -> Arc<str> {
+pub(crate) fn message<T: Serialize>(method: &str, params: &T) -> Arc<str> {
     let text = serde_json::to_string(&json!({
         "jsonrpc": "2.0",
         "method": method,
@@ -552,7 +671,17 @@ fn message<T: Serialize>(method: &str, params: &T) -> Arc<str> {
     Arc::from(text)
 }
 
-fn wire_version(row: &VersionRow) -> Option<Version> {
+/// Keep the `seq` an `op_id` got, so that the same change sent again is
+/// answered without asking the store. The table is emptied when it grows
+/// past 20,000 (the store still knows).
+pub(crate) fn remember_op(recent: &mut HashMap<String, u64>, op_id: &str, seq: u64) {
+    if recent.len() >= 20_000 {
+        recent.clear();
+    }
+    recent.insert(op_id.to_owned(), seq);
+}
+
+pub(crate) fn wire_version(row: &VersionRow) -> Option<Version> {
     Some(Version {
         id: row.id.clone(),
         seq: row.seq,
@@ -596,7 +725,7 @@ impl Room {
                 }
                 continue;
             }
-            let cmd = if self.members.is_empty() && self.calc_outstanding == 0 {
+            let cmd = if self.roster.is_empty() && self.calc_outstanding == 0 {
                 match tokio::time::timeout(self.hub.idle, rx.recv()).await {
                     Ok(Some(cmd)) => cmd,
                     Ok(None) => break,
@@ -613,18 +742,16 @@ impl Room {
                 break;
             }
         }
-        // A workbook changed since its last version is saved before the
+        // A doc changed since its last version is saved before the
         // room goes (AI changes can come with nobody connected).
-        if !self.broken && self.members.is_empty() && self.book.seq() > self.last_version_seq {
+        if !self.broken && self.roster.is_empty() && self.book.seq() > self.last_version_seq {
             let _ = self
                 .make_version(StoredKind::Auto, String::new(), None)
                 .await;
         }
         let handle = RoomHandle { tx };
         self.hub.forget(&self.id, &handle);
-        for member in self.members.values() {
-            member.out.kick.notify_one();
-        }
+        self.roster.kick_all();
         rx.close();
     }
 
@@ -638,88 +765,46 @@ impl Room {
                 out,
                 reply,
             } => {
-                // Looked up here, in the room's own order, so that a change
-                // of sharing cannot slip in between the lookup and the
-                // joining: its `Recheck` comes after this.
-                let role = match self.hub.role_for(&subject, &self.id).await {
-                    Ok(Some(role)) => role,
-                    Ok(None) => {
-                        let _ = reply.send(Err(ApiError::not_found("no such workbook")));
-                        return;
-                    }
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                        return;
-                    }
-                };
-                cell.set(Some(role));
-                let mut user = user;
-                user.color = self.color_for(&user, None);
-                let presence = Presence {
-                    user,
+                let nowhere = Where::Sheet(SheetPresence {
                     sheet: None,
                     selection: None,
                     active: None,
                     editing: false,
-                };
-                self.members.insert(
-                    conn,
-                    Member {
-                        out,
-                        presence,
-                        subject,
+                });
+                let joined = self
+                    .roster
+                    .join(&self.hub, conn, user, subject, cell, out, nowhere)
+                    .await;
+                let _ = reply.send(match joined {
+                    Ok(role) => self.hub.summary_of(&self.id, role).await.map(|doc| JoinResult {
+                        doc,
+                        users: self.roster.users(),
                         role,
-                        cell,
-                    },
-                );
-                self.broadcast_users();
-                let _ = reply.send(Ok(JoinResult {
-                    info: self.book.info(&self.id, &self.title),
-                    users: self.users(),
-                    role,
-                }));
+                        info: Some(self.book.info(&self.id, &self.title)),
+                    }),
+                    Err(error) => Err(error),
+                });
             }
             Cmd::Recheck { reply } => {
-                self.recheck().await;
+                self.roster.recheck(&self.hub).await;
                 let _ = reply.send(Ok(()));
             }
             Cmd::Leave { conn } => {
-                if self.members.remove(&conn).is_some() {
-                    self.broadcast_users();
-                    if self.members.is_empty() && self.book.seq() > self.last_version_seq {
-                        let _ = self
-                            .make_version(StoredKind::Auto, String::new(), None)
-                            .await;
-                    }
+                if self.roster.leave(conn)
+                    && self.roster.is_empty()
+                    && self.book.seq() > self.last_version_seq
+                {
+                    let _ = self
+                        .make_version(StoredKind::Auto, String::new(), None)
+                        .await;
                 }
             }
-            Cmd::Presence { conn, params } => {
-                let Some(member) = self.members.get_mut(&conn) else {
-                    return;
-                };
-                member.presence.sheet = params.sheet;
-                member.presence.selection = params.selection;
-                member.presence.active = params.active;
-                member.presence.editing = params.editing;
-                let presence = member.presence.clone();
-                self.broadcast(
-                    &message(
-                        "presence.changed",
-                        &PresenceChanged {
-                            workbook: self.id.clone(),
-                            presence,
-                        },
-                    ),
-                    Some(conn),
-                );
-            }
-            Cmd::RenameUser { conn, user } => {
-                let color = self.color_for(&user, Some(conn));
-                if let Some(member) = self.members.get_mut(&conn) {
-                    member.presence.user = User { color, ..user };
-                    self.broadcast_users();
+            Cmd::Presence { conn, at } => {
+                if matches!(at, Where::Sheet(_)) {
+                    self.roster.place(conn, at);
                 }
             }
+            Cmd::RenameUser { conn, user } => self.roster.rename_user(conn, user),
             Cmd::Info { version, reply } => {
                 let _ = reply.send(self.info(version).await);
             }
@@ -738,7 +823,7 @@ impl Room {
                 change,
                 reply,
             } => {
-                let caller = self.shown(caller);
+                let caller = self.roster.shown(caller);
                 let _ = reply.send(self.apply(caller, op_id, base_seq, change).await);
             }
             Cmd::Rename { title, reply } => {
@@ -752,7 +837,7 @@ impl Room {
                 name,
                 reply,
             } => {
-                let caller = self.shown(caller);
+                let caller = self.roster.shown(caller);
                 let _ = reply.send(self.create_version(caller, name).await);
             }
             Cmd::Restore {
@@ -760,7 +845,7 @@ impl Room {
                 version,
                 reply,
             } => {
-                let caller = self.shown(caller);
+                let caller = self.roster.shown(caller);
                 let _ = reply.send(self.restore(caller, version).await);
             }
             Cmd::History {
@@ -777,117 +862,10 @@ impl Room {
                 let _ = reply.send(Ok(f(&self.book, &self.title)));
             }
             Cmd::CalcDone(done) => self.calc_done(done),
-        }
-    }
-
-    /// Look up the role of every member again (sharing changed). A member
-    /// whose role is different is told; one with none left is first taken
-    /// out of the room, and the others hear of it.
-    async fn recheck(&mut self) {
-        let mut changes = Vec::new();
-        for (conn, member) in &self.members {
-            let now = self
-                .hub
-                .role_for(&member.subject, &self.id)
-                .await
-                .unwrap_or(None);
-            if now != Some(member.role) {
-                changes.push((*conn, now));
+            cmd @ (Cmd::TextRead { .. } | Cmd::TextChanges { .. } | Cmd::TextPlan { .. }) => {
+                cmd.refuse("this method is for text documents");
             }
         }
-        for (conn, now) in changes {
-            let Some(member) = self.members.get_mut(&conn) else {
-                continue;
-            };
-            member.cell.set(now);
-            let out = member.out.clone();
-            match now {
-                Some(role) => member.role = role,
-                None => {
-                    self.members.remove(&conn);
-                    self.broadcast_users();
-                }
-            }
-            out.push(message(
-                "access.changed",
-                &AccessChanged {
-                    workbook: self.id.clone(),
-                    role: now,
-                },
-            ));
-        }
-    }
-
-    /// The colour `user` has in this room. A present member keeps theirs
-    /// until they leave; anyone else (a token, an HTTP caller, a person about
-    /// to join) gets a colour no present member has, while the palette lasts.
-    /// `except` is a connection that is not counted (the one being renamed).
-    fn color_for(&self, user: &User, except: Option<u64>) -> String {
-        let mut taken = Vec::new();
-        for (conn, member) in &self.members {
-            if Some(*conn) == except {
-                continue;
-            }
-            if member.presence.user.id == user.id {
-                return member.presence.user.color.clone();
-            }
-            taken.push(member.presence.user.color.as_str());
-        }
-        if let Some(conn) = except
-            && let Some(member) = self.members.get(&conn)
-            && member.presence.user.id == user.id
-        {
-            // A renamed member keeps the colour, if still free.
-            if !taken.contains(&member.presence.user.color.as_str()) {
-                return member.presence.user.color.clone();
-            }
-        }
-        free_color(crate::ids::color_of(&user.id), &taken)
-    }
-
-    /// A caller as this room shows them.
-    fn shown(&self, mut caller: Caller) -> Caller {
-        caller.user.color = self.color_for(&caller.user, None);
-        caller
-    }
-
-    // --- Telling people ---
-
-    fn users(&self) -> Vec<Presence> {
-        self.members.values().map(|m| m.presence.clone()).collect()
-    }
-
-    fn broadcast(&self, message: &Arc<str>, skip: Option<u64>) {
-        for (conn, member) in &self.members {
-            if Some(*conn) != skip {
-                member.out.push(message.clone());
-            }
-        }
-    }
-
-    fn broadcast_users(&self) {
-        self.broadcast(
-            &message(
-                "users.changed",
-                &UsersChanged {
-                    workbook: self.id.clone(),
-                    users: self.users(),
-                },
-            ),
-            None,
-        );
-    }
-
-    fn versions_changed(&self) {
-        self.broadcast(
-            &message(
-                "versions.changed",
-                &VersionsChanged {
-                    workbook: self.id.clone(),
-                },
-            ),
-            None,
-        );
     }
 
     // --- Calculation ---
@@ -931,11 +909,11 @@ impl Room {
         match done.results {
             Ok(results) => {
                 if let Some(patch) = self.book.apply_results(&results, done.first) {
-                    self.broadcast(
+                    self.roster.broadcast(
                         &message(
                             "cells.updated",
                             &CellsUpdated {
-                                workbook: self.id.clone(),
+                                doc: self.id.clone(),
                                 seq: self.book.seq(),
                                 patch,
                             },
@@ -1001,13 +979,17 @@ impl Room {
         }
     }
 
-    async fn download(&mut self) -> ApiResult<(String, Vec<u8>)> {
+    async fn download(&mut self) -> ApiResult<FileOut> {
         let job = self.book.save_job();
         let bytes = tokio::task::spawn_blocking(move || job.run())
             .await
             .map_err(ApiError::internal)?
             .map_err(ApiError::internal)?;
-        Ok((self.title.clone(), bytes))
+        Ok(FileOut {
+            kind: DocKind::Sheet,
+            title: self.title.clone(),
+            bytes,
+        })
     }
 
     async fn history(&mut self, before: Option<u64>, limit: u32) -> ApiResult<HistoryResult> {
@@ -1025,6 +1007,7 @@ impl Room {
                 .into_iter()
                 .map(|row| HistoryEntry {
                     seq: row.seq,
+                    from_seq: None,
                     at: row.at,
                     by: row.user,
                     kind: row.note.kind,
@@ -1032,6 +1015,8 @@ impl Room {
                     range: row.note.range,
                     cells: row.note.cells,
                     detail: row.note.detail,
+                    added: None,
+                    removed: None,
                 })
                 .collect(),
             more,
@@ -1045,15 +1030,15 @@ impl Room {
             .ok_or_else(|| ApiError::params("a title is 1 to 100 characters"))?;
         self.hub
             .store
-            .rename_workbook(&self.id, &title, now_ms())
+            .rename_doc(&self.id, &title, now_ms())
             .await
             .map_err(store_error)?;
         self.title = title.clone();
-        self.broadcast(
+        self.roster.broadcast(
             &message(
-                "workbook.renamed",
-                &WorkbookRenamed {
-                    workbook: self.id.clone(),
+                "doc.renamed",
+                &DocRenamed {
+                    doc: self.id.clone(),
                     title,
                 },
             ),
@@ -1091,9 +1076,15 @@ impl Room {
             ai: caller.ai,
         };
         let record = match change {
-            Change::Op(op) => Record::Op {
+            Change::Op(DocOp::Sheet(op)) => Record::Op {
                 op: self.book.resolve(&op, base_seq)?,
             },
+            Change::Op(DocOp::Text(_)) => {
+                return Err(ApiError::invalid_op(
+                    reason::WRONG_KIND,
+                    "a sheet takes sheet changes, not text edits",
+                ));
+            }
             Change::Undo => Record::Undo {
                 target_seq: self.book.next_step(who.id, true).ok_or_else(|| {
                     ApiError::invalid_op(reason::NOTHING_TO_UNDO, "there is nothing to undo")
@@ -1109,7 +1100,7 @@ impl Room {
         let applied = self.book.apply(who, at, &record, true)?;
         let seq = applied.seq;
         let row = OpRow {
-            workbook: self.id.clone(),
+            doc: self.id.clone(),
             seq,
             op_id: op_id.clone(),
             user: caller.user.clone(),
@@ -1143,23 +1134,20 @@ impl Room {
     }
 
     fn remember(&mut self, op_id: &str, seq: u64) {
-        if self.recent_ops.len() >= 20_000 {
-            self.recent_ops.clear();
-        }
-        self.recent_ops.insert(op_id.to_owned(), seq);
+        remember_op(&mut self.recent_ops, op_id, seq);
     }
 
     fn announce(&self, by: &User, op_id: &str, applied: Applied) {
-        self.broadcast(
+        self.roster.broadcast(
             &message(
                 "op.applied",
                 &OpApplied {
-                    workbook: self.id.clone(),
+                    doc: self.id.clone(),
                     seq: applied.seq,
                     op_id: op_id.to_owned(),
                     by: by.clone(),
                     op: applied.op,
-                    patch: applied.patch,
+                    patch: Some(applied.patch),
                 },
             ),
             None,
@@ -1182,7 +1170,7 @@ impl Room {
         let (ids, next_id) = self.book.sheet_ids();
         let row = VersionRow {
             id: new_id("v").map_err(ApiError::internal)?,
-            workbook: self.id.clone(),
+            doc: self.id.clone(),
             seq: self.book.seq(),
             name,
             kind,
@@ -1205,7 +1193,7 @@ impl Room {
                 .await
                 .map_err(store_error)?;
         }
-        self.versions_changed();
+        self.roster.versions_changed();
         Ok(row)
     }
 
@@ -1270,7 +1258,7 @@ impl Room {
         };
         restored.map_err(|e| ApiError::internal(format!("a version does not read: {e}")))?;
         let row = OpRow {
-            workbook: self.id.clone(),
+            doc: self.id.clone(),
             seq,
             op_id: new_id("op").map_err(ApiError::internal)?,
             user: caller.user.clone(),
@@ -1295,19 +1283,19 @@ impl Room {
             return Err(store_error(error));
         }
         self.recalculate_all(true);
-        self.broadcast(
+        self.roster.broadcast(
             &message(
-                "workbook.reset",
-                &WorkbookReset {
-                    workbook: self.id.clone(),
+                "doc.reset",
+                &DocReset {
+                    doc: self.id.clone(),
                     seq,
                     by: caller.user.clone(),
-                    info: self.book.info(&self.id, &self.title),
+                    info: Some(self.book.info(&self.id, &self.title)),
                 },
             ),
             None,
         );
-        self.versions_changed();
+        self.roster.versions_changed();
         Ok(seq)
     }
 }
@@ -1317,10 +1305,10 @@ impl Room {
 impl Hub {
     pub async fn info(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         version: Option<String>,
     ) -> ApiResult<WorkbookInfo> {
-        self.ask(workbook, |reply| Cmd::Info {
+        self.ask(doc, |reply| Cmd::Info {
             version: version.clone(),
             reply,
         })
@@ -1329,12 +1317,12 @@ impl Hub {
 
     pub async fn cells(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         sheet: u32,
         range: Range,
         version: Option<String>,
     ) -> ApiResult<CellsResult> {
-        self.ask(workbook, |reply| Cmd::Cells {
+        self.ask(doc, |reply| Cmd::Cells {
             sheet,
             range,
             version: version.clone(),
@@ -1345,13 +1333,14 @@ impl Hub {
 
     pub async fn apply(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         caller: &Caller,
         op_id: &str,
         base_seq: u64,
-        op: Op,
+        op: impl Into<DocOp>,
     ) -> ApiResult<u64> {
-        self.change(workbook, caller, op_id, base_seq, move || {
+        let op = op.into();
+        self.change(doc, caller, op_id, base_seq, move || {
             Change::Op(op.clone())
         })
         .await
@@ -1359,12 +1348,12 @@ impl Hub {
 
     pub async fn undo(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         caller: &Caller,
         op_id: &str,
         back: bool,
     ) -> ApiResult<u64> {
-        self.change(workbook, caller, op_id, 0, move || {
+        self.change(doc, caller, op_id, 0, move || {
             if back { Change::Undo } else { Change::Redo }
         })
         .await
@@ -1372,13 +1361,13 @@ impl Hub {
 
     async fn change(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         caller: &Caller,
         op_id: &str,
         base_seq: u64,
         make: impl Fn() -> Change,
     ) -> ApiResult<u64> {
-        self.ask(workbook, |reply| Cmd::Apply {
+        self.ask(doc, |reply| Cmd::Apply {
             caller: caller.clone(),
             op_id: op_id.to_owned(),
             base_seq,
@@ -1388,17 +1377,17 @@ impl Hub {
         .await
     }
 
-    pub async fn versions(self: &Arc<Self>, workbook: &str) -> ApiResult<Vec<Version>> {
-        self.ask(workbook, |reply| Cmd::Versions { reply }).await
+    pub async fn versions(self: &Arc<Self>, doc: &str) -> ApiResult<Vec<Version>> {
+        self.ask(doc, |reply| Cmd::Versions { reply }).await
     }
 
     pub async fn create_version(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         caller: &Caller,
         name: &str,
     ) -> ApiResult<Version> {
-        self.ask(workbook, |reply| Cmd::CreateVersion {
+        self.ask(doc, |reply| Cmd::CreateVersion {
             caller: caller.clone(),
             name: name.to_owned(),
             reply,
@@ -1408,11 +1397,11 @@ impl Hub {
 
     pub async fn restore(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         caller: &Caller,
         version: &str,
     ) -> ApiResult<u64> {
-        self.ask(workbook, |reply| Cmd::Restore {
+        self.ask(doc, |reply| Cmd::Restore {
             caller: caller.clone(),
             version: version.to_owned(),
             reply,
@@ -1422,11 +1411,11 @@ impl Hub {
 
     pub async fn history(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         before: Option<u64>,
         limit: Option<u32>,
     ) -> ApiResult<HistoryResult> {
-        self.ask(workbook, |reply| Cmd::History {
+        self.ask(doc, |reply| Cmd::History {
             before,
             limit: limit.unwrap_or(50),
             reply,
@@ -1434,77 +1423,77 @@ impl Hub {
         .await
     }
 
-    pub async fn rename(self: &Arc<Self>, workbook: &str, title: &str) -> ApiResult<()> {
-        self.ask(workbook, |reply| Cmd::Rename {
+    pub async fn rename(self: &Arc<Self>, doc: &str, title: &str) -> ApiResult<()> {
+        self.ask(doc, |reply| Cmd::Rename {
             title: title.to_owned(),
             reply,
         })
         .await
     }
 
-    /// The title and the .xlsx of the workbook as it is now.
-    pub async fn download(self: &Arc<Self>, workbook: &str) -> ApiResult<(String, Vec<u8>)> {
-        self.ask(workbook, |reply| Cmd::Download { reply }).await
+    /// The document as a file, as it is now.
+    pub async fn download(self: &Arc<Self>, doc: &str) -> ApiResult<FileOut> {
+        self.ask(doc, |reply| Cmd::Download { reply }).await
     }
 
-    /// The title and the .xlsx of a stored version.
-    pub async fn download_version(
-        &self,
-        workbook: &str,
-        version: &str,
-    ) -> ApiResult<(String, Vec<u8>)> {
+    /// The file of a stored version.
+    pub async fn download_version(&self, doc: &str, version: &str) -> ApiResult<FileOut> {
         let row = self
             .store
-            .get_workbook(workbook)
+            .get_doc(doc)
             .await
             .map_err(store_error)?
-            .ok_or_else(|| ApiError::not_found("no such workbook"))?;
+            .ok_or_else(|| ApiError::not_found("no such doc"))?;
         let found = self
             .store
-            .get_version(workbook, version)
+            .get_version(doc, version)
             .await
             .map_err(store_error)?
             .filter(|v| v.kind != StoredKind::Origin)
             .ok_or_else(|| ApiError::not_found("no such version"))?;
         let bytes = self
             .store
-            .version_bytes(workbook, &found.id)
+            .version_bytes(doc, &found.id)
             .await
             .map_err(store_error)?
             .ok_or_else(|| ApiError::not_found("no such version"))?;
-        Ok((row.title, bytes))
+        Ok(FileOut {
+            kind: row.kind,
+            title: row.title,
+            bytes,
+        })
     }
 
     pub async fn inspect(
         self: &Arc<Self>,
-        workbook: &str,
+        doc: &str,
         f: impl Fn(&Book, &str) -> Value + Clone + Send + 'static,
     ) -> ApiResult<Value> {
-        self.ask(workbook, |reply| Cmd::Inspect {
+        self.ask(doc, |reply| Cmd::Inspect {
             f: Box::new(f.clone()),
             reply,
         })
         .await
     }
 
-    /// Every workbook the caller has a role on, newest change first.
-    pub async fn workbooks_for(&self, who: &Identity) -> ApiResult<Vec<WorkbookSummary>> {
+    /// Every doc the caller has a role on, newest change first.
+    pub async fn docs_for(&self, who: &Identity) -> ApiResult<Vec<DocSummary>> {
         let listed: Vec<Listed> = match who {
             Identity::Account { account, .. } => self
                 .store
-                .list_workbooks_of(&account.id)
+                .list_docs_of(&account.id)
                 .await
                 .map_err(store_error)?,
             Identity::Guest { session, .. } => self
                 .store
-                .list_workbooks_of_guest(session)
+                .list_docs_of_guest(session)
                 .await
                 .map_err(store_error)?,
             Identity::Token(token) => {
-                let role = self.role_on(who, &token.workbook).await?;
+                let role = self.role_on(who, &token.doc).await?;
                 let row = self
                     .store
-                    .get_workbook(&token.workbook)
+                    .get_doc(&token.doc)
                     .await
                     .map_err(store_error)?;
                 match (row, role) {
@@ -1523,8 +1512,8 @@ impl Hub {
             .collect())
     }
 
-    /// The display name of a workbook's owner, empty when it has none.
-    pub async fn owner_name(&self, row: &WorkbookRow) -> ApiResult<String> {
+    /// The display name of a doc's owner, empty when it has none.
+    pub async fn owner_name(&self, row: &DocRow) -> ApiResult<String> {
         let Some(owner) = &row.owner else {
             return Ok(String::new());
         };
@@ -1536,15 +1525,71 @@ impl Hub {
             .map_or_else(String::new, |a| a.display_name))
     }
 
-    /// Sharing of a workbook changed: its open room looks everyone's role up
+    /// One document as the caller, with this role on it, sees it.
+    pub async fn summary_of(&self, id: &str, role: Role) -> ApiResult<DocSummary> {
+        let row = self
+            .store
+            .get_doc(id)
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| ApiError::not_found("no such document"))?;
+        let owner = self.owner_name(&row).await?;
+        Ok(Hub::summary(&row, role, &owner))
+    }
+
+    pub async fn text_read(
+        self: &Arc<Self>,
+        doc: &str,
+        version: Option<String>,
+    ) -> ApiResult<TextReadResult> {
+        self.ask(doc, |reply| Cmd::TextRead {
+            version: version.clone(),
+            reply,
+        })
+        .await
+    }
+
+    pub async fn text_changes(
+        self: &Arc<Self>,
+        doc: &str,
+        after_seq: u64,
+        limit: Option<u32>,
+    ) -> ApiResult<TextChangesResult> {
+        self.ask(doc, |reply| Cmd::TextChanges {
+            after_seq,
+            limit: limit.unwrap_or(500),
+            reply,
+        })
+        .await
+    }
+
+    /// Change a text by reading it and writing it inside the room at one
+    /// moment (see [`Planner`]).
+    pub async fn plan_text(
+        self: &Arc<Self>,
+        doc: &str,
+        caller: &Caller,
+        op_id: &str,
+        planner: Planner,
+    ) -> ApiResult<Planned> {
+        self.ask(doc, |reply| Cmd::TextPlan {
+            caller: caller.clone(),
+            op_id: op_id.to_owned(),
+            planner: planner.clone(),
+            reply,
+        })
+        .await
+    }
+
+    /// Sharing of a doc changed: its open room looks everyone's role up
     /// again and tells them. Returns when the room has done it, so that the
     /// next call of anyone in it is held to the new roles.
-    pub async fn recheck(&self, workbook: &str) {
+    pub async fn recheck(&self, doc: &str) {
         let handle = self
             .rooms
             .lock()
             .ok()
-            .and_then(|rooms| rooms.get(workbook).and_then(|c| c.get().cloned()));
+            .and_then(|rooms| rooms.get(doc).and_then(|c| c.get().cloned()));
         if let Some(handle) = handle {
             let (reply, done) = oneshot::channel();
             if handle.tx.send(Cmd::Recheck { reply }).await.is_ok() {
@@ -1555,10 +1600,10 @@ impl Hub {
 
     // --- Tokens ---
 
-    /// A token for a workbook, made by `maker` (an account id).
+    /// A token for a doc, made by `maker` (an account id).
     pub async fn create_token(
         &self,
-        workbook: &str,
+        doc: &str,
         maker: Option<&str>,
         name: &str,
         scope: crate::protocol::Scope,
@@ -1567,14 +1612,14 @@ impl Hub {
             .filter(|n| n.chars().count() <= 40)
             .ok_or_else(|| ApiError::params("a token name is 1 to 40 characters"))?;
         self.store
-            .get_workbook(workbook)
+            .get_doc(doc)
             .await
             .map_err(store_error)?
-            .ok_or_else(|| ApiError::not_found("no such workbook"))?;
+            .ok_or_else(|| ApiError::not_found("no such doc"))?;
         let secret = crate::ids::new_secret().map_err(ApiError::internal)?;
         let row = crate::store::TokenRow {
             id: new_id("t").map_err(ApiError::internal)?,
-            workbook: workbook.to_owned(),
+            doc: doc.to_owned(),
             name,
             scope,
             maker: maker.map(str::to_owned),
@@ -1596,7 +1641,7 @@ impl Hub {
             Some(maker) => Some(maker.clone()),
             None => self
                 .store
-                .get_workbook(&row.workbook)
+                .get_doc(&row.doc)
                 .await
                 .map_err(store_error)?
                 .and_then(|w| w.owner),
@@ -1612,21 +1657,21 @@ impl Hub {
             .map_or_else(String::new, |a| a.display_name))
     }
 
-    /// The tokens of a workbook. With `only_by` (an account id) just the
+    /// The tokens of a doc. With `only_by` (an account id) just the
     /// ones that account made; an old token without a maker is the owner's.
     pub async fn tokens(
         &self,
-        workbook: &str,
+        doc: &str,
         only_by: Option<&str>,
     ) -> ApiResult<Vec<crate::protocol::TokenInfo>> {
         let rows = self
             .store
-            .list_tokens(workbook)
+            .list_tokens(doc)
             .await
             .map_err(store_error)?;
         let owner = self
             .store
-            .get_workbook(workbook)
+            .get_doc(doc)
             .await
             .map_err(store_error)?
             .and_then(|w| w.owner);
@@ -1646,15 +1691,15 @@ impl Hub {
     /// any other is `not_found`.
     pub async fn revoke_token(
         &self,
-        workbook: &str,
+        doc: &str,
         token: &str,
         only_by: Option<&str>,
     ) -> ApiResult<()> {
-        let visible = self.tokens(workbook, only_by).await?;
+        let visible = self.tokens(doc, only_by).await?;
         if visible.iter().any(|t| t.id == token)
             && self
                 .store
-                .revoke_token(workbook, token)
+                .revoke_token(doc, token)
                 .await
                 .map_err(store_error)?
         {

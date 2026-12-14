@@ -51,35 +51,21 @@ fn is_webp(bytes: &[u8]) -> bool {
 
 /// The look of a paragraph's text: everything that applies.
 fn paragraph_look(look: &RunLook) -> Look {
-    let mut out = Look {
+    Look {
         font: look.font.as_ref().map(|f| f.to_string()),
         size: Some(f64::from(look.size)),
-        ..Look::default()
-    };
-    if look.bold {
-        out.b = Some(true);
+        b: Some(look.bold),
+        i: Some(look.italic),
+        u: Some(look.underline.is_some()),
+        s: Some(look.strike || look.double_strike),
+        va: Some(match look.position {
+            VertAlign::Superscript => Some(Va::Sup),
+            VertAlign::Subscript => Some(Va::Sub),
+            VertAlign::Baseline => None,
+        }),
+        color: Some(look.color.map(hex)),
+        bg: Some(look.highlight.or(look.shading).map(hex)),
     }
-    if look.italic {
-        out.i = Some(true);
-    }
-    if look.underline.is_some() {
-        out.u = Some(true);
-    }
-    if look.strike || look.double_strike {
-        out.s = Some(true);
-    }
-    match look.position {
-        VertAlign::Superscript => out.va = Some(Some(Va::Sup)),
-        VertAlign::Subscript => out.va = Some(Some(Va::Sub)),
-        VertAlign::Baseline => {}
-    }
-    if let Some(color) = look.color {
-        out.color = Some(Some(hex(color)));
-    }
-    if let Some(bg) = look.highlight.or(look.shading) {
-        out.bg = Some(Some(hex(bg)));
-    }
-    out
 }
 
 /// What of `look` differs from the paragraph's.

@@ -234,6 +234,11 @@ mod tests {
             (Kind::InvalidOp, Some(reason::WRONG_KIND), None),
             (Kind::InvalidOp, Some(reason::BAD_EDITS), None),
             (Kind::InvalidOp, Some(reason::BAD_TEXT), None),
+            (Kind::InvalidOp, Some(reason::BAD_ID), None),
+            (Kind::InvalidOp, Some(reason::ID_TAKEN), None),
+            (Kind::InvalidOp, Some(reason::WRONG_BLOCK), None),
+            (Kind::InvalidOp, Some(reason::BAD_LINK), None),
+            (Kind::InvalidOp, Some(reason::LAST_CELL), None),
         ];
         assert_eq!(errors.len(), ours.len());
         for (example, (kind, why, retry_after)) in errors.iter().zip(ours) {

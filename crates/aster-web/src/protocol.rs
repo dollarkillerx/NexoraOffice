@@ -1301,9 +1301,17 @@ mod tests {
         pair::<TokenRevokeParams, Empty>(m, "token.revoke");
         pair::<TextReadParams, TextReadResult>(m, "text.read");
         pair::<TextChangesParams, TextChangesResult>(m, "text.changes");
+        pair::<crate::word::wire::WriterInfoParams, crate::word::wire::WriterInfoResult>(
+            m,
+            "writer.info",
+        );
+        pair::<crate::word::wire::WriterBlocksParams, crate::word::wire::WriterBlocksResult>(
+            m,
+            "writer.blocks",
+        );
         // Nothing in the file is left without a type: a new method in the
         // examples must get a line above.
-        assert_eq!(m.as_object().map(|o| o.len()), Some(41));
+        assert_eq!(m.as_object().map(|o| o.len()), Some(43));
     }
 
     /// The examples that go by the document's kind.
@@ -1335,6 +1343,18 @@ mod tests {
                     round_trip::<TextReadParams>(method, params);
                     round_trip::<TextReadResult>(method, result);
                 }
+                "op.undo" => {
+                    round_trip::<UndoParams>(method, params);
+                    round_trip::<SeqResult>(method, result);
+                }
+                "writer.info" => {
+                    round_trip::<crate::word::wire::WriterInfoParams>(method, params);
+                    round_trip::<crate::word::wire::WriterInfoResult>(method, result);
+                }
+                "writer.blocks" => {
+                    round_trip::<crate::word::wire::WriterBlocksParams>(method, params);
+                    round_trip::<crate::word::wire::WriterBlocksResult>(method, result);
+                }
                 "history.list" => {
                     round_trip::<HistoryParams>(method, params);
                     round_trip::<HistoryResult>(method, result);
@@ -1342,7 +1362,7 @@ mod tests {
                 other => panic!("{other} has no type here"),
             }
         }
-        assert_eq!(more.len(), 7);
+        assert_eq!(more.len(), 15);
     }
 
     #[test]

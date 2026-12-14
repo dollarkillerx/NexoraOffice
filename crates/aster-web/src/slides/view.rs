@@ -245,7 +245,7 @@ fn paragraph_view(paragraph: &Paragraph, body: &TextBody) -> SlidePara {
         .runs
         .iter()
         .filter(|run| !run.text.is_empty())
-        .map(|run| {
+        .flat_map(|run| {
             let linked = run.link.as_ref().and_then(link_text);
             let mut color = run.color.unwrap_or(PAGE_TEXT);
             if let Some(link) = &run.link
@@ -264,8 +264,8 @@ fn paragraph_view(paragraph: &Paragraph, body: &TextBody) -> SlidePara {
                 Caps::All => run.text.to_uppercase(),
                 _ => run.text.clone(),
             };
-            SlideSpan {
-                t: text,
+            let whole = SlideSpan {
+                t: String::new(),
                 size: f64::from(run.size),
                 b: run.bold.then_some(true),
                 i: run.italic.then_some(true),
@@ -282,7 +282,24 @@ fn paragraph_view(paragraph: &Paragraph, body: &TextBody) -> SlidePara {
                 bg: run.highlight.map(hex),
                 font,
                 link: linked,
+            };
+            // A line break is a span of its own, whether the file had it
+            // as a run of its own or the text was typed here.
+            let mut pieces: Vec<SlideSpan> = Vec::new();
+            let mut rest = text.as_str();
+            while !rest.is_empty() {
+                let end = if rest.starts_with('\n') {
+                    1
+                } else {
+                    rest.find('\n').unwrap_or(rest.len())
+                };
+                pieces.push(SlideSpan {
+                    t: rest[..end].to_owned(),
+                    ..whole.clone()
+                });
+                rest = &rest[end..];
             }
+            pieces
         })
         .collect();
     SlidePara {

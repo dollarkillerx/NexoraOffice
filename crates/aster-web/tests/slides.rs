@@ -605,7 +605,9 @@ async fn set_text_keeps_what_stayed_and_sets_what_is_named() {
     let now = slide(&hub, &doc, second.id).await;
     let paras = &now.shapes[0].text.as_ref().unwrap().paras;
     assert_eq!(paras.len(), 2);
-    assert_eq!(paras[0].spans[0].t, "a\nb");
+    // The break is a span of its own.
+    assert_eq!(paras[0].spans.iter().map(|s| s.t.as_str()).collect::<String>(), "a\nb");
+    assert_eq!(paras[0].spans[1].t, "\n");
     assert!(paras[1].spans.is_empty());
     // A table cell, and the refusals.
     let table = second.shapes[5].id;

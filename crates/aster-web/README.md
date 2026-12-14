@@ -108,13 +108,14 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 令牌只显示一次，服务器只保存它的 SHA-256。一个令牌属于一份文档，权限是 `read` 或 `edit`，`tools/list` 给出的是这份文档那一种的工具，`initialize` 的 `instructions` 里写明种类和标题：
 
 - 表格：`workbook_info`、`read_sheet`、`write_cells`、`format_cells`、`add_sheet`、`list_versions`、`save_version`。
+- Word（`writer`）：`read_word`、`get_outline`、`search_document`、`insert_paragraphs`、`replace_paragraphs`、`delete_blocks`、`find_and_replace`、`format_text`、`edit_table`、`list_versions`、`save_version`。名字、说明和参数取自 `aster_tools::find`（桌面版的目录），去掉 `document` 参数；块的编号从 1 起，表格算一个块，行和单元格也从 1 起。每次会改文档的调用在房间里“读文档、算出改动、写入”是同一时刻完成的，结果总是一个 `batch`：一次修改、令牌自己撤销列表里的一步，不会并进别人正在打的字。
 - Markdown：`read_document`、`get_outline`、`search_document`、`insert_text`、`replace_lines`、`find_and_replace`、`list_versions`、`save_version`。名字、参数、上限和回答的格式照桌面版（`crates/aster-shell/src/assistant.rs`），没有桌面版里依赖选区的那几个；`insert_text` 的位置只有 `start`、`end`、`line`。`find_and_replace` 默认 `all` 为 false，这时必须恰好有一处匹配，否则什么也不改并说明有几处。`replace_lines` 的文本为空时删掉这些行和一个换行（桌面版会留下一个空行，这里不留）。一次改动在房间里“读文本、算出差别、写入”是同一时刻完成的，存下的是只含差别的一次 `edit`，所以别人正在打的字不会丢。
 
 下面说到修改时都是这样：它做的修改和人做的一样有编号、被存下、被所有人看到，署名是令牌的名字，`kind` 为 `"ai"`；人可以恢复到更早的版本来撤销它们。可能伸到工作簿之外的公式（`WEBSERVICE`、外部链接）会被拒绝，只对令牌拒绝，对人不拒绝。每次调用都记在令牌上。
 
 ## 文档的种类
 
-每份文档有一个种类，创建时定下，之后不变：`doc.create` 的 `kind`（默认 `sheet`），上传时的请求头 `X-Aster-Kind`（`sheet` 或 `markdown`，没有这个头就是表格）。不属于这个种类的调用得到 `invalid_op`，原因 `wrong_kind`（例如对 Markdown 文档调 `workbook.info`，或对表格调 `text.read`）。`doc.get` 返回一份文档的摘要（含 `kind`）。数据库里的表名和列名没有改（`workbooks` 表加了一列 `kind`，迁移 `0003`，已有的行都是表格）。
+每份文档有一个种类，创建时定下，之后不变：`doc.create` 的 `kind`（默认 `sheet`），上传时的请求头 `X-Aster-Kind`（`sheet`、`markdown` 或 `writer`，没有这个头就是表格）。不属于这个种类的调用得到 `invalid_op`，原因 `wrong_kind`（例如对 Markdown 文档调 `workbook.info`，或对表格调 `text.read`）。`doc.get` 返回一份文档的摘要（含 `kind`）。数据库里的表名和列名没有改（`workbooks` 表加了一列 `kind`，迁移 `0003`，已有的行都是表格）。
 
 **Markdown 文档**是一段文本，位置按 UTF-16 单位计（和浏览器一致），服务器里存成 UTF-8；每个位置在一遍扫描里换算，不会把代理对劈开。一次修改是一组按位置排列、互不相碰的 `{at, del, ins}`（1 到 1000 个）；规则、变换（把一个操作移到另一个之后）、合并和求逆都在 `src/text/`，用 `api/text-vectors.json` 里的用例和一个确定性的随机收敛测试（几个模拟的客户端按协议第 6 节的步骤编辑）检验。
 
@@ -128,6 +129,16 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 
 **文件。** 上传 Markdown 用 `aster_markdown::file::decode`（UTF-8，BOM 会去掉，带 BOM 的 UTF-16），读不了就按桌面版的 `guess_encodings` 依次试（例如 GB18030），都不行是 `bad_file`；换行统一成 `\n`；内容里有 NUL 是 `bad_file`；超过 2,000,000 个单位是 `too_large`。空文件是一份空文档。下载 `GET /api/docs/{id}/download` 给 `.md`（UTF-8，`text/markdown`），加 `?format=html` 给用 `aster_markdown::export::page` 生成的网页（源码里的原始 HTML 当文字显示，不会执行）；别的格式、或对表格要 `html` 是 400。版本的下载 `/api/docs/{id}/versions/{version}/download` 同样按种类给文件。
 
+**Word 文档（`writer`，.docx）**的服务器部分在 `src/word/`。它读写的是 `aster-writer` 的文档模型和 `aster-ooxml` 的 .docx，客户端看到的是协议里的“块”：段落（`p`）和表格（`table`），每个块有 id。
+
+- **块 id。** 块树旁边有一棵同形状的 id 树。第一次上传时按文档顺序数成 `b1`、`b2`……（表格、它的单元格里的块也算）；之后新块的 id 由客户端起（`n` 加 12 到 39 个字母数字），服务器自己做的块（拆分、表格单元格里补的空段落）从同一个计数器取。id 随每个版本存下：按文档顺序的一张平表，加上下一个编号（迁移 `0004_block_ids.sql`：`versions` 表加了 `block_ids jsonb`，`next_id` 沿用）。.docx 文件里没有 id，所以上传后再下载、再上传，id 会重新数起。
+- **读。** `writer.info`（页面、样式、保留着但不显示的东西的计数）、`writer.blocks`（分页；`version` 可读旧版本）；图片用 `GET /api/docs/{id}/media/{media}`（PNG、JPEG、GIF、WebP、BMP，固定的 `Content-Type`，`X-Content-Type-Options: nosniff`）。
+- **改。** `text`、`look`、`para`、`split`、`join`、`add`、`remove`、`rows`、`columns`、`batch`（全成功或全不成），每一种按协议检查并给出原因（`bad_id`、`id_taken`、`wrong_block`、`bad_link`、`last_cell`、`structure_blocked` 等）。晚到的修改按协议的四条规则从 `base_seq` 之后的修改旁移过去（窗口是最新 1000 次，文字的移动复用 `src/text/walk.rs`）。每次修改的回复和广播带 `patch`：所有视图变了的块（包括因列表重新编号而变了、没有被点名的块），以及新块的位置和被删的块。
+- **撤销和重做**由服务器按调用者做：存的是修改前的状态，以块为单位（表格里的改动整张表一起还原）；有人改了同一个块就是 `conflict`；一段连续打字（同一段落、间隔不到 1 秒）并成一步。撤销列表只在内存里，存下的 `undo`/`redo` 记录用来重放，目标是那一步的第一个 `seq`。
+- **文件。** 上传读不了是 `bad_file`；`doc.create` 给一个空段落。下载和版本是 .docx，保存走 `docx_save::save` 在原文件上改写，所以页眉页脚、脚注、批注、图片、修订和别的部件原样保留。每 300 次修改自动存一个版本，最后一个人离开且有改动时也存一个。
+- **没有的东西。** 页眉、页脚、脚注、批注、文本框、修订的编辑（只保留）；图片的插入和修改；表格单元格的合并与拆分、边框和底色的修改；分节和页面设置；样式的定义；样式之外的段落缩进和行距的修改；PageNumber 和注音这类内联对象里面不能放光标（切进去的修改是 `out_of_range`）。新表格一次最多 `rows`×`cols` 个由客户端指定的 id 以外的格子，格子里的段落 id 由服务器做。
+- **AI 工具的局限。** `insert_paragraphs` 不会让新段落继承相邻段落的列表；`edit_table` 的 `insert` 一次最多填 499 个有文字的单元格；`find_and_replace` 不支持正则，一次最多改 499 个段落；`format_text` 不支持字体 `default`。
+
 ## 它是怎么工作的
 
 ### 房间
@@ -136,7 +147,7 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 
 一次修改先被应用（`Book::apply`），然后**写入 `ops` 表**，之后才向房间广播（`op.applied`）并回复调用者。写入失败时，这个房间会被丢弃并从数据库重新加载，所以房间不会跑到已存数据的前面。
 
-上面说的是表格的房间。别的种类（现在只有 Markdown）用另一个房间（`src/doc_room.rs`）：房间里有谁、颜色、在线状态的转发、角色重查和 `access.changed`、改名、版本和恢复的流程、历史翻页、自动版本、空闲退出、记住 `op_id`、“先存后答”和写入失败就丢掉房间，这些与种类无关，写在一处；每种文档自己的状态和操作由一个 `Content` 实现（Markdown 是 `src/text/content.rs`），以后要加种类只需再写一个。两种房间走同一条命令队列，收到不属于自己种类的命令就答 `wrong_kind`。
+上面说的是表格的房间。别的种类（Markdown 和 Word）用另一个房间（`src/doc_room.rs`）：房间里有谁、颜色、在线状态的转发、角色重查和 `access.changed`、改名、版本和恢复的流程、历史翻页、自动版本、空闲退出、记住 `op_id`、“先存后答”和写入失败就丢掉房间，这些与种类无关，写在一处；每种文档自己的状态和操作由一个 `Content` 实现（Markdown 是 `src/text/content.rs`），以后要加种类只需再写一个。两种房间走同一条命令队列，收到不属于自己种类的命令就答 `wrong_kind`。
 
 公式在房间自己的线程上计算：房间把改动发给它，它把结果以 `cells.updated` 送回。属于旧一代的结果（期间插入了行）会被丢弃。计算引擎读不懂的公式，或者引用自己所在单元格的公式（引擎会因此放弃整个工作簿的计算），在输入时就被拒绝，错误是 `invalid_op`，原因 `bad_formula`。从存储加载出来的房间，在第一次计算完成之前不应答任何人，等待期间到达的请求排队；否则读者会看到空白的公式结果。
 
@@ -189,7 +200,7 @@ claude mcp add --transport http aster http://127.0.0.1:8787/mcp \
 - **对 AI 修改的审批。** 有 `edit` 权限的令牌直接写入；撤销靠人恢复到某个版本。
 - **重启后仍然能撤销。**
 - 单元格批注、筛选、表格、图表和图片：文件里保留，但不显示也不能编辑。
-- Markdown 文档：服务器不记每个人的撤销（客户端自己做），没有 Word、幻灯片等别的种类，也没有把 Markdown 换成别的格式的导出（只有 .md 和网页）。
+- Markdown 文档：服务器不记每个人的撤销（客户端自己做），没有幻灯片等别的种类，也没有把 Markdown 换成别的格式的导出（只有 .md 和网页）。
 - JSON 里单独一个代理对的一半（`\ud800`）在解析时就被拒绝，到不了文本规则那一层，所以 `bad_text` 在线上只会因为 `\r` 或 U+0000 出现。
 
 ## 这一版已知的局限

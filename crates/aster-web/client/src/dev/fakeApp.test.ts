@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FAKE_PEOPLE, FAKE_STARTS, createFakeWorld, parseFakeStart, type FakeWorld } from "./fakeApp";
+import { FAKE_PEOPLE, FAKE_STARTS, NOTES_TITLE, createFakeWorld, parseFakeStart, type FakeWorld } from "./fakeApp";
+
 
 const worlds: FakeWorld[] = [];
 function make(start: (typeof FAKE_STARTS)[number]) {
@@ -44,7 +45,7 @@ describe("the developer page's starting states", () => {
       });
       return wbs.map((x) => `${x.title.split(" ")[0]}:${x.role}`).sort();
     };
-    expect(await roles("admin")).toEqual(["Big:owner", "Empty:owner", "Mika's:edit", "Read-only:view", "销售统计:owner"]);
+    expect(await roles("admin")).toEqual(["Big:owner", "Empty:owner", "Mika's:edit", "Read-only:view", "销售统计:owner", "项目笔记:owner"]);
     expect(await roles("viewer")).toEqual(["销售统计:view"]);
     expect(await roles("guest")).toEqual(["销售统计:view"]);
   });
@@ -64,5 +65,39 @@ describe("the developer page's starting states", () => {
     const rpc = w.server.rpc(w.browser);
     expect(await rpc("share.peek", { secret: w.links.guests })).toMatchObject({ guests: true, title: "销售统计 Sales" });
     expect(await rpc("share.peek", { secret: w.links.accountsOnly })).toMatchObject({ guests: false, title: null });
+  });
+});
+
+describe("the Markdown document of the demo", () => {
+  const notes = (w: FakeWorld) => [...w.server.docs.values()].find((d) => d.title === NOTES_TITLE)!;
+
+  it("has what a Markdown document shows off: headings, a table, a task list, code, CJK text and emoji", () => {
+    const text = notes(make("admin")).text;
+    expect(notes(make("admin")).kind).toBe("markdown");
+    expect(text).toMatch(/^# /m);
+    expect(text).toMatch(/^\| .* \|$/m);
+    expect(text).toMatch(/^- \[ \] /m);
+    expect(text).toMatch(/^- \[x\] /m);
+    expect(text).toContain("```");
+    expect(text).toMatch(/\p{Script=Han}/u);
+    expect(text).toMatch(/\p{Extended_Pictographic}/u);
+  });
+
+  it("lets Mika type on her own line and Claude put in a section, both as ordinary changes", async () => {
+    const w = make("admin");
+    const doc = notes(w);
+    const before = doc.text;
+    // Mika has to have joined first: give the in-memory connection a moment.
+    for (let i = 0; i < 40 && doc.seq === 0 && doc.text === before; i++) {
+      w.sim.mikaTypes();
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(doc.text).not.toBe(before);
+    expect(doc.text.indexOf("Mika: ")).toBeGreaterThan(0);
+    const seq = doc.seq;
+    w.sim.claudeInserts();
+    expect(doc.seq).toBe(seq + 1);
+    expect(doc.text).toMatch(/## 摘要 Summary 1\n/);
+    expect(doc.text.indexOf("## 摘要")).toBeLessThan(doc.text.indexOf("## Mika's notes"));
   });
 });

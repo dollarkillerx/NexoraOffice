@@ -19,6 +19,8 @@ export function DevBar({ world, transport }: { world: FakeWorld; transport: Fake
           <button type="button" disabled={!transport} onClick={() => { if (transport) { transport.autoReconnectMs = 4000; transport.drop(); } }}>Cut connection 4 s</button>
           <button type="button" onClick={() => world.sim.mikeEdits()}>Mika edits a cell</button>
           <button type="button" onClick={() => world.sim.claudeWrites()}>Claude (AI) writes</button>
+          <button type="button" onClick={() => world.sim.mikaTypes()}>Mika types in the notes</button>
+          <button type="button" onClick={() => world.sim.claudeInserts()}>Claude adds a section to the notes</button>
           <hr />
           <span>Start as (reloads the page):</span>
           {FAKE_STARTS.map((s) => <button key={s} type="button" onClick={() => go(s)}>{s}{s === world.start ? " (now)" : ""}</button>)}

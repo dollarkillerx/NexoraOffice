@@ -382,7 +382,7 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
           )}
           {shownSelected.map((s) => <Frame key={s.id} shape={s} color="var(--accent)" mine />)}
           {union && <Frame box={union} color="var(--accent)" mine />}
-          {showHandles && (multi ? <Handles box={union!} rot={0} turn={false} /> : <Handles box={shownSelected[0]!} rot={shownSelected[0]!.rot ?? 0} turn />)}
+          {showHandles && (multi ? <Handles box={union!} rot={0} turn={false} /> : <Handles box={shownSelected[0]!} rot={shownSelected[0]!.rot ?? 0} turn={shownSelected[0]!.kind !== "table"} />)}
           {editingShape?.text && editing && !editing.cell && (
             <TextEditor key={editingShape.id} body={editingShape.text} shape={editingShape} target={editing} session={session} commands={commands} />
           )}

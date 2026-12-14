@@ -101,7 +101,7 @@ function act(peer: SPeer, rand: () => number): void {
           id: s.id,
           ...(rand() < 0.7 ? { x: int(1100), y: int(600) } : {}),
           ...(rand() < 0.4 ? { w: 10 + int(300), h: 10 + int(200) } : {}),
-          ...(rand() < 0.2 ? { rot: int(360), flip_h: rand() < 0.5 } : {}),
+          ...(rand() < 0.2 && !s.table ? { rot: int(360), flip_h: rand() < 0.5 } : {}),
           ...(rand() < 0.2 && !s.table ? { fill: rand() < 0.3 ? null : { type: "solid" as const, color: "#c0392b" } } : {}),
           ...(rand() < 0.2 && !s.table ? { line: { color: "#000000", width: 1 + int(4) } } : {}),
         })).map((s) => (Object.keys(s).length === 1 ? { ...s, x: 5 } : s)),

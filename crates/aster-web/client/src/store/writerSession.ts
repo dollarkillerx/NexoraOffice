@@ -518,9 +518,18 @@ export class WriterSession extends SessionBase<WriterStore> {
     }
     // The places can name each other (a block after a block placed in the same change): go on until none is left.
     let todo = patch.placed.slice();
+    let force = false;
     while (todo.length > 0) {
       const rest: typeof todo = [];
       for (const pl of todo) {
+        // Our own block whose anchor is itself still to be placed: place the anchor first, or this one is left behind when the anchor moves.
+        if (!force && mode === "own") {
+          const named = "after" in pl ? pl.after : pl.before;
+          if (named !== pl.id && todo.some((o) => o !== pl && o.id === named) && doc.has(pl.id)) {
+            rest.push(pl);
+            continue;
+          }
+        }
         let place: { after: BlockId } | { before: BlockId } | null = "after" in pl ? { after: pl.after } : { before: pl.before };
         // A block we removed ourselves, which the server still has: the new block goes where it was.
         for (let depth = 0; place && depth < 20; depth++) {
@@ -550,7 +559,10 @@ export class WriterSession extends SessionBase<WriterStore> {
         if ("after" in place) doc.insertAfter(place.after, [v]);
         else doc.insertBefore(place.before, [v]);
       }
-      if (rest.length === todo.length) break;
+      if (rest.length === todo.length) {
+        if (force) break;
+        force = true;
+      } else force = false;
       todo = rest;
     }
     for (const id of patch.removed) doc.remove(id);

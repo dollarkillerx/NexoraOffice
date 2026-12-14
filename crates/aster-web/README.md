@@ -1,6 +1,6 @@
 # aster-web：网页版的服务器
 
-Aster Office 网页版的服务器：让多人同时编辑同一份文档，文档有两种：表格（`sheet`）和 Markdown 文档（`markdown`）。客户端通过 WebSocket 上的 JSON-RPC 与它通信，AI 客户端走 MCP 端点，数据存在 PostgreSQL 里，构建好的浏览器客户端也由同一个可执行文件提供。它复用桌面版的模型 crate（`aster-sheets`、`aster-calc`、`aster-ooxml`），所以一个工作簿的读取、计算和保存与桌面版完全一致；Markdown 文档的文件读取、搜索、大纲和导出网页则用 `aster-markdown`。
+Aster Office 网页版的服务器：让多人同时编辑同一份文档，文档有四种：表格（`sheet`）、Markdown 文档（`markdown`）、Word 文档（`writer`）和演示文稿（`slides`）。客户端通过 WebSocket 上的 JSON-RPC 与它通信，AI 客户端走 MCP 端点，数据存在 PostgreSQL 里，构建好的浏览器客户端也由同一个可执行文件提供。它复用桌面版的模型 crate（`aster-sheets`、`aster-calc`、`aster-ooxml`），所以一个工作簿的读取、计算和保存与桌面版完全一致；Markdown 文档的文件读取、搜索、大纲和导出网页则用 `aster-markdown`。
 
 与客户端的约定写在 `api/protocol.md`（以及 `api/examples.json`，测试会拿 Rust 类型去对照它）。本文只讲服务器。
 

@@ -312,13 +312,15 @@ describe("a presentation session", () => {
     b.session.change({ type: "set_slide", slide: 256, notes: "one" });
     await env.quiet();
     // A change the client never hears of, then one it does: the gap.
-    env.server.docs.get(env.docId)!.slides!.apply(env.server.aiUser("Claude"), 1, { type: "set_slide", slide: 256, notes: "two" }, 2);
+    env.server.docs.get(env.docId)!.slides!.apply(env.server.aiUser("Claude"), 1, { type: "set_shapes", slide: 256, shapes: [{ id: 2, x: 123 }] }, 2);
     const wb = env.server.docs.get(env.docId)!;
     wb.seq = 2;
-    env.server.applyAs(env.docId, env.server.aiUser("Claude"), { type: "set_slide", slide: 256, hidden: true });
+    env.server.applyAs(env.docId, env.server.aiUser("Claude"), { type: "set_shapes", slide: 256, shapes: [{ id: 3, x: 321 }] });
     await env.quiet();
     expect(a.store.appliedSeq).toBe(3);
-    expect(a.store.view.slides.get(256)).toMatchObject({ notes: "two", hidden: true });
+    // The patch of the change it did hear of holds only that one shape: the other comes from reading again.
+    const shapes = a.store.view.slides.get(256)!.shapes;
+    expect([shapes.find((x) => x.id === 2)!.x, shapes.find((x) => x.id === 3)!.x]).toEqual([123, 321]);
   });
 
   describe("roles and versions", () => {

@@ -64,6 +64,7 @@ export function SlidesPanel({ store, commands, media, phone, onPick }: Props) {
   const [drag, setDrag] = useState<{ id: SlideId; after: SlideId | null } | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const activeRef = useRef<HTMLLIElement>(null);
+  const below = (r: DOMRect) => (!phone && r.bottom < window.innerHeight - 280 ? "below" : "above") as "below" | "above";
   const size = info?.size ?? { width: 1280, height: 720 };
   const w = phone ? 132 : THUMB_W;
 
@@ -86,7 +87,7 @@ export function SlidesPanel({ store, commands, media, phone, onPick }: Props) {
         </div>
       )}
       {layouts && (
-        <Popover anchor={layouts} placement={phone ? "above" : "below"} onClose={() => setLayouts(null)}>
+        <Popover anchor={layouts} placement={below(layouts)} onClose={() => setLayouts(null)}>
           <MenuList
             onClose={() => setLayouts(null)}
             items={[
@@ -148,7 +149,7 @@ export function SlidesPanel({ store, commands, media, phone, onPick }: Props) {
         })}
       </ol>
       {menu && menuSlide && (
-        <Popover anchor={menu.anchor} placement={phone ? "above" : "below"} align="end" onClose={() => setMenu(null)}>
+        <Popover anchor={menu.anchor} placement={below(menu.anchor)} align="end" onClose={() => setMenu(null)}>
           <MenuList
             onClose={() => setMenu(null)}
             items={[

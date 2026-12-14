@@ -8,7 +8,7 @@
 import { Fragment, memo, useId, useMemo } from "react";
 import type { ArrowHead, Fill, ShapeView, SlideView, Stroke, TableGrid, TextBody } from "../protocol";
 import type { LocalShape } from "../slides/model";
-import { PT, safeLink } from "../slides/text";
+import { PT, bodyIsEmpty, safeLink } from "../slides/text";
 
 export type MediaUrl = (media: string) => string;
 
@@ -253,7 +253,7 @@ export const ShapeEl = memo(function ShapeEl({ shape, media, hideText, links, in
     left: shape.x, top: shape.y, width: Math.max(shape.w, 0), height: Math.max(shape.h, 0), transform: rot ? `rotate(${rot}deg)` : undefined,
   };
   return (
-    <div className={`sh sh-${shape.kind}${inherited ? " sh-inh" : ""}`} data-shape={inherited ? undefined : shape.id} style={style}>
+    <div className={`sh sh-${shape.kind}${inherited ? " sh-inh" : ""}`} data-shape={inherited ? undefined : shape.id} data-empty={shape.placeholder && shape.text && bodyIsEmpty(shape.text) ? "" : undefined} style={style}>
       <Outline shape={shape} uid={uid} media={media} />
       {shape.picture && <Picture shape={shape} media={media} />}
       {shape.table && <Table grid={shape.table} links={links} />}

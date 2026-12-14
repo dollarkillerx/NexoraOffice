@@ -36,6 +36,9 @@
 .s-handle { position: absolute; width: var(--hs); height: var(--hs); margin: calc(var(--hs) / -2) 0 0 calc(var(--hs) / -2); box-sizing: border-box; background: #fff; border: calc(var(--hs) / 6) solid var(--accent); border-radius: 20%; pointer-events: auto; touch-action: none; }
 .s-handle.s-turn { border-radius: 50%; cursor: grab; background: var(--accent); }
 
+/* An empty placeholder shows where text would go (on the stage only). */
+.stage-slide .sh[data-empty] { outline: calc(var(--hs) / 6) dashed rgba(120, 120, 120, 0.6); outline-offset: calc(var(--hs) / -6); }
+
 /* Slides panel ---------------------------------------------------------------------------------- */
 .s-panel { flex: none; width: 212px; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); border-right: 1px solid var(--line); }
 .s-panel-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }

@@ -887,7 +887,9 @@
           }
         ]
       }
-    }
+    },
+    "slides.info": {"params": {"doc": "wb_Sl88"}, "result": {"info": {"id": "wb_Sl88", "title": "产品介绍", "seq": 12, "size": {"width": 1280, "height": 720}, "slides": [256, 257, 1500021], "layouts": [{"id": 1, "name": "标题幻灯片"}, {"id": 2, "name": "标题和内容"}]}}},
+    "slides.read": {"params": {"doc": "wb_Sl88", "from": 0, "limit": 20}, "result": {"seq": 12, "total": 3, "slides": [{"id": 256, "layout": 2, "notes": "先讲协作，再讲 AI。\n第二段备注", "background": {"type": "solid", "color": "#ffffff"}, "inherited": [{"id": 0, "kind": "shape", "placeholder": "footer", "x": 88, "y": 680, "w": 400, "h": 30, "fill": {"type": "picture", "media": "m_0a1b2c3d4e5f60718293a4b5"}, "text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "Aster Office", "size": 12, "color": "#888888"}], "end_size": 12}]}}], "shapes": [{"id": 2, "kind": "shape", "placeholder": "title", "x": 88, "y": 40, "w": 1104, "h": 120, "text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "middle", "wrap": true, "scale": 0.9, "paras": [{"align": "center", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "产品介绍", "size": 40, "b": true, "color": "#1f2a44"}], "end_size": 40}]}}, {"id": 3, "kind": "shape", "placeholder": "body", "x": 88, "y": 180, "w": 560, "h": 420, "text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 36, "indent": -27, "spans": [{"t": "多人同时编辑", "size": 24, "color": "#000000"}], "end_size": 24, "list": "bullet", "mark": "•", "line": 1.1, "after": 8}, {"align": "left", "level": 1, "margin": 72, "indent": -27, "spans": [{"t": "AI 通过 ", "size": 20, "color": "#000000"}, {"t": "MCP", "size": 20, "b": true, "i": true, "u": true, "color": "#c00000ff", "font": "Consolas", "link": "https://example.com/mcp"}, {"t": " 改稿\n第二行", "size": 20, "s": true, "va": "sup", "bg": "#ffff00", "color": "#000000"}], "end_size": 20, "list": "number", "mark": "1.", "before": 4}, {"align": "justify", "level": 0, "margin": 0, "indent": 0, "spans": [], "end_size": 20}]}}, {"id": 1048999, "kind": "shape", "group": 7, "x": 700, "y": 200, "w": 200, "h": 120, "rot": 15, "flip_h": true, "paths": [{"d": "M0 20 A20 20 0 0 1 20 0 L180 0 A20 20 0 0 1 200 20 L200 100 A20 20 0 0 1 180 120 L20 120 A20 20 0 0 1 0 100 Z", "fill": true, "stroke": true}, {"d": "M0 60 L200 60", "fill": false, "stroke": true, "shade": "darken"}], "fill": {"type": "gradient", "angle": 90, "stops": [{"at": 0, "color": "#7c5ce0"}, {"at": 1, "color": "#7c5ce080"}]}, "line": {"color": "#3d2f8f", "width": 1.33, "dash": "dash"}, "text": {"box": {"x": 10, "y": 10, "w": 180, "h": 100}, "insets": [9.6, 4.8, 9.6, 4.8], "anchor": "bottom", "wrap": false, "vertical": true, "paras": [{"align": "right", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "要点", "size": 18, "color": "#ffffff"}], "end_size": 18}]}}, {"id": 1049000, "kind": "line", "group": 7, "x": 700, "y": 360, "w": 200, "h": 0, "flip_v": true, "paths": [{"d": "M0 0 L200 0", "fill": false, "stroke": true}], "line": {"color": "#000000", "width": 2, "dash": "dot", "head": "oval", "tail": "triangle"}}, {"id": 5, "kind": "picture", "x": 940, "y": 200, "w": 240, "h": 160, "picture": {"media": "m_5f0c1d2e3a4b5c6d7e8f9a0b", "crop": [0, 0.1, 0, 0.1]}, "line": {"color": "#cccccc", "width": 1, "dash": "dash_dot", "head": "arrow", "tail": "stealth"}}, {"id": 6, "kind": "table", "x": 700, "y": 420, "w": 480, "h": 80, "table": {"cols": [160, 160, 160], "rows": [{"height": 40, "cells": [{"text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "地区", "size": 14, "color": "#000000"}], "end_size": 14}]}, "span": 2, "fill": {"type": "solid", "color": "#eeeeee"}, "borders": [{"color": "#000000", "width": 1}, null, {"color": "#000000", "width": 1}, null]}, {"text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "", "size": 14, "color": "#000000"}], "end_size": 14}]}, "covered": true}, {"text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "合计", "size": 14, "color": "#000000"}], "end_size": 14}]}, "row_span": 2}]}, {"height": 40, "cells": [{"text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "东京", "size": 14, "color": "#000000"}], "end_size": 14}]}}, {"text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "120", "size": 14, "color": "#000000"}], "end_size": 14}]}}, {"text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "", "size": 14, "color": "#000000"}], "end_size": 14}]}, "covered": true}]}]}}, {"id": 7, "kind": "chart", "x": 88, "y": 620, "w": 300, "h": 80, "label": "chart"}, {"id": 8, "kind": "other", "placeholder": "other", "x": 400, "y": 620, "w": 200, "h": 80, "label": "diagram", "line": {"color": "#888888", "width": 1, "head": "diamond"}}]}, {"id": 1500021, "hidden": true, "notes": "", "background": null, "inherited": [], "shapes": []}]}}
   },
   "ops": [
     { "type": "set_cells", "sheet": 1, "cells": [{ "r": 0, "c": 0, "input": "" }] },
@@ -1005,7 +1007,23 @@
         { "type": "split", "block": "b2", "at": 8, "id": "nM2Kq8WvB5rTy" },
         { "type": "text", "block": "nM2Kq8WvB5rTy", "edits": [{ "at": 0, "del": 0, "ins": "def" }] }
       ]
-    }
+    },
+    {"type": "add_slide", "id": 1500022, "after": 256, "layout": 2},
+    {"type": "add_slide", "id": 1500023, "after": null},
+    {"type": "duplicate_slide", "slide": 256, "id": 1500024},
+    {"type": "delete_slides", "slides": [257, 1500021]},
+    {"type": "move_slides", "slides": [257], "after": null},
+    {"type": "set_slide", "slide": 256, "hidden": true, "notes": "新的备注", "layout": 1, "background": {"type": "solid", "color": "#f4f1ff"}},
+    {"type": "set_slide", "slide": 256, "background": null},
+    {"type": "add_shape", "slide": 256, "id": 1049001, "shape": {"kind": "text", "x": 100, "y": 100, "w": 300, "h": 60, "text": "第一行\n第二行"}},
+    {"type": "add_shape", "slide": 256, "id": 1049002, "shape": {"kind": "line", "x": 100, "y": 300, "w": 200, "h": 0}},
+    {"type": "duplicate_shapes", "slide": 256, "shapes": [1048999, 1049000], "ids": [1049003, 1049004], "to": 257, "dx": 20, "dy": 20},
+    {"type": "set_shapes", "slide": 256, "shapes": [{"id": 1048999, "x": 720, "y": 210, "w": 220, "h": 130, "rot": 0, "flip_h": false, "flip_v": true, "fill": {"type": "solid", "color": "#7c5ce0"}, "line": {"color": "#000000", "width": 2}}, {"id": 3, "fill": null, "line": null}]},
+    {"type": "delete_shapes", "slide": 256, "shapes": [7, 8]},
+    {"type": "order", "slide": 256, "shapes": [1048999], "to": "front"},
+    {"type": "order", "slide": 256, "shapes": [5, 6], "to": "backward"},
+    {"type": "set_text", "slide": 256, "shape": 3, "paras": [{"align": "left", "level": 0, "list": "bullet", "spans": [{"t": "多人同时编辑，"}, {"t": "实时", "b": true, "i": false, "u": true, "s": false, "va": null, "size": 24, "color": "#c00000", "bg": null, "font": "Noto Sans SC", "link": "https://example.com"}]}, {"level": 1, "list": null, "spans": []}]},
+    {"type": "set_text", "slide": 256, "shape": 6, "cell": {"row": 1, "col": 1}, "paras": [{"spans": [{"t": "135", "va": "sub", "bg": "#ffff00", "link": null}]}]}
   ],
   "notifications": {
     "op.applied": [
@@ -1193,7 +1211,11 @@
           "placed": [{ "id": "b3", "before": "b4" }],
           "removed": []
         }
-      }
+      },
+      {"doc": "wb_Sl88", "seq": 13, "op_id": "op_5a6b7c8d9e0f1a2b", "by": {"id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person"}, "op": {"type": "set_shapes", "slide": 256, "shapes": [{"id": 1048999, "x": 720, "y": 210, "w": 220, "h": 130, "rot": 0, "flip_h": false, "flip_v": true, "fill": {"type": "solid", "color": "#7c5ce0"}, "line": {"color": "#000000", "width": 2}}, {"id": 3, "fill": null, "line": null}]}, "patch": {"shapes": [{"slide": 256, "set": [{"id": 1048999, "kind": "shape", "group": 7, "x": 700, "y": 200, "w": 200, "h": 120, "rot": 15, "flip_h": true, "paths": [{"d": "M0 20 A20 20 0 0 1 20 0 L180 0 A20 20 0 0 1 200 20 L200 100 A20 20 0 0 1 180 120 L20 120 A20 20 0 0 1 0 100 Z", "fill": true, "stroke": true}, {"d": "M0 60 L200 60", "fill": false, "stroke": true, "shade": "darken"}], "fill": {"type": "gradient", "angle": 90, "stops": [{"at": 0, "color": "#7c5ce0"}, {"at": 1, "color": "#7c5ce080"}]}, "line": {"color": "#3d2f8f", "width": 1.33, "dash": "dash"}, "text": {"box": {"x": 10, "y": 10, "w": 180, "h": 100}, "insets": [9.6, 4.8, 9.6, 4.8], "anchor": "bottom", "wrap": false, "vertical": true, "paras": [{"align": "right", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "要点", "size": 18, "color": "#ffffff"}], "end_size": 18}]}}]}]}},
+      {"doc": "wb_Sl88", "seq": 14, "op_id": "op_5a6b7c8d9e0f1a2c", "by": {"id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person"}, "op": {"type": "add_slide", "id": 1500022, "after": 256, "layout": 2}, "patch": {"order": [256, 1500022, 257, 1500021], "slides": [{"id": 1500022, "layout": 2, "notes": "", "background": null, "inherited": [{"id": 0, "kind": "shape", "placeholder": "footer", "x": 88, "y": 680, "w": 400, "h": 30, "fill": {"type": "picture", "media": "m_0a1b2c3d4e5f60718293a4b5"}, "text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [{"t": "Aster Office", "size": 12, "color": "#888888"}], "end_size": 12}]}}], "shapes": [{"id": 2, "kind": "shape", "placeholder": "title", "x": 88, "y": 40, "w": 1104, "h": 120, "text": {"insets": [9.6, 4.8, 9.6, 4.8], "anchor": "top", "wrap": true, "paras": [{"align": "left", "level": 0, "margin": 0, "indent": 0, "spans": [], "end_size": 40}]}}]}]}},
+      {"doc": "wb_Sl88", "seq": 15, "op_id": "op_5a6b7c8d9e0f1a2d", "by": {"id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person"}, "op": {"type": "delete_shapes", "slide": 256, "shapes": [7, 8]}, "patch": {"shapes": [{"slide": 256, "set": [], "order": [2, 3, 1048999, 1049000, 5, 6]}]}},
+      {"doc": "wb_Sl88", "seq": 16, "op_id": "op_5a6b7c8d9e0f1a2e", "by": {"id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person"}, "op": {"type": "undo", "target_seq": 15}, "patch": {"shapes": [{"slide": 256, "set": [{"id": 7, "kind": "chart", "x": 88, "y": 620, "w": 300, "h": 80, "label": "chart"}, {"id": 8, "kind": "other", "placeholder": "other", "x": 400, "y": 620, "w": 200, "h": 80, "label": "diagram", "line": {"color": "#888888", "width": 1, "head": "diamond"}}], "order": [2, 3, 1048999, 1049000, 5, 6, 7, 8]}]}}
     ],
     "cells.updated": [
       {
@@ -1234,7 +1256,8 @@
           "user": { "id": "u_22aa", "name": "Mika", "color": "#1f9d8b", "kind": "person" },
           "cursor": { "anchor": { "block": "b2", "at": 4 }, "head": { "block": "b3", "at": 0 }, "seq": 58 }
         }
-      }
+      },
+      {"doc": "wb_Sl88", "presence": {"user": {"id": "u_22aa", "name": "Mika", "color": "#d6336c", "kind": "person"}, "slide": 256, "shapes": [3], "editing": 3}}
     ],
     "users.changed": [
       {
@@ -1631,6 +1654,13 @@
         ],
         "more": false
       }
-    }
+    },
+    {"method": "session.presence", "params": {"slide": 256, "shapes": [1048999, 1049000], "editing": null}, "result": {}},
+    {"method": "session.presence", "params": {"slide": null, "shapes": [], "editing": null}, "result": {}},
+    {"method": "op.apply", "params": {"doc": "wb_Sl88", "op_id": "op_5a6b7c8d9e0f1a2b", "base_seq": 12, "op": {"type": "set_shapes", "slide": 256, "shapes": [{"id": 1048999, "x": 720, "y": 210, "w": 220, "h": 130, "rot": 0, "flip_h": false, "flip_v": true, "fill": {"type": "solid", "color": "#7c5ce0"}, "line": {"color": "#000000", "width": 2}}, {"id": 3, "fill": null, "line": null}]}}, "result": {"seq": 13}},
+    {"method": "doc.create", "params": {"title": "新的演示", "kind": "slides"}, "result": {"doc": {"id": "wb_Sl90", "kind": "slides", "owner": "小林", "role": "owner", "seq": 0, "title": "新的演示", "updated_at": 1797216115261}}},
+    {"method": "slides.info", "params": {"doc": "wb_Sl88", "version": "v_sl2"}, "result": {"info": {"id": "wb_Sl88", "title": "产品介绍", "seq": 9, "size": {"width": 1280, "height": 720}, "slides": [256], "layouts": [{"id": 1, "name": "标题幻灯片"}, {"id": 2, "name": "标题和内容"}]}}},
+    {"method": "slides.read", "params": {"doc": "wb_Sl88", "version": "v_sl2"}, "result": {"seq": 9, "total": 1, "slides": [{"id": 1500021, "hidden": true, "notes": "", "background": null, "inherited": [], "shapes": []}]}},
+    {"method": "history.list", "params": {"doc": "wb_Sl88", "limit": 50}, "result": {"entries": [{"seq": 13, "at": 1797065390000, "by": {"id": "u_7b1e", "name": "小林", "color": "#7c5ce0", "kind": "person"}, "type": "set_shapes", "sheet_name": null, "range": null, "cells": 0, "detail": null}], "more": false}}
   ]
 }

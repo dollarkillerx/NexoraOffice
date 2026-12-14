@@ -826,3 +826,116 @@ pub fn model_docx() -> Vec<u8> {
     );
     aster_ooxml::docx_save::save(blank, &doc).unwrap()
 }
+
+/// A .pptx made by the editor's own model: a title slide, a slide with a
+/// title and a body from its layout, a preset shape with a gradient, a line
+/// with arrowheads, a picture, a table, two grouped shapes, speaker notes,
+/// and a hidden slide.
+pub fn model_pptx() -> Vec<u8> {
+    use aster_slides::edit::TextPos;
+    use aster_slides::group::Object;
+    use aster_slides::{
+        Arrow, ArrowKind, ArrowSize, Fill, Frame, Geometry, Outline, Picture, Role, Shape,
+    };
+    let names = ["Title Slide", "Title and Content", "Section Header", "Title Only", "Blank"];
+    let blank = aster_ooxml::pptx_save::blank::presentation(&names);
+    let mut deck = aster_ooxml::pptx::read(blank.clone()).unwrap();
+    // The title slide's title.
+    if let Some(text) = deck.slides[0].shapes[0].text.as_mut() {
+        text.insert(TextPos::new(0, 0), "Aster \u{4ea7}\u{54c1}\u{4ecb}\u{7ecd}");
+    }
+    // A slide with a title and a body from the second layout.
+    let mut second = deck.layouts[1].slide.clone();
+    second.layout = Some(1);
+    second.source = None;
+    second.notes = Some("Speaker note one\nsecond paragraph".into());
+    for shape in second.shapes.iter_mut().filter(|s| !s.inherited) {
+        shape.uid = 0;
+    }
+    let own: Vec<usize> = (0..second.shapes.len())
+        .filter(|i| !second.shapes[*i].inherited)
+        .collect();
+    if let Some(text) = second.shapes[own[0]].text.as_mut() {
+        text.insert(TextPos::new(0, 0), "Features");
+    }
+    if let Some(text) = second.shapes[own[1]].text.as_mut() {
+        text.insert(TextPos::new(0, 0), "first point\nsecond point\n\u{1F600} third");
+    }
+    // A preset shape with a gradient.
+    let mut round = Shape::new(
+        Frame::new(7_000_000, 1_500_000, 2_000_000, 1_000_000),
+        Geometry::RoundRect,
+        Role::Shape,
+    );
+    round.fill = Some(Fill::linear(
+        vec![(0.0, [0x7c, 0x5c, 0xe0, 0xff]), (1.0, [0x7c, 0x5c, 0xe0, 0x80])],
+        90.0,
+    ));
+    round.line = Some(Outline::new([0x3d, 0x2f, 0x8f, 0xff], 12_700));
+    second.shapes.push(round);
+    // A line with arrowheads.
+    let mut line = Shape::new(
+        Frame::new(7_000_000, 3_000_000, 2_000_000, 0),
+        Geometry::Line,
+        Role::Shape,
+    );
+    let arrow = |kind| Arrow {
+        kind,
+        width: ArrowSize::Medium,
+        length: ArrowSize::Medium,
+    };
+    let mut outline = Outline::new([0, 0, 0, 0xff], 19_050);
+    outline.head = Some(arrow(ArrowKind::Oval));
+    outline.tail = Some(arrow(ArrowKind::Triangle));
+    line.line = Some(outline);
+    second.shapes.push(line);
+    // A picture.
+    let mut picture = Shape::new(
+        Frame::new(9_500_000, 1_500_000, 1_800_000, 1_200_000),
+        Geometry::Rect,
+        Role::Picture,
+    );
+    picture.picture = Some(Picture {
+        image: Arc::from(PNG),
+        crop: [0.0, 0.1, 0.0, 0.1],
+        ..Picture::default()
+    });
+    second.shapes.push(picture);
+    // A table.
+    let style = aster_slides::table::TableStyle::medium_style_2(
+        second.look.accent,
+        second.look.on_accent,
+        [0, 0, 0, 0xff],
+    );
+    let mut table =
+        aster_slides::Table::new_table(2, 2, (4_000_000, 800_000), style, &second.look).unwrap();
+    if let Some(text) = table.rows[1].cells[1].text.as_mut() {
+        text.insert(TextPos::new(0, 0), "135");
+    }
+    let mut table_shape = aster_slides::table::new_table_shape(table, deck.size);
+    table_shape.frame.y = 4_500_000;
+    second.shapes.push(table_shape);
+    // Two shapes in a group.
+    let mut a = Shape::new(
+        Frame::new(500_000, 5_000_000, 600_000, 600_000),
+        Geometry::Ellipse,
+        Role::Shape,
+    );
+    a.fill = Some(Fill::Solid([0xc0, 0, 0, 0xff]));
+    let mut b = a.clone();
+    b.frame.x = 1_300_000;
+    second.shapes.push(a);
+    second.shapes.push(b);
+    let n = second.shapes.len();
+    second.assign_uids();
+    second.group_objects(&[Object::Shape(n - 2), Object::Shape(n - 1)]);
+    deck.slides.push(second);
+    // A hidden slide.
+    let mut third = deck.layouts[4].slide.clone();
+    third.layout = Some(4);
+    third.source = None;
+    third.hidden = true;
+    deck.slides.push(third);
+    deck.assign_slide_ids();
+    aster_ooxml::pptx_save::save(blank, &deck).unwrap()
+}

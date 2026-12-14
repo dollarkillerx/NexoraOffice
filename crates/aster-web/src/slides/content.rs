@@ -59,6 +59,16 @@ fn text_target(op: &SlidesOp) -> Option<TextTarget> {
 }
 
 impl SlidesContent {
+    /// Every slide as a client draws it.
+    pub fn views(&self) -> Vec<SlideView> {
+        let layouts = self.work.head.layouts.len();
+        self.work
+            .slides
+            .iter()
+            .map(|s| slide_view(layouts, s))
+            .collect()
+    }
+
     /// Apply `op` as the next change of `who`.
     fn run(&mut self, who: &str, op: SlidesOp, join: Option<u64>, at: i64) -> ApiResult<Applied> {
         let mut work = self.work.clone();

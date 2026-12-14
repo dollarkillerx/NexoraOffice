@@ -76,11 +76,11 @@ export function SlidesBar({ store, commands, phone, onShow, refocus }: Props) {
       {s.hasShape && (
         <>
           {sep}
-          <ColorButton label={t("s.fill")} icon={<IconFill />} colors={SHAPE_COLORS} current={state.fill ?? ""} disabled={dis} phone={phone}
+          <ColorButton label={t("s.fill")} icon={<IconFill />} colors={SHAPE_COLORS} current={state.fill ?? ""} disabled={dis || !state.hasLook} phone={phone}
             noneLabel={t("s.noFill")} onPick={(c) => { commands.fill(c); refocus(); }} />
-          <ColorButton label={t("s.lineColor")} icon={<IconLineColor />} colors={SHAPE_COLORS} current={state.line ?? ""} disabled={dis} phone={phone}
+          <ColorButton label={t("s.lineColor")} icon={<IconLineColor />} colors={SHAPE_COLORS} current={state.line ?? ""} disabled={dis || !state.hasLook} phone={phone}
             noneLabel={t("s.noLine")} onPick={(c) => { commands.lineColor(c); refocus(); }} />
-          <select className="tb-select s-width" aria-label={t("s.lineWidth")} disabled={dis} value={state.lineWidth ?? ""} onChange={(e) => { commands.lineWidth(Number(e.target.value)); refocus(); }}>
+          <select className="tb-select s-width" aria-label={t("s.lineWidth")} disabled={dis || !state.hasLook} value={state.lineWidth ?? ""} onChange={(e) => { commands.lineWidth(Number(e.target.value)); refocus(); }}>
             {state.lineWidth === null && <option value="" />}
             {(state.lineWidth !== null && !WIDTHS.includes(state.lineWidth) ? [...WIDTHS, state.lineWidth].sort((a, b) => a - b) : WIDTHS).map((w) => <option key={w} value={w}>{w}</option>)}
           </select>

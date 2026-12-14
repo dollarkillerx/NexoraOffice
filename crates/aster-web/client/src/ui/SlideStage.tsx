@@ -335,6 +335,14 @@ export function SlideStage({ store, session, commands, media, phone }: Props) {
     return () => document.removeEventListener("pointerdown", h, true);
   }, [editing, session]);
 
+  // The typing ended and took the focus with it (the editor is gone): the stage takes it, so that Delete, the arrows and undo go on working. A focus the person put elsewhere (the notes, a field of a panel) stays.
+  const typing = editing !== null;
+  const wasTyping = useRef(false);
+  useEffect(() => {
+    if (wasTyping.current && !typing && (document.activeElement === document.body || document.activeElement === null)) wrap.current?.focus({ preventScroll: true });
+    wasTyping.current = typing;
+  }, [typing]);
+
   useEffect(() => cancelGesture, [cancelGesture, slideId]);
 
   // Overlay -------------------------------------------------------------------------------------------------

@@ -210,7 +210,12 @@ struct Tool {
 
 const SHEET: &[DocKind] = &[DocKind::Sheet];
 const MARKDOWN: &[DocKind] = &[DocKind::Markdown];
-const ANY: &[DocKind] = &[DocKind::Sheet, DocKind::Markdown, DocKind::Writer];
+const ANY: &[DocKind] = &[
+    DocKind::Sheet,
+    DocKind::Markdown,
+    DocKind::Writer,
+    DocKind::Slides,
+];
 
 const TOOLS: &[Tool] = &[
     Tool {
@@ -491,7 +496,28 @@ fn tool_list(kind: DocKind) -> Value {
             })
         })
         .collect();
-    let tools = word.into_iter().chain(tools).collect::<Vec<_>>();
+    let slides: Vec<Value> = if kind == DocKind::Slides {
+        crate::slides::tools::NAMES
+            .iter()
+            .filter_map(|name| crate::slides::tools::spec(name))
+            .map(|spec| {
+                tool_json(
+                    spec.name,
+                    spec.title,
+                    spec.description,
+                    crate::slides::tools::schema(spec),
+                    crate::slides::tools::changes(spec),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let tools = word
+        .into_iter()
+        .chain(slides)
+        .chain(tools)
+        .collect::<Vec<_>>();
     json!({ "tools": tools })
 }
 
@@ -532,6 +558,22 @@ async fn call(
             );
         }
         return match word_tool(hub, token, name, &arguments).await {
+            Ok(text) => text_result(text, false),
+            Err(text) => failure(text),
+        };
+    }
+    if kind == DocKind::Slides
+        && let Some(spec) = crate::slides::tools::spec(name)
+    {
+        if !arguments.is_object() {
+            return failure("the arguments must be an object");
+        }
+        if crate::slides::tools::changes(spec) && token.scope != Scope::Edit {
+            return failure(
+                "this token is read-only: it can read the doc but not change it. Ask the person who made the token for one with edit access.",
+            );
+        }
+        return match slides_tool(hub, token, name, &arguments).await {
             Ok(text) => text_result(text, false),
             Err(text) => failure(text),
         };
@@ -1009,6 +1051,59 @@ async fn word_tool(
             let id = new_id("op").map_err(|e| e.to_string())?;
             let done = hub
                 .plan_word(&token.doc, &token_caller(token), &id, planner)
+                .await
+                .map_err(api)?;
+            let mut said: Value = serde_json::from_str(&done.said).map_err(|e| e.to_string())?;
+            if let Some(object) = said.as_object_mut() {
+                object.insert("change_number".to_owned(), json!(done.seq));
+            }
+            Ok(said.to_string())
+        }
+    }
+}
+
+// --- Presentation tools ---
+
+/// Every slide of the presentation, and the `seq` they were read at.
+async fn slides_all(hub: &Arc<Hub>, token: &TokenRow) -> Result<Vec<crate::slides::wire::SlideView>, String> {
+    let mut slides = Vec::new();
+    loop {
+        let part = hub
+            .slides_read(&token.doc, Some(slides.len() as u64), Some(100), None)
+            .await
+            .map_err(api)?;
+        let done = part.slides.is_empty() || (slides.len() + part.slides.len()) as u64 >= part.total;
+        slides.extend(part.slides);
+        if done {
+            return Ok(slides);
+        }
+    }
+}
+
+async fn slides_tool(
+    hub: &Arc<Hub>,
+    token: &TokenRow,
+    name: &str,
+    arguments: &Value,
+) -> Result<String, String> {
+    use crate::slides::tools;
+    match name {
+        "read_slides" => {
+            let (from, count) = tools::wanted_range(arguments)?;
+            let part = hub
+                .slides_read(&token.doc, Some(from), Some(count), None)
+                .await
+                .map_err(api)?;
+            let info = hub.slides_info(&token.doc, None).await.map_err(api)?;
+            tools::read_slides(&info, &part.slides, from as usize + 1, part.total, arguments)
+        }
+        "get_outline" => Ok(tools::outline(&slides_all(hub, token).await?)),
+        "search_document" => tools::search(&slides_all(hub, token).await?, arguments),
+        _ => {
+            let planner = tools::planner(name, arguments)?;
+            let id = new_id("op").map_err(|e| e.to_string())?;
+            let done = hub
+                .plan_slides(&token.doc, &token_caller(token), &id, planner)
                 .await
                 .map_err(api)?;
             let mut said: Value = serde_json::from_str(&done.said).map_err(|e| e.to_string())?;

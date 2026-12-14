@@ -1095,7 +1095,10 @@ async fn naming_the_level_a_paragraph_has_leaves_its_look_alone() {
         {"spans": [{"t": "uno"}]}, {"level": 1, "spans": [{"t": "dos"}]}, {"spans": [{"t": "tres"}]}]})).await.unwrap();
     let now = slide(&hub, &doc, first).await;
     let paras = &now.shapes.last().unwrap().text.as_ref().unwrap().paras;
-    let levels: Vec<u64> = paras.iter().map(|p| serde_json::to_value(p).unwrap()["level"].as_u64().unwrap()).collect();
+    let levels: Vec<u64> = paras
+        .iter()
+        .map(|p| serde_json::to_value(p).unwrap()["level"].as_u64().unwrap())
+        .collect();
     assert_eq!(levels, [0, 1, 0]);
 }
 

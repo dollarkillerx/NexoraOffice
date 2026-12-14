@@ -107,6 +107,22 @@ pub fn match_placeholders(slide: &[Placeholder], new: &[Placeholder]) -> Vec<Opt
 /// was on, when known). Returns whether anything changed. Shape indexes
 /// change: the inherited shapes come first.
 pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_index: usize) -> bool {
+    set_layout_as(slide, old, new, new_index, false)
+}
+
+/// [`set_layout`], and with `detach` the text placeholders that keep their
+/// text without a counterpart in the new layout become text boxes with the
+/// look they had on screen. As placeholders they stay what they were, but a
+/// saved file gives them the look of their kind in the new layout (or the
+/// master), not the one shown; a program that wants the file to show what
+/// the slide showed (the web server, which saves every version) detaches.
+pub fn set_layout_as(
+    slide: &mut Slide,
+    old: Option<&Layout>,
+    new: &Layout,
+    new_index: usize,
+    detach: bool,
+) -> bool {
     if slide.layout == Some(new_index) {
         return false;
     }
@@ -208,10 +224,8 @@ pub fn set_layout(slide: &mut Slide, old: Option<&Layout>, new: &Layout, new_ind
         }
     }
     // Text placeholders that keep their text without a counterpart in the
-    // new layout stop inheriting: the file would give them the look of
-    // whatever the new layout (or the master) has for their kind, and the
-    // slide shows them as they are, so they become text boxes with that look.
-    for (&i, found) in own.iter().zip(&matched) {
+    // new layout stop inheriting (see `set_layout_as`).
+    for (&i, found) in own.iter().zip(&matched).filter(|_| detach) {
         let shape = &slide.shapes[i];
         let text_kind = shape
             .placeholder

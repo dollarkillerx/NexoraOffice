@@ -2,7 +2,8 @@
 //! patches (`api/protocol.md`, "A presentation"): after every change every
 //! client's copy equals what the server reads, and what the room holds
 //! equals what a replay of the stored changes, a saved file and a loaded
-//! room make of it.
+//! room make of it (looks included: a group's number and the face of East
+//! Asian text aside, see `regrouped` and `east_faces_of_room`).
 
 mod common;
 
@@ -167,12 +168,6 @@ fn first_difference(a: &Value, b: &Value, at: String) -> Option<String> {
             })
         }
         _ => Some(format!("{at}: {a} against {b}")),
-    }
-}
-
-fn same_value(a: &Value, b: &Value, what: &str) {
-    if let Some(at) = first_difference(a, b, String::new()) {
-        panic!("{what}: differs at {at}");
     }
 }
 
@@ -371,8 +366,9 @@ fn make_op(rng: &mut Rng, seen: &[SlideView], depth: u32) -> Value {
             if rng.chance(40) {
                 op["notes"] = json!(["", "note \u{1F600}", "a\nb"][rng.below(3) as usize]);
             }
-            // A layout change is left out: the saved file loses a text
-            // edited before it (the writer of aster-ooxml, see the report).
+            if rng.chance(25) {
+                op["layout"] = json!(rng.below(5));
+            }
             if rng.chance(30) {
                 op["background"] = if rng.chance(50) {
                     json!({"type": "solid", "color": format!("#{:06x}", rng.below(0xffffff))})
@@ -500,42 +496,56 @@ fn kinds(op: &Value, into: &mut HashMap<String, u64>) {
     }
 }
 
-/// What a saved file must keep whatever the writer of aster-ooxml does with
-/// looks: slides and their order, shapes and their order, kinds, frames and
-/// the text of every paragraph (a copy made here may come back with the
-/// layout's alignment, fill or font, see the report). Looks are compared live.
-fn skeleton_value(slides: &[SlideView]) -> Value {
-    let text = |body: &TextBodyView| -> Value {
-        body.paras
-            .iter()
-            .map(|p| json!(p.spans.iter().map(|s| s.t.as_str()).collect::<String>()))
-            .collect()
-    };
+/// The face of East Asian text in `saved` is taken from `room` where they
+/// differ. The face comes from the theme by the language the saver marks
+/// the run with (Japanese, Chinese or Korean by the characters), and the
+/// room, which holds no theme, does not know it until the file is read
+/// again: text typed there has the face of the level it was made in. Every
+/// other field of such a span, and the face of any other text, is compared.
+fn east_faces_of_room(saved: &mut [SlideView], room: &[SlideView]) {
+    fn body(saved: &mut TextBodyView, room: &TextBodyView) {
+        for (a, b) in saved.paras.iter_mut().zip(&room.paras) {
+            for (x, y) in a.spans.iter_mut().zip(&b.spans) {
+                if x.t == y.t && x.t.chars().any(|c| c >= '\u{2E80}') {
+                    x.font = y.font.clone();
+                }
+            }
+        }
+    }
+    for (a, b) in saved.iter_mut().zip(room) {
+        for (x, y) in a.shapes.iter_mut().zip(&b.shapes) {
+            if let (Some(x), Some(y)) = (x.text.as_mut(), y.text.as_ref()) {
+                body(x, y);
+            }
+            if let (Some(x), Some(y)) = (x.table.as_mut(), y.table.as_ref()) {
+                for (r, s) in x.rows.iter_mut().zip(&y.rows) {
+                    for (c, d) in r.cells.iter_mut().zip(&s.cells) {
+                        body(&mut c.text, &d.text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The views with each slide's group numbers counted from 0 in the order
+/// they first appear: a group's number may change after a save and a
+/// reload (the file does not hold it), everything else must not.
+fn regrouped(slides: &[SlideView]) -> Vec<SlideView> {
     slides
         .iter()
         .map(|slide| {
+            let mut slide = slide.clone();
             let mut seen: Vec<u32> = Vec::new();
-            let shapes: Vec<Value> = slide
-                .shapes
-                .iter()
-                .map(|shape| {
-                    let group = shape.group.map(|g| {
-                        seen.iter().position(|s| *s == g).unwrap_or_else(|| {
-                            seen.push(g);
-                            seen.len() - 1
-                        })
-                    });
-                    json!({
-                        "id": shape.id,
-                        "kind": serde_json::to_value(shape.kind).unwrap(),
-                        "frame": [shape.x, shape.y, shape.w, shape.h],
-                        "group": group,
-                        "text": shape.text.as_ref().filter(|_| shape.table.is_none()).map(text),
-                        "cells": shape.table.as_ref().map(|t| t.rows.iter().map(|r| r.cells.iter().map(|c| text(&c.text)).collect::<Vec<_>>()).collect::<Vec<_>>()),
-                    })
-                })
-                .collect();
-            json!({"id": slide.id, "hidden": slide.hidden, "notes": slide.notes, "layout": slide.layout, "shapes": shapes})
+            for shape in &mut slide.shapes {
+                shape.group = shape.group.map(|g| {
+                    seen.iter().position(|s| *s == g).unwrap_or_else(|| {
+                        seen.push(g);
+                        seen.len() - 1
+                    }) as u32
+                });
+            }
+            slide
         })
         .collect()
 }
@@ -710,16 +720,20 @@ async fn one_seed(hub: Arc<Hub>, seed: u64, tally: &mut Tally, deep: bool) {
             .iter()
             .map(|s| aster_web::slides::view::slide_view(0, s))
             .collect();
-        same_value(
-            &skeleton_value(&views),
-            &skeleton_value(&want),
+        let mut views = views;
+        east_faces_of_room(&mut views, &want);
+        same(
+            &regrouped(&views),
+            &regrouped(&want),
             &format!("seed {seed}: the saved file"),
         );
         // And a room loaded from the store.
         drop_the_room(&hub).await;
-        same_value(
-            &skeleton_value(&server_views(&hub, &doc).await.1),
-            &skeleton_value(&want),
+        let mut reloaded = server_views(&hub, &doc).await.1;
+        east_faces_of_room(&mut reloaded, &want);
+        same(
+            &regrouped(&reloaded),
+            &regrouped(&want),
             &format!("seed {seed}: reloaded"),
         );
     }
@@ -765,7 +779,7 @@ fn check_tally(tally: &Tally) {
 
 #[tokio::test]
 async fn followers_of_the_patches_equal_the_server_over_many_seeds() {
-    let tally = run(hub(), 0..220, 11).await;
+    let tally = run(hub(), 0..220, 4).await;
     check_tally(&tally);
     println!("{:?}\n{:?}", tally.applied, tally.refused);
 }

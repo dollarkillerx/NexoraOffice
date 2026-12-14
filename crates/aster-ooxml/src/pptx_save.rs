@@ -2122,14 +2122,22 @@ fn new_shape(shape: &Shape, id: u32, a: &str, context: &mut Context<'_>) -> Resu
     for level in &mut baseline {
         level.color = Some(look.on_accent);
     }
-    // Nothing typed and nothing set on the one empty paragraph: the short
-    // form; a bullet or an indent set on it is written with it.
-    let untouched = body.is_empty()
-        && body.paragraphs.len() <= 1
-        && body
-            .paragraphs
-            .iter()
-            .all(|p| p.same_as(&Paragraph::new_at(0, &body.level_looks())));
+    // Nothing typed and nothing set on the one empty paragraph (it looks as
+    // one of a new autoshape does: centred, with the accent's text colour):
+    // the short form. Any other look of it is written with it.
+    let untouched = body.is_empty() && body.paragraphs.len() <= 1 && {
+        let mut made = baseline.clone();
+        for level in &mut made {
+            level.align = Align::Center;
+            level.list = None;
+            level.margin = 0;
+            level.indent = 0;
+        }
+        let plain = Paragraph::new_at(0, &made);
+        body.paragraphs.iter().all(|p| {
+            p.same_as(&plain) && p.end.same_look(&plain.end) && p.end_size == plain.end_size
+        })
+    };
     let paragraphs = if untouched {
         format!(
             "<{a}p><{a}pPr algn=\"ctr\"/><{a}endParaRPr lang=\"{}\" dirty=\"0\"/></{a}p>",

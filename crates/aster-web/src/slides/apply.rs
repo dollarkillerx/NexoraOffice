@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use aster_slides::clip::{as_new_shape, can_write_as_new};
 use aster_slides::group::Object;
-use aster_slides::layout::set_layout;
+use aster_slides::layout::set_layout_as;
 use aster_slides::link::{drop_links_to, links_of};
 use aster_slides::{Fill, Frame, Geometry, Outline, Role, Shape, Slide, SlideSource, TextBody};
 
@@ -453,7 +453,7 @@ fn set_slide(
     }
     if let Some(new) = new_layout {
         let old = slide.layout.and_then(|l| head.layouts.get(l));
-        if set_layout(slide, old, &head.layouts[new], new) {
+        if set_layout_as(slide, old, &head.layouts[new], new, true) {
             // Placeholders the layout made are shapes without an id yet.
             count_shapes(slide);
             let before = slide.clone();

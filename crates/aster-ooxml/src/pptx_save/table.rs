@@ -39,7 +39,7 @@
 //! ([`unstyled`]), so that a row inserted above the header does not write
 //! `b="0"` into the old header's runs.
 
-use aster_slides::{Anchor, Fill, Paragraph, Shape, Table, TableCell, TextBody};
+use aster_slides::{Anchor, Fill, Levels, Paragraph, Shape, Table, TableCell, TextBody};
 
 use super::table_lines;
 use super::{Context, escape_attribute, frame_xml, paragraphs_xml, with_paragraphs};
@@ -59,22 +59,24 @@ const FILLS: [&str; 6] = [
     "grpFill",
 ];
 
-/// A run's look that follows the style goes back to the look it was read
-/// with; a run typed here keeps what it has.
-fn unstyled(paragraph: &Paragraph) -> Paragraph {
+/// A run's look that follows the style (it is the cell's level look now)
+/// goes back to the look it was read with; a run typed here, and a look the
+/// user gave a run, keep what they have.
+fn unstyled(paragraph: &Paragraph, levels: &Levels) -> Paragraph {
     let mut out = paragraph.clone();
+    let level = &levels[usize::from(paragraph.level.min(8))];
     let ends = std::iter::once(&mut out.end);
     for run in out.runs.iter_mut().chain(ends) {
         let Some(source) = run.source.clone() else {
             continue;
         };
-        if !source.own_bold {
+        if !source.own_bold && run.bold == level.bold {
             run.bold = source.original.bold;
         }
-        if !source.own_italic {
+        if !source.own_italic && run.italic == level.italic {
             run.italic = source.original.italic;
         }
-        if !source.own_color {
+        if !source.own_color && run.color == level.color {
             run.color = source.original.color;
         }
     }
@@ -82,11 +84,11 @@ fn unstyled(paragraph: &Paragraph) -> Paragraph {
 }
 
 /// Whether a paragraph is as it was read.
-fn same_paragraph(now: &Paragraph, was: &Paragraph) -> bool {
+fn same_paragraph(now: &Paragraph, was: &Paragraph, levels: &Levels) -> bool {
     match (&now.source, &was.source) {
         (Some(a), Some(b)) => {
             std::sync::Arc::ptr_eq(a, b) && {
-                let plain = unstyled(now);
+                let plain = unstyled(now, levels);
                 plain.same_as(&b.original)
                     && match &plain.end.source {
                         Some(end) => plain.end.same_look(&end.original),
@@ -103,12 +105,13 @@ fn text_changed(now: Option<&TextBody>, was: Option<&TextBody>) -> bool {
         (None, None) => false,
         (Some(body), None) | (None, Some(body)) => !body.is_empty(),
         (Some(now), Some(was)) => {
+            let levels = now.level_looks();
             now.paragraphs.len() != was.paragraphs.len()
                 || now
                     .paragraphs
                     .iter()
                     .zip(&was.paragraphs)
-                    .any(|(a, b)| !same_paragraph(a, b))
+                    .any(|(a, b)| !same_paragraph(a, b, &levels))
         }
     }
 }
@@ -524,8 +527,13 @@ fn own_fill_xml(
 /// read with where it follows the style.
 fn cell_paragraphs(body: &TextBody, a: &str, context: &Context<'_>) -> Result<String> {
     let mut plain = body.clone();
-    plain.paragraphs = body.paragraphs.iter().map(unstyled).collect();
-    paragraphs_xml(&plain, &body.level_looks(), a, context)
+    let levels = body.level_looks();
+    plain.paragraphs = body
+        .paragraphs
+        .iter()
+        .map(|p| unstyled(p, &levels))
+        .collect();
+    paragraphs_xml(&plain, &levels, a, context)
 }
 
 /// A cell written new.

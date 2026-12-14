@@ -8,7 +8,7 @@ use std::io::{Cursor, Read};
 
 use aster_ooxml::pptx_save::{blank, save};
 use aster_slides::edit::TextPos;
-use aster_slides::layout::set_layout;
+use aster_slides::layout::{set_layout, set_layout_as};
 use aster_slides::{Align, Presentation, Shape};
 
 const NAMES: [&str; 5] = [
@@ -208,7 +208,8 @@ fn a_placeholder_without_a_counterpart_keeps_its_look_through_a_save() {
     let mut p = read(&source);
     let at = p.slides[0].shapes.iter().position(is_title).unwrap();
     p.slides[0].duplicate_objects(&[aster_slides::group::Object::Shape(at)], 0, 0);
-    to_layout_1(&mut p);
+    let (old, new) = (p.layouts[0].clone(), p.layouts[1].clone());
+    assert!(set_layout_as(&mut p.slides[0], Some(&old), &new, 1, true));
     let look = |p: &Presentation| {
         let shape = p.slides[0].shapes.last().unwrap();
         let body = shape.text.as_ref().unwrap();

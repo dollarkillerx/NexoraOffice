@@ -2003,3 +2003,91 @@ async fn two_connections_changing_one_slide_end_with_the_same_slide() {
     assert_eq!(note["params"]["presence"]["slide"], first);
     assert_eq!(note["params"]["presence"]["editing"], title);
 }
+
+/// What the saved file and a reloaded room show must be what the room
+/// showed: text edited before its slide's layout changed, a placeholder
+/// copied to a slide with another layout, a placeholder the new layout
+/// adds, and a second placeholder of a kind the new layout has once.
+#[tokio::test]
+async fn edits_layout_changes_and_copies_between_layouts_survive_a_save() {
+    let hub = hub();
+    let doc = model_deck(&hub).await;
+    let me = caller(1);
+    let slides = all(&hub, &doc).await;
+    let (first, second, third) = (slides[0].id, slides[1].id, slides[2].id);
+    let title = slides[0].shapes[0].id;
+    // The title of the first slide is edited, then its layout changes.
+    go(&hub, &doc, &me, 1, json!({"type": "set_text", "slide": first, "shape": title, "paras": [{"spans": [{"t": "Edited title", "b": true}]}]})).await.unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        2,
+        json!({"type": "set_slide", "slide": first, "layout": 3}),
+    )
+    .await
+    .unwrap();
+    // The title is copied to a slide of another layout (and to its own).
+    go(&hub, &doc, &me, 3, json!({"type": "duplicate_shapes", "slide": first, "shapes": [title], "ids": [BASE], "to": third, "dx": 5, "dy": 5})).await.unwrap();
+    go(&hub, &doc, &me, 4, json!({"type": "duplicate_shapes", "slide": first, "shapes": [title], "ids": [BASE + 1], "dx": 5, "dy": 5})).await.unwrap();
+    // Its layout changes again: the second title has no counterpart.
+    go(
+        &hub,
+        &doc,
+        &me,
+        5,
+        json!({"type": "set_slide", "slide": first, "layout": 1}),
+    )
+    .await
+    .unwrap();
+    // A slide's title deleted, then a layout that has one: a new, empty one.
+    go(
+        &hub,
+        &doc,
+        &me,
+        6,
+        json!({"type": "delete_shapes", "slide": second, "shapes": [slides[1].shapes[0].id]}),
+    )
+    .await
+    .unwrap();
+    go(
+        &hub,
+        &doc,
+        &me,
+        7,
+        json!({"type": "set_slide", "slide": second, "layout": 3}),
+    )
+    .await
+    .unwrap();
+    let want = all(&hub, &doc).await;
+    hub.create_version(&doc, &me, "kept").await.unwrap();
+    let rows = hub.store.all_versions(&doc).await.unwrap();
+    let row = rows.iter().find(|r| r.name == "kept").unwrap();
+    let bytes = hub
+        .store
+        .version_bytes(&doc, &row.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let read = aster_web::slides::file::read(bytes, Some(row)).unwrap();
+    let work = aster_web::slides::work::Work::new(read);
+    let views: Vec<SlideView> = work
+        .slides
+        .iter()
+        .map(|s| aster_web::slides::view::slide_view(0, s))
+        .collect();
+    assert_eq!(normal(&views), normal(&want));
+    drop_the_room(&hub).await;
+    assert_eq!(normal(&all(&hub, &doc).await), normal(&want));
+    assert_eq!(
+        text_of(
+            &all(&hub, &doc).await[0]
+                .shapes
+                .iter()
+                .find(|s| s.id == title)
+                .unwrap()
+                .clone()
+        ),
+        "Edited title"
+    );
+}

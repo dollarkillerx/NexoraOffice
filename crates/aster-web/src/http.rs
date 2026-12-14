@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::access::{Identity, clear_cookie, set_cookie};
 use crate::error::{ApiError, Kind, forbidden};
-use crate::protocol::{Role, ServerInfo};
+use crate::protocol::{DocKind, Role, ServerInfo};
 use crate::room::{Cmd, Hub, Outbox};
 use crate::rpc::{self, CookieOut, MAX_MESSAGE, Session};
 
@@ -173,10 +173,10 @@ pub fn router(hub: Arc<Hub>, config: Config) -> Router {
             "/mcp",
             post(crate::mcp::post).fallback(crate::mcp::not_allowed),
         )
-        .route("/api/workbooks", post(upload))
-        .route("/api/workbooks/{id}/download", get(download))
+        .route("/api/docs", post(upload))
+        .route("/api/docs/{id}/download", get(download))
         .route(
-            "/api/workbooks/{id}/versions/{version}/download",
+            "/api/docs/{id}/versions/{version}/download",
             get(download_version),
         )
         .fallback(any(static_file))
@@ -558,7 +558,7 @@ async fn connection(
         }
     }
     if let Some(joined) = session.joined.take() {
-        hub.tell_open(&joined.workbook, Cmd::Leave { conn: session.conn })
+        hub.tell_open(&joined.doc, Cmd::Leave { conn: session.conn })
             .await;
     }
     if let Some(id) = &registered {
@@ -576,10 +576,23 @@ fn bad_name_char(c: char) -> bool {
     c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
 }
 
-fn xlsx_response(title: &str, bytes: Vec<u8>) -> Response {
+/// A file for download: named after the document, with the type of its
+/// kind.
+fn document_response(kind: DocKind, title: &str, bytes: Vec<u8>) -> Response {
+    let (extension, content_type) = match kind {
+        DocKind::Sheet => (
+            "xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        DocKind::Markdown => ("md", "text/markdown; charset=utf-8"),
+    };
+    attachment(title, extension, content_type, bytes)
+}
+
+fn attachment(title: &str, extension: &str, content_type: &'static str, bytes: Vec<u8>) -> Response {
     let stem: String = title.chars().filter(|c| !bad_name_char(*c)).collect();
     let stem = stem.trim();
-    let stem = if stem.is_empty() { "workbook" } else { stem };
+    let stem = if stem.is_empty() { "document" } else { stem };
     let ascii: String = stem
         .chars()
         .map(|c| {
@@ -591,17 +604,12 @@ fn xlsx_response(title: &str, bytes: Vec<u8>) -> Response {
         })
         .collect();
     let disposition = format!(
-        "attachment; filename=\"{ascii}.xlsx\"; filename*=UTF-8''{}.xlsx",
+        "attachment; filename=\"{ascii}.{extension}\"; filename*=UTF-8''{}.{extension}",
         rpc::percent_encode(stem)
     );
     let mut response = Response::new(Body::from(bytes));
     let headers = response.headers_mut();
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ),
-    );
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
     if let Ok(value) = HeaderValue::from_str(&disposition) {
         headers.insert(CONTENT_DISPOSITION, value);
     }
@@ -630,13 +638,13 @@ async fn file_caller(state: &AppState, headers: &HeaderMap) -> Result<Identity, 
     Ok(found.identity)
 }
 
-/// The caller of a download: it needs a role on the workbook, any role. No
-/// role is a workbook that is not there.
-async fn reader_of(state: &AppState, headers: &HeaderMap, workbook: &str) -> Result<(), ApiError> {
+/// The caller of a download: it needs a role on the doc, any role. No
+/// role is a doc that is not there.
+async fn reader_of(state: &AppState, headers: &HeaderMap, doc: &str) -> Result<(), ApiError> {
     let who = file_caller(state, headers).await?;
-    match state.hub.role_on(&who, workbook).await? {
+    match state.hub.role_on(&who, doc).await? {
         Some(_) => Ok(()),
-        None => Err(ApiError::not_found("no such workbook")),
+        None => Err(ApiError::not_found("no such doc")),
     }
 }
 
@@ -652,39 +660,75 @@ async fn upload(State(state): State<AppState>, request: Request) -> Response {
             "only accounts may upload",
         ));
     };
+    let kind = match header_text(&parts.headers, "x-aster-kind") {
+        None => DocKind::Sheet,
+        Some(text) => match DocKind::parse(&text) {
+            Some(kind) => kind,
+            None => {
+                return error_response(&ApiError::params(
+                    "X-Aster-Kind is sheet or markdown",
+                ));
+            }
+        },
+    };
     let title = header_text(&parts.headers, "x-aster-title");
     let bytes = match body_bytes(Request::from_parts(parts, body), MAX_UPLOAD).await {
         Ok(bytes) => bytes,
         Err(error) => return error_response(&error),
     };
-    if bytes.is_empty() {
+    // An empty text file is an empty document; an empty .xlsx is nothing.
+    if bytes.is_empty() && kind == DocKind::Sheet {
         return error_response(&ApiError::new(Kind::BadFile, "the body is empty"));
     }
     match state
         .hub
-        .create_workbook(Some(&account.id), title, Some(bytes.to_vec()))
+        .create_doc(Some(&account.id), kind, title, Some(bytes.to_vec()))
         .await
     {
         Ok(row) => json_response(
             StatusCode::OK,
-            &json!({ "workbook": Hub::summary(&row, Role::Owner, &account.display_name) }),
+            &json!({ "doc": Hub::summary(&row, Role::Owner, &account.display_name) }),
         ),
         Err(error) => error_response(&error),
     }
 }
 
+/// The value of `format` in a query string, if there is one.
+fn format_of(query: Option<&str>) -> Option<&str> {
+    query?.split('&').find_map(|pair| pair.strip_prefix("format="))
+}
+
 async fn download(
     State(state): State<AppState>,
     UrlPath(id): UrlPath<String>,
+    uri: axum::http::Uri,
     headers: HeaderMap,
 ) -> Response {
     if let Err(error) = reader_of(&state, &headers, &id).await {
         return error_response(&error);
     }
-    match state.hub.download(&id).await {
-        Ok((title, bytes)) => xlsx_response(&title, bytes),
-        Err(error) => error_response(&error),
+    let html = match format_of(uri.query()) {
+        None => false,
+        Some("html") => true,
+        Some(_) => return error_response(&ApiError::params("format is html")),
+    };
+    let file = match state.hub.download(&id).await {
+        Ok(file) => file,
+        Err(error) => return error_response(&error),
+    };
+    if !html {
+        return document_response(file.kind, &file.title, file.bytes);
     }
+    if file.kind != DocKind::Markdown {
+        return error_response(&ApiError::params(
+            "only a Markdown document can be downloaded as a web page",
+        ));
+    }
+    // Raw HTML in the source is shown as text and there are no scripts: the
+    // page is made the way the desktop application exports one.
+    let source = String::from_utf8_lossy(&file.bytes);
+    let page = aster_markdown::export::page(&source, &file.title);
+    attachment(&file.title, "html", "text/html; charset=utf-8", page.into_bytes())
 }
 
 async fn download_version(
@@ -696,7 +740,7 @@ async fn download_version(
         return error_response(&error);
     }
     match state.hub.download_version(&id, &version).await {
-        Ok((title, bytes)) => xlsx_response(&title, bytes),
+        Ok(file) => document_response(file.kind, &file.title, file.bytes),
         Err(error) => error_response(&error),
     }
 }

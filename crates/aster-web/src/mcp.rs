@@ -1,8 +1,9 @@
-//! `POST /mcp`: the workbook for AI clients, over MCP's Streamable HTTP with
+//! `POST /mcp`: the document for AI clients, over MCP's Streamable HTTP with
 //! plain JSON answers.
 //!
-//! A token belongs to one workbook and has a scope, so no tool takes a
-//! workbook argument and a read token's edit tools answer with an error the
+//! A token belongs to one document and has a scope, so no tool takes a
+//! document argument, and `tools/list` answers the tools of the document's
+//! kind (a sheet's, or a Markdown document's) and a read token's edit tools answer with an error the
 //! model can read. Changes go through the same room queue as people's, so
 //! they get a `seq`, are stored, and are shown to everyone as made by the
 //! token. The shapes are those of `aster_mcp::protocol` (the desktop
@@ -20,8 +21,11 @@ use crate::access::bearer;
 use crate::error::{ApiError, Kind};
 use crate::http::{AppState, body_bytes, error_response, is_json};
 use crate::ids::new_id;
-use crate::protocol::{Op, Range, Scope, StylePatch};
-use crate::room::{Hub, token_caller};
+use crate::protocol::{DocKind, DocOp, Op, Range, Scope, StylePatch};
+use crate::room::{Hub, Plan, Planner, token_caller};
+use crate::text::tools::{
+    outline, plan_find_and_replace, plan_insert, plan_replace_lines, read, search,
+};
 use crate::rpc::MAX_MESSAGE;
 use crate::store::TokenRow;
 
@@ -31,7 +35,19 @@ pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26
 /// The most cells `read_sheet` answers.
 pub const MAX_READ_CELLS: u64 = 2_000;
 
-const INSTRUCTIONS: &str = "Aster Office Web: one shared spreadsheet workbook, edited by people at the same time as you. Call workbook_info first to see the sheets, then read_sheet. Changes you make appear for everyone at once and are listed in the workbook's history under this token's name; a person can restore an earlier version to take them back, so call save_version before a large change. Cells are addressed in A1 notation and sheets by name.";
+/// What `initialize` says of a sheet; the title follows.
+const SHEET_INSTRUCTIONS: &str = "Aster Office Web: one shared spreadsheet, edited by people at the same time as you. Call workbook_info first to see the sheets, then read_sheet. Changes you make appear for everyone at once and are listed in the document's history under this token's name; a person can restore an earlier version to take them back, so call save_version before a large change. Cells are addressed in A1 notation and sheets by name.";
+
+/// What `initialize` says of a Markdown document; the title follows.
+const MARKDOWN_INSTRUCTIONS: &str = "Aster Office Web: one shared Markdown document, edited by people at the same time as you. Call get_outline or read_document first (lines are numbered from 1), then change it with insert_text, replace_lines or find_and_replace. Changes you make appear for everyone at once, without taking away what people are typing, and are listed in the document's history under this token's name; a person can restore an earlier version to take them back, so call save_version before a large change.";
+
+fn instructions(kind: DocKind, title: &str) -> String {
+    let (what, text) = match kind {
+        DocKind::Sheet => ("a spreadsheet", SHEET_INSTRUCTIONS),
+        DocKind::Markdown => ("a Markdown document", MARKDOWN_INSTRUCTIONS),
+    };
+    format!("This token is for {what} titled {title:?}. {text}")
+}
 
 pub async fn not_allowed() -> Response {
     let mut response = StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -133,6 +149,13 @@ pub async fn handle(hub: &Arc<Hub>, token: &TokenRow, bytes: &[u8]) -> Option<Va
     };
     let params = object.get("params").cloned().unwrap_or(Value::Null);
     let id = id?;
+    let row = match hub.store.get_doc(&token.doc).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return Some(rpc_error(id, -32603, "the document is gone")),
+        Err(error) => {
+            return Some(rpc_error(id, -32603, &crate::room::store_error(error).message));
+        }
+    };
     let reply = |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
     Some(match method {
         "ping" => reply(json!({})),
@@ -150,10 +173,10 @@ pub async fn handle(hub: &Arc<Hub>, token: &TokenRow, bytes: &[u8]) -> Option<Va
                     "title": "Aster Office Web",
                     "version": env!("CARGO_PKG_VERSION"),
                 },
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(row.kind, &row.title),
             }))
         }
-        "tools/list" => reply(tool_list()),
+        "tools/list" => reply(tool_list(row.kind)),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(rpc_error(id, -32602, "params.name is the name of a tool"));
@@ -162,7 +185,7 @@ pub async fn handle(hub: &Arc<Hub>, token: &TokenRow, bytes: &[u8]) -> Option<Va
                 None | Some(Value::Null) => Value::Object(Map::new()),
                 Some(arguments) => arguments.clone(),
             };
-            reply(call(hub, token, name, arguments).await)
+            reply(call(hub, token, row.kind, name, arguments).await)
         }
         _ => rpc_error(id, -32601, &format!("method `{method}` is not supported")),
     })
@@ -175,15 +198,21 @@ struct Tool {
     title: &'static str,
     description: &'static str,
     edit: bool,
+    kinds: &'static [DocKind],
     schema: fn() -> Value,
 }
+
+const SHEET: &[DocKind] = &[DocKind::Sheet];
+const MARKDOWN: &[DocKind] = &[DocKind::Markdown];
+const ANY: &[DocKind] = &[DocKind::Sheet, DocKind::Markdown];
 
 const TOOLS: &[Tool] = &[
     Tool {
         name: "workbook_info",
         title: "Workbook info",
-        description: "Describes the workbook this token is for: its title, the last change number, your access (read or edit) and each sheet's name and used size. Call this first. Sheets are addressed by name in the other tools.",
+        description: "Describes the doc this token is for: its title, the last change number, your access (read or edit) and each sheet's name and used size. Call this first. Sheets are addressed by name in the other tools.",
         edit: false,
+        kinds: SHEET,
         schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     },
     Tool {
@@ -191,6 +220,7 @@ const TOOLS: &[Tool] = &[
         title: "Read cells",
         description: "Reads cells of one sheet as they are shown (formulas give their calculated result; text, numbers and dates as formatted). `rows` is a grid of the displayed text, one array per row, starting at the first cell of `range`; an empty string is an empty cell. `formulas` lists the formula behind each calculated cell by A1 address. Without `range` the whole used area is read. At most 2,000 cells per call: for a larger sheet read it in parts.",
         edit: false,
+        kinds: SHEET,
         schema: || {
             json!({
                 "type": "object",
@@ -206,8 +236,9 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "write_cells",
         title: "Write cells",
-        description: "Writes a block of cells, starting at `start` and going right and down. Each value is read as a person would type it into the cell: a string starting with = is a formula (\"=SUM(B2:B9)\"), \"12.5\" and \"2026-12-12\" become a number and a date, a number or true/false is written as given, and any other string is text (start it with an apostrophe to keep something like \"007\" as text). null leaves that cell as it is; use \"\" to empty a cell (its formatting stays). The change is one step that other people can see and undo; at most 50,000 cells. Formulas that could reach outside the workbook (WEBSERVICE, external links and the like) are refused. Formats are not set here: use format_cells.",
+        description: "Writes a block of cells, starting at `start` and going right and down. Each value is read as a person would type it into the cell: a string starting with = is a formula (\"=SUM(B2:B9)\"), \"12.5\" and \"2026-12-12\" become a number and a date, a number or true/false is written as given, and any other string is text (start it with an apostrophe to keep something like \"007\" as text). null leaves that cell as it is; use \"\" to empty a cell (its formatting stays). The change is one step that other people can see and undo; at most 50,000 cells. Formulas that could reach outside the doc (WEBSERVICE, external links and the like) are refused. Formats are not set here: use format_cells.",
         edit: true,
+        kinds: SHEET,
         schema: || {
             json!({
                 "type": "object",
@@ -233,6 +264,7 @@ const TOOLS: &[Tool] = &[
         title: "Format cells",
         description: "Changes how cells look, without changing what they hold. Give the range and any of the settings; settings you leave out stay as they are. Colours are \"#rrggbb\". number_format is an Excel format code such as \"0.00\", \"#,##0\", \"0%\" or \"yyyy-mm-dd\" (\"General\" resets it).",
         edit: true,
+        kinds: SHEET,
         schema: || {
             json!({
                 "type": "object",
@@ -255,8 +287,9 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "add_sheet",
         title: "Add a sheet",
-        description: "Adds an empty sheet at the end of the workbook. The name is at most 31 characters, has none of \\ / ? * [ ] : and is not already used by another sheet.",
+        description: "Adds an empty sheet at the end of the doc. The name is at most 31 characters, has none of \\ / ? * [ ] : and is not already used by another sheet.",
         edit: true,
+        kinds: SHEET,
         schema: || {
             json!({
                 "type": "object",
@@ -269,15 +302,17 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_versions",
         title: "List saved versions",
-        description: "Lists the saved versions of the workbook, newest first: named ones people or AI saved, automatic ones the server took, and ones kept before a restore. A person can restore any of them in the application.",
+        description: "Lists the saved versions of the doc, newest first: named ones people or AI saved, automatic ones the server took, and ones kept before a restore. A person can restore any of them in the application.",
         edit: false,
+        kinds: ANY,
         schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     },
     Tool {
         name: "save_version",
         title: "Save a named version",
-        description: "Saves the workbook as it is now under a name, so that it can be restored later. Do this before a large or risky change. The name is 1 to 100 characters.",
+        description: "Saves the doc as it is now under a name, so that it can be restored later. Do this before a large or risky change. The name is 1 to 100 characters.",
         edit: true,
+        kinds: ANY,
         schema: || {
             json!({
                 "type": "object",
@@ -287,11 +322,116 @@ const TOOLS: &[Tool] = &[
             })
         },
     },
+    Tool {
+        name: "read_document",
+        title: "Read document",
+        description: "The text of the document with 1-based line numbers, in parts (start_line, max_lines). The answer says how many lines the document has and where to read on.",
+        edit: false,
+        kinds: MARKDOWN,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "start_line": { "type": "integer", "description": "1-based. Default 1." },
+                    "max_lines": { "type": "integer", "description": "Default 400, at most 2000." }
+                },
+                "additionalProperties": false
+            })
+        },
+    },
+    Tool {
+        name: "get_outline",
+        title: "Get outline",
+        description: "The headings of the document with their levels and line numbers.",
+        edit: false,
+        kinds: MARKDOWN,
+        schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    },
+    Tool {
+        name: "search_document",
+        title: "Search document",
+        description: "Find a text or regular expression: the matching lines with line numbers, at most 200.",
+        edit: false,
+        kinds: MARKDOWN,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "regex": { "type": "boolean", "description": "Default false." },
+                    "case_sensitive": { "type": "boolean", "description": "Default false." }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            })
+        },
+    },
+    Tool {
+        name: "insert_text",
+        title: "Insert text",
+        description: "Insert text into the document at its start, at its end, or before a line (position \"line\"). People who are typing at the same time keep what they typed. A person can undo it in the document's history by restoring a version.",
+        edit: true,
+        kinds: MARKDOWN,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string" },
+                    "position": { "type": "string", "enum": ["start", "end", "line"] },
+                    "line": { "type": "integer", "description": "With position \"line\": the 1-based line the text goes before." }
+                },
+                "required": ["text", "position"],
+                "additionalProperties": false
+            })
+        },
+    },
+    Tool {
+        name: "replace_lines",
+        title: "Replace lines",
+        description: "Replace lines start_line to end_line (1-based, inclusive) of the document with new text; empty text deletes them (and one of their line breaks).",
+        edit: true,
+        kinds: MARKDOWN,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "start_line": { "type": "integer" },
+                    "end_line": { "type": "integer" },
+                    "text": { "type": "string", "description": "Without a final line break." }
+                },
+                "required": ["start_line", "end_line", "text"],
+                "additionalProperties": false
+            })
+        },
+    },
+    Tool {
+        name: "find_and_replace",
+        title: "Find and replace",
+        description: "Replace a text or regular expression in the document; returns the count. By default exactly one match must exist (otherwise nothing changes and the count of matches is told); pass all: true to replace every match.",
+        edit: true,
+        kinds: MARKDOWN,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "find": { "type": "string" },
+                    "replace": { "type": "string", "description": "With regex, $1 and ${name} insert groups." },
+                    "regex": { "type": "boolean", "description": "Default false." },
+                    "case_sensitive": { "type": "boolean", "description": "Default true." },
+                    "all": { "type": "boolean", "description": "Default false: exactly one match must exist. true replaces every match." },
+                    "limit": { "type": "integer", "description": "With all: at most this many, from the start." }
+                },
+                "required": ["find", "replace"],
+                "additionalProperties": false
+            })
+        },
+    },
 ];
 
-fn tool_list() -> Value {
+fn tool_list(kind: DocKind) -> Value {
     let tools: Vec<Value> = TOOLS
         .iter()
+        .filter(|tool| tool.kinds.contains(&kind))
         .map(|tool| {
             json!({
                 "name": tool.name,
@@ -329,8 +469,17 @@ fn describe(error: &ApiError) -> String {
     }
 }
 
-async fn call(hub: &Arc<Hub>, token: &TokenRow, name: &str, arguments: Value) -> Value {
-    let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
+async fn call(
+    hub: &Arc<Hub>,
+    token: &TokenRow,
+    kind: DocKind,
+    name: &str,
+    arguments: Value,
+) -> Value {
+    let Some(tool) = TOOLS
+        .iter()
+        .find(|t| t.name == name && t.kinds.contains(&kind))
+    else {
         return failure(format!("there is no tool called {name}"));
     };
     if !arguments.is_object() {
@@ -338,7 +487,7 @@ async fn call(hub: &Arc<Hub>, token: &TokenRow, name: &str, arguments: Value) ->
     }
     if tool.edit && token.scope != Scope::Edit {
         return failure(
-            "this token is read-only: it can read the workbook but not change it. Ask the person who made the token for one with edit access.",
+            "this token is read-only: it can read the doc but not change it. Ask the person who made the token for one with edit access.",
         );
     }
     let outcome = match name {
@@ -347,6 +496,12 @@ async fn call(hub: &Arc<Hub>, token: &TokenRow, name: &str, arguments: Value) ->
         "write_cells" => write_cells(hub, token, &arguments).await,
         "format_cells" => format_cells(hub, token, &arguments).await,
         "add_sheet" => add_sheet(hub, token, &arguments).await,
+        "read_document" => text_read(hub, token, &arguments).await,
+        "get_outline" => text_outline(hub, token).await,
+        "search_document" => text_search(hub, token, &arguments).await,
+        "insert_text" => text_change(hub, token, plan_insert(&arguments)).await,
+        "replace_lines" => text_change(hub, token, plan_replace_lines(&arguments)).await,
+        "find_and_replace" => text_change(hub, token, plan_find_and_replace(&arguments)).await,
         "list_versions" => list_versions(hub, token).await,
         "save_version" => save_version(hub, token, &arguments).await,
         _ => Err(format!("there is no tool called {name}")),
@@ -372,7 +527,7 @@ fn api(error: ApiError) -> String {
 async fn find_sheet(hub: &Arc<Hub>, token: &TokenRow, sheet: &str) -> Result<(u32, u64), String> {
     let wanted = sheet.to_owned();
     let found = hub
-        .inspect(&token.workbook, move |book, _| {
+        .inspect(&token.doc, move |book, _| {
             match book.sheet_by_name(&wanted) {
                 Some((id, _)) => json!({ "id": id, "seq": book.seq() }),
                 None => json!({ "names": book.sheets_meta().iter().map(|s| s.name.clone()).collect::<Vec<_>>() }),
@@ -408,7 +563,7 @@ fn wire(range: CellRange) -> Range {
 async fn workbook_info(hub: &Arc<Hub>, token: &TokenRow) -> Result<String, String> {
     let scope = token.scope;
     let value = hub
-        .inspect(&token.workbook, move |book, title| {
+        .inspect(&token.doc, move |book, title| {
             let sheets: Vec<Value> = book
                 .sheets_meta()
                 .iter()
@@ -445,7 +600,7 @@ async fn read_sheet(hub: &Arc<Hub>, token: &TokenRow, arguments: &Value) -> Resu
         .map(parse_range)
         .transpose()?;
     let value = hub
-        .inspect(&token.workbook, move |book, _| {
+        .inspect(&token.doc, move |book, _| {
             let Some((id, index)) = book.sheet_by_name(&sheet) else {
                 return json!({ "error": format!("there is no sheet called {sheet:?}"),
                                "sheets": book.sheets_meta().iter().map(|s| s.name.clone()).collect::<Vec<_>>() });
@@ -519,7 +674,7 @@ fn typed(value: &Value) -> Result<Option<String>, String> {
 
 async fn run_op(hub: &Arc<Hub>, token: &TokenRow, base_seq: u64, op: Op) -> Result<u64, String> {
     let id = new_id("op").map_err(|e| e.to_string())?;
-    hub.apply(&token.workbook, &token_caller(token), &id, base_seq, op)
+    hub.apply(&token.doc, &token_caller(token), &id, base_seq, DocOp::Sheet(op))
         .await
         .map_err(api)
 }
@@ -641,7 +796,7 @@ async fn format_cells(
 async fn add_sheet(hub: &Arc<Hub>, token: &TokenRow, arguments: &Value) -> Result<String, String> {
     let name = string_arg(arguments, "name")?.to_owned();
     let seq = hub
-        .inspect(&token.workbook, |book, _| json!(book.seq()))
+        .inspect(&token.doc, |book, _| json!(book.seq()))
         .await
         .map_err(api)?
         .as_u64()
@@ -659,7 +814,7 @@ async fn add_sheet(hub: &Arc<Hub>, token: &TokenRow, arguments: &Value) -> Resul
 }
 
 async fn list_versions(hub: &Arc<Hub>, token: &TokenRow) -> Result<String, String> {
-    let versions = hub.versions(&token.workbook).await.map_err(api)?;
+    let versions = hub.versions(&token.doc).await.map_err(api)?;
     let list: Vec<Value> = versions
         .iter()
         .map(|v| {
@@ -687,11 +842,52 @@ async fn save_version(
 ) -> Result<String, String> {
     let name = string_arg(arguments, "name")?;
     let version = hub
-        .create_version(&token.workbook, &token_caller(token), name)
+        .create_version(&token.doc, &token_caller(token), name)
         .await
         .map_err(api)?;
     Ok(format!(
         "Saved the version {:?} at change {} (id {}).",
         version.name, version.seq, version.id
     ))
+}
+
+// --- Markdown tools ---
+
+async fn text_now(hub: &Arc<Hub>, token: &TokenRow) -> Result<String, String> {
+    Ok(hub.text_read(&token.doc, None).await.map_err(api)?.text)
+}
+
+async fn text_read(hub: &Arc<Hub>, token: &TokenRow, arguments: &Value) -> Result<String, String> {
+    read(&text_now(hub, token).await?, arguments)
+}
+
+async fn text_outline(hub: &Arc<Hub>, token: &TokenRow) -> Result<String, String> {
+    Ok(outline(&text_now(hub, token).await?))
+}
+
+async fn text_search(hub: &Arc<Hub>, token: &TokenRow, arguments: &Value) -> Result<String, String> {
+    search(&text_now(hub, token).await?, arguments)
+}
+
+/// Run a change of the text inside the room, on the text as it is at that
+/// moment, and say what it did together with the change number it got.
+async fn text_change<F>(
+    hub: &Arc<Hub>,
+    token: &TokenRow,
+    plan: Result<F, String>,
+) -> Result<String, String>
+where
+    F: Fn(&str) -> Result<Plan, String> + Send + Sync + 'static,
+{
+    let planner: Planner = Arc::new(plan?);
+    let id = new_id("op").map_err(|e| e.to_string())?;
+    let done = hub
+        .plan_text(&token.doc, &token_caller(token), &id, planner)
+        .await
+        .map_err(api)?;
+    let mut said: Value = serde_json::from_str(&done.said).map_err(|e| e.to_string())?;
+    if let Some(object) = said.as_object_mut() {
+        object.insert("change_number".to_owned(), json!(done.seq));
+    }
+    Ok(said.to_string())
 }
